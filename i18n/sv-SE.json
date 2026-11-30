@@ -256,6 +256,8 @@
   "admin.general.blockAssignAwayReassigning": "Blockera tilldelning av konversationer till agenter som är borta och omtilldelning",
   "admin.general.blockAssignAwayReassigning.description": "Agenter som bara är borta kan fortfarande tilldelas konversationer.",
   "admin.general.brandName.description": "Shown in outgoing emails. Defaults to the site name.",
+  "admin.general.checkUpdates": "Check for updates",
+  "admin.general.checkUpdates.description": "Periodically check for new releases and show an update prompt to admins.",
   "admin.general.businessHours.placeholder": "Välj öppettider",
   "admin.general.emailFooter": "Email footer",
   "admin.general.emailFooter.description": "HTML appended to the bottom of system and notification emails. Leave empty to hide the footer.",

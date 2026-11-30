@@ -256,6 +256,8 @@
   "admin.general.blockAssignAwayReassigning": "Bloquear la asignación de conversaciones a agentes ausentes y la reasignación",
   "admin.general.blockAssignAwayReassigning.description": "Los agentes que solo están ausentes pueden seguir teniendo conversaciones asignadas.",
   "admin.general.brandName.description": "Shown in outgoing emails. Defaults to the site name.",
+  "admin.general.checkUpdates": "Check for updates",
+  "admin.general.checkUpdates.description": "Periodically check for new releases and show an update prompt to admins.",
   "admin.general.businessHours.placeholder": "Seleccionar horario de atención",
   "admin.general.emailFooter": "Email footer",
   "admin.general.emailFooter.description": "HTML appended to the bottom of system and notification emails. Leave empty to hide the footer.",

@@ -43,6 +43,17 @@ func checkUpdates(curVersion string, interval time.Duration, app *App) {
 	client := &http.Client{Timeout: updateCheckTimeout}
 
 	fnCheck := func() {
+		// Update checks can be disabled from the admin UI at any time.
+		app.Lock()
+		enabled := ko.Bool("app.check_updates")
+		if !enabled {
+			app.update = nil
+		}
+		app.Unlock()
+		if !enabled {
+			return
+		}
+
 		out, err := fetchAppUpdate(client, updateCheckURL)
 		if err != nil {
 			app.lo.Warn("error checking for app updates", "err", err)
@@ -54,8 +65,13 @@ func checkUpdates(curVersion string, interval time.Duration, app *App) {
 			app.lo.Info("new update available", "version", out.Update.ReleaseVersion)
 		}
 
+		// The setting may have been turned off while the request was in flight.
 		app.Lock()
-		app.update = out
+		if ko.Bool("app.check_updates") {
+			app.update = out
+		} else {
+			app.update = nil
+		}
 		app.Unlock()
 	}
 
@@ -74,6 +90,11 @@ func checkUpdates(curVersion string, interval time.Duration, app *App) {
 }
 
 func isNewRelease(curVersion, releaseVersion string) bool {
+	// An unversioned local build ("dev") or a version that isn't valid semver
+	// can't be compared reliably, so never report an update for it.
+	if !semver.IsValid(curVersion) {
+		return false
+	}
 	return semver.IsValid(releaseVersion) && semver.Compare(releaseVersion, curVersion) > 0
 }
 

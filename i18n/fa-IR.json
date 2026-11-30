@@ -256,6 +256,8 @@
   "admin.general.blockAssignAwayReassigning": "جلوگیری از واگذاری گفتگوها به نمایندگان دور و واگذاری مجدد",
   "admin.general.blockAssignAwayReassigning.description": "نمایندگانی که فقط دور هستند، همچنان میتوانند گفتگو دریافت کنند.",
   "admin.general.brandName.description": "Shown in outgoing emails. Defaults to the site name.",
+  "admin.general.checkUpdates": "Check for updates",
+  "admin.general.checkUpdates.description": "Periodically check for new releases and show an update prompt to admins.",
   "admin.general.businessHours.placeholder": "انتخاب ساعات کاری",
   "admin.general.emailFooter": "Email footer",
   "admin.general.emailFooter.description": "HTML appended to the bottom of system and notification emails. Leave empty to hide the footer.",

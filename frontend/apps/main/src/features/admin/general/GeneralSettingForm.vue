@@ -113,6 +113,16 @@
             />
           </FormItem>
         </FormField>
+        <FormField v-slot="{ componentField, handleChange }" name="check_updates">
+          <FormItem>
+            <SwitchField
+              :title="t('admin.general.checkUpdates')"
+              :description="t('admin.general.checkUpdates.description')"
+              :checked="componentField.modelValue"
+              @update:checked="handleChange"
+            />
+          </FormItem>
+        </FormField>
       </FormGrid>
     </fieldset>
     <fieldset class="min-w-0">

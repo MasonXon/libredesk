@@ -15,6 +15,8 @@ describe('General settings form', () => {
     'app.timezone',
     'app.business_hours_id',
     'app.show_conversation_subject',
+    'app.block_assign_away_reassigning',
+    'app.check_updates',
     'app.brand_name',
     'app.email_footer'
   ]

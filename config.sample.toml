@@ -5,6 +5,7 @@ log_level = "debug"
 # Setting to "dev" will enable color logging in terminal.
 env = "dev"
 # Whether to automatically check for application updates on start up, app updates are shown as a banner in the admin panel.
+# This is the initial default; it can also be changed from the admin UI (Settings -> General).
 check_updates = true
 # Encryption key. Generate using `openssl rand -hex 16` must be 32 characters long.
 encryption_key = "your-32-char-random-string-here!"

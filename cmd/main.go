@@ -412,10 +412,9 @@ func main() {
 		}
 	}()
 
-	// Start the app update checker.
-	if ko.Bool("app.check_updates") {
-		go checkUpdates(versionString, time.Hour*1, app)
-	}
+	// Start the app update checker. It checks whether update checks are enabled
+	// on every run so that the setting can be toggled from the UI without a restart.
+	go checkUpdates(versionString, time.Hour*1, app)
 
 	// Wait for shutdown signal.
 	<-ctx.Done()

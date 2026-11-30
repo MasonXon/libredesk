@@ -31,6 +31,10 @@ describe('Roles Form Schema', () => {
         expect(() => schema.parse({ ...validForm, name: 'ab' })).not.toThrow()
     })
 
+    test('name single CJK character', () => {
+        expect(() => schema.parse({ ...validForm, name: '组' })).not.toThrow()
+    })
+
     test('name too long', () => {
         expect(() => schema.parse({ ...validForm, name: 'a'.repeat(51) })).toThrow()
     })

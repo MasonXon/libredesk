@@ -1,13 +1,11 @@
 import * as z from 'zod'
+import { nameSchema } from '@shared-ui/utils/name.js'
 
 export const createTeamFormSchema = (t) => z.object({
-  name: z
-    .string({
-      required_error: t('globals.messages.required')
-    })
-    .min(2, {
-      message: t('globals.messages.required')
-    }),
+  name: nameSchema(t, {
+    min: 2,
+    message: t('validation.minLengthName', { min: 2 })
+  }),
   emoji: z.string({ required_error: t('globals.messages.required') })
     .trim().min(1, { message: t('globals.messages.required') }),
   conversation_assignment_type: z.string({ required_error: t('globals.messages.required') }),

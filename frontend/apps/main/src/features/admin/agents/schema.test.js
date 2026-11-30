@@ -28,6 +28,10 @@ describe('Form Schema', () => {
         expect(() => schema.parse({ ...validForm, first_name: 'J' })).toThrow()
     })
 
+    test('first_name single CJK character', () => {
+        expect(() => schema.parse({ ...validForm, first_name: '岳' })).not.toThrow()
+    })
+
     test('first_name too long', () => {
         expect(() => schema.parse({ ...validForm, first_name: 'a'.repeat(51) })).toThrow()
     })

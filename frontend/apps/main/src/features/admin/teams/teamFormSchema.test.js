@@ -38,6 +38,10 @@ describe('Team Form Schema', () => {
         expect(() => schema.parse({ ...validForm, name: 'ab' })).not.toThrow()
     })
 
+    test('name single CJK character', () => {
+        expect(() => schema.parse({ ...validForm, name: '组' })).not.toThrow()
+    })
+
     test('emoji missing', () => {
         const { emoji, ...form } = validForm
         expect(() => schema.parse(form)).toThrow()

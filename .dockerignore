@@ -1,0 +1,12 @@
+.git
+.github
+.gitignore
+node_modules
+frontend/node_modules
+frontend/dist
+static/widget.min.js
+libredesk.bin
+*.dump
+*.tar
+*.tar.gz
+.DS_Store

@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1
+
+# ---------------------------------------------------------------------------
+# Build stage: frontend bundles + Go binary, with the static assets stuffed
+# into the binary by stuffbin (same layout the Makefile produces).
+# ---------------------------------------------------------------------------
+FROM golang:1.27.3-alpine AS build
+
+RUN apk add --no-cache git make bash nodejs npm \
+ && npm i -g pnpm@11.28.8
+
+WORKDIR /src
+
+COPY . .
+
+ARG VERSION=dev
+ARG BUILDSTR=dev
+
+RUN cd frontend \
+ && pnpm install --frozen-lockfile \
+ && pnpm build:main \
+ && pnpm build:widget \
+ && pnpm build:widget-loader
+
+RUN go install github.com/knadh/stuffbin/stuffbin@latest \
+ && CGO_ENABLED=0 go build -buildvcs=false \
+      -ldflags="-s -w \
+        -X 'main.buildString=${BUILDSTR}' \
+        -X 'main.versionString=${VERSION}' \
+        -X 'github.com/abhinavxd/libredesk/internal/version.Version=${VERSION}'" \
+      -o /src/libredesk ./cmd \
+ && stuffbin -a stuff -in /src/libredesk -out /src/libredesk \
+      frontend/dist i18n schema.sql static/email-templates static/public static/widget.js
+
+# ---------------------------------------------------------------------------
+# Runtime stage.
+# ---------------------------------------------------------------------------
+FROM alpine:3.22
+
+RUN apk --no-cache add ca-certificates tzdata
+
+WORKDIR /libredesk
+
+COPY --from=build /src/libredesk .
+COPY --from=build /src/config.sample.toml config.toml
+
+EXPOSE 9000
+
+# The app only reports healthy while Postgres answers, so this also covers
+# "process is up but cannot serve" cases.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:9000/health >/dev/null 2>&1 || exit 1
+
+CMD ["./libredesk"]

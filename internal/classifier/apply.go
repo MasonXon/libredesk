@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"strings"
 	"time"
 
@@ -12,6 +13,10 @@ import (
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 )
+
+// maxNoteReasonRunes bounds the model's reason in a private note: it is free
+// text and must not dominate the conversation or the note payload.
+const maxNoteReasonRunes = 500
 
 // classify runs the model over a conversation and applies the routing of the
 // matched category.
@@ -323,8 +328,15 @@ func uniqueTags(tags []string) []string {
 
 // reasonSuffix renders the reason of the classification for the note.
 func reasonSuffix(reason string) string {
+	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return ""
 	}
-	return "\n理由：" + reason
+	// The reason is model output derived from customer content, so trim it and
+	// escape it before it becomes note HTML; not every consumer of the note
+	// sanitises it.
+	if runes := []rune(reason); len(runes) > maxNoteReasonRunes {
+		reason = string(runes[:maxNoteReasonRunes]) + "…"
+	}
+	return "\n理由：" + html.EscapeString(reason)
 }

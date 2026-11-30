@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -182,12 +183,21 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	issue, err := gl.createIssue(ctx, title, gitlabIssueDescription(conv, cfg.RootURL, subject, body), cfg.GitLabLabels)
 	if err != nil {
 		m.lo.Error("error creating GitLab issue", "conversation_uuid", conv.UUID, "error", err)
-		m.releaseGitLabClaim(conv.UUID, claim.ClaimToken)
+		if gitlabCreateRejected(err) {
+			// GitLab refused the request, so no issue exists: release the claim
+			// and let the next pass start over.
+			m.releaseGitLabClaim(conv.UUID, claim.ClaimToken)
+			return
+		}
+		// The issue may have been created before the connection or response
+		// failed. Keep the claim so the next pass adopts it by URL, marker or
+		// title instead of creating a duplicate.
+		m.lo.Warn("keeping the GitLab issue claim after an inconclusive create failure", "conversation_uuid", conv.UUID)
 		return
 	}
 	if issue.IID == 0 {
-		m.lo.Error("GitLab issue response has no IID", "conversation_uuid", conv.UUID)
-		m.releaseGitLabClaim(conv.UUID, claim.ClaimToken)
+		// A 2xx without an IID is equally inconclusive.
+		m.lo.Error("GitLab issue response has no IID, keeping the claim", "conversation_uuid", conv.UUID)
 		return
 	}
 
@@ -223,14 +233,16 @@ func (m *Manager) findRecoveredGitLabIssue(
 	// exactly, so it is tried first.
 	if iid := issueIIDFromURL(issueURL); iid > 0 {
 		found, err := gl.getIssue(ctx, iid)
-		if err != nil {
+		switch {
+		case err == nil && found.IID > 0:
+			return &found, true
+		case err != nil && httpStatus(err) != http.StatusNotFound:
 			m.lo.Error("error fetching the GitLab issue of an interrupted import",
 				"conversation_uuid", conv.UUID, "issue_iid", iid, "error", err)
 			return nil, false
 		}
-		if found.IID > 0 {
-			return &found, true
-		}
+		// 404: the issue named on the conversation is gone, so keep looking by
+		// marker and title instead of blocking recovery forever.
 	}
 
 	// The description marker is written at creation and cannot be edited away,

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,6 +26,30 @@ type jsonClient struct {
 	client  *http.Client
 	baseURL string
 	headers map[string]string
+}
+
+// httpError is a non-2xx answer from a tracker. Callers inspect the status to
+// tell a definitive rejection from a failure that may have happened after the
+// request took effect.
+type httpError struct {
+	Method     string
+	Path       string
+	StatusCode int
+	Body       string
+}
+
+func (e *httpError) Error() string {
+	return fmt.Sprintf("%s %s: HTTP %d: %s", e.Method, e.Path, e.StatusCode, e.Body)
+}
+
+// httpStatus returns the HTTP status carried by err, or 0 when the request
+// never got an answer (transport error, decoding failure).
+func httpStatus(err error) int {
+	var he *httpError
+	if errors.As(err, &he) {
+		return he.StatusCode
+	}
+	return 0
 }
 
 // do performs a request and decodes a successful JSON response into out.
@@ -67,7 +92,12 @@ func (c *jsonClient) do(ctx context.Context, method, path string, query url.Valu
 		return resp.StatusCode, err
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
-		return resp.StatusCode, fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, truncate(string(raw), errorBodySnippet))
+		return resp.StatusCode, &httpError{
+			Method:     method,
+			Path:       path,
+			StatusCode: resp.StatusCode,
+			Body:       truncate(string(raw), errorBodySnippet),
+		}
 	}
 	if out == nil || len(raw) == 0 {
 		return resp.StatusCode, nil

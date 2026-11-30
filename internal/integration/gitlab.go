@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -76,6 +77,20 @@ func (g *gitlabClient) createIssue(ctx context.Context, title, description strin
 	var issue gitlabIssue
 	_, err := g.c.do(ctx, "POST", g.issuesPath(), nil, payload, &issue)
 	return issue, err
+}
+
+// gitlabCreateRejected reports whether a failed create call definitely did not
+// open an issue: a 4xx answer means GitLab refused the request. A timeout, a 5xx
+// or an unreadable response is inconclusive, because the issue may exist even
+// though the client never learned its IID.
+func gitlabCreateRejected(err error) bool {
+	status := httpStatus(err)
+	if status < http.StatusBadRequest || status >= http.StatusInternalServerError {
+		return false
+	}
+	// Retryable answers are treated as inconclusive so the claim is kept and the
+	// next pass cannot create a duplicate.
+	return status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
 }
 
 // getIssue fetches a single issue.

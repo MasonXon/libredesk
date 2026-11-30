@@ -1,0 +1,181 @@
+package integration
+
+import (
+	"testing"
+
+	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/jmoiron/sqlx"
+	"github.com/zerodha/logf"
+)
+
+// newStoreFixture runs a manager over a disposable database holding one
+// conversation, so the claim and mapping statements execute against real SQL
+// instead of a string comparison.
+func newStoreFixture(t *testing.T, name string) (*Manager, *sqlx.DB, string) {
+	t.Helper()
+
+	db := testutil.NewDB(t, name)
+
+	var userID int
+	if err := db.Get(&userID, `INSERT INTO users (type, email, first_name, last_name)
+		VALUES ('contact', 'contact@example.com', 'Contact', '') RETURNING id`); err != nil {
+		t.Fatalf("creating contact: %v", err)
+	}
+	var inboxID int
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Test', 'email') RETURNING id`); err != nil {
+		t.Fatalf("creating inbox: %v", err)
+	}
+	var conversationUUID string
+	if err := db.Get(&conversationUUID, `INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses LIMIT 1)) RETURNING uuid`, userID, inboxID); err != nil {
+		t.Fatalf("creating conversation: %v", err)
+	}
+
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatalf("creating manager: %v", err)
+	}
+	return m, db, conversationUUID
+}
+
+// TestGitLabClaimRecoveryKeepsBaseline covers the crash window of a GitLab
+// import: the claim is taken over, the stale attempt is fenced out, and the
+// adopted issue keeps the note cursor computed from its existing notes so the
+// history is not replayed into the conversation.
+func TestGitLabClaimRecoveryKeepsBaseline(t *testing.T) {
+	m, db, conversationUUID := newStoreFixture(t, "gitlab_claim_recovery")
+	const project = "team/project"
+
+	first, owned, recovered, err := m.acquireGitLabClaim(conversationUUID, project)
+	if err != nil || !owned || recovered || first == nil || first.ClaimToken == "" {
+		t.Fatalf("first claim: claim=%+v owned=%v recovered=%v err=%v", first, owned, recovered, err)
+	}
+
+	// A live claim belongs to its attempt and must not be taken over.
+	if claim, owned, _, err := m.acquireGitLabClaim(conversationUUID, project); err != nil || owned || claim != nil {
+		t.Fatalf("live claim taken over: claim=%+v owned=%v err=%v", claim, owned, err)
+	}
+
+	// Simulate a crash that had already adopted an issue with 42 notes.
+	db.MustExec(`UPDATE integration_gitlab_issues
+		SET claimed_at = NOW() - interval '1 hour', last_note_id = 42
+		WHERE conversation_uuid = $1`, conversationUUID)
+
+	second, owned, recovered, err := m.acquireGitLabClaim(conversationUUID, project)
+	if err != nil || !owned || !recovered || second == nil {
+		t.Fatalf("recovery: claim=%+v owned=%v recovered=%v err=%v", second, owned, recovered, err)
+	}
+	if second.ClaimToken == first.ClaimToken {
+		t.Fatal("a recovered claim must carry a fresh token")
+	}
+
+	// The crashed attempt can no longer turn its claim into a mapping.
+	if got, err := m.insertGitLabIssue(conversationUUID, project, 7, "https://gitlab.example.com/team/project/-/issues/7", "opened", 42, first.ClaimToken); err != nil || got != nil {
+		t.Fatalf("stale attempt linked the issue: issue=%+v err=%v", got, err)
+	}
+
+	// Even when the recovered attempt reports an older baseline, the cursor must
+	// only move forward.
+	linked, err := m.insertGitLabIssue(conversationUUID, project, 7, "https://gitlab.example.com/team/project/-/issues/7", "opened", 10, second.ClaimToken)
+	if err != nil || linked == nil {
+		t.Fatalf("link: issue=%+v err=%v", linked, err)
+	}
+	if linked.IssueIID != 7 || linked.LastNoteID != 42 || linked.ClaimToken != "" {
+		t.Fatalf("mapping=%+v, want iid=7 cursor=42 and a released claim", linked)
+	}
+
+	// A repeated event on a linked conversation must not re-adopt the issue.
+	if got, err := m.insertGitLabIssue(conversationUUID, project, 7, "https://gitlab.example.com/team/project/-/issues/7", "opened", 0, ""); err != nil || got != nil {
+		t.Fatalf("linked mapping was overwritten: issue=%+v err=%v", got, err)
+	}
+}
+
+// TestGitHubClaimFencing covers the GitHub crash window: a stale attempt can
+// neither link nor delete a claim taken over by another worker, and a linked
+// mapping is never released by a rollback.
+func TestGitHubClaimFencing(t *testing.T) {
+	m, db, conversationUUID := newStoreFixture(t, "github_claim_fencing")
+	const (
+		repo = "acme/widgets"
+		url  = "https://github.com/acme/widgets/issues/5"
+	)
+
+	claim, err := m.claimGitHubIssue(repo, 5, url, "open")
+	if err != nil || claim == nil || claim.ClaimToken == "" {
+		t.Fatalf("claim: issue=%+v err=%v", claim, err)
+	}
+
+	// A live claim is not taken over.
+	if again, err := m.claimGitHubIssue(repo, 5, url, "open"); err != nil || again != nil {
+		t.Fatalf("live claim taken over: issue=%+v err=%v", again, err)
+	}
+
+	db.MustExec(`UPDATE integration_github_issues
+		SET claimed_at = NOW() - interval '1 hour'
+		WHERE repo = $1 AND issue_number = $2`, repo, 5)
+
+	recovered, err := m.claimGitHubIssue(repo, 5, url, "open")
+	if err != nil || recovered == nil {
+		t.Fatalf("recovery: issue=%+v err=%v", recovered, err)
+	}
+	if recovered.ClaimToken == claim.ClaimToken {
+		t.Fatal("a recovered claim must carry a fresh token")
+	}
+
+	// The stale attempt is fenced out of every write.
+	if ok, err := m.updateGitHubIssueConversation(repo, 5, conversationUUID, claim.ClaimToken); err != nil || ok {
+		t.Fatalf("stale attempt linked: ok=%v err=%v", ok, err)
+	}
+	if ok, err := m.refreshGitHubClaim(repo, 5, claim.ClaimToken); err != nil || ok {
+		t.Fatalf("stale attempt refreshed: ok=%v err=%v", ok, err)
+	}
+	if ok, err := m.deleteGitHubIssue(repo, 5, claim.ClaimToken); err != nil || ok {
+		t.Fatalf("stale attempt deleted: ok=%v err=%v", ok, err)
+	}
+
+	// The owner links the conversation and releases the claim.
+	if ok, err := m.updateGitHubIssueConversation(repo, 5, conversationUUID, recovered.ClaimToken); err != nil || !ok {
+		t.Fatalf("link: ok=%v err=%v", ok, err)
+	}
+
+	// The released claim cannot be used to delete the finished mapping.
+	if ok, err := m.deleteGitHubIssue(repo, 5, recovered.ClaimToken); err != nil || ok {
+		t.Fatalf("linked mapping deleted: ok=%v err=%v", ok, err)
+	}
+
+	// A baselined issue (no conversation, no token) is never imported.
+	if err := m.insertGitHubIssue(repo, 6, "", url, "open", 3, 0); err != nil {
+		t.Fatalf("baseline: %v", err)
+	}
+	if again, err := m.claimGitHubIssue(repo, 6, url, "open"); err != nil || again != nil {
+		t.Fatalf("baselined issue claimed: issue=%+v err=%v", again, err)
+	}
+}
+
+// TestGitHubRollbackReleasesOnlyOwnedClaim checks the rollback path: a worker
+// may drop its own pending claim, and doing so frees the issue for a retry.
+func TestGitHubRollbackReleasesOnlyOwnedClaim(t *testing.T) {
+	m, _, _ := newStoreFixture(t, "github_rollback")
+	const (
+		repo = "acme/widgets"
+		url  = "https://github.com/acme/widgets/issues/9"
+	)
+
+	claim, err := m.claimGitHubIssue(repo, 9, url, "open")
+	if err != nil || claim == nil {
+		t.Fatalf("claim: issue=%+v err=%v", claim, err)
+	}
+
+	if ok, err := m.refreshGitHubClaim(repo, 9, claim.ClaimToken); err != nil || !ok {
+		t.Fatalf("refresh: ok=%v err=%v", ok, err)
+	}
+	if ok, err := m.deleteGitHubIssue(repo, 9, claim.ClaimToken); err != nil || !ok {
+		t.Fatalf("release: ok=%v err=%v", ok, err)
+	}
+
+	retry, err := m.claimGitHubIssue(repo, 9, url, "open")
+	if err != nil || retry == nil {
+		t.Fatalf("retry after release: issue=%+v err=%v", retry, err)
+	}
+}

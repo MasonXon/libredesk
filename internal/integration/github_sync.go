@@ -190,7 +190,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 
 	// Claim last: everything before this point is idempotent, so the claim
 	// window (where a crash would leave a pending row) is as small as possible.
-	claimed, recovered, err := m.claimGitHubIssue(repo, issue.Number, issue.HTMLURL, issue.State)
+	claimed, err := m.claimGitHubIssue(repo, issue.Number, issue.HTMLURL, issue.State)
 	if err != nil {
 		m.lo.Error("error claiming GitHub issue", "repo", repo, "number", issue.Number, "error", err)
 		return
@@ -199,74 +199,120 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 		m.lo.Debug("GitHub issue is already tracked or being imported, skipping", "repo", repo, "number", issue.Number)
 		return
 	}
+	claimToken := claimed.ClaimToken
 
-	// A previous attempt may have created the conversation before it died.
-	// Reuse it instead of creating a duplicate.
-	if recovered {
-		uuid, err := m.findGitHubConversation(issue.HTMLURL)
-		if err != nil {
-			m.lo.Error("error looking up the conversation of a crashed GitHub import", "repo", repo, "number", issue.Number, "error", err)
-			return
-		}
-		if uuid != "" {
-			if err := m.completeGitHubImport(cfg, actor, contact.ID, repo, issue, body, findings, uuid, false); err != nil {
-				m.lo.Error("error completing a recovered GitHub import", "repo", repo, "number", issue.Number, "conversation_uuid", uuid, "error", err)
-			}
-			return
-		}
-	}
-
-	// rollback only removes what this attempt created.
-	rollback := func(uuid string) {
-		if err := m.deleteGitHubIssue(repo, issue.Number); err != nil {
-			m.lo.Error("error rolling back GitHub issue claim", "repo", repo, "number", issue.Number, "error", err)
-		}
-		if uuid != "" {
-			if err := m.convo.DeleteConversation(uuid); err != nil {
-				m.lo.Error("error deleting conversation after import failure", "conversation_uuid", uuid, "error", err)
-			}
-		}
-	}
-
-	attributes := map[string]any{
-		"github_issue":        issue.HTMLURL,
-		"github_repo":         repo,
-		"github_issue_number": issue.Number,
-		"source":              "github",
-	}
-	subject := fmt.Sprintf("[GitHub %s#%d] %s", repo, issue.Number, title)
-
-	_, uuid, err := m.convo.CreateConversation(
-		contact.ID,
-		cfg.InboxID,
-		"",
-		time.Now(),
-		subject,
-		true,
-		nil,
-		attributes,
-		0,
-		0,
-	)
+	// A previous attempt, recovered or not, may have created the conversation
+	// before it died: the conversation carries a github_issue attribute from
+	// the moment it is created. Reuse it instead of creating a duplicate.
+	uuid, err := m.findGitHubConversation(issue.HTMLURL)
 	if err != nil {
-		m.lo.Error("error creating conversation for GitHub issue", "repo", repo, "number", issue.Number, "error", err)
-		rollback("")
+		m.lo.Error("error looking up the conversation of a crashed GitHub import", "repo", repo, "number", issue.Number, "error", err)
+		m.releaseGitHubClaim(repo, issue.Number, claimToken)
 		return
 	}
 
-	if err := m.completeGitHubImport(cfg, actor, contact.ID, repo, issue, body, findings, uuid, true); err != nil {
-		m.lo.Error("error completing GitHub import", "repo", repo, "number", issue.Number, "conversation_uuid", uuid, "error", err)
-		rollback(uuid)
+	isNew := uuid == ""
+	if isNew {
+		attributes := map[string]any{
+			"github_issue":        issue.HTMLURL,
+			"github_repo":         repo,
+			"github_issue_number": issue.Number,
+			"source":              "github",
+		}
+		subject := fmt.Sprintf("[GitHub %s#%d] %s", repo, issue.Number, title)
+
+		_, uuid, err = m.convo.CreateConversation(
+			contact.ID,
+			cfg.InboxID,
+			"",
+			time.Now(),
+			subject,
+			true,
+			nil,
+			attributes,
+			0,
+			0,
+		)
+		if err != nil {
+			m.lo.Error("error creating conversation for GitHub issue", "repo", repo, "number", issue.Number, "error", err)
+			m.releaseGitHubClaim(repo, issue.Number, claimToken)
+			return
+		}
+	}
+
+	imp := githubImport{
+		cfg:        cfg,
+		actor:      actor,
+		contactID:  contact.ID,
+		repo:       repo,
+		issue:      issue,
+		body:       body,
+		findings:   findings,
+		uuid:       uuid,
+		claimToken: claimToken,
+		isNew:      isNew,
+	}
+	if err := m.completeGitHubImport(imp); err != nil {
+		m.lo.Error("error completing GitHub import",
+			"repo", repo, "number", issue.Number, "conversation_uuid", uuid, "error", err)
+		if isNew {
+			m.rollbackGitHubImport(repo, issue.Number, uuid, claimToken)
+			return
+		}
+		// The conversation predates this attempt, so it is left in place for the
+		// next pass to finish through the github_issue attribute.
+		m.releaseGitHubClaim(repo, issue.Number, claimToken)
+	}
+}
+
+// githubImport is one attempt at turning a GitHub issue into a conversation.
+type githubImport struct {
+	cfg        Config
+	actor      umodels.User
+	contactID  int
+	repo       string
+	issue      githubIssue
+	body       string
+	findings   []string
+	uuid       string
+	claimToken string
+	isNew      bool
+}
+
+// rollbackGitHubImport removes what a failed attempt created. It first renews
+// the claim, so an attempt that already lost it to another worker never deletes
+// that worker's conversation.
+func (m *Manager) rollbackGitHubImport(repo string, number int, uuid, claimToken string) {
+	owned, err := m.refreshGitHubClaim(repo, number, claimToken)
+	if err != nil {
+		m.lo.Error("error refreshing GitHub issue claim for rollback", "repo", repo, "number", number, "error", err)
 		return
 	}
+	if !owned {
+		m.lo.Warn("GitHub issue claim was taken over, leaving its conversation alone", "repo", repo, "number", number)
+		return
+	}
+
+	if uuid != "" {
+		if err := m.convo.DeleteConversation(uuid); err != nil {
+			// Keep the claim: the next pass adopts this conversation through its
+			// github_issue attribute instead of creating a second one.
+			m.lo.Error("error deleting conversation after import failure", "conversation_uuid", uuid, "error", err)
+			return
+		}
+	}
+	m.releaseGitHubClaim(repo, number, claimToken)
 }
 
 // completeGitHubImport writes the issue body, links the mapping and tags the
 // conversation. The mapping is linked last, so a crash before that point leaves
 // a claim that the next pass recovers through the conversation's github_issue
 // attribute instead of creating a duplicate conversation.
-func (m *Manager) completeGitHubImport(cfg Config, actor umodels.User, contactID int, repo string, issue githubIssue, body string, findings []string, uuid string, isNew bool) error {
-	messages, _, err := m.convo.GetConversationMessages(uuid, 1, 1, nil, nil)
+func (m *Manager) completeGitHubImport(imp githubImport) error {
+	// Only a public incoming message means the issue body was already imported.
+	// Automation replies, welcome messages and private notes must not suppress
+	// it.
+	messages, _, err := m.convo.GetConversationMessages(imp.uuid, 1, 1, boolPtr(false), []string{cmodels.MessageIncoming})
 	if err != nil {
 		return err
 	}
@@ -275,21 +321,25 @@ func (m *Manager) completeGitHubImport(cfg Config, actor umodels.User, contactID
 		// The body is stored as text, not HTML: GitHub bodies are Markdown
 		// written by strangers, and rendering them as HTML would turn links and
 		// remote images into a phishing and tracking vector.
-		content := fmt.Sprintf("%s\n\n---\n来源：GitHub %s#%d\n链接：%s", body, repo, issue.Number, issue.HTMLURL)
-		if _, err := m.convo.CreateContactMessage(nil, contactID, uuid, content, cmodels.ContentTypeText, isNew, "", actor.ID); err != nil {
+		content := fmt.Sprintf("%s\n\n---\n来源：GitHub %s#%d\n链接：%s", imp.body, imp.repo, imp.issue.Number, imp.issue.HTMLURL)
+		if _, err := m.convo.CreateContactMessage(nil, imp.contactID, imp.uuid, content, cmodels.ContentTypeText, imp.isNew, "", imp.actor.ID); err != nil {
 			return err
 		}
 	}
 
-	if err := m.updateGitHubIssueConversation(repo, issue.Number, uuid); err != nil {
+	linked, err := m.updateGitHubIssueConversation(imp.repo, imp.issue.Number, imp.uuid, imp.claimToken)
+	if err != nil {
 		return err
 	}
-
-	if conv, err := m.convo.GetConversation(0, uuid, ""); err == nil {
-		m.addTags(conv, actor, cfg.GitHubTags)
+	if !linked {
+		return fmt.Errorf("GitHub issue %s#%d is no longer claimed by this attempt", imp.repo, imp.issue.Number)
 	}
-	m.auditRedaction(actor, uuid, findings, fmt.Sprintf("GitHub %s#%d", repo, issue.Number))
-	m.lo.Info("imported GitHub issue", "repo", repo, "number", issue.Number, "conversation_uuid", uuid)
+
+	if conv, err := m.convo.GetConversation(0, imp.uuid, ""); err == nil {
+		m.addTags(conv, imp.actor, imp.cfg.GitHubTags)
+	}
+	m.auditRedaction(imp.actor, imp.uuid, imp.findings, fmt.Sprintf("GitHub %s#%d", imp.repo, imp.issue.Number))
+	m.lo.Info("imported GitHub issue", "repo", imp.repo, "number", imp.issue.Number, "conversation_uuid", imp.uuid)
 	return nil
 }
 
@@ -459,9 +509,15 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 				}
 			} else {
 				// A baselined row exists for this issue; attach the conversation
-				// without replaying history.
-				if err := m.updateGitHubIssueConversation(repo, number, row.UUID); err != nil {
+				// without replaying history. An empty token only matches a row
+				// without a claim, so a live claim is never stolen.
+				linked, err := m.updateGitHubIssueConversation(repo, number, row.UUID, "")
+				if err != nil {
 					m.lo.Error("error attaching conversation to baselined GitHub issue", "repo", repo, "number", number, "error", err)
+					continue
+				}
+				if !linked {
+					m.lo.Debug("GitHub issue is claimed by an import, skipping adoption", "repo", repo, "number", number)
 					continue
 				}
 				if err := m.updateGitHubCursors(repo, number, lastComment, lastOutgoing, existing.IssueState); err != nil {

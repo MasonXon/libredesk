@@ -17,6 +17,11 @@ FROM integration_gitlab_issues
 WHERE project = $1 AND issue_iid = $2;
 
 -- name: insert-gitlab-issue
+-- Links an issue to its conversation. The cursor only ever moves forward, so an
+-- adopted issue keeps the baseline computed from its existing notes instead of
+-- replaying them. The claim token fences the write: only the attempt that owns
+-- the pending claim ($7) may turn it into a mapping, and an attempt that lost
+-- the claim gets no row back.
 INSERT INTO integration_gitlab_issues
     (conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -25,9 +30,12 @@ ON CONFLICT (conversation_uuid) DO UPDATE SET
     issue_iid = EXCLUDED.issue_iid,
     issue_url = EXCLUDED.issue_url,
     issue_state = EXCLUDED.issue_state,
+    last_note_id = GREATEST(integration_gitlab_issues.last_note_id, EXCLUDED.last_note_id),
     claim_token = NULL,
     claimed_at = NULL,
     updated_at = NOW()
+WHERE integration_gitlab_issues.issue_iid = 0
+  AND integration_gitlab_issues.claim_token IS NOT DISTINCT FROM NULLIF($7, '')
 RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
@@ -128,12 +136,29 @@ SET last_comment_id = GREATEST(last_comment_id, $3),
 WHERE repo = $1 AND issue_number = $2;
 
 -- name: update-github-issue-conversation
+-- Links a conversation to an issue. The token fences the write: only the
+-- attempt that holds the claim ($4) may link it, so a stale attempt cannot
+-- overwrite a mapping another worker completed. An empty token matches rows
+-- without a claim, which is how legacy mappings are adopted.
 UPDATE integration_github_issues
 SET conversation_uuid = $3, claim_token = NULL, claimed_at = NULL, updated_at = NOW()
-WHERE repo = $1 AND issue_number = $2;
+WHERE repo = $1 AND issue_number = $2
+  AND claim_token IS NOT DISTINCT FROM NULLIF($4, '');
+
+-- name: refresh-github-claim
+-- Renews a live claim and reports whether it is still ours. It is the fence a
+-- rollback uses before deleting anything, so a stale attempt never removes a
+-- conversation another worker has already taken over.
+UPDATE integration_github_issues
+SET claimed_at = NOW(), updated_at = NOW()
+WHERE repo = $1 AND issue_number = $2 AND conversation_uuid IS NULL AND claim_token = $3
+RETURNING id;
 
 -- name: delete-github-issue
-DELETE FROM integration_github_issues WHERE repo = $1 AND issue_number = $2;
+-- Drops a claim. The token comparison keeps a stale attempt from deleting a
+-- mapping another worker owns.
+DELETE FROM integration_github_issues
+WHERE repo = $1 AND issue_number = $2 AND claim_token = $3;
 
 -- name: get-conversation-by-github-issue
 SELECT uuid FROM conversations WHERE custom_attributes->>'github_issue' = $1 LIMIT 1;

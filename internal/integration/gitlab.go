@@ -11,10 +11,24 @@ const gitlabPageSize = 100
 
 // gitlabIssue is the subset of the GitLab issue payload the sync uses.
 type gitlabIssue struct {
-	IID    int    `json:"iid"`
-	Title  string `json:"title"`
-	WebURL string `json:"web_url"`
-	State  string `json:"state"`
+	IID         int    `json:"iid"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	WebURL      string `json:"web_url"`
+	State       string `json:"state"`
+}
+
+// gitlabConversationMarker is written into the issue description at creation.
+// It is the durable key an interrupted import uses to find the issue it created
+// before crashing; the title cannot serve that purpose because it can be edited.
+func gitlabConversationMarker(conversationUUID string) string {
+	return "<!-- libredesk-conversation:" + conversationUUID + " -->"
+}
+
+// hasGitLabConversationMarker reports whether a description carries the marker
+// of the given conversation.
+func hasGitLabConversationMarker(description, conversationUUID string) bool {
+	return strings.Contains(description, gitlabConversationMarker(conversationUUID))
 }
 
 // gitlabNote is a single issue note.
@@ -89,6 +103,34 @@ func (g *gitlabClient) findIssueByTitle(ctx context.Context, title string) (*git
 		}
 		for i := range batch {
 			if batch[i].Title == title {
+				return &batch[i], nil
+			}
+		}
+		if len(batch) < gitlabPageSize {
+			break
+		}
+	}
+	return nil, nil
+}
+
+// findIssueByConversation finds the issue whose description carries the marker
+// for a conversation. The marker is verified locally, so a loose full-text match
+// never adopts an unrelated issue.
+func (g *gitlabClient) findIssueByConversation(ctx context.Context, conversationUUID string) (*gitlabIssue, error) {
+	for page := 1; page <= 10; page++ {
+		q := url.Values{}
+		q.Set("search", conversationUUID)
+		q.Set("in", "description")
+		q.Set("state", "all")
+		q.Set("per_page", strconv.Itoa(gitlabPageSize))
+		q.Set("page", strconv.Itoa(page))
+
+		batch := []gitlabIssue{}
+		if _, err := g.c.do(ctx, "GET", g.issuesPath(), q, nil, &batch); err != nil {
+			return nil, err
+		}
+		for i := range batch {
+			if hasGitLabConversationMarker(batch[i].Description, conversationUUID) {
 				return &batch[i], nil
 			}
 		}

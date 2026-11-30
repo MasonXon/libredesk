@@ -27,6 +27,7 @@ type queries struct {
 	InsertGitHubIssue         *sqlx.Stmt `query:"insert-github-issue"`
 	ClaimGitHubIssue          *sqlx.Stmt `query:"claim-github-issue"`
 	TakeGitHubClaim           *sqlx.Stmt `query:"take-github-claim"`
+	RefreshGitHubClaim        *sqlx.Stmt `query:"refresh-github-claim"`
 	UpdateGitHubIssueState    *sqlx.Stmt `query:"update-github-issue-state"`
 	UpdateGitHubIssueCursors  *sqlx.Stmt `query:"update-github-issue-cursors"`
 	UpdateGitHubIssueConv     *sqlx.Stmt `query:"update-github-issue-conversation"`
@@ -82,10 +83,21 @@ func (m *Manager) findGitLabIssue(project string, iid int) (*models.GitLabIssue,
 	return &issue, nil
 }
 
-// insertGitLabIssue records or updates the mapping for a conversation.
-func (m *Manager) insertGitLabIssue(conversationUUID, project string, iid int, url, state string, lastNoteID int64) (*models.GitLabIssue, error) {
+// insertGitLabIssue links an issue to a conversation. It returns nil when the
+// write was fenced out: another attempt already linked the conversation or
+// holds a live claim on it.
+func (m *Manager) insertGitLabIssue(
+	conversationUUID, project string,
+	iid int,
+	url, state string,
+	lastNoteID int64,
+	claimToken string,
+) (*models.GitLabIssue, error) {
 	var issue models.GitLabIssue
-	if err := m.q.InsertGitLabIssue.Get(&issue, conversationUUID, project, iid, url, state, lastNoteID); err != nil {
+	if err := m.q.InsertGitLabIssue.Get(&issue, conversationUUID, project, iid, url, state, lastNoteID, claimToken); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return &issue, nil
@@ -144,37 +156,37 @@ func (m *Manager) insertGitHubIssue(repo string, number int, conversationUUID, u
 
 // claimGitHubIssue reserves a GitHub issue for import, returning nil when a
 // mapping (baselined or imported) already exists or another worker holds a live
-// claim. recovered reports that a crashed import's claim was taken over, so the
-// caller must check whether its conversation was already created.
-func (m *Manager) claimGitHubIssue(repo string, number int, url, state string) (issue *models.GitHubIssue, recovered bool, err error) {
+// claim. A claim taken over from a crashed import is returned like a fresh one;
+// the caller always looks for a conversation created by the earlier attempt.
+func (m *Manager) claimGitHubIssue(repo string, number int, url, state string) (*models.GitHubIssue, error) {
 	token, err := newClaimToken()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	var claimed models.GitHubIssue
 	if err := m.q.ClaimGitHubIssue.Get(&claimed, repo, number, url, state, token); err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			return nil, false, err
+			return nil, err
 		}
 
 		existing, err := m.getGitHubIssue(repo, number)
 		if err != nil || existing == nil {
-			return nil, false, err
+			return nil, err
 		}
 		if !claimRecoverable(existing.ConversationUUID, existing.ClaimToken, existing.ClaimedAt, time.Now(), importClaimLease) {
-			return nil, false, nil
+			return nil, nil
 		}
 
 		if err := m.q.TakeGitHubClaim.Get(&claimed, repo, number, url, state, token, existing.ClaimToken); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return nil, false, nil
+				return nil, nil
 			}
-			return nil, false, err
+			return nil, err
 		}
-		return &claimed, true, nil
+		return &claimed, nil
 	}
-	return &claimed, false, nil
+	return &claimed, nil
 }
 
 // findGitHubConversation returns the conversation carrying the github_issue
@@ -224,12 +236,14 @@ func (m *Manager) acquireGitLabClaim(conversationUUID, project string) (claim *m
 	return &inserted, true, false, nil
 }
 
-// recoverGitLabClaim takes over a stale, pending claim.
+// recoverGitLabClaim takes over a stale, pending claim. A pending GitLab row
+// keeps its conversation UUID (the column is NOT NULL), so "not linked" is
+// issue_iid == 0 here instead of an empty UUID as on GitHub.
 func (m *Manager) recoverGitLabClaim(existing *models.GitLabIssue) (*models.GitLabIssue, bool, bool, error) {
 	if existing.IssueIID > 0 {
 		return nil, false, false, nil
 	}
-	if !claimRecoverable(existing.ConversationUUID, existing.ClaimToken, existing.ClaimedAt, time.Now(), importClaimLease) {
+	if !claimLeaseExpired(existing.ClaimToken, existing.ClaimedAt, time.Now(), importClaimLease) {
 		return nil, false, false, nil
 	}
 
@@ -272,16 +286,57 @@ func (m *Manager) updateGitHubCursors(repo string, number int, lastCommentID, la
 	return err
 }
 
-// updateGitHubIssueConversation links an issue to a conversation.
-func (m *Manager) updateGitHubIssueConversation(repo string, number int, uuid string) error {
-	_, err := m.q.UpdateGitHubIssueConv.Exec(repo, number, uuid)
-	return err
+// updateGitHubIssueConversation links an issue to a conversation. It reports
+// false when the write was fenced out because the claim token changed.
+func (m *Manager) updateGitHubIssueConversation(repo string, number int, uuid, claimToken string) (bool, error) {
+	res, err := m.q.UpdateGitHubIssueConv.Exec(repo, number, uuid, claimToken)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
-// deleteGitHubIssue removes a mapping.
-func (m *Manager) deleteGitHubIssue(repo string, number int) error {
-	_, err := m.q.DeleteGitHubIssue.Exec(repo, number)
-	return err
+// refreshGitHubClaim renews a claim and reports whether this attempt still
+// holds it.
+func (m *Manager) refreshGitHubClaim(repo string, number int, claimToken string) (bool, error) {
+	var id int64
+	if err := m.q.RefreshGitHubClaim.Get(&id, repo, number, claimToken); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// deleteGitHubIssue removes a mapping this attempt still holds. It reports
+// false when the token no longer matches, so a stale attempt never deletes
+// another worker's mapping.
+func (m *Manager) deleteGitHubIssue(repo string, number int, claimToken string) (bool, error) {
+	res, err := m.q.DeleteGitHubIssue.Exec(repo, number, claimToken)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// releaseGitHubClaim drops this attempt's pending claim without touching the
+// conversation, so the next pass retries the import immediately.
+func (m *Manager) releaseGitHubClaim(repo string, number int, claimToken string) {
+	if claimToken == "" {
+		return
+	}
+	if _, err := m.deleteGitHubIssue(repo, number, claimToken); err != nil {
+		m.lo.Error("error releasing GitHub issue claim", "repo", repo, "number", number, "error", err)
+	}
 }
 
 // getGitHubRepo returns the baseline state of a repository, or nil when absent.

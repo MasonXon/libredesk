@@ -345,11 +345,20 @@ func newClaimToken() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-// claimRecoverable reports whether a pending import claim may be taken over: it
-// must not be linked to a conversation, must carry a claim token (baseline rows
-// have none) and must be older than the lease.
+// claimRecoverable reports whether a pending GitHub import claim may be taken
+// over: the row must not be linked to a conversation, must carry a claim token
+// (baseline rows have none) and must be older than the lease.
 func claimRecoverable(conversationUUID, claimToken string, claimedAt null.Time, now time.Time, lease time.Duration) bool {
-	if conversationUUID != "" || claimToken == "" {
+	if conversationUUID != "" {
+		return false
+	}
+	return claimLeaseExpired(claimToken, claimedAt, now, lease)
+}
+
+// claimLeaseExpired reports whether a pending claim is old enough to be taken
+// over by another worker.
+func claimLeaseExpired(claimToken string, claimedAt null.Time, now time.Time, lease time.Duration) bool {
+	if claimToken == "" {
 		return false
 	}
 	if !claimedAt.Valid {

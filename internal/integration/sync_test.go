@@ -1,0 +1,93 @@
+package integration
+
+import (
+	"strings"
+	"testing"
+
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/integration/models"
+)
+
+func TestGitLabIssueLinked(t *testing.T) {
+	cases := []struct {
+		name  string
+		issue *models.GitLabIssue
+		want  bool
+	}{
+		{name: "no mapping", issue: nil, want: false},
+		{name: "pending claim is not linked", issue: &models.GitLabIssue{IssueIID: 0}, want: false},
+		{name: "linked issue", issue: &models.GitLabIssue{IssueIID: 12}, want: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gitlabIssueLinked(tc.issue); got != tc.want {
+				t.Fatalf("gitlabIssueLinked() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A conversation that already carries a mapping must not be adopted again on
+// every event: adoption re-reads the notes and could revive a stale URL.
+func TestGitLabNeedsAttrAdoptionOnlyWithoutMapping(t *testing.T) {
+	const url = "https://gitlab.example.com/team/project/-/issues/7"
+
+	cases := []struct {
+		name     string
+		issue    *models.GitLabIssue
+		issueURL string
+		want     bool
+	}{
+		{name: "linked issue is never re-adopted", issue: &models.GitLabIssue{IssueIID: 7}, issueURL: url, want: false},
+		{name: "pending claim is recovered by token", issue: &models.GitLabIssue{IssueIID: 0, ClaimToken: "t"}, issueURL: url, want: false},
+		{name: "no mapping and an issue URL adopts", issue: nil, issueURL: url, want: true},
+		{name: "no mapping and no URL does nothing", issue: nil, want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gitlabNeedsAttrAdoption(tc.issue, tc.issueURL); got != tc.want {
+				t.Fatalf("gitlabNeedsAttrAdoption() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGitLabIssueDescriptionCarriesMarker(t *testing.T) {
+	conv := cmodels.Conversation{UUID: "8f7e7f0e-1111-2222-3333-444455556666", ReferenceNumber: "ABC123"}
+	description := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文")
+
+	if !hasGitLabConversationMarker(description, conv.UUID) {
+		t.Fatalf("description does not carry the conversation marker:\n%s", description)
+	}
+	if !strings.Contains(description, "客户正文") {
+		t.Fatalf("description does not carry the body:\n%s", description)
+	}
+	if !strings.Contains(description, "/inboxes/all/conversation/"+conv.UUID) {
+		t.Fatalf("description does not link the conversation:\n%s", description)
+	}
+}
+
+func TestHasGitLabConversationMarker(t *testing.T) {
+	const uuid = "8f7e7f0e-1111-2222-3333-444455556666"
+
+	cases := []struct {
+		name        string
+		description string
+		want        bool
+	}{
+		{name: "marker at the start", description: gitlabConversationMarker(uuid) + "\n\nbody", want: true},
+		{name: "marker inside a larger description", description: "intro\n" + gitlabConversationMarker(uuid) + "\nbody", want: true},
+		{name: "another conversation", description: gitlabConversationMarker("other") + "\nbody", want: false},
+		{name: "no marker", description: "body", want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hasGitLabConversationMarker(tc.description, uuid); got != tc.want {
+				t.Fatalf("hasGitLabConversationMarker() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

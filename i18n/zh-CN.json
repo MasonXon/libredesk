@@ -941,6 +941,7 @@
   "globals.messages.connectionFailedRefresh": "连接失败，请刷新。",
   "globals.messages.continueConversation": "继续您的会话",
   "globals.messages.copied": "已复制到剪贴板",
+  "globals.messages.copyFailed": "无法复制到剪贴板",
   "globals.messages.copyLink": "复制链接",
   "globals.messages.correctEmailErrors": "请更正电子邮件错误",
   "globals.messages.coverImageUrl": "封面图片 URL",

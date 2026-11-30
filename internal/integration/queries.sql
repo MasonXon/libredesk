@@ -51,6 +51,18 @@ INSERT INTO integration_github_issues
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (repo, issue_number) DO NOTHING;
 
+-- name: claim-github-issue
+-- Reserves an issue for import. Returns a row only when this statement inserted
+-- it; a re-delivered webhook or a concurrent reconcile then sees no row and
+-- leaves the existing mapping and conversation untouched.
+INSERT INTO integration_github_issues
+    (repo, issue_number, conversation_uuid, issue_url, issue_state, last_comment_id, last_outgoing_message_id)
+VALUES ($1, $2, NULL, $3, $4, 0, 0)
+ON CONFLICT (repo, issue_number) DO NOTHING
+RETURNING id, created_at, updated_at, repo, issue_number,
+          COALESCE(conversation_uuid::text, '') AS conversation_uuid,
+          issue_url, issue_state, last_comment_id, last_outgoing_message_id;
+
 -- name: update-github-issue-state
 UPDATE integration_github_issues
 SET issue_state = $3, issue_url = $4, updated_at = NOW()

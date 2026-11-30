@@ -407,8 +407,8 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/webhooks/whatsapp/{inbox_id}", handleWhatsAppWebhookEvent)
 
 	// Inbound issue tracker webhooks (GitLab/GitHub), authenticated by a shared secret.
-	g.POST("/webhooks/integrations/gitlab", handleGitLabIntegrationWebhook)
-	g.POST("/webhooks/integrations/github", handleGitHubIntegrationWebhook)
+	g.POST("/webhooks/integrations/gitlab", rateLimit(handleGitLabIntegrationWebhook, "integration_webhook"))
+	g.POST("/webhooks/integrations/github", rateLimit(handleGitHubIntegrationWebhook, "integration_webhook"))
 
 	g.GET("/api/v1/whatsapp/contacts/{contact_id}/open-conversation", perm(handleGetWhatsAppOpenConversation, "conversations:read"))
 

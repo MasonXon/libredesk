@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"mime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	authzModels "github.com/abhinavxd/libredesk/internal/authz/models"
 	"github.com/abhinavxd/libredesk/internal/automation/models"
 	"github.com/abhinavxd/libredesk/internal/classifier"
 	"github.com/abhinavxd/libredesk/internal/conversation"
@@ -1044,14 +1046,32 @@ func handleCreateConversation(r *fastglue.Request) error {
 // handleClassifyConversation enqueues an AI classification of a conversation.
 func handleClassifyConversation(r *fastglue.Request) error {
 	var (
-		app  = r.Context.(*App)
-		uuid = r.RequestCtx.UserValue("uuid").(string)
-		req  struct {
+		app   = r.Context.(*App)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+		uuid  = r.RequestCtx.UserValue("uuid").(string)
+		req   struct {
 			AssistantID int `json:"assistant_id"`
 		}
 	)
 
-	if _, err := app.conversation.GetConversation(0, uuid, ""); err != nil {
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	// Classification acts as the system user and changes the team (enforced by
+	// the route), the priority and the tags, and creates missing tags. Requiring
+	// the matching permissions prevents it from becoming a way around them.
+	for _, permission := range []string{
+		authzModels.PermConversationsUpdatePriority,
+		authzModels.PermConversationsUpdateTags,
+	} {
+		if !slices.Contains(user.Permissions, permission) {
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("status.deniedPermission"), nil, envelope.PermissionError)
+		}
+	}
+
+	if _, err := enforceConversationAccess(app, uuid, user); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 

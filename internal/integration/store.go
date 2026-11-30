@@ -22,6 +22,7 @@ type queries struct {
 	ListGitHubIssues          *sqlx.Stmt `query:"list-github-issues"`
 	ListGitHubIssuesByConv    *sqlx.Stmt `query:"list-github-issues-by-conversation"`
 	InsertGitHubIssue         *sqlx.Stmt `query:"insert-github-issue"`
+	ClaimGitHubIssue          *sqlx.Stmt `query:"claim-github-issue"`
 	UpdateGitHubIssueState    *sqlx.Stmt `query:"update-github-issue-state"`
 	UpdateGitHubIssueCursors  *sqlx.Stmt `query:"update-github-issue-cursors"`
 	UpdateGitHubIssueConv     *sqlx.Stmt `query:"update-github-issue-conversation"`
@@ -134,6 +135,19 @@ func (m *Manager) insertGitHubIssue(repo string, number int, conversationUUID, u
 		lastOutgoingID,
 	)
 	return err
+}
+
+// claimGitHubIssue reserves a GitHub issue for import, returning nil when a
+// mapping (baselined or imported) already exists.
+func (m *Manager) claimGitHubIssue(repo string, number int, url, state string) (*models.GitHubIssue, error) {
+	var issue models.GitHubIssue
+	if err := m.q.ClaimGitHubIssue.Get(&issue, repo, number, url, state); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &issue, nil
 }
 
 // updateGitHubIssueState stores the latest issue state and URL.

@@ -304,5 +304,9 @@ func handleUpdateIntegrationSettings(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 
+	// The integration manager caches its config for a few seconds; drop the
+	// cache so webhooks and label pushes see the new settings immediately.
+	app.integration.InvalidateConfigCache()
+
 	return r.SendEnvelope(true)
 }

@@ -35,12 +35,26 @@ const (
 	// conversation has no readable content yet or the model call fails.
 	maxRetries = 2
 
+	// defaultMaxQueue bounds the number of queued classifications. Enqueue
+	// dedupes by conversation, so the queue only grows with distinct
+	// conversations; a full queue drops the new job with a warning instead of
+	// blocking the automation worker.
+	defaultMaxQueue = 1024
+
+	// classifyMessageLimit is how many recent messages are read as input.
+	classifyMessageLimit = 20
+
+	// maxClassificationContent caps the conversation text sent to the model.
+	maxClassificationContent = 8000
+
 	// Custom attributes recording the outcome of a classification.
-	attrCategory     = "ai_category"
-	attrConfidence   = "ai_confidence"
-	attrReason       = "ai_reason"
-	attrClassifiedAt = "ai_classified_at"
-	attrAssistantID  = "ai_assistant_id"
+	attrCategory           = "ai_category"
+	attrConfidence         = "ai_confidence"
+	attrReason             = "ai_reason"
+	attrClassifiedAt       = "ai_classified_at"
+	attrAssistantID        = "ai_assistant_id"
+	attrAttemptedAt        = "ai_classification_attempted_at"
+	attrAttemptedMessageID = "ai_attempted_message_id"
 )
 
 // ErrNoAssistant is returned when a manual reclassification cannot tell which
@@ -106,11 +120,13 @@ type Manager struct {
 	users      UserStore
 	issues     IssueSync
 
-	mu      sync.Mutex
-	queue   []job
-	pending map[string]bool
-	notify  chan struct{}
-	workers int
+	mu       sync.Mutex
+	queue    []job
+	pending  map[string]bool
+	requeue  map[string]job
+	notify   chan struct{}
+	workers  int
+	maxQueue int
 }
 
 // Opts contains options for initializing the Manager.
@@ -146,8 +162,10 @@ func New(opts Opts) (*Manager, error) {
 		users:      opts.Users,
 		issues:     opts.Issues,
 		pending:    map[string]bool{},
+		requeue:    map[string]job{},
 		notify:     make(chan struct{}, 1),
 		workers:    workers,
+		maxQueue:   defaultMaxQueue,
 	}, nil
 }
 
@@ -170,8 +188,11 @@ func (m *Manager) Run(ctx context.Context) {
 	wg.Wait()
 }
 
-// Enqueue schedules a conversation for classification. The queue is unbounded
-// but dedupes by conversation, so a burst of triggers cannot drop work.
+// Enqueue schedules a conversation for classification. Enqueues are deduped by
+// conversation; a forced reclassification of a conversation that is already
+// queued or running is remembered and runs once the current job finishes.
+// When the bounded queue is full the new job is dropped with a warning, so a
+// trigger burst can never block the caller or exhaust memory.
 func (m *Manager) Enqueue(conversationUUID string, assistantID int, force bool) error {
 	if conversationUUID == "" {
 		return errors.New("empty conversation uuid")
@@ -180,21 +201,45 @@ func (m *Manager) Enqueue(conversationUUID string, assistantID int, force bool) 
 		return fmt.Errorf("invalid assistant id %d", assistantID)
 	}
 
-	m.mu.Lock()
-	if m.pending[conversationUUID] {
-		m.mu.Unlock()
-		return nil
-	}
-	m.pending[conversationUUID] = true
-	m.queue = append(m.queue, job{
+	next := job{
 		conversationUUID: conversationUUID,
 		assistantID:      assistantID,
 		force:            force,
-	})
+	}
+
+	m.mu.Lock()
+	if m.pending[conversationUUID] {
+		if force {
+			if m.requeue == nil {
+				m.requeue = map[string]job{}
+			}
+			m.requeue[conversationUUID] = next
+		}
+		m.mu.Unlock()
+		return nil
+	}
+	if len(m.queue) >= m.queueLimit() {
+		m.mu.Unlock()
+		m.lo.Warn("classification queue is full, dropping job",
+			"conversation_uuid", conversationUUID,
+			"assistant_id", assistantID,
+			"queue_size", m.queueLimit())
+		return nil
+	}
+	m.pending[conversationUUID] = true
+	m.queue = append(m.queue, next)
 	m.mu.Unlock()
 
 	m.signal()
 	return nil
+}
+
+// queueLimit returns the configured queue bound, falling back to the default.
+func (m *Manager) queueLimit() int {
+	if m.maxQueue <= 0 {
+		return defaultMaxQueue
+	}
+	return m.maxQueue
 }
 
 // next blocks until a job is available or the context is done.
@@ -259,9 +304,17 @@ func (m *Manager) process(ctx context.Context, j job) {
 	}
 }
 
-// finish drops the conversation's in-flight marker.
+// finish drops the conversation's in-flight marker, or queues the forced
+// reclassification requested while the job was running.
 func (m *Manager) finish(j job) {
 	m.mu.Lock()
+	if next, ok := m.requeue[j.conversationUUID]; ok {
+		delete(m.requeue, j.conversationUUID)
+		m.queue = append(m.queue, next)
+		m.mu.Unlock()
+		m.signal()
+		return
+	}
 	delete(m.pending, j.conversationUUID)
 	m.mu.Unlock()
 }

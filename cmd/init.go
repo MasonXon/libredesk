@@ -1443,6 +1443,7 @@ func initRateLimit(redisClient *redis.Client, clientIPHeader string) *ratelimit.
 		{"auth", 30},
 		{"public", 100},
 		{"media", 300},
+		{"integration_webhook", 300},
 	}
 
 	for _, d := range defaults {

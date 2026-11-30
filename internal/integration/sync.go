@@ -26,6 +26,9 @@ func (m *Manager) reconcile(ctx context.Context, cfg Config) {
 
 // syncConversation handles a single conversation right after an event.
 func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string) {
+	unlock := m.locks.lock(conversationLockKey(uuid))
+	defer unlock()
+
 	conv, err := m.convo.GetConversation(0, uuid, "")
 	if err != nil {
 		m.lo.Debug("integration skipping unavailable conversation", "conversation_uuid", uuid, "error", err)
@@ -82,12 +85,15 @@ func (m *Manager) reconcileGitLab(ctx context.Context, cfg Config) {
 		return
 	}
 	for _, mapping := range mappings {
-		m.syncGitLabNotes(ctx, cfg, gl, mapping)
-		conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, "")
-		if err != nil {
+		if mapping.IssueIID == 0 {
 			continue
 		}
-		m.syncSLAForConversation(ctx, cfg, gl, conv, mapping)
+		unlock := m.locks.lock(gitlabIssueLockKey(mapping.Project, mapping.IssueIID))
+		m.syncGitLabNotes(ctx, cfg, gl, mapping)
+		if conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, ""); err == nil {
+			m.syncSLAForConversation(ctx, cfg, gl, conv, mapping)
+		}
+		unlock()
 	}
 }
 
@@ -99,12 +105,33 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		return
 	}
 
-	existing, err := m.getGitLabIssue(conv.UUID)
-	if err != nil {
+	// Fast path: most conversations already have an issue.
+	if existing, err := m.getGitLabIssue(conv.UUID); err != nil {
 		m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
 		return
+	} else if existing != nil {
+		return
 	}
-	if existing != nil {
+
+	// Issue creation talks to GitLab and then stores the mapping, so it must
+	// not run twice for the same conversation: the advisory lock covers
+	// concurrent workers and app instances. Losing the lock means another
+	// worker is creating the issue right now, so this pass just skips.
+	release, locked, err := m.tryAdvisoryLock(ctx, "gitlab-issue:"+conv.UUID)
+	if err != nil {
+		m.lo.Error("error locking GitLab issue creation", "conversation_uuid", conv.UUID, "error", err)
+		return
+	}
+	if !locked {
+		return
+	}
+	defer release()
+
+	// Re-check under the lock: another worker may have created it meanwhile.
+	if existing, err := m.getGitLabIssue(conv.UUID); err != nil {
+		m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
+		return
+	} else if existing != nil {
 		return
 	}
 
@@ -236,22 +263,26 @@ func (m *Manager) syncGitLabNotes(ctx context.Context, cfg Config, gl *gitlabCli
 		return
 	}
 
+	// The cursor only advances past a note that was imported or explicitly
+	// ignored. A failed import stops the pass so the note is retried on the
+	// next cycle instead of being skipped forever.
 	lastNoteID := mapping.LastNoteID
 	for _, note := range notes {
 		if note.ID <= lastNoteID {
 			continue
 		}
-		lastNoteID = note.ID
 
 		text := strings.TrimSpace(note.Body)
 		if note.System || text == "" || strings.Contains(text, autoMarker) {
+			lastNoteID = note.ID
 			continue
 		}
 
 		if err := m.importGitLabNote(ctx, cfg, mapping, note.Author.Name, text, note.WebURL); err != nil {
 			m.lo.Error("error writing GitLab note into conversation", "conversation_uuid", conv.UUID, "note_id", note.ID, "error", err)
-			continue
+			break
 		}
+		lastNoteID = note.ID
 	}
 
 	issueState := mapping.IssueState

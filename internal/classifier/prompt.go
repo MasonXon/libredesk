@@ -69,19 +69,16 @@ func buildUserPrompt(conv cmodels.Conversation, content string) string {
 	return sb.String()
 }
 
-// parseResult extracts the JSON object from the model output.
+// parseResult extracts the first complete JSON object from the model output,
+// tolerating prose or a markdown code fence around it.
 func parseResult(raw string) (Result, error) {
-	text := strings.TrimSpace(raw)
-	text = stripCodeFence(text)
-
-	start := strings.Index(text, "{")
-	end := strings.LastIndex(text, "}")
-	if start < 0 || end <= start {
+	object, ok := firstJSONObject(stripCodeFence(strings.TrimSpace(raw)))
+	if !ok {
 		return Result{}, fmt.Errorf("no JSON object in classification output")
 	}
 
 	var result Result
-	if err := json.Unmarshal([]byte(text[start:end+1]), &result); err != nil {
+	if err := json.Unmarshal([]byte(object), &result); err != nil {
 		return Result{}, fmt.Errorf("decoding classification output: %w", err)
 	}
 
@@ -96,14 +93,60 @@ func parseResult(raw string) (Result, error) {
 	return result, nil
 }
 
-// stripCodeFence removes a wrapping markdown code fence, if present.
+// firstJSONObject returns the first balanced {...} block, ignoring braces that
+// appear inside JSON strings.
+func firstJSONObject(text string) (string, bool) {
+	depth := 0
+	start := -1
+	inString := false
+	escaped := false
+
+	for i, r := range text {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case r == '\\':
+				escaped = true
+			case r == '"':
+				inString = false
+			}
+			continue
+		}
+
+		switch r {
+		case '"':
+			inString = true
+		case '{':
+			if depth == 0 {
+				start = i
+			}
+			depth++
+		case '}':
+			if depth == 0 {
+				continue
+			}
+			depth--
+			if depth == 0 && start >= 0 {
+				return text[start : i+1], true
+			}
+		}
+	}
+	return "", false
+}
+
+// stripCodeFence removes a markdown code fence around the answer, if present.
 func stripCodeFence(text string) string {
-	if !strings.HasPrefix(text, "```") {
+	start := strings.Index(text, "```")
+	if start < 0 {
 		return text
 	}
-	text = strings.TrimPrefix(text, "```")
-	if idx := strings.IndexByte(text, '\n'); idx >= 0 {
-		text = text[idx+1:]
+	rest := text[start+3:]
+	if idx := strings.IndexByte(rest, '\n'); idx >= 0 {
+		rest = rest[idx+1:]
 	}
-	return strings.TrimSuffix(strings.TrimSpace(text), "```")
+	if end := strings.Index(rest, "```"); end >= 0 {
+		rest = rest[:end]
+	}
+	return strings.TrimSpace(rest)
 }

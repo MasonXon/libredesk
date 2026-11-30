@@ -78,17 +78,28 @@ func repoPath(repo string) string {
 	return "/repos/" + strings.Join(parts, "/")
 }
 
-// listIssues returns the most recently updated issues of a repository.
+// listIssues returns the issues of a repository, newest first. It pages until
+// GitHub has no more pages so a busy repository cannot hide issues.
 func (g *githubClient) listIssues(ctx context.Context, repo string) ([]githubIssue, error) {
-	q := url.Values{}
-	q.Set("state", "all")
-	q.Set("sort", "updated")
-	q.Set("direction", "desc")
-	q.Set("per_page", strconv.Itoa(gitHubIssuesPage))
-
 	issues := []githubIssue{}
-	_, err := g.c.do(ctx, "GET", repoPath(repo)+"/issues", q, nil, &issues)
-	return issues, err
+	for page := 1; page <= 50; page++ {
+		q := url.Values{}
+		q.Set("state", "all")
+		q.Set("sort", "updated")
+		q.Set("direction", "desc")
+		q.Set("per_page", strconv.Itoa(gitHubIssuesPage))
+		q.Set("page", strconv.Itoa(page))
+
+		batch := []githubIssue{}
+		if _, err := g.c.do(ctx, "GET", repoPath(repo)+"/issues", q, nil, &batch); err != nil {
+			return nil, err
+		}
+		issues = append(issues, batch...)
+		if len(batch) < gitHubIssuesPage {
+			break
+		}
+	}
+	return issues, nil
 }
 
 // listComments returns all comments of an issue ordered by creation time.

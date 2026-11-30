@@ -99,12 +99,20 @@ func handleUpdateAIAssistant(r *fastglue.Request) error {
 	if err := validateAvatarFile(r, files); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	assistant, err := app.aiAgent.UpdateAssistant(id, req)
+	existing, err := app.aiAgent.GetAssistant(id)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	app.user.InvalidateAgentCache(assistant.UserID)
-	if err := applyAssistantAvatar(r, assistant.UserID, files, req.RemoveAvatar); err != nil {
+	// The avatar is uploaded before the config is saved: if the upload fails
+	// nothing has changed yet, instead of returning an error after the update
+	// was already committed.
+	if err := applyAssistantAvatar(r, existing.UserID, files, req.RemoveAvatar); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	app.user.InvalidateAgentCache(existing.UserID)
+
+	assistant, err := app.aiAgent.UpdateAssistant(id, req)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	assistant, err = app.aiAgent.GetAssistant(id)

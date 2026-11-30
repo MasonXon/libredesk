@@ -9,12 +9,30 @@ import (
 	"github.com/zerodha/fastglue"
 )
 
+// maxIntegrationWebhookBody caps the issue tracker webhook payload. The global
+// body limit is far larger, and these endpoints are unauthenticated apart from
+// the shared secret.
+const maxIntegrationWebhookBody = 2 << 20 // 2 MiB
+
+// integrationWebhookBody returns a copy of the request body, or an error when
+// it exceeds the webhook limit.
+func integrationWebhookBody(r *fastglue.Request) ([]byte, error) {
+	body := r.RequestCtx.PostBody()
+	if len(body) > maxIntegrationWebhookBody {
+		return nil, envelope.NewError(envelope.InputError, "webhook payload too large", nil)
+	}
+	return append([]byte(nil), body...), nil
+}
+
 // handleGitLabIntegrationWebhook handles inbound GitLab webhooks for issue
 // notes and issue state changes on tracked projects.
 func handleGitLabIntegrationWebhook(r *fastglue.Request) error {
 	app := r.Context.(*App)
 
-	body := append([]byte(nil), r.RequestCtx.PostBody()...)
+	body, err := integrationWebhookBody(r)
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusRequestEntityTooLarge, "webhook payload too large", nil, envelope.InputError)
+	}
 
 	cfg, err := app.integration.CurrentConfig()
 	if err != nil {
@@ -47,7 +65,10 @@ func handleGitLabIntegrationWebhook(r *fastglue.Request) error {
 func handleGitHubIntegrationWebhook(r *fastglue.Request) error {
 	app := r.Context.(*App)
 
-	body := append([]byte(nil), r.RequestCtx.PostBody()...)
+	body, err := integrationWebhookBody(r)
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusRequestEntityTooLarge, "webhook payload too large", nil, envelope.InputError)
+	}
 
 	cfg, err := app.integration.CurrentConfig()
 	if err != nil {

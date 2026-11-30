@@ -2,6 +2,7 @@ package classifier
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -34,19 +35,32 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 	if err != nil {
 		return err
 	}
+	attrs := conversationCustomAttributes(conv)
 	if !j.force {
-		if _, ok := conversationCustomAttributes(conv)[attrClassifiedAt]; ok {
+		// Already classified: the category has been applied, leave it alone.
+		if _, ok := attrs[attrClassifiedAt]; ok {
 			return nil
 		}
 		// An earlier rule already routed this conversation: leave it alone.
+		// This deliberately also covers the fallback team assigned by a
+		// low-confidence classification: like any team assignment it blocks
+		// further automatic reclassification.
 		if conv.AssignedTeamID.Valid && conv.AssignedTeamID.Int > 0 {
 			return nil
 		}
 	}
 
-	content := m.conversationContent(conv)
+	content, latestMessageID := m.conversationContent(conv)
 	if content == "" {
 		return fmt.Errorf("%w: conversation has no content to classify", errRetry)
+	}
+	if !j.force {
+		// A low-confidence attempt is not a classification: retry once the
+		// customer sends new content, but do not call the model again for the
+		// same conversation state.
+		if attempted, ok := attrInt64(attrs, attrAttemptedMessageID); ok && attempted >= latestMessageID {
+			return nil
+		}
 	}
 
 	result, err := m.classifyWithModel(ctx, assistant, categories, conv, content)
@@ -54,21 +68,23 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 		return fmt.Errorf("%w: %v", errRetry, err)
 	}
 
-	return m.apply(assistant, conv, categories, result)
+	return m.apply(assistant, conv, categories, result, latestMessageID)
 }
 
 // conversationContent returns the text of the conversation, preferring what the
 // customer wrote. Outgoing messages are used when there is no inbound text yet,
-// which is the normal case for agent-initiated conversations.
-func (m *Manager) conversationContent(conv cmodels.Conversation) string {
-	messages, err := m.convo.GetAllConversationMessages(conv.UUID, boolPtr(false), nil, 10)
+// which is the normal case for agent-initiated conversations. It also returns
+// the newest message ID, which identifies the content that was classified.
+func (m *Manager) conversationContent(conv cmodels.Conversation) (string, int64) {
+	messages, err := m.convo.GetAllConversationMessages(conv.UUID, boolPtr(false), nil, classifyMessageLimit)
 	if err != nil {
 		m.lo.Error("error reading conversation messages for classification", "conversation_uuid", conv.UUID, "error", err)
-		return ""
+		return "", 0
 	}
 
 	incoming := make([]string, 0, len(messages))
 	outgoing := make([]string, 0, len(messages))
+	var incomingID, outgoingID int64
 	for _, message := range messages {
 		text := strings.TrimSpace(message.TextContent)
 		if text == "" {
@@ -79,15 +95,51 @@ func (m *Manager) conversationContent(conv cmodels.Conversation) string {
 		}
 		if message.Type == cmodels.MessageIncoming {
 			incoming = append(incoming, text)
+			incomingID = max(incomingID, int64(message.ID))
 			continue
 		}
 		outgoing = append(outgoing, text)
+		outgoingID = max(outgoingID, int64(message.ID))
 	}
 
+	// The returned ID identifies the newest message that actually shaped the
+	// content, so agent replies alone do not make an attempt look stale.
+	content := strings.Join(outgoing, "\n\n")
+	latestMessageID := outgoingID
 	if len(incoming) > 0 {
-		return strings.Join(incoming, "\n\n")
+		content = strings.Join(incoming, "\n\n")
+		latestMessageID = incomingID
 	}
-	return strings.Join(outgoing, "\n\n")
+	return truncateContent(content, maxClassificationContent), latestMessageID
+}
+
+// truncateContent caps the text sent to the model so a long thread cannot
+// blow up the prompt.
+func truncateContent(content string, limit int) string {
+	runes := []rune(content)
+	if len(runes) <= limit {
+		return content
+	}
+	return string(runes[:limit])
+}
+
+// attrInt64 reads an integer custom attribute stored as a JSON number.
+func attrInt64(attrs map[string]any, key string) (int64, bool) {
+	switch value := attrs[key].(type) {
+	case float64:
+		return int64(value), true
+	case int64:
+		return value, true
+	case int:
+		return int64(value), true
+	case json.Number:
+		n, err := value.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return n, true
+	}
+	return 0, false
 }
 
 // classifyWithModel asks the model to pick a category for the conversation.
@@ -99,8 +151,15 @@ func (m *Manager) classifyWithModel(ctx context.Context, assistant amodels.Assis
 	return parseResult(raw)
 }
 
-// apply routes the conversation according to the classification result.
-func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, categories []amodels.Category, result Result) error {
+// apply routes the conversation according to the classification result. The
+// ai_classified_at marker is written only after every routing change succeeded,
+// so a partial failure is retried instead of being recorded as classified.
+//
+// A matched category always overrides the SLA policy and priority, and appends
+// its tags: the rule author opted into that by wiring the classifier in. The
+// non-force guard above only skips already classified or already routed
+// conversations.
+func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, categories []amodels.Category, result Result, latestMessageID int64) error {
 	actor, err := m.users.GetSystemUser()
 	if err != nil {
 		return err
@@ -108,13 +167,13 @@ func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, 
 
 	category := matchCategory(categories, result.Category)
 	if category == nil || result.Confidence < minConfidence(assistant) {
-		return m.applyLowConfidence(assistant, conv, result)
+		return m.applyLowConfidence(assistant, conv, result, latestMessageID)
 	}
 
 	// Team first: it also applies the team SLA policy.
 	if category.TeamID > 0 {
 		if err := m.convo.UpdateConversationTeamAssignee(conv.UUID, category.TeamID, actor); err != nil {
-			m.lo.Error("error assigning classification team", "conversation_uuid", conv.UUID, "team_id", category.TeamID, "error", err)
+			return fmt.Errorf("%w: assigning classification team: %v", errRetry, err)
 		}
 	}
 
@@ -122,26 +181,31 @@ func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, 
 	if category.SLAPolicyID > 0 {
 		updated, err := m.convo.GetConversation(0, conv.UUID, "")
 		if err != nil {
-			m.lo.Error("error reading conversation before applying SLA", "conversation_uuid", conv.UUID, "error", err)
-		} else if err := m.convo.ApplySLA(updated, category.SLAPolicyID, actor); err != nil {
-			m.lo.Error("error applying classification SLA policy", "conversation_uuid", conv.UUID, "sla_policy_id", category.SLAPolicyID, "error", err)
+			return fmt.Errorf("%w: reading conversation for classification SLA: %v", errRetry, err)
+		}
+		if err := m.convo.ApplySLA(updated, category.SLAPolicyID, actor); err != nil {
+			return fmt.Errorf("%w: applying classification SLA policy: %v", errRetry, err)
 		}
 	}
 
 	if category.PriorityID > 0 {
 		if err := m.convo.UpdateConversationPriority(conv.UUID, category.PriorityID, "", actor); err != nil {
-			m.lo.Error("error applying classification priority", "conversation_uuid", conv.UUID, "priority_id", category.PriorityID, "error", err)
+			return fmt.Errorf("%w: applying classification priority: %v", errRetry, err)
 		}
 	}
 
 	tags := uniqueTags(append(append([]string{}, category.Tags...), assistant.ClassificationTag))
 	if len(tags) > 0 {
 		if err := m.ensureTags(tags); err != nil {
-			m.lo.Error("error creating classification tags", "conversation_uuid", conv.UUID, "error", err)
-		} else if err := m.convo.SetConversationTags(conv.UUID, models.ActionAddTags, tags, actor); err != nil {
-			m.lo.Error("error tagging classified conversation", "conversation_uuid", conv.UUID, "error", err)
-		} else if m.issues != nil {
-			// Mirror the classification on the linked GitLab/GitHub issue.
+			return fmt.Errorf("%w: creating classification tags: %v", errRetry, err)
+		}
+		if err := m.convo.SetConversationTags(conv.UUID, models.ActionAddTags, tags, actor); err != nil {
+			return fmt.Errorf("%w: tagging classified conversation: %v", errRetry, err)
+		}
+		if m.issues != nil {
+			// Mirror the classification on the linked GitLab/GitHub issue. The
+			// issue tracker is external, so a failure here must not undo a
+			// successful classification.
 			if err := m.issues.PushConversationLabels(conv.UUID); err != nil {
 				m.lo.Error("error pushing classification labels to the issue tracker", "conversation_uuid", conv.UUID, "error", err)
 			}
@@ -149,13 +213,15 @@ func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, 
 	}
 
 	if err := m.mergeCustomAttributes(conv, map[string]any{
-		attrCategory:     category.Key,
-		attrConfidence:   result.Confidence,
-		attrReason:       result.Reason,
-		attrClassifiedAt: time.Now().UTC().Format(time.RFC3339),
-		attrAssistantID:  assistant.ID,
+		attrCategory:           category.Key,
+		attrConfidence:         result.Confidence,
+		attrReason:             result.Reason,
+		attrClassifiedAt:       time.Now().UTC().Format(time.RFC3339),
+		attrAssistantID:        assistant.ID,
+		attrAttemptedAt:        time.Now().UTC().Format(time.RFC3339),
+		attrAttemptedMessageID: latestMessageID,
 	}); err != nil {
-		m.lo.Error("error storing classification attributes", "conversation_uuid", conv.UUID, "error", err)
+		return fmt.Errorf("%w: storing classification attributes: %v", errRetry, err)
 	}
 
 	m.addPrivateNote(actor, conv, fmt.Sprintf(
@@ -170,31 +236,35 @@ func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, 
 }
 
 // applyLowConfidence records the attempt and, when configured, routes the
-// conversation to the fallback team.
-func (m *Manager) applyLowConfidence(assistant amodels.Assistant, conv cmodels.Conversation, result Result) error {
+// conversation to the fallback team. It deliberately does not write
+// ai_classified_at: the conversation is not classified, and new customer
+// content may still produce a confident match later. attrAttemptedMessageID
+// bounds the retry to once per conversation state.
+func (m *Manager) applyLowConfidence(assistant amodels.Assistant, conv cmodels.Conversation, result Result, latestMessageID int64) error {
 	actor, err := m.users.GetSystemUser()
 	if err != nil {
 		return err
 	}
 
-	fallback := assistant.LowConfidenceAction == amodels.LowConfidenceFallback
-	if fallback && assistant.FallbackTeamID.Valid && assistant.FallbackTeamID.Int > 0 {
+	fallback := assistant.LowConfidenceAction == amodels.LowConfidenceFallback && assistant.FallbackTeamID.Valid && assistant.FallbackTeamID.Int > 0
+	if fallback {
 		if err := m.convo.UpdateConversationTeamAssignee(conv.UUID, assistant.FallbackTeamID.Int, actor); err != nil {
-			m.lo.Error("error assigning fallback team", "conversation_uuid", conv.UUID, "team_id", assistant.FallbackTeamID.Int, "error", err)
+			return fmt.Errorf("%w: assigning fallback team: %v", errRetry, err)
 		}
 	}
 
 	if err := m.mergeCustomAttributes(conv, map[string]any{
-		attrConfidence:   result.Confidence,
-		attrReason:       result.Reason,
-		attrClassifiedAt: time.Now().UTC().Format(time.RFC3339),
-		attrAssistantID:  assistant.ID,
+		attrConfidence:         result.Confidence,
+		attrReason:             result.Reason,
+		attrAssistantID:        assistant.ID,
+		attrAttemptedAt:        time.Now().UTC().Format(time.RFC3339),
+		attrAttemptedMessageID: latestMessageID,
 	}); err != nil {
-		m.lo.Error("error storing classification attributes", "conversation_uuid", conv.UUID, "error", err)
+		return fmt.Errorf("%w: storing classification attributes: %v", errRetry, err)
 	}
 
 	fallbackText := "未做路由处理"
-	if fallback && assistant.FallbackTeamID.Valid && assistant.FallbackTeamID.Int > 0 {
+	if fallback {
 		fallbackText = "已转交兜底团队"
 	}
 	m.addPrivateNote(actor, conv, fmt.Sprintf(

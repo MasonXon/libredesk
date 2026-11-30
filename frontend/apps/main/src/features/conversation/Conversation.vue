@@ -212,6 +212,8 @@ const isClassifying = ref(false)
 const canClassify = computed(
   () =>
     userStore.can(perms.CONVERSATIONS_UPDATE_TEAM_ASSIGNEE) &&
+    userStore.can(perms.CONVERSATIONS_UPDATE_PRIORITY) &&
+    userStore.can(perms.CONVERSATIONS_UPDATE_TAGS) &&
     aiAssistantStore.classificationAssistants.length > 0
 )
 

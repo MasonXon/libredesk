@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -93,8 +94,48 @@ type Manager struct {
 	cfg   Config
 	cfgAt time.Time
 
-	syncMu  sync.Mutex
+	// locks serialises work per issue or per conversation. A slow reconcile
+	// pass therefore never blocks an inbound webhook for an unrelated issue.
+	locks   keyedMutex
 	enabled atomic.Bool
+}
+
+// keyedMutex is a mutex per key that releases and forgets keys nobody waits on.
+type keyedMutex struct {
+	mu    sync.Mutex
+	locks map[string]*keyedLock
+}
+
+type keyedLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lock acquires the mutex for key and returns the release function.
+func (k *keyedMutex) lock(key string) func() {
+	k.mu.Lock()
+	if k.locks == nil {
+		k.locks = map[string]*keyedLock{}
+	}
+	l := k.locks[key]
+	if l == nil {
+		l = &keyedLock{}
+		k.locks[key] = l
+	}
+	l.refs++
+	k.mu.Unlock()
+
+	l.mu.Lock()
+
+	return func() {
+		l.mu.Unlock()
+		k.mu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(k.locks, key)
+		}
+		k.mu.Unlock()
+	}
 }
 
 // Opts contains options for initializing the Manager.
@@ -149,9 +190,7 @@ func (m *Manager) Run(ctx context.Context) {
 		if err != nil {
 			m.lo.Error("error loading integration settings", "error", err)
 		} else if cfg.Enabled {
-			m.syncMu.Lock()
 			m.reconcile(ctx, cfg)
-			m.syncMu.Unlock()
 		}
 
 		wait := defaultSyncInterval
@@ -243,9 +282,7 @@ func (m *Manager) eventWorker(ctx context.Context) {
 			if err != nil || !cfg.Enabled {
 				continue
 			}
-			m.syncMu.Lock()
 			m.syncConversation(ctx, cfg, uuid)
-			m.syncMu.Unlock()
 		}
 	}
 }
@@ -274,6 +311,56 @@ func eventConversationUUID(data any) string {
 		}
 	}
 	return ""
+}
+
+// gitlabIssueLockKey is the per-issue key for GitLab work.
+func gitlabIssueLockKey(project string, iid int) string {
+	return "gitlab:" + project + "#" + strconv.Itoa(iid)
+}
+
+// githubIssueLockKey is the per-issue key for GitHub work.
+func githubIssueLockKey(repo string, number int) string {
+	return "github:" + repo + "#" + strconv.Itoa(number)
+}
+
+// conversationLockKey is the per-conversation key for outbound sync work.
+func conversationLockKey(uuid string) string {
+	return "conversation:" + uuid
+}
+
+// tryAdvisoryLock takes a PostgreSQL advisory lock for key, serialising issue
+// creation across app instances. It returns false when another instance holds
+// the lock, in which case the caller must skip the work.
+func (m *Manager) tryAdvisoryLock(ctx context.Context, key string) (func(), bool, error) {
+	conn, err := m.db.Connx(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+
+	var locked bool
+	if err := conn.GetContext(ctx, &locked, "SELECT pg_try_advisory_lock(hashtext($1)::bigint)", key); err != nil {
+		conn.Close()
+		return nil, false, err
+	}
+	if !locked {
+		conn.Close()
+		return nil, false, nil
+	}
+
+	return func() {
+		if _, err := conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock(hashtext($1)::bigint)", key); err != nil {
+			m.lo.Error("error releasing advisory lock", "key", key, "error", err)
+		}
+		conn.Close()
+	}, true, nil
+}
+
+// InvalidateConfigCache drops the cached settings so the next read picks up
+// changes saved through the admin UI immediately.
+func (m *Manager) InvalidateConfigCache() {
+	m.cfgMu.Lock()
+	m.cfgAt = time.Time{}
+	m.cfgMu.Unlock()
 }
 
 // conversationTags decodes the tags JSON attached to a conversation.

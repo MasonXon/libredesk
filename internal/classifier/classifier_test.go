@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/zerodha/logf"
 )
 
 func TestEnqueueDedupesWithoutDropping(t *testing.T) {
@@ -13,7 +15,7 @@ func TestEnqueueDedupesWithoutDropping(t *testing.T) {
 	}
 
 	// A burst of triggers for the same conversation queues one job and never
-	// blocks or drops, however full the queue gets.
+	// blocks or drops.
 	for range 500 {
 		if err := m.Enqueue("uuid-a", 1, false); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -21,14 +23,6 @@ func TestEnqueueDedupesWithoutDropping(t *testing.T) {
 	}
 	if got := len(m.queue); got != 1 {
 		t.Fatalf("expected 1 queued job, got %d", got)
-	}
-
-	// A forced reclassification of an already queued conversation still dedupes.
-	if err := m.Enqueue("uuid-a", 1, true); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got := len(m.queue); got != 1 {
-		t.Fatalf("expected 1 queued job after force, got %d", got)
 	}
 
 	if err := m.Enqueue("uuid-b", 2, false); err != nil {
@@ -45,6 +39,62 @@ func TestEnqueueDedupesWithoutDropping(t *testing.T) {
 	m.finish(j)
 	if m.pending["uuid-a"] {
 		t.Fatal("finish did not clear the pending marker")
+	}
+}
+
+func TestEnqueueForceWhilePendingRequeues(t *testing.T) {
+	m := &Manager{
+		pending: map[string]bool{},
+		notify:  make(chan struct{}, 1),
+	}
+
+	if err := m.Enqueue("uuid-a", 1, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// A force request while the conversation is queued must not be swallowed.
+	if err := m.Enqueue("uuid-a", 2, true); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(m.queue) != 1 {
+		t.Fatalf("expected the running job to stay deduped, got %d jobs", len(m.queue))
+	}
+
+	j, _ := m.pop()
+	m.finish(j)
+
+	if !m.pending["uuid-a"] {
+		t.Fatal("requeued conversation must stay pending")
+	}
+	if len(m.queue) != 1 || !m.queue[0].force || m.queue[0].assistantID != 2 {
+		t.Fatalf("expected the forced job to be requeued, got %+v", m.queue)
+	}
+
+	next, _ := m.pop()
+	m.finish(next)
+	if m.pending["uuid-a"] {
+		t.Fatal("finish did not clear the pending marker after the forced job")
+	}
+}
+
+func TestEnqueueDropsWhenQueueIsFull(t *testing.T) {
+	logger := logf.New(logf.Opts{})
+	m := &Manager{
+		pending:  map[string]bool{},
+		notify:   make(chan struct{}, 1),
+		maxQueue: 2,
+		lo:       &logger,
+	}
+
+	for _, uuid := range []string{"uuid-a", "uuid-b", "uuid-c"} {
+		if err := m.Enqueue(uuid, 1, false); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if got := len(m.queue); got != 2 {
+		t.Fatalf("expected the queue to be bounded at 2, got %d", got)
+	}
+	if m.pending["uuid-c"] {
+		t.Fatal("a dropped job must not stay pending forever")
 	}
 }
 

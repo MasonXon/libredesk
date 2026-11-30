@@ -44,6 +44,20 @@ func TestParseResult(t *testing.T) {
 			wantConf: 1,
 		},
 		{
+			name:       "braces inside a string",
+			input:      `{"category": "SRE", "confidence": 0.9, "reason": "error {code} in logs"}`,
+			wantCat:    "SRE",
+			wantConf:   0.9,
+			wantReason: "error {code} in logs",
+		},
+		{
+			name:       "fenced with prose around it",
+			input:      "Here you go:\n```json\n{\"category\": \"Billing\", \"confidence\": 0.6}\n```\nLet me know.",
+			wantCat:    "Billing",
+			wantConf:   0.6,
+			wantReason: "",
+		},
+		{
 			name:    "no json",
 			input:   "sorry, I cannot help with that",
 			wantErr: true,

@@ -104,13 +104,14 @@ func (m *Manager) HandleGitLabWebhook(ctx context.Context, body []byte) error {
 		return fmt.Errorf("decoding GitLab webhook payload: %w", err)
 	}
 
-	m.syncMu.Lock()
-	defer m.syncMu.Unlock()
-
 	switch payload.ObjectKind {
 	case "note":
+		unlock := m.locks.lock(gitlabIssueLockKey(payload.Project.PathWithNamespace, payload.ObjectAttributes.Issue.IID))
+		defer unlock()
 		return m.handleGitLabNoteEvent(ctx, cfg, payload)
 	case "issue":
+		unlock := m.locks.lock(gitlabIssueLockKey(payload.Project.PathWithNamespace, payload.ObjectAttributes.IID))
+		defer unlock()
 		return m.handleGitLabIssueEvent(ctx, cfg, payload)
 	}
 	return nil
@@ -199,13 +200,14 @@ func (m *Manager) HandleGitHubWebhook(ctx context.Context, event string, body []
 		return nil
 	}
 
-	m.syncMu.Lock()
-	defer m.syncMu.Unlock()
-
 	switch event {
 	case "issue_comment":
+		unlock := m.locks.lock(githubIssueLockKey(repo, payload.Issue.Number))
+		defer unlock()
 		return m.handleGitHubCommentEvent(ctx, cfg, payload, repo)
 	case "issues":
+		unlock := m.locks.lock(githubIssueLockKey(repo, payload.Issue.Number))
+		defer unlock()
 		return m.handleGitHubIssueEvent(ctx, cfg, payload, repo)
 	}
 	return nil
@@ -213,6 +215,13 @@ func (m *Manager) HandleGitHubWebhook(ctx context.Context, event string, body []
 
 // handleGitHubCommentEvent imports a new issue comment as a private note.
 func (m *Manager) handleGitHubCommentEvent(ctx context.Context, cfg Config, payload githubWebhookPayload, repo string) error {
+	// Comment import is opt-in, exactly as in the periodic pass. The cursor is
+	// left alone so comments posted while it was disabled are imported once it
+	// is enabled again.
+	if !cfg.GitHubSyncComments {
+		return nil
+	}
+
 	mapping, err := m.getGitHubIssue(repo, payload.Issue.Number)
 	if err != nil || mapping == nil || mapping.ConversationUUID == "" {
 		return err

@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,9 +15,16 @@ import (
 	"github.com/volatiletech/null/v9"
 )
 
-// githubUnknownEmail is used for GitHub accounts without a public email, so all
-// such issues share one contact, matching the previous adapter.
-const githubUnknownEmail = "noreply@github.com"
+// githubContactEmail builds the contact email for a GitHub account without a
+// public email. It is unique per login, so unrelated GitHub accounts never
+// collapse into a single contact. GitHub's noreply domain accepts no mail.
+func githubContactEmail(login string) string {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return "github-unknown@users.noreply.github.com"
+	}
+	return login + "@users.noreply.github.com"
+}
 
 // reconcileGitHub imports new issues, pushes replies and imports comments.
 func (m *Manager) reconcileGitHub(ctx context.Context, cfg Config) {
@@ -42,10 +49,12 @@ func (m *Manager) reconcileGitHub(ctx context.Context, cfg Config) {
 		if mapping.ConversationUUID == "" {
 			continue
 		}
+		unlock := m.locks.lock(githubIssueLockKey(mapping.Repo, mapping.IssueNumber))
 		m.syncGitHubOutbound(ctx, cfg, gh, mapping)
 		if cfg.GitHubSyncComments {
 			m.syncGitHubComments(ctx, cfg, gh, mapping)
 		}
+		unlock()
 	}
 }
 
@@ -58,7 +67,9 @@ func (m *Manager) syncGitHubConversation(ctx context.Context, cfg Config, gh *gi
 		return
 	}
 	for _, mapping := range mappings {
+		unlock := m.locks.lock(githubIssueLockKey(mapping.Repo, mapping.IssueNumber))
 		m.syncGitHubOutbound(ctx, cfg, gh, mapping)
+		unlock()
 	}
 }
 
@@ -123,15 +134,43 @@ func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githu
 }
 
 // createGitHubTicket imports a GitHub issue as a contact-initiated conversation.
+//
+// The mapping row is claimed atomically before anything is created, so a
+// re-delivered webhook or a concurrent reconcile can never create a second
+// conversation for the same issue. Everything this attempt creates is removed
+// again if the import fails.
 func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *githubClient, repo string, issue githubIssue) {
 	if cfg.InboxID <= 0 {
 		m.lo.Error("integration inbox is not configured, cannot import GitHub issues")
 		return
 	}
 
+	claimed, err := m.claimGitHubIssue(repo, issue.Number, issue.HTMLURL, issue.State)
+	if err != nil {
+		m.lo.Error("error claiming GitHub issue", "repo", repo, "number", issue.Number, "error", err)
+		return
+	}
+	if claimed == nil {
+		m.lo.Debug("GitHub issue is already tracked, skipping import", "repo", repo, "number", issue.Number)
+		return
+	}
+
+	// rollback only removes what this attempt created.
+	rollback := func(uuid string) {
+		if err := m.deleteGitHubIssue(repo, issue.Number); err != nil {
+			m.lo.Error("error rolling back GitHub issue claim", "repo", repo, "number", issue.Number, "error", err)
+		}
+		if uuid != "" {
+			if err := m.convo.DeleteConversation(uuid); err != nil {
+				m.lo.Error("error deleting conversation after import failure", "conversation_uuid", uuid, "error", err)
+			}
+		}
+	}
+
 	actor, err := m.systemUser()
 	if err != nil {
 		m.lo.Error("error fetching system user for integration", "error", err)
+		rollback("")
 		return
 	}
 
@@ -150,7 +189,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 	}
 	email := strings.TrimSpace(issue.User.Email)
 	if email == "" {
-		email = githubUnknownEmail
+		email = githubContactEmail(author)
 	}
 
 	contact := umodels.User{
@@ -160,6 +199,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 	}
 	if err := m.users.ResolveContact(&contact, umodels.ContactSync); err != nil {
 		m.lo.Error("error resolving GitHub contact", "repo", repo, "number", issue.Number, "error", err)
+		rollback("")
 		return
 	}
 
@@ -185,36 +225,23 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 	)
 	if err != nil {
 		m.lo.Error("error creating conversation for GitHub issue", "repo", repo, "number", issue.Number, "error", err)
+		rollback("")
 		return
 	}
 
-	existing, err := m.getGitHubIssue(repo, issue.Number)
-	if err != nil {
-		m.lo.Error("error reading GitHub issue mapping", "repo", repo, "number", issue.Number, "error", err)
-		return
-	}
-	if existing == nil {
-		if err := m.insertGitHubIssue(repo, issue.Number, uuid, issue.HTMLURL, issue.State, 0, 0); err != nil {
-			m.lo.Error("error storing GitHub issue mapping", "repo", repo, "number", issue.Number, "error", err)
-			if err := m.convo.DeleteConversation(uuid); err != nil {
-				m.lo.Error("error deleting conversation after mapping failure", "conversation_uuid", uuid, "error", err)
-			}
-			return
-		}
-	} else if err := m.updateGitHubIssueConversation(repo, issue.Number, uuid); err != nil {
+	if err := m.updateGitHubIssueConversation(repo, issue.Number, uuid); err != nil {
 		m.lo.Error("error linking conversation to GitHub issue", "repo", repo, "number", issue.Number, "error", err)
+		rollback(uuid)
 		return
 	}
 
-	content := fmt.Sprintf("%s\n\n---\n来源：GitHub %s#%d\n链接：%s", body, repo, issue.Number, html.EscapeString(issue.HTMLURL))
-	if _, err := m.convo.CreateContactMessage(nil, contact.ID, uuid, content, cmodels.ContentTypeHTML, true, "", actor.ID); err != nil {
+	// The body is stored as text, not HTML: GitHub bodies are Markdown written
+	// by strangers, and rendering them as HTML would turn links and remote
+	// images into a phishing and tracking vector.
+	content := fmt.Sprintf("%s\n\n---\n来源：GitHub %s#%d\n链接：%s", body, repo, issue.Number, issue.HTMLURL)
+	if _, err := m.convo.CreateContactMessage(nil, contact.ID, uuid, content, cmodels.ContentTypeText, true, "", actor.ID); err != nil {
 		m.lo.Error("error creating first message for GitHub issue", "conversation_uuid", uuid, "error", err)
-		if err := m.deleteGitHubIssue(repo, issue.Number); err != nil {
-			m.lo.Error("error rolling back GitHub issue mapping", "repo", repo, "number", issue.Number, "error", err)
-		}
-		if err := m.convo.DeleteConversation(uuid); err != nil {
-			m.lo.Error("error deleting conversation after message failure", "conversation_uuid", uuid, "error", err)
-		}
+		rollback(uuid)
 		return
 	}
 
@@ -227,8 +254,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 
 // syncGitHubOutbound pushes new public agent replies as issue comments.
 func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *githubClient, mapping models.GitHubIssue) {
-	// The newest messages, matching the previous adapter's first page.
-	messages, err := m.convo.GetAllConversationMessages(mapping.ConversationUUID, boolPtr(false), []string{cmodels.MessageOutgoing}, 100)
+	messages, err := m.outgoingMessagesSince(mapping.ConversationUUID, mapping.LastOutgoingMessageID)
 	if err != nil {
 		m.lo.Error("error loading conversation replies for GitHub", "conversation_uuid", mapping.ConversationUUID, "error", err)
 		return
@@ -272,6 +298,36 @@ func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *github
 	if err := m.updateGitHubCursors(mapping.Repo, mapping.IssueNumber, mapping.LastCommentID, cursor, mapping.IssueState); err != nil {
 		m.lo.Error("error updating GitHub cursors", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)
 	}
+}
+
+// outgoingMessagesSince returns the public outgoing messages newer than cursor
+// in chronological order. It pages backwards until it reaches the cursor, so a
+// backlog larger than one page is not silently skipped.
+func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) ([]cmodels.Message, error) {
+	const maxPages = 20
+
+	messages := []cmodels.Message{}
+	for page := 1; page <= maxPages; page++ {
+		batch, _, err := m.convo.GetConversationMessages(conversationUUID, page, pageSize, boolPtr(false), []string{cmodels.MessageOutgoing})
+		if err != nil {
+			return nil, err
+		}
+
+		reached := false
+		for _, message := range batch {
+			if int64(message.ID) <= cursor {
+				reached = true
+				break
+			}
+			messages = append(messages, message)
+		}
+		if reached || len(batch) < pageSize {
+			break
+		}
+	}
+
+	slices.Reverse(messages)
+	return messages, nil
 }
 
 // syncGitHubComments imports new issue comments as private notes.

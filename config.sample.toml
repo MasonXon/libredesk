@@ -204,3 +204,8 @@ requests_per_minute = 100
 [rate_limit.media]
 enabled = true
 requests_per_minute = 300
+
+# Inbound GitLab/GitHub issue webhooks (authenticated by their shared secret).
+[rate_limit.integration_webhook]
+enabled = true
+requests_per_minute = 300

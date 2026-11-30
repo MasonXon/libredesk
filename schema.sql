@@ -1133,9 +1133,14 @@ CREATE TABLE integration_gitlab_issues (
 	issue_url TEXT NOT NULL DEFAULT '',
 	issue_state TEXT NOT NULL DEFAULT 'opened',
 	last_note_id BIGINT NOT NULL DEFAULT 0,
-	UNIQUE (conversation_uuid),
-	UNIQUE (project, issue_iid)
+	claim_token TEXT,
+	claimed_at TIMESTAMPTZ,
+	UNIQUE (conversation_uuid)
 );
+-- Pending imports use issue_iid = 0 until the issue exists, so they are
+-- excluded from the uniqueness guarantee.
+CREATE UNIQUE INDEX index_integration_gitlab_issues_on_project_iid
+	ON integration_gitlab_issues (project, issue_iid) WHERE issue_iid > 0;
 
 DROP TABLE IF EXISTS integration_github_issues CASCADE;
 CREATE TABLE integration_github_issues (
@@ -1149,6 +1154,8 @@ CREATE TABLE integration_github_issues (
 	issue_state TEXT NOT NULL DEFAULT 'open',
 	last_comment_id BIGINT NOT NULL DEFAULT 0,
 	last_outgoing_message_id BIGINT NOT NULL DEFAULT 0,
+	claim_token TEXT,
+	claimed_at TIMESTAMPTZ,
 	UNIQUE (repo, issue_number)
 );
 CREATE INDEX index_integration_github_issues_on_conversation_uuid

@@ -310,9 +310,15 @@ func (m *Manager) finish(j job) {
 	m.mu.Lock()
 	if next, ok := m.requeue[j.conversationUUID]; ok {
 		delete(m.requeue, j.conversationUUID)
-		m.queue = append(m.queue, next)
+		if len(m.queue) < m.queueLimit() {
+			m.queue = append(m.queue, next)
+			m.mu.Unlock()
+			m.signal()
+			return
+		}
+		delete(m.pending, j.conversationUUID)
 		m.mu.Unlock()
-		m.signal()
+		m.lo.Warn("classification queue is full, dropping requeued job", "conversation_uuid", j.conversationUUID)
 		return
 	}
 	delete(m.pending, j.conversationUUID)
@@ -359,6 +365,13 @@ func (m *Manager) mergeCustomAttributes(conv cmodels.Conversation, values map[st
 }
 
 // ensureTags creates missing tags so conversations can be tagged with them.
+//
+// The names are never user input: they come from a classification category or
+// the assistant's marker tag, both configurable only by holders of ai:manage
+// (and automations:manage for the rule wiring). Tagging the conversation is
+// gated by conversations:update_tags for automation actions and by the manual
+// classify endpoint's permission set, so auto-creating these preconfigured tags
+// does not cross the separate tags:manage boundary.
 func (m *Manager) ensureTags(names []string) error {
 	for _, name := range names {
 		if strings.TrimSpace(name) == "" {

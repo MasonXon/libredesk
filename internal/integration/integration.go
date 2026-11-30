@@ -4,7 +4,9 @@ package integration
 
 import (
 	"context"
+	"crypto/rand"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"regexp"
@@ -13,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/volatiletech/null/v9"
 
 	amodels "github.com/abhinavxd/libredesk/internal/automation/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
@@ -328,31 +332,30 @@ func conversationLockKey(uuid string) string {
 	return "conversation:" + uuid
 }
 
-// tryAdvisoryLock takes a PostgreSQL advisory lock for key, serialising issue
-// creation across app instances. It returns false when another instance holds
-// the lock, in which case the caller must skip the work.
-func (m *Manager) tryAdvisoryLock(ctx context.Context, key string) (func(), bool, error) {
-	conn, err := m.db.Connx(ctx)
-	if err != nil {
-		return nil, false, err
-	}
+// importClaimLease is how long an import claim counts as live. A claim older
+// than this is assumed to belong to a crashed process and may be taken over.
+const importClaimLease = 15 * time.Minute
 
-	var locked bool
-	if err := conn.GetContext(ctx, &locked, "SELECT pg_try_advisory_lock(hashtext($1)::bigint)", key); err != nil {
-		conn.Close()
-		return nil, false, err
+// newClaimToken returns a random token identifying one import attempt.
+func newClaimToken() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
 	}
-	if !locked {
-		conn.Close()
-		return nil, false, nil
-	}
+	return hex.EncodeToString(buf), nil
+}
 
-	return func() {
-		if _, err := conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock(hashtext($1)::bigint)", key); err != nil {
-			m.lo.Error("error releasing advisory lock", "key", key, "error", err)
-		}
-		conn.Close()
-	}, true, nil
+// claimRecoverable reports whether a pending import claim may be taken over: it
+// must not be linked to a conversation, must carry a claim token (baseline rows
+// have none) and must be older than the lease.
+func claimRecoverable(conversationUUID, claimToken string, claimedAt null.Time, now time.Time, lease time.Duration) bool {
+	if conversationUUID != "" || claimToken == "" {
+		return false
+	}
+	if !claimedAt.Valid {
+		return true
+	}
+	return now.Sub(claimedAt.Time) >= lease
 }
 
 // InvalidateConfigCache drops the cached settings so the next read picks up

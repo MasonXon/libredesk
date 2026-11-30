@@ -103,9 +103,12 @@ func handleUpdateAIAssistant(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	// The avatar is uploaded before the config is saved: if the upload fails
-	// nothing has changed yet, instead of returning an error after the update
-	// was already committed.
+	// Validate first so invalid input (duplicate category keys, bad type, ...)
+	// cannot leave a changed avatar behind, then upload the avatar before the
+	// config is saved so an upload failure leaves the config untouched.
+	if err := app.aiAgent.ValidateAssistant(req); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	if err := applyAssistantAvatar(r, existing.UserID, files, req.RemoveAvatar); err != nil {
 		return sendErrorEnvelope(r, err)
 	}

@@ -12,6 +12,7 @@ const gitlabPageSize = 100
 // gitlabIssue is the subset of the GitLab issue payload the sync uses.
 type gitlabIssue struct {
 	IID    int    `json:"iid"`
+	Title  string `json:"title"`
 	WebURL string `json:"web_url"`
 	State  string `json:"state"`
 }
@@ -68,6 +69,34 @@ func (g *gitlabClient) getIssue(ctx context.Context, iid int) (gitlabIssue, erro
 	var issue gitlabIssue
 	_, err := g.c.do(ctx, "GET", g.issuesPath()+"/"+strconv.Itoa(iid), nil, nil, &issue)
 	return issue, err
+}
+
+// findIssueByTitle finds an issue with exactly the given title. It is used to
+// recover an issue created by an interrupted import instead of creating a
+// duplicate.
+func (g *gitlabClient) findIssueByTitle(ctx context.Context, title string) (*gitlabIssue, error) {
+	for page := 1; page <= 10; page++ {
+		q := url.Values{}
+		q.Set("search", title)
+		q.Set("in", "title")
+		q.Set("state", "all")
+		q.Set("per_page", strconv.Itoa(gitlabPageSize))
+		q.Set("page", strconv.Itoa(page))
+
+		batch := []gitlabIssue{}
+		if _, err := g.c.do(ctx, "GET", g.issuesPath(), q, nil, &batch); err != nil {
+			return nil, err
+		}
+		for i := range batch {
+			if batch[i].Title == title {
+				return &batch[i], nil
+			}
+		}
+		if len(batch) < gitlabPageSize {
+			break
+		}
+	}
+	return nil, nil
 }
 
 // listNotes returns all notes of an issue ordered by creation time.

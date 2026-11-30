@@ -15,8 +15,13 @@ import (
 const maxIntegrationWebhookBody = 2 << 20 // 2 MiB
 
 // integrationWebhookBody returns a copy of the request body, or an error when
-// it exceeds the webhook limit.
+// it exceeds the webhook limit. The declared length is checked first so an
+// oversized body is not copied or hashed; the server-wide body limit still
+// applies before this handler runs.
 func integrationWebhookBody(r *fastglue.Request) ([]byte, error) {
+	if length := r.RequestCtx.Request.Header.ContentLength(); length > maxIntegrationWebhookBody {
+		return nil, envelope.NewError(envelope.InputError, "webhook payload too large", nil)
+	}
 	body := r.RequestCtx.PostBody()
 	if len(body) > maxIntegrationWebhookBody {
 		return nil, envelope.NewError(envelope.InputError, "webhook payload too large", nil)

@@ -304,6 +304,13 @@ func (m *Manager) CreateAssistant(a models.Assistant) (models.Assistant, error) 
 }
 
 // UpdateAssistant updates an assistant's config, identity user, and knowledge links.
+// ValidateAssistant normalizes and validates an assistant without saving it, so
+// callers can reject invalid input before performing side effects such as an
+// avatar upload.
+func (m *Manager) ValidateAssistant(a models.Assistant) error {
+	return m.validate(&a)
+}
+
 func (m *Manager) UpdateAssistant(id int, a models.Assistant) (models.Assistant, error) {
 	if err := m.validate(&a); err != nil {
 		return models.Assistant{}, err

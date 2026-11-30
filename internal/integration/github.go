@@ -11,6 +11,9 @@ const (
 	gitHubAPIBaseURL   = "https://api.github.com"
 	gitHubIssuesPage   = 30
 	gitHubCommentsPage = 100
+	// gitHubMaxIssuePages bounds issue listing; hitting it is logged by the
+	// caller so a very busy repository does not truncate silently.
+	gitHubMaxIssuePages = 50
 )
 
 // githubIssue is the subset of the GitHub issue payload the sync uses.
@@ -82,7 +85,7 @@ func repoPath(repo string) string {
 // GitHub has no more pages so a busy repository cannot hide issues.
 func (g *githubClient) listIssues(ctx context.Context, repo string) ([]githubIssue, error) {
 	issues := []githubIssue{}
-	for page := 1; page <= 50; page++ {
+	for page := 1; page <= gitHubMaxIssuePages; page++ {
 		q := url.Values{}
 		q.Set("state", "all")
 		q.Set("sort", "updated")

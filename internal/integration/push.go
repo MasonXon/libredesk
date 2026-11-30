@@ -50,7 +50,7 @@ func (m *Manager) pushGitLabLabels(ctx context.Context, cfg Config, conversation
 		m.lo.Error("error reading GitLab mapping for label push", "conversation_uuid", conversationUUID, "error", err)
 		return
 	}
-	if mapping == nil {
+	if mapping == nil || mapping.IssueIID == 0 {
 		return
 	}
 

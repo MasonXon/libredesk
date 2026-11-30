@@ -1,11 +1,20 @@
 -- name: get-gitlab-issue-by-conversation
-SELECT * FROM integration_gitlab_issues WHERE conversation_uuid = $1;
+SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+       COALESCE(claim_token, '') AS claim_token, claimed_at
+FROM integration_gitlab_issues
+WHERE conversation_uuid = $1;
 
 -- name: list-gitlab-issues
-SELECT * FROM integration_gitlab_issues ORDER BY id;
+SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+       COALESCE(claim_token, '') AS claim_token, claimed_at
+FROM integration_gitlab_issues
+ORDER BY id;
 
 -- name: get-gitlab-issue-by-project-iid
-SELECT * FROM integration_gitlab_issues WHERE project = $1 AND issue_iid = $2;
+SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+       COALESCE(claim_token, '') AS claim_token, claimed_at
+FROM integration_gitlab_issues
+WHERE project = $1 AND issue_iid = $2;
 
 -- name: insert-gitlab-issue
 INSERT INTO integration_gitlab_issues
@@ -16,8 +25,34 @@ ON CONFLICT (conversation_uuid) DO UPDATE SET
     issue_iid = EXCLUDED.issue_iid,
     issue_url = EXCLUDED.issue_url,
     issue_state = EXCLUDED.issue_state,
+    claim_token = NULL,
+    claimed_at = NULL,
     updated_at = NOW()
-RETURNING *;
+RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+          COALESCE(claim_token, '') AS claim_token, claimed_at;
+
+-- name: claim-gitlab-issue
+-- Reserves a conversation for issue creation before the external call, so a
+-- crash leaves a recoverable row instead of a duplicate issue.
+INSERT INTO integration_gitlab_issues
+    (conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id, claim_token, claimed_at)
+VALUES ($1, $2, 0, '', 'opened', 0, $3, NOW())
+ON CONFLICT (conversation_uuid) DO NOTHING
+RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+          COALESCE(claim_token, '') AS claim_token, claimed_at;
+
+-- name: take-gitlab-claim
+-- Takes over a stale claim (crashed import). The token comparison makes the
+-- takeover atomic when several workers see the same stale row.
+UPDATE integration_gitlab_issues
+SET claim_token = $2, claimed_at = NOW(), updated_at = NOW()
+WHERE conversation_uuid = $1 AND issue_iid = 0 AND claim_token = $3
+RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+          COALESCE(claim_token, '') AS claim_token, claimed_at;
+
+-- name: delete-gitlab-claim
+DELETE FROM integration_gitlab_issues
+WHERE conversation_uuid = $1 AND issue_iid = 0 AND claim_token = $2;
 
 -- name: update-gitlab-issue-cursor
 UPDATE integration_gitlab_issues
@@ -27,21 +62,24 @@ WHERE id = $1;
 -- name: get-github-issue
 SELECT id, created_at, updated_at, repo, issue_number,
        COALESCE(conversation_uuid::text, '') AS conversation_uuid,
-       issue_url, issue_state, last_comment_id, last_outgoing_message_id
+       issue_url, issue_state, last_comment_id, last_outgoing_message_id,
+       COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_github_issues
 WHERE repo = $1 AND issue_number = $2;
 
 -- name: list-github-issues
 SELECT id, created_at, updated_at, repo, issue_number,
        COALESCE(conversation_uuid::text, '') AS conversation_uuid,
-       issue_url, issue_state, last_comment_id, last_outgoing_message_id
+       issue_url, issue_state, last_comment_id, last_outgoing_message_id,
+       COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_github_issues
 ORDER BY id;
 
 -- name: list-github-issues-by-conversation
 SELECT id, created_at, updated_at, repo, issue_number,
        COALESCE(conversation_uuid::text, '') AS conversation_uuid,
-       issue_url, issue_state, last_comment_id, last_outgoing_message_id
+       issue_url, issue_state, last_comment_id, last_outgoing_message_id,
+       COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_github_issues
 WHERE conversation_uuid = $1;
 
@@ -56,12 +94,25 @@ ON CONFLICT (repo, issue_number) DO NOTHING;
 -- it; a re-delivered webhook or a concurrent reconcile then sees no row and
 -- leaves the existing mapping and conversation untouched.
 INSERT INTO integration_github_issues
-    (repo, issue_number, conversation_uuid, issue_url, issue_state, last_comment_id, last_outgoing_message_id)
-VALUES ($1, $2, NULL, $3, $4, 0, 0)
+    (repo, issue_number, conversation_uuid, issue_url, issue_state, last_comment_id, last_outgoing_message_id, claim_token, claimed_at)
+VALUES ($1, $2, NULL, $3, $4, 0, 0, $5, NOW())
 ON CONFLICT (repo, issue_number) DO NOTHING
 RETURNING id, created_at, updated_at, repo, issue_number,
           COALESCE(conversation_uuid::text, '') AS conversation_uuid,
-          issue_url, issue_state, last_comment_id, last_outgoing_message_id;
+          issue_url, issue_state, last_comment_id, last_outgoing_message_id,
+          COALESCE(claim_token, '') AS claim_token, claimed_at;
+
+-- name: take-github-claim
+-- Takes over a stale claim (crashed import). The token comparison makes the
+-- takeover atomic when several workers see the same stale row. A baselined row
+-- has no claim token and is never taken over.
+UPDATE integration_github_issues
+SET claim_token = $5, claimed_at = NOW(), issue_url = $3, issue_state = $4, updated_at = NOW()
+WHERE repo = $1 AND issue_number = $2 AND conversation_uuid IS NULL AND claim_token = $6
+RETURNING id, created_at, updated_at, repo, issue_number,
+          COALESCE(conversation_uuid::text, '') AS conversation_uuid,
+          issue_url, issue_state, last_comment_id, last_outgoing_message_id,
+          COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: update-github-issue-state
 UPDATE integration_github_issues
@@ -78,11 +129,14 @@ WHERE repo = $1 AND issue_number = $2;
 
 -- name: update-github-issue-conversation
 UPDATE integration_github_issues
-SET conversation_uuid = $3, updated_at = NOW()
+SET conversation_uuid = $3, claim_token = NULL, claimed_at = NULL, updated_at = NOW()
 WHERE repo = $1 AND issue_number = $2;
 
 -- name: delete-github-issue
 DELETE FROM integration_github_issues WHERE repo = $1 AND issue_number = $2;
+
+-- name: get-conversation-by-github-issue
+SELECT uuid FROM conversations WHERE custom_attributes->>'github_issue' = $1 LIMIT 1;
 
 -- name: get-github-repo
 SELECT repo, baselined, created_at, updated_at FROM integration_github_repos WHERE repo = $1;

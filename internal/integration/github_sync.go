@@ -81,6 +81,9 @@ func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githu
 		m.lo.Error("error listing GitHub issues", "repo", repo, "error", err)
 		return
 	}
+	if len(issues) >= gitHubMaxIssuePages*gitHubIssuesPage {
+		m.lo.Warn("GitHub issue listing hit the page limit, older issues may not be synced", "repo", repo, "issues", len(issues))
+	}
 
 	repoState, err := m.getGitHubRepo(repo)
 	if err != nil {
@@ -121,7 +124,11 @@ func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githu
 			m.lo.Error("error reading GitHub issue mapping", "repo", repo, "number", issue.Number, "error", err)
 			continue
 		}
-		if existing == nil {
+		// An existing row without a conversation is either a baseline entry
+		// (never imported) or a claim left by a crashed import. Only the latter
+		// is retried, once its lease expired.
+		recoverable := existing != nil && claimRecoverable(existing.ConversationUUID, existing.ClaimToken, existing.ClaimedAt, time.Now(), importClaimLease)
+		if existing == nil || recoverable {
 			m.createGitHubTicket(ctx, cfg, gh, repo, issue)
 			continue
 		}
@@ -135,42 +142,21 @@ func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githu
 
 // createGitHubTicket imports a GitHub issue as a contact-initiated conversation.
 //
-// The mapping row is claimed atomically before anything is created, so a
-// re-delivered webhook or a concurrent reconcile can never create a second
-// conversation for the same issue. Everything this attempt creates is removed
-// again if the import fails.
+// The mapping row is claimed atomically right before the conversation is
+// created, so a re-delivered webhook or a concurrent reconcile can never create
+// a second conversation for the same issue. The claim carries a lease: if the
+// process dies before linking the conversation, the next pass takes the claim
+// over instead of leaving the issue stuck. Everything this attempt creates is
+// removed again if the import fails.
 func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *githubClient, repo string, issue githubIssue) {
 	if cfg.InboxID <= 0 {
 		m.lo.Error("integration inbox is not configured, cannot import GitHub issues")
 		return
 	}
 
-	claimed, err := m.claimGitHubIssue(repo, issue.Number, issue.HTMLURL, issue.State)
-	if err != nil {
-		m.lo.Error("error claiming GitHub issue", "repo", repo, "number", issue.Number, "error", err)
-		return
-	}
-	if claimed == nil {
-		m.lo.Debug("GitHub issue is already tracked, skipping import", "repo", repo, "number", issue.Number)
-		return
-	}
-
-	// rollback only removes what this attempt created.
-	rollback := func(uuid string) {
-		if err := m.deleteGitHubIssue(repo, issue.Number); err != nil {
-			m.lo.Error("error rolling back GitHub issue claim", "repo", repo, "number", issue.Number, "error", err)
-		}
-		if uuid != "" {
-			if err := m.convo.DeleteConversation(uuid); err != nil {
-				m.lo.Error("error deleting conversation after import failure", "conversation_uuid", uuid, "error", err)
-			}
-		}
-	}
-
 	actor, err := m.systemUser()
 	if err != nil {
 		m.lo.Error("error fetching system user for integration", "error", err)
-		rollback("")
 		return
 	}
 
@@ -199,8 +185,47 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 	}
 	if err := m.users.ResolveContact(&contact, umodels.ContactSync); err != nil {
 		m.lo.Error("error resolving GitHub contact", "repo", repo, "number", issue.Number, "error", err)
-		rollback("")
 		return
+	}
+
+	// Claim last: everything before this point is idempotent, so the claim
+	// window (where a crash would leave a pending row) is as small as possible.
+	claimed, recovered, err := m.claimGitHubIssue(repo, issue.Number, issue.HTMLURL, issue.State)
+	if err != nil {
+		m.lo.Error("error claiming GitHub issue", "repo", repo, "number", issue.Number, "error", err)
+		return
+	}
+	if claimed == nil {
+		m.lo.Debug("GitHub issue is already tracked or being imported, skipping", "repo", repo, "number", issue.Number)
+		return
+	}
+
+	// A previous attempt may have created the conversation before it died.
+	// Reuse it instead of creating a duplicate.
+	if recovered {
+		uuid, err := m.findGitHubConversation(issue.HTMLURL)
+		if err != nil {
+			m.lo.Error("error looking up the conversation of a crashed GitHub import", "repo", repo, "number", issue.Number, "error", err)
+			return
+		}
+		if uuid != "" {
+			if err := m.completeGitHubImport(cfg, actor, contact.ID, repo, issue, body, findings, uuid, false); err != nil {
+				m.lo.Error("error completing a recovered GitHub import", "repo", repo, "number", issue.Number, "conversation_uuid", uuid, "error", err)
+			}
+			return
+		}
+	}
+
+	// rollback only removes what this attempt created.
+	rollback := func(uuid string) {
+		if err := m.deleteGitHubIssue(repo, issue.Number); err != nil {
+			m.lo.Error("error rolling back GitHub issue claim", "repo", repo, "number", issue.Number, "error", err)
+		}
+		if uuid != "" {
+			if err := m.convo.DeleteConversation(uuid); err != nil {
+				m.lo.Error("error deleting conversation after import failure", "conversation_uuid", uuid, "error", err)
+			}
+		}
 	}
 
 	attributes := map[string]any{
@@ -229,20 +254,35 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 		return
 	}
 
-	if err := m.updateGitHubIssueConversation(repo, issue.Number, uuid); err != nil {
-		m.lo.Error("error linking conversation to GitHub issue", "repo", repo, "number", issue.Number, "error", err)
+	if err := m.completeGitHubImport(cfg, actor, contact.ID, repo, issue, body, findings, uuid, true); err != nil {
+		m.lo.Error("error completing GitHub import", "repo", repo, "number", issue.Number, "conversation_uuid", uuid, "error", err)
 		rollback(uuid)
 		return
 	}
+}
 
-	// The body is stored as text, not HTML: GitHub bodies are Markdown written
-	// by strangers, and rendering them as HTML would turn links and remote
-	// images into a phishing and tracking vector.
-	content := fmt.Sprintf("%s\n\n---\n来源：GitHub %s#%d\n链接：%s", body, repo, issue.Number, issue.HTMLURL)
-	if _, err := m.convo.CreateContactMessage(nil, contact.ID, uuid, content, cmodels.ContentTypeText, true, "", actor.ID); err != nil {
-		m.lo.Error("error creating first message for GitHub issue", "conversation_uuid", uuid, "error", err)
-		rollback(uuid)
-		return
+// completeGitHubImport writes the issue body, links the mapping and tags the
+// conversation. The mapping is linked last, so a crash before that point leaves
+// a claim that the next pass recovers through the conversation's github_issue
+// attribute instead of creating a duplicate conversation.
+func (m *Manager) completeGitHubImport(cfg Config, actor umodels.User, contactID int, repo string, issue githubIssue, body string, findings []string, uuid string, isNew bool) error {
+	messages, _, err := m.convo.GetConversationMessages(uuid, 1, 1, nil, nil)
+	if err != nil {
+		return err
+	}
+
+	if len(messages) == 0 {
+		// The body is stored as text, not HTML: GitHub bodies are Markdown
+		// written by strangers, and rendering them as HTML would turn links and
+		// remote images into a phishing and tracking vector.
+		content := fmt.Sprintf("%s\n\n---\n来源：GitHub %s#%d\n链接：%s", body, repo, issue.Number, issue.HTMLURL)
+		if _, err := m.convo.CreateContactMessage(nil, contactID, uuid, content, cmodels.ContentTypeText, isNew, "", actor.ID); err != nil {
+			return err
+		}
+	}
+
+	if err := m.updateGitHubIssueConversation(repo, issue.Number, uuid); err != nil {
+		return err
 	}
 
 	if conv, err := m.convo.GetConversation(0, uuid, ""); err == nil {
@@ -250,6 +290,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 	}
 	m.auditRedaction(actor, uuid, findings, fmt.Sprintf("GitHub %s#%d", repo, issue.Number))
 	m.lo.Info("imported GitHub issue", "repo", repo, "number", issue.Number, "conversation_uuid", uuid)
+	return nil
 }
 
 // syncGitHubOutbound pushes new public agent replies as issue comments.
@@ -307,6 +348,7 @@ func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) (
 	const maxPages = 20
 
 	messages := []cmodels.Message{}
+	truncated := true
 	for page := 1; page <= maxPages; page++ {
 		batch, _, err := m.convo.GetConversationMessages(conversationUUID, page, pageSize, boolPtr(false), []string{cmodels.MessageOutgoing})
 		if err != nil {
@@ -322,8 +364,14 @@ func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) (
 			messages = append(messages, message)
 		}
 		if reached || len(batch) < pageSize {
+			truncated = false
 			break
 		}
+	}
+	if truncated {
+		m.lo.Warn("GitHub outbound sync hit the page limit, older replies may be skipped",
+			"conversation_uuid", conversationUUID,
+			"messages", len(messages))
 	}
 
 	slices.Reverse(messages)

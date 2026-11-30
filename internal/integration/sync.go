@@ -38,7 +38,7 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 	if cfg.GitLabEnabled {
 		gl := newGitLabClient(cfg)
 		m.syncTicketToGitLab(ctx, cfg, gl, conv)
-		if mapping, err := m.getGitLabIssue(conv.UUID); err == nil && mapping != nil {
+		if mapping, err := m.getGitLabIssue(conv.UUID); err == nil && mapping != nil && mapping.IssueIID > 0 {
 			m.syncSLAForConversation(ctx, cfg, gl, conv, *mapping)
 		}
 	}
@@ -105,49 +105,55 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		return
 	}
 
-	// Fast path: most conversations already have an issue.
-	if existing, err := m.getGitLabIssue(conv.UUID); err != nil {
-		m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
-		return
-	} else if existing != nil {
-		return
-	}
-
-	// Issue creation talks to GitLab and then stores the mapping, so it must
-	// not run twice for the same conversation: the advisory lock covers
-	// concurrent workers and app instances. Losing the lock means another
-	// worker is creating the issue right now, so this pass just skips.
-	release, locked, err := m.tryAdvisoryLock(ctx, "gitlab-issue:"+conv.UUID)
-	if err != nil {
-		m.lo.Error("error locking GitLab issue creation", "conversation_uuid", conv.UUID, "error", err)
-		return
-	}
-	if !locked {
-		return
-	}
-	defer release()
-
-	// Re-check under the lock: another worker may have created it meanwhile.
-	if existing, err := m.getGitLabIssue(conv.UUID); err != nil {
-		m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
-		return
-	} else if existing != nil {
-		return
-	}
-
 	// A mapping stored by the previous external adapter is adopted as is.
 	if issueURL, _ := attrs["gitlab_issue"].(string); issueURL != "" {
 		m.registerGitLabMappingFromAttr(ctx, cfg, gl, conv, issueURL)
 		return
 	}
 
+	// Most events are for conversations that never carried the trigger tag;
+	// check it before touching the mapping table.
 	if cfg.GitLabTriggerTag == "" || !slices.Contains(conversationTags(conv), cfg.GitLabTriggerTag) {
 		return
+	}
+
+	// A local claim is written before the GitLab call and carries a lease, so a
+	// crash between creating the issue and storing its IID is recoverable: the
+	// next pass takes the claim over and looks the issue up instead of creating
+	// a duplicate.
+	claim, owned, recovered, err := m.acquireGitLabClaim(conv.UUID, cfg.GitLabProject)
+	if err != nil {
+		m.lo.Error("error claiming GitLab issue creation", "conversation_uuid", conv.UUID, "error", err)
+		return
+	}
+	if !owned {
+		return
+	}
+
+	subject := strings.TrimSpace(conv.Subject.String)
+	if subject == "" {
+		subject = "(无标题)"
+	}
+	title := fmt.Sprintf("[LibreDesk #%s] %s", reference(conv), subject)
+
+	// The previous attempt may have created the issue before it died.
+	if recovered {
+		issue, err := gl.findIssueByTitle(ctx, title)
+		if err != nil {
+			m.lo.Error("error looking up GitLab issue after a crashed import", "conversation_uuid", conv.UUID, "error", err)
+			m.releaseGitLabClaim(conv.UUID, claim.ClaimToken)
+			return
+		}
+		if issue != nil {
+			m.adoptGitLabIssue(ctx, cfg, gl, conv, *issue)
+			return
+		}
 	}
 
 	messages, err := m.convo.GetAllConversationMessages(conv.UUID, boolPtr(false), []string{cmodels.MessageIncoming}, 100)
 	if err != nil {
 		m.lo.Error("error loading conversation messages for GitLab", "conversation_uuid", conv.UUID, "error", err)
+		m.releaseGitLabClaim(conv.UUID, claim.ClaimToken)
 		return
 	}
 	body, findings := m.redactText(ctx, cfg, firstIncomingText(messages))
@@ -155,28 +161,27 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		body = "（客户正文为空）"
 	}
 
-	subject := strings.TrimSpace(conv.Subject.String)
-	if subject == "" {
-		subject = "(无标题)"
-	}
 	description := body + "\n\n---\n\n" + strings.Join([]string{
 		fmt.Sprintf("LibreDesk 工单：%s（%s）", reference(conv), html.EscapeString(subject)),
 		fmt.Sprintf("工单链接：%s/inboxes/all/conversation/%s", cfg.RootURL, conv.UUID),
 		"说明：客户联系方式与敏感信息已脱敏，请通过工单系统回复客户。",
 	}, "\n")
 
-	issue, err := gl.createIssue(ctx, fmt.Sprintf("[LibreDesk #%s] %s", reference(conv), subject), description, cfg.GitLabLabels)
+	issue, err := gl.createIssue(ctx, title, description, cfg.GitLabLabels)
 	if err != nil {
 		m.lo.Error("error creating GitLab issue", "conversation_uuid", conv.UUID, "error", err)
+		m.releaseGitLabClaim(conv.UUID, claim.ClaimToken)
 		return
 	}
 	if issue.IID == 0 {
 		m.lo.Error("GitLab issue response has no IID", "conversation_uuid", conv.UUID)
+		m.releaseGitLabClaim(conv.UUID, claim.ClaimToken)
 		return
 	}
 
 	m.addGitLabIssueToAttrs(conv, issue.WebURL)
 	if _, err := m.insertGitLabIssue(conv.UUID, cfg.GitLabProject, issue.IID, issue.WebURL, issue.State, 0); err != nil {
+		// The claim stays behind so the next pass can adopt the issue by title.
 		m.lo.Error("error storing GitLab issue mapping", "conversation_uuid", conv.UUID, "error", err)
 		return
 	}
@@ -185,6 +190,29 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	if actor, err := m.systemUser(); err == nil {
 		m.auditRedaction(actor, conv.UUID, findings, "工单正文")
 	}
+}
+
+// adoptGitLabIssue attaches an issue created by an earlier, interrupted import
+// and baselines its notes so the history is not replayed into the conversation.
+func (m *Manager) adoptGitLabIssue(ctx context.Context, cfg Config, gl *gitlabClient, conv cmodels.Conversation, issue gitlabIssue) {
+	notes, err := gl.listNotes(ctx, issue.IID)
+	if err != nil {
+		m.lo.Error("error reading notes of the recovered GitLab issue", "conversation_uuid", conv.UUID, "issue_iid", issue.IID, "error", err)
+		return
+	}
+	var lastNoteID int64
+	for _, note := range notes {
+		lastNoteID = max(lastNoteID, note.ID)
+	}
+
+	m.addGitLabIssueToAttrs(conv, issue.WebURL)
+	if _, err := m.insertGitLabIssue(conv.UUID, cfg.GitLabProject, issue.IID, issue.WebURL, issue.State, lastNoteID); err != nil {
+		m.lo.Error("error storing recovered GitLab issue mapping", "conversation_uuid", conv.UUID, "issue_iid", issue.IID, "error", err)
+		return
+	}
+	m.lo.Info("adopted GitLab issue created by an interrupted import",
+		"conversation_uuid", conv.UUID,
+		"issue_iid", issue.IID)
 }
 
 // registerGitLabMappingFromAttr adopts an issue URL stored by the previous

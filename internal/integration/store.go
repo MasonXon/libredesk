@@ -16,6 +16,9 @@ type queries struct {
 	GetGitLabIssueByProjectIID   *sqlx.Stmt `query:"get-gitlab-issue-by-project-iid"`
 	ListGitLabIssues             *sqlx.Stmt `query:"list-gitlab-issues"`
 	InsertGitLabIssue            *sqlx.Stmt `query:"insert-gitlab-issue"`
+	ClaimGitLabIssue             *sqlx.Stmt `query:"claim-gitlab-issue"`
+	TakeGitLabClaim              *sqlx.Stmt `query:"take-gitlab-claim"`
+	DeleteGitLabClaim            *sqlx.Stmt `query:"delete-gitlab-claim"`
 	UpdateGitLabIssueCursor      *sqlx.Stmt `query:"update-gitlab-issue-cursor"`
 
 	GetGitHubIssue            *sqlx.Stmt `query:"get-github-issue"`
@@ -23,10 +26,12 @@ type queries struct {
 	ListGitHubIssuesByConv    *sqlx.Stmt `query:"list-github-issues-by-conversation"`
 	InsertGitHubIssue         *sqlx.Stmt `query:"insert-github-issue"`
 	ClaimGitHubIssue          *sqlx.Stmt `query:"claim-github-issue"`
+	TakeGitHubClaim           *sqlx.Stmt `query:"take-github-claim"`
 	UpdateGitHubIssueState    *sqlx.Stmt `query:"update-github-issue-state"`
 	UpdateGitHubIssueCursors  *sqlx.Stmt `query:"update-github-issue-cursors"`
 	UpdateGitHubIssueConv     *sqlx.Stmt `query:"update-github-issue-conversation"`
 	DeleteGitHubIssue         *sqlx.Stmt `query:"delete-github-issue"`
+	GetConversationByGHIssue  *sqlx.Stmt `query:"get-conversation-by-github-issue"`
 	GetGitHubRepo             *sqlx.Stmt `query:"get-github-repo"`
 	UpsertGitHubRepoBaselined *sqlx.Stmt `query:"upsert-github-repo-baselined"`
 
@@ -138,16 +143,121 @@ func (m *Manager) insertGitHubIssue(repo string, number int, conversationUUID, u
 }
 
 // claimGitHubIssue reserves a GitHub issue for import, returning nil when a
-// mapping (baselined or imported) already exists.
-func (m *Manager) claimGitHubIssue(repo string, number int, url, state string) (*models.GitHubIssue, error) {
-	var issue models.GitHubIssue
-	if err := m.q.ClaimGitHubIssue.Get(&issue, repo, number, url, state); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
+// mapping (baselined or imported) already exists or another worker holds a live
+// claim. recovered reports that a crashed import's claim was taken over, so the
+// caller must check whether its conversation was already created.
+func (m *Manager) claimGitHubIssue(repo string, number int, url, state string) (issue *models.GitHubIssue, recovered bool, err error) {
+	token, err := newClaimToken()
+	if err != nil {
+		return nil, false, err
 	}
-	return &issue, nil
+
+	var claimed models.GitHubIssue
+	if err := m.q.ClaimGitHubIssue.Get(&claimed, repo, number, url, state, token); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, false, err
+		}
+
+		existing, err := m.getGitHubIssue(repo, number)
+		if err != nil || existing == nil {
+			return nil, false, err
+		}
+		if !claimRecoverable(existing.ConversationUUID, existing.ClaimToken, existing.ClaimedAt, time.Now(), importClaimLease) {
+			return nil, false, nil
+		}
+
+		if err := m.q.TakeGitHubClaim.Get(&claimed, repo, number, url, state, token, existing.ClaimToken); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		return &claimed, true, nil
+	}
+	return &claimed, false, nil
+}
+
+// findGitHubConversation returns the conversation carrying the github_issue
+// attribute, or "" when there is none. It recovers a conversation created by an
+// import that crashed before linking its mapping.
+func (m *Manager) findGitHubConversation(issueURL string) (string, error) {
+	var uuid string
+	if err := m.q.GetConversationByGHIssue.Get(&uuid, issueURL); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	return uuid, nil
+}
+
+// acquireGitLabClaim reserves a conversation for GitLab issue creation. owned
+// is false when the conversation already has an issue or another worker holds a
+// live claim. recovered reports that a crashed import's claim was taken over,
+// in which case the issue may already exist and must be looked up first.
+func (m *Manager) acquireGitLabClaim(conversationUUID, project string) (claim *models.GitLabIssue, owned, recovered bool, err error) {
+	existing, err := m.getGitLabIssue(conversationUUID)
+	if err != nil {
+		return nil, false, false, err
+	}
+	if existing != nil {
+		return m.recoverGitLabClaim(existing)
+	}
+
+	token, err := newClaimToken()
+	if err != nil {
+		return nil, false, false, err
+	}
+
+	var inserted models.GitLabIssue
+	if err := m.q.ClaimGitLabIssue.Get(&inserted, conversationUUID, project, token); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, false, false, err
+		}
+		// Lost the insert race; re-read and try to take over a stale claim.
+		existing, err = m.getGitLabIssue(conversationUUID)
+		if err != nil || existing == nil {
+			return nil, false, false, err
+		}
+		return m.recoverGitLabClaim(existing)
+	}
+	return &inserted, true, false, nil
+}
+
+// recoverGitLabClaim takes over a stale, pending claim.
+func (m *Manager) recoverGitLabClaim(existing *models.GitLabIssue) (*models.GitLabIssue, bool, bool, error) {
+	if existing.IssueIID > 0 {
+		return nil, false, false, nil
+	}
+	if !claimRecoverable(existing.ConversationUUID, existing.ClaimToken, existing.ClaimedAt, time.Now(), importClaimLease) {
+		return nil, false, false, nil
+	}
+
+	token, err := newClaimToken()
+	if err != nil {
+		return nil, false, false, err
+	}
+
+	var claim models.GitLabIssue
+	if err := m.q.TakeGitLabClaim.Get(&claim, existing.ConversationUUID, token, existing.ClaimToken); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+	return &claim, true, true, nil
+}
+
+// releaseGitLabClaim drops this attempt's pending claim, leaving the
+// conversation free for the next pass. The token makes sure a claim taken over
+// by another worker is not deleted.
+func (m *Manager) releaseGitLabClaim(conversationUUID, token string) {
+	if token == "" {
+		return
+	}
+	if _, err := m.q.DeleteGitLabClaim.Exec(conversationUUID, token); err != nil {
+		m.lo.Error("error releasing GitLab issue claim", "conversation_uuid", conversationUUID, "error", err)
+	}
 }
 
 // updateGitHubIssueState stores the latest issue state and URL.

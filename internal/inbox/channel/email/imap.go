@@ -202,21 +202,20 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 		return nil
 	}
 
-	// Fetch envelope and headers needed for auto-reply detection.
+	// Fetch envelope and the full header block.
+	//
+	// Deliberately NOT narrowed with HeaderFields: go-imap encodes that list as
+	// quoted strings (BODY.PEEK[HEADER.FIELDS ("AUTO-SUBMITTED" ...)]), and some
+	// IMAP servers reject it with "BAD invalid command or parameters" (Aliyun
+	// enterprise mail does). The header block is a few KB at most, and the
+	// auto-reply / loop / alias headers are read from it below.
 	fetchOptions := &imap.FetchOptions{
 		Envelope: true,
 		UID:      true,
 		BodySection: []*imap.FetchItemBodySection{
 			{
 				Specifier: imap.PartSpecifierHeader,
-				HeaderFields: []string{
-					headerAutoSubmitted,
-					headerAutoreply,
-					headerLibredeskLoopPrevention,
-					headerAliasVerification,
-					headerMessageID,
-				},
-				Peek: true,
+				Peek:      true,
 			},
 		},
 	}

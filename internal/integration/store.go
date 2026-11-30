@@ -43,6 +43,14 @@ type queries struct {
 	ListConversationsByTag    *sqlx.Stmt `query:"list-conversations-by-tag"`
 	ListConversationsWithAttr *sqlx.Stmt `query:"list-conversations-with-custom-attribute"`
 	GetMaxOutgoingMessageID   *sqlx.Stmt `query:"get-max-outgoing-message-id"`
+
+	ListIntegrations         *sqlx.Stmt `query:"list-integrations"`
+	ListIntegrationSummaries *sqlx.Stmt `query:"list-integrations-summary"`
+	GetIntegration           *sqlx.Stmt `query:"get-integration"`
+	InsertIntegration        *sqlx.Stmt `query:"insert-integration"`
+	UpdateIntegration        *sqlx.Stmt `query:"update-integration"`
+	DeleteIntegration        *sqlx.Stmt `query:"delete-integration"`
+	ToggleIntegration        *sqlx.Stmt `query:"toggle-integration"`
 }
 
 type conversationAttr struct {

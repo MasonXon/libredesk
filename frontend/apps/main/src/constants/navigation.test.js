@@ -1,28 +1,39 @@
 import { describe, expect, it } from 'vitest'
 import { adminNavItems } from './navigation.js'
 
-const workspaceGroup = adminNavItems.find((item) => item.titleKey === 'globals.terms.workspace')
 const integrationsGroup = adminNavItems.find((item) =>
   item.children?.some((child) => child.href === '/admin/webhooks')
 )
-const integrationItem = integrationsGroup.children.find(
-  (child) => child.href === '/admin/integrations'
-)
 
 describe('admin navigation', () => {
-  it('puts integration settings in the integrations group', () => {
-    expect(integrationItem).toEqual({
-      titleKey: 'admin.integrations.settings',
-      href: '/admin/integrations',
-      permission: 'integrations:manage',
-      icon: 'Plug'
-    })
-    expect(integrationsGroup.children[0]).toBe(integrationItem)
+  it('lists integrations before webhooks and context links', () => {
+    expect(integrationsGroup.children.map((child) => child.href)).toEqual([
+      '/admin/integrations/gitlab',
+      '/admin/integrations/github',
+      '/admin/webhooks',
+      '/admin/context-links'
+    ])
   })
 
-  it('removes integration settings from the workspace group', () => {
-    expect(workspaceGroup.children.some((child) => child.href === '/admin/integrations')).toBe(
-      false
-    )
+  it('configures GitLab and GitHub integration entries', () => {
+    expect(integrationsGroup.children[0]).toEqual({
+      titleKey: 'admin.integrations.gitlab',
+      href: '/admin/integrations/gitlab',
+      createRouteName: 'new-gitlab-integration',
+      permission: 'integrations:manage',
+      icon: 'Gitlab'
+    })
+    expect(integrationsGroup.children[1]).toEqual({
+      titleKey: 'admin.integrations.github',
+      href: '/admin/integrations/github',
+      createRouteName: 'new-github-integration',
+      permission: 'integrations:manage',
+      icon: 'Github'
+    })
+  })
+
+  it('no longer links to the old integration settings page', () => {
+    const hrefs = adminNavItems.flatMap((item) => item.children ?? []).map((child) => child.href)
+    expect(hrefs).not.toContain('/admin/integrations')
   })
 })

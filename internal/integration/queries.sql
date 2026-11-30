@@ -204,3 +204,193 @@ SELECT COALESCE(MAX(m.id), 0)
 FROM conversation_messages m
 JOIN conversations c ON c.id = m.conversation_id
 WHERE c.uuid = $1 AND m.type = 'outgoing' AND m.private = FALSE;
+
+-- name: list-integrations
+SELECT
+    id,
+    created_at,
+    updated_at,
+    provider,
+    name,
+    enabled,
+    sync_interval,
+    inbox_id,
+    mail_customer,
+    close_on_close,
+    closed_status,
+    sla_warn_before,
+    redaction_enabled,
+    redaction_terms,
+    ai_redaction_enabled,
+    ai_redaction_url,
+    ai_redaction_key,
+    ai_redaction_model,
+    api_token,
+    webhook_secret,
+    config
+FROM integrations
+WHERE ($1::text = '' OR provider = $1::text)
+ORDER BY id;
+
+-- name: list-integrations-summary
+-- Secret-free list for the admin UI. Has_token is computed from the encrypted
+-- column without decrypting it, so a damaged secret cannot break the list.
+SELECT
+    id,
+    created_at,
+    updated_at,
+    provider,
+    name,
+    enabled,
+    sync_interval,
+    inbox_id,
+    (api_token <> '') AS has_token
+FROM integrations
+WHERE ($1::text = '' OR provider = $1::text)
+ORDER BY id;
+
+-- name: get-integration
+SELECT
+    id,
+    created_at,
+    updated_at,
+    provider,
+    name,
+    enabled,
+    sync_interval,
+    inbox_id,
+    mail_customer,
+    close_on_close,
+    closed_status,
+    sla_warn_before,
+    redaction_enabled,
+    redaction_terms,
+    ai_redaction_enabled,
+    ai_redaction_url,
+    ai_redaction_key,
+    ai_redaction_model,
+    api_token,
+    webhook_secret,
+    config
+FROM integrations
+WHERE id = $1;
+
+-- name: insert-integration
+INSERT INTO integrations (
+    provider,
+    name,
+    enabled,
+    sync_interval,
+    inbox_id,
+    mail_customer,
+    close_on_close,
+    closed_status,
+    sla_warn_before,
+    redaction_enabled,
+    redaction_terms,
+    ai_redaction_enabled,
+    ai_redaction_url,
+    ai_redaction_key,
+    ai_redaction_model,
+    api_token,
+    webhook_secret,
+    config
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb
+)
+RETURNING
+    id,
+    created_at,
+    updated_at,
+    provider,
+    name,
+    enabled,
+    sync_interval,
+    inbox_id,
+    mail_customer,
+    close_on_close,
+    closed_status,
+    sla_warn_before,
+    redaction_enabled,
+    redaction_terms,
+    ai_redaction_enabled,
+    ai_redaction_url,
+    ai_redaction_key,
+    ai_redaction_model,
+    api_token,
+    webhook_secret,
+    config;
+
+-- name: update-integration
+UPDATE integrations SET
+    name = $2,
+    enabled = $3,
+    sync_interval = $4,
+    inbox_id = $5,
+    mail_customer = $6,
+    close_on_close = $7,
+    closed_status = $8,
+    sla_warn_before = $9,
+    redaction_enabled = $10,
+    redaction_terms = $11,
+    ai_redaction_enabled = $12,
+    ai_redaction_url = $13,
+    ai_redaction_key = $14,
+    ai_redaction_model = $15,
+    api_token = $16,
+    webhook_secret = $17,
+    config = $18::jsonb,
+    updated_at = NOW()
+WHERE id = $1
+RETURNING
+    id,
+    created_at,
+    updated_at,
+    provider,
+    name,
+    enabled,
+    sync_interval,
+    inbox_id,
+    mail_customer,
+    close_on_close,
+    closed_status,
+    sla_warn_before,
+    redaction_enabled,
+    redaction_terms,
+    ai_redaction_enabled,
+    ai_redaction_url,
+    ai_redaction_key,
+    ai_redaction_model,
+    api_token,
+    webhook_secret,
+    config;
+
+-- name: delete-integration
+DELETE FROM integrations WHERE id = $1;
+
+-- name: toggle-integration
+UPDATE integrations
+SET enabled = NOT enabled, updated_at = NOW()
+WHERE id = $1
+RETURNING
+    id,
+    created_at,
+    updated_at,
+    provider,
+    name,
+    enabled,
+    sync_interval,
+    inbox_id,
+    mail_customer,
+    close_on_close,
+    closed_status,
+    sla_warn_before,
+    redaction_enabled,
+    redaction_terms,
+    ai_redaction_enabled,
+    ai_redaction_url,
+    ai_redaction_key,
+    ai_redaction_model,
+    api_token,
+    webhook_secret,
+    config;

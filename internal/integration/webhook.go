@@ -88,13 +88,10 @@ func VerifyGitHubSignature(body []byte, signature, secret string) bool {
 	return hmac.Equal([]byte(expected), []byte(signature))
 }
 
-// HandleGitLabWebhook processes a GitLab webhook payload. Notes on tracked
-// issues are imported into the conversation, closed issues close the ticket.
-func (m *Manager) HandleGitLabWebhook(ctx context.Context, body []byte) error {
-	cfg, err := m.currentConfig()
-	if err != nil {
-		return err
-	}
+// HandleGitLabWebhook processes a GitLab webhook payload for one instance.
+// Notes on tracked issues are imported into the conversation, closed issues
+// close the ticket.
+func (m *Manager) HandleGitLabWebhook(ctx context.Context, cfg Config, body []byte) error {
 	if !cfg.GitLabEnabled {
 		return ErrWebhookNotConfigured
 	}
@@ -102,6 +99,9 @@ func (m *Manager) HandleGitLabWebhook(ctx context.Context, body []byte) error {
 	var payload gitlabWebhookPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return fmt.Errorf("decoding GitLab webhook payload: %w", err)
+	}
+	if payload.Project.PathWithNamespace != cfg.GitLabProject {
+		return nil
 	}
 
 	switch payload.ObjectKind {
@@ -177,13 +177,9 @@ func gitLabNoteURL(payload gitlabWebhookPayload) string {
 	return payload.ObjectAttributes.WebURL
 }
 
-// HandleGitHubWebhook processes a GitHub webhook payload. New issues become
-// tickets, comments are imported as private notes.
-func (m *Manager) HandleGitHubWebhook(ctx context.Context, event string, body []byte) error {
-	cfg, err := m.currentConfig()
-	if err != nil {
-		return err
-	}
+// HandleGitHubWebhook processes a GitHub webhook payload for one instance.
+// New issues become tickets, comments are imported as private notes.
+func (m *Manager) HandleGitHubWebhook(ctx context.Context, cfg Config, event string, body []byte) error {
 	if !cfg.GitHubEnabled {
 		return ErrWebhookNotConfigured
 	}

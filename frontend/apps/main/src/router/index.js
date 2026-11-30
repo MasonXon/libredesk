@@ -198,9 +198,57 @@ const routes = [
           },
           {
             path: 'integrations',
-            name: 'integrations',
-            component: () => import('@main/views/admin/integrations/Integrations.vue'),
-            meta: { titleKey: 'admin.integrations.settings' }
+            redirect: { name: 'gitlab-integration-list' }
+          },
+          {
+            path: 'integrations/gitlab',
+            component: () => import('@main/views/admin/integrations/IntegrationShell.vue'),
+            meta: { titleKey: 'admin.integrations.gitlab', provider: 'gitlab' },
+            children: [
+              {
+                path: '',
+                name: 'gitlab-integration-list',
+                component: () => import('@main/views/admin/integrations/IntegrationList.vue')
+              },
+              {
+                path: 'new',
+                name: 'new-gitlab-integration',
+                component: () => import('@main/views/admin/integrations/CreateEditIntegration.vue'),
+                meta: { titleKey: 'admin.integrations.new' }
+              },
+              {
+                path: ':id/edit',
+                props: true,
+                name: 'edit-gitlab-integration',
+                component: () => import('@main/views/admin/integrations/CreateEditIntegration.vue'),
+                meta: { titleKey: 'admin.integrations.edit' }
+              }
+            ]
+          },
+          {
+            path: 'integrations/github',
+            component: () => import('@main/views/admin/integrations/IntegrationShell.vue'),
+            meta: { titleKey: 'admin.integrations.github', provider: 'github' },
+            children: [
+              {
+                path: '',
+                name: 'github-integration-list',
+                component: () => import('@main/views/admin/integrations/IntegrationList.vue')
+              },
+              {
+                path: 'new',
+                name: 'new-github-integration',
+                component: () => import('@main/views/admin/integrations/CreateEditIntegration.vue'),
+                meta: { titleKey: 'admin.integrations.new' }
+              },
+              {
+                path: ':id/edit',
+                props: true,
+                name: 'edit-github-integration',
+                component: () => import('@main/views/admin/integrations/CreateEditIntegration.vue'),
+                meta: { titleKey: 'admin.integrations.edit' }
+              }
+            ]
           },
           {
             path: 'ai',

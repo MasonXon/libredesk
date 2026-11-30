@@ -45,8 +45,14 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.PUT("/api/v1/settings/general", perm(clearsHCCache(handleUpdateGeneralSettings), "general_settings:manage"))
 	g.GET("/api/v1/settings/notifications/email", perm(handleGetEmailNotificationSettings, "notification_settings:manage"))
 	g.PUT("/api/v1/settings/notifications/email", perm(handleUpdateEmailNotificationSettings, "notification_settings:manage"))
-	g.GET("/api/v1/settings/integrations", perm(handleGetIntegrationSettings, "integrations:manage"))
-	g.PUT("/api/v1/settings/integrations", perm(handleUpdateIntegrationSettings, "integrations:manage"))
+
+	// Integration instances.
+	g.GET("/api/v1/integrations", perm(handleGetIntegrations, "integrations:manage"))
+	g.GET("/api/v1/integrations/{id}", perm(handleGetIntegration, "integrations:manage"))
+	g.POST("/api/v1/integrations", perm(handleCreateIntegration, "integrations:manage"))
+	g.PUT("/api/v1/integrations/{id}", perm(handleUpdateIntegration, "integrations:manage"))
+	g.PUT("/api/v1/integrations/{id}/toggle", perm(handleToggleIntegration, "integrations:manage"))
+	g.DELETE("/api/v1/integrations/{id}", perm(handleDeleteIntegration, "integrations:manage"))
 
 	// OpenID connect single sign-on.
 	g.GET("/api/v1/oidc", perm(handleGetAllOIDC, "oidc:manage"))
@@ -407,8 +413,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/webhooks/whatsapp/{inbox_id}", handleWhatsAppWebhookEvent)
 
 	// Inbound issue tracker webhooks (GitLab/GitHub), authenticated by a shared secret.
-	g.POST("/webhooks/integrations/gitlab", rateLimit(handleGitLabIntegrationWebhook, "integration_webhook"))
-	g.POST("/webhooks/integrations/github", rateLimit(handleGitHubIntegrationWebhook, "integration_webhook"))
+	g.POST("/webhooks/integrations/{provider}/{id}", rateLimit(handleIntegrationWebhook, "integration_webhook"))
 
 	g.GET("/api/v1/whatsapp/contacts/{contact_id}/open-conversation", perm(handleGetWhatsAppOpenConversation, "conversations:read"))
 

@@ -1,110 +1,146 @@
 // @vitest-environment jsdom
-import { describe, test, expect } from 'vitest'
-import { createFormSchema } from './formSchema'
+import { describe, expect, test } from 'vitest'
+import { buildIntegrationPayload, createFormSchema } from './formSchema'
 
 const mockT = (key) => key
-const schema = createFormSchema(mockT)
 
-const validForm = {
+const baseForm = {
+  name: 'Production',
+  enabled: true,
   sync_interval: '60s'
 }
 
+const issuePaths = (result) => result.error.issues.map((issue) => issue.path[0])
+
 describe('Integrations Form Schema', () => {
-  test('valid minimal form', () => {
-    expect(() => schema.parse(validForm)).not.toThrow()
+  test('accepts a valid GitLab integration', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
+    const result = schema.safeParse({
+      ...baseForm,
+      project: 'group/project',
+      api_token: 'token'
+    })
+    expect(result.success).toBe(true)
   })
 
-  test('accepts h/m/s durations', () => {
-    for (const interval of ['30s', '5m', '1h']) {
-      expect(() => schema.parse({ ...validForm, sync_interval: interval })).not.toThrow()
+  test('requires GitLab project and token when enabled on create', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
+    const result = schema.safeParse(baseForm)
+    expect(result.success).toBe(false)
+    expect(issuePaths(result)).toEqual(expect.arrayContaining(['project', 'api_token']))
+  })
+
+  test('allows a blank token when editing an existing GitLab integration', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const result = schema.safeParse({
+      ...baseForm,
+      project: 'group/project',
+      api_token: ''
+    })
+    expect(result.success).toBe(true)
+  })
+
+  test('requires GitHub repositories and token when enabled on create', () => {
+    const schema = createFormSchema(mockT, { provider: 'github', isNew: true })
+    const result = schema.safeParse(baseForm)
+    expect(result.success).toBe(false)
+    expect(issuePaths(result)).toEqual(expect.arrayContaining(['repositories', 'api_token']))
+  })
+
+  test('validates only the active provider connection fields', () => {
+    const gitlabSchema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
+    expect(
+      gitlabSchema.safeParse({
+        ...baseForm,
+        project: 'group/project',
+        api_token: 'token'
+      }).success
+    ).toBe(true)
+
+    const githubSchema = createFormSchema(mockT, { provider: 'github', isNew: true })
+    expect(
+      githubSchema.safeParse({
+        ...baseForm,
+        repositories: ['owner/repo'],
+        api_token: 'token'
+      }).success
+    ).toBe(true)
+  })
+
+  test('does not require connection fields when the integration is disabled', () => {
+    for (const provider of ['gitlab', 'github']) {
+      const schema = createFormSchema(mockT, { provider, isNew: true })
+      expect(schema.safeParse({ ...baseForm, enabled: false }).success).toBe(true)
     }
   })
 
-  test('rejects invalid sync interval', () => {
-    for (const interval of ['', '60', '1d', 'abc']) {
-      expect(() => schema.parse({ ...validForm, sync_interval: interval })).toThrow()
+  test('accepts h/m/s durations of at least 10s and rejects invalid sync intervals', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    for (const interval of ['10s', '30s', '5m', '1h']) {
+      expect(
+        schema.safeParse({ ...baseForm, enabled: false, sync_interval: interval }).success
+      ).toBe(true)
+    }
+    for (const interval of ['', '5s', '9s', '60', '1d', 'abc']) {
+      expect(
+        schema.safeParse({ ...baseForm, enabled: false, sync_interval: interval }).success
+      ).toBe(false)
     }
   })
 
-  test('rejects invalid URLs', () => {
-    expect(() => schema.parse({ ...validForm, gitlab_base_url: 'gitlab.example.com' })).toThrow()
-    expect(() => schema.parse({ ...validForm, ai_redaction_url: 'not a url' })).toThrow()
-  })
-
-  test('accepts empty URLs', () => {
-    expect(() => schema.parse({
-      ...validForm,
-      gitlab_base_url: '',
+  test('accepts empty optional URLs and rejects invalid ones', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const emptyUrls = schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      base_url: '',
       ai_redaction_url: ''
-    })).not.toThrow()
-  })
-
-  test('defaults inbox_id to 0 and coerces input strings', () => {
-    expect(schema.parse(validForm).inbox_id).toBe(0)
-    expect(schema.parse({ ...validForm, inbox_id: '3' }).inbox_id).toBe(3)
-  })
-
-  test('rejects negative inbox_id', () => {
-    expect(() => schema.parse({ ...validForm, inbox_id: -1 })).toThrow()
-  })
-
-  test('sla warning lead time may be empty or a duration', () => {
-    for (const value of ['', '30m', '1h']) {
-      expect(() => schema.parse({ ...validForm, sla_warn_before: value })).not.toThrow()
-    }
-    expect(() => schema.parse({ ...validForm, sla_warn_before: 'abc' })).toThrow()
-  })
-
-  test('accepts github sync toggles and tags', () => {
-    const parsed = schema.parse({
-      ...validForm,
-      github_baseline_on_first_run: true,
-      github_sync_comments: false,
-      github_tags: ['GitHub']
     })
-    expect(parsed.github_tags).toEqual(['GitHub'])
-    expect(parsed.github_sync_comments).toBe(false)
+    expect(emptyUrls.success).toBe(true)
+
+    expect(
+      schema.safeParse({ ...baseForm, enabled: false, base_url: 'gitlab.example.com' }).success
+    ).toBe(false)
+    expect(
+      schema.safeParse({ ...baseForm, enabled: false, ai_redaction_url: 'not a url' }).success
+    ).toBe(false)
   })
 
-  test('lists default to empty arrays when omitted', () => {
-    const parsed = schema.parse(validForm)
-    expect(parsed.gitlab_labels).toEqual([])
-    expect(parsed.github_repositories).toEqual([])
-    expect(parsed.redaction_terms).toEqual([])
-  })
-
-  test('accepts webhook secrets', () => {
+  test('builds a flat GitHub payload with only GitHub connection fields', () => {
+    const schema = createFormSchema(mockT, { provider: 'github', isNew: true })
     const parsed = schema.parse({
-      ...validForm,
-      gitlab_webhook_secret: 'gitlab-secret',
-      github_webhook_secret: 'github-secret'
+      ...baseForm,
+      api_token: 'token',
+      repositories: ['owner/repo'],
+      tags: ['GitHub'],
+      project: 'ignored',
+      base_url: 'https://gitlab.example.com'
     })
-    expect(parsed.gitlab_webhook_secret).toBe('gitlab-secret')
-    expect(parsed.github_webhook_secret).toBe('github-secret')
+
+    const payload = buildIntegrationPayload(parsed, 'github')
+    expect(payload.provider).toBe('github')
+    expect(payload.name).toBe('Production')
+    expect(payload.sync_interval).toBe('60s')
+    expect(payload.repositories).toEqual(['owner/repo'])
+    expect(payload.tags).toEqual(['GitHub'])
+    expect(payload).not.toHaveProperty('project')
+    expect(payload).not.toHaveProperty('base_url')
   })
 
-  test('accepts full form', () => {
-    expect(() => schema.parse({
-      sync_interval: '5m',
-      gitlab_enabled: true,
-      gitlab_base_url: 'https://gitlab.example.com',
-      gitlab_token: '',
-      gitlab_project: 'group/project',
-      gitlab_labels: ['support'],
-      gitlab_trigger_tag: '转研发',
-      gitlab_webhook_secret: '',
-      github_enabled: true,
-      github_token: '',
-      github_repositories: ['owner/repo'],
-      github_tls_insecure: false,
-      github_ca_cert: '',
-      github_webhook_secret: '',
-      redaction_enabled: true,
-      redaction_terms: ['secret'],
-      ai_redaction_enabled: false,
-      ai_redaction_url: '',
-      ai_redaction_key: '',
-      ai_redaction_model: ''
-    })).not.toThrow()
+  test('builds a flat GitLab payload with only GitLab connection fields', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
+    const parsed = schema.parse({
+      ...baseForm,
+      project: 'group/project',
+      api_token: 'token',
+      labels: ['support']
+    })
+
+    const payload = buildIntegrationPayload(parsed, 'gitlab')
+    expect(payload.provider).toBe('gitlab')
+    expect(payload.project).toBe('group/project')
+    expect(payload.labels).toEqual(['support'])
+    expect(payload).not.toHaveProperty('repositories')
+    expect(payload).not.toHaveProperty('tags')
   })
 })

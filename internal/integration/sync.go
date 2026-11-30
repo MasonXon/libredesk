@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -38,8 +39,12 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 
 	if cfg.GitLabEnabled {
 		gl := newGitLabClient(cfg)
-		m.syncTicketToGitLab(ctx, cfg, gl, conv)
-		if mapping, err := m.getGitLabIssue(conv.UUID); err == nil && mapping != nil && mapping.IssueIID > 0 {
+		mapping, err := m.getGitLabIssue(conv.UUID)
+		if err != nil || mapping == nil || mapping.Project == cfg.GitLabProject {
+			m.syncTicketToGitLab(ctx, cfg, gl, conv)
+		}
+		if mapping, err := m.getGitLabIssue(conv.UUID); err == nil && mapping != nil &&
+			mapping.IssueIID > 0 && mapping.Project == cfg.GitLabProject {
 			m.syncSLAForConversation(ctx, cfg, gl, conv, *mapping)
 		}
 	}
@@ -86,7 +91,7 @@ func (m *Manager) reconcileGitLab(ctx context.Context, cfg Config) {
 		return
 	}
 	for _, mapping := range mappings {
-		if mapping.IssueIID == 0 {
+		if mapping.IssueIID == 0 || mapping.Project != cfg.GitLabProject {
 			continue
 		}
 		unlock := m.locks.lock(gitlabIssueLockKey(mapping.Project, mapping.IssueIID))
@@ -111,6 +116,9 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
 		return
 	}
+	if existing != nil && existing.Project != cfg.GitLabProject {
+		return
+	}
 	// A linked issue is the steady state. Adopting it again on every event would
 	// re-read its notes from the API and refresh a cursor that is already
 	// correct.
@@ -124,6 +132,9 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	// previous external adapter created. A pending claim is recovered below
 	// instead, so its token keeps fencing the write.
 	if gitlabNeedsAttrAdoption(existing, issueURL) {
+		if !gitlabIssueBelongsTo(cfg, issueURL) {
+			return
+		}
 		m.registerGitLabMappingFromAttr(ctx, cfg, gl, conv, issueURL)
 		return
 	}
@@ -306,6 +317,13 @@ func (m *Manager) adoptGitLabIssue(
 // registerGitLabMappingFromAttr adopts an issue URL stored by the previous
 // adapter. The note cursor starts at the latest note so history is not replayed.
 func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config, gl *gitlabClient, conv cmodels.Conversation, issueURL string) {
+	if !gitlabIssueBelongsTo(cfg, issueURL) {
+		m.lo.Warn("ignoring GitLab issue URL belonging to another instance",
+			"conversation_uuid", conv.UUID,
+			"url", issueURL,
+			"project", cfg.GitLabProject)
+		return
+	}
 	iid := issueIIDFromURL(issueURL)
 	if iid == 0 {
 		m.lo.Warn("ignoring unparsable GitLab issue URL", "conversation_uuid", conv.UUID, "url", issueURL)
@@ -377,12 +395,46 @@ func (m *Manager) discoverGitLabMappings(ctx context.Context, cfg Config, gl *gi
 			if issueURL == "" {
 				continue
 			}
+			if !gitlabIssueBelongsTo(cfg, issueURL) {
+				continue
+			}
 			m.registerGitLabMappingFromAttr(ctx, cfg, gl, conv, issueURL)
 		}
 		if len(rows) < pageSize {
 			return
 		}
 	}
+}
+
+// gitlabIssueBelongsTo reports whether an issue URL was created by this
+// instance, i.e. it lives on the instance's base URL under its project.
+func gitlabIssueBelongsTo(cfg Config, rawURL string) bool {
+	issueURL, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	baseURL, err := url.Parse(cfg.GitLabBaseURL)
+	if err != nil {
+		return false
+	}
+	if !strings.EqualFold(issueURL.Scheme, baseURL.Scheme) ||
+		!strings.EqualFold(issueURL.Host, baseURL.Host) {
+		return false
+	}
+
+	project := strings.Trim(cfg.GitLabProject, "/")
+	if project == "" {
+		return false
+	}
+	prefix := strings.TrimRight(baseURL.Path, "/") + "/" + project + "/"
+	if !strings.HasPrefix(issueURL.Path, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(issueURL.Path, prefix)
+	if !strings.HasPrefix(rest, "-/issues/") && !strings.HasPrefix(rest, "issues/") {
+		return false
+	}
+	return true
 }
 
 // syncGitLabNotes imports new GitLab notes into the conversation and mirrors

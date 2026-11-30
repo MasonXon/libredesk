@@ -1122,6 +1122,35 @@ VALUES
 ('make_professional', 'Rephrase the text to make it sound more formal and professional and to the point.', 'Make Professional'),
 ('fix_grammar_spelling', 'Fix any spelling and grammar mistakes in the text while retaining the original meaning and tone.', 'Fix Grammar & Spelling');
 
+DROP TABLE IF EXISTS integrations CASCADE;
+CREATE TABLE integrations (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	provider TEXT NOT NULL CHECK (provider IN ('gitlab', 'github')),
+	name TEXT NOT NULL,
+	enabled BOOLEAN NOT NULL DEFAULT FALSE,
+	sync_interval TEXT NOT NULL DEFAULT '60s',
+	inbox_id INT NOT NULL DEFAULT 0,
+	mail_customer BOOLEAN NOT NULL DEFAULT TRUE,
+	close_on_close BOOLEAN NOT NULL DEFAULT FALSE,
+	closed_status TEXT NOT NULL DEFAULT 'Closed',
+	sla_warn_before TEXT NOT NULL DEFAULT '30m',
+	redaction_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+	redaction_terms TEXT[] NOT NULL DEFAULT '{}',
+	ai_redaction_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+	ai_redaction_url TEXT NOT NULL DEFAULT '',
+	ai_redaction_key TEXT NOT NULL DEFAULT '',
+	ai_redaction_model TEXT NOT NULL DEFAULT '',
+	api_token TEXT NOT NULL DEFAULT '',
+	webhook_secret TEXT NOT NULL DEFAULT '',
+	config JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX index_integrations_on_provider ON integrations (provider);
+CREATE UNIQUE INDEX index_integrations_on_provider_project
+	ON integrations (provider, (config->>'project'))
+	WHERE provider = 'gitlab' AND COALESCE(config->>'project', '') <> '';
+
 DROP TABLE IF EXISTS integration_gitlab_issues CASCADE;
 CREATE TABLE integration_gitlab_issues (
 	id BIGSERIAL PRIMARY KEY,
@@ -1213,35 +1242,7 @@ VALUES
     ('notification.email.max_msg_retries', '3'::jsonb),
     ('notification.email.enabled', 'false'::jsonb),
     ('notification.push.vapid_public_key', '""'::jsonb),
-    ('notification.push.vapid_private_key', '""'::jsonb),
-    ('integration.sync_interval', '"60s"'::jsonb),
-    ('integration.gitlab.enabled', 'false'::jsonb),
-    ('integration.gitlab.base_url', '""'::jsonb),
-    ('integration.gitlab.token', '""'::jsonb),
-    ('integration.gitlab.project', '""'::jsonb),
-    ('integration.gitlab.labels', '[]'::jsonb),
-    ('integration.gitlab.trigger_tag', '"转研发"'::jsonb),
-    ('integration.gitlab.webhook_secret', '""'::jsonb),
-    ('integration.github.enabled', 'false'::jsonb),
-    ('integration.github.token', '""'::jsonb),
-    ('integration.github.repositories', '[]'::jsonb),
-    ('integration.github.tls_insecure', 'false'::jsonb),
-    ('integration.github.ca_cert', '""'::jsonb),
-    ('integration.github.webhook_secret', '""'::jsonb),
-    ('integration.redaction.enabled', 'true'::jsonb),
-    ('integration.redaction.terms', '[]'::jsonb),
-    ('integration.ai_redaction.enabled', 'false'::jsonb),
-    ('integration.ai_redaction.url', '""'::jsonb),
-    ('integration.ai_redaction.key', '""'::jsonb),
-    ('integration.ai_redaction.model', '""'::jsonb),
-    ('integration.inbox_id', '0'::jsonb),
-    ('integration.mail_customer', 'true'::jsonb),
-    ('integration.close_on_close', 'false'::jsonb),
-    ('integration.closed_status', '"Closed"'::jsonb),
-    ('integration.sla_warn_before', '"30m"'::jsonb),
-    ('integration.github.baseline_on_first_run', 'true'::jsonb),
-    ('integration.github.sync_comments', 'true'::jsonb),
-    ('integration.github.tags', '["GitHub"]'::jsonb);
+    ('notification.push.vapid_private_key', '""'::jsonb);
 
 -- Default conversation priorities
 INSERT INTO conversation_priorities (name) VALUES

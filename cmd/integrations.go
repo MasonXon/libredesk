@@ -1,10 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/integration"
+	"github.com/abhinavxd/libredesk/internal/integration/models"
+	"github.com/lib/pq"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -29,75 +35,400 @@ func integrationWebhookBody(r *fastglue.Request) ([]byte, error) {
 	return append([]byte(nil), body...), nil
 }
 
-// handleGitLabIntegrationWebhook handles inbound GitLab webhooks for issue
-// notes and issue state changes on tracked projects.
-func handleGitLabIntegrationWebhook(r *fastglue.Request) error {
-	app := r.Context.(*App)
+// handleIntegrationWebhook routes an inbound GitLab or GitHub webhook to the
+// instance named in the URL.
+func handleIntegrationWebhook(r *fastglue.Request) error {
+	var (
+		app      = r.Context.(*App)
+		provider = string(r.RequestCtx.UserValue("provider").(string))
+		id, _    = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	)
+	if !validIntegrationProvider(provider) || id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.T("globals.messages.notFound"), nil, envelope.NotFoundError)
+	}
+
+	cfg, err := app.integration.GetIntegrationConfig(id)
+	if err != nil {
+		if e, ok := err.(envelope.Error); ok && e.Code == fasthttp.StatusNotFound {
+			return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.T("globals.messages.notFound"), nil, envelope.NotFoundError)
+		}
+		app.lo.Error("error loading integration for webhook", "id", id, "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
+	}
+	if cfg.Provider != provider {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.T("globals.messages.notFound"), nil, envelope.NotFoundError)
+	}
+	secret := cfg.GitLabWebhookSecret
+	if provider == "github" {
+		secret = cfg.GitHubWebhookSecret
+	}
+	if secret == "" {
+		app.lo.Warn("integration webhook rejected: no secret configured", "id", id, "provider", provider)
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "webhook secret not configured", nil, envelope.PermissionError)
+	}
 
 	body, err := integrationWebhookBody(r)
 	if err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusRequestEntityTooLarge, "webhook payload too large", nil, envelope.InputError)
 	}
 
-	cfg, err := app.integration.CurrentConfig()
-	if err != nil {
-		app.lo.Error("error loading integration settings for GitLab webhook", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
-	}
-	if cfg.GitLabWebhookSecret == "" {
-		app.lo.Warn("GitLab webhook rejected: no secret configured")
-		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "webhook secret not configured", nil, envelope.PermissionError)
-	}
-	token := string(r.RequestCtx.Request.Header.Peek("X-Gitlab-Token"))
-	if !integration.VerifyGitLabToken(token, cfg.GitLabWebhookSecret) {
-		app.lo.Warn("GitLab webhook rejected: token mismatch")
-		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "invalid webhook token", nil, envelope.PermissionError)
-	}
-
-	if err := app.integration.HandleGitLabWebhook(r.RequestCtx, body); err != nil {
-		if errors.Is(err, integration.ErrWebhookNotConfigured) {
-			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "GitLab sync is disabled", nil, envelope.PermissionError)
+	switch provider {
+	case "gitlab":
+		token := string(r.RequestCtx.Request.Header.Peek("X-Gitlab-Token"))
+		if !integration.VerifyGitLabToken(token, secret) {
+			app.lo.Warn("GitLab webhook rejected: token mismatch", "id", id)
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "invalid webhook token", nil, envelope.PermissionError)
 		}
-		app.lo.Error("error handling GitLab webhook", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "could not process GitLab webhook", nil, envelope.InputError)
+		err = app.integration.HandleGitLabWebhook(r.RequestCtx, cfg, body)
+	case "github":
+		signature := string(r.RequestCtx.Request.Header.Peek("X-Hub-Signature-256"))
+		if !integration.VerifyGitHubSignature(body, signature, secret) {
+			app.lo.Warn("GitHub webhook rejected: signature mismatch", "id", id)
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "invalid webhook signature", nil, envelope.PermissionError)
+		}
+		event := string(r.RequestCtx.Request.Header.Peek("X-GitHub-Event"))
+		err = app.integration.HandleGitHubWebhook(r.RequestCtx, cfg, event, body)
 	}
-
+	if errors.Is(err, integration.ErrWebhookNotConfigured) {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "integration sync is disabled", nil, envelope.PermissionError)
+	}
+	if err != nil {
+		app.lo.Error("error handling integration webhook", "id", id, "provider", provider, "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "could not process webhook", nil, envelope.InputError)
+	}
 	return r.SendEnvelope(true)
 }
 
-// handleGitHubIntegrationWebhook handles inbound GitHub webhooks for new
-// issues and issue comments.
-func handleGitHubIntegrationWebhook(r *fastglue.Request) error {
-	app := r.Context.(*App)
+// handleGetIntegrations lists instances, optionally filtered by provider.
+func handleGetIntegrations(r *fastglue.Request) error {
+	var (
+		app      = r.Context.(*App)
+		provider = string(r.RequestCtx.QueryArgs().Peek("provider"))
+	)
+	if provider != "" && !validIntegrationProvider(provider) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
 
-	body, err := integrationWebhookBody(r)
+	rows, err := app.integration.ListIntegrations(provider)
 	if err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusRequestEntityTooLarge, "webhook payload too large", nil, envelope.InputError)
+		return sendErrorEnvelope(r, err)
+	}
+	out := make([]integrationListItem, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, integrationListItem{
+			ID:           row.ID,
+			Provider:     row.Provider,
+			Name:         row.Name,
+			Enabled:      row.Enabled,
+			SyncInterval: row.SyncInterval,
+			InboxID:      row.InboxID,
+			UpdatedAt:    row.UpdatedAt,
+			HasToken:     row.HasToken,
+		})
+	}
+	return r.SendEnvelope(out)
+}
+
+// handleGetIntegration returns the full flat configuration of one instance.
+func handleGetIntegration(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	)
+	if id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
 
-	cfg, err := app.integration.CurrentConfig()
+	row, err := app.integration.GetIntegration(id)
 	if err != nil {
-		app.lo.Error("error loading integration settings for GitHub webhook", "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
+		return sendErrorEnvelope(r, err)
 	}
-	if cfg.GitHubWebhookSecret == "" {
-		app.lo.Warn("GitHub webhook rejected: no secret configured")
-		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "webhook secret not configured", nil, envelope.PermissionError)
-	}
-	signature := string(r.RequestCtx.Request.Header.Peek("X-Hub-Signature-256"))
-	if !integration.VerifyGitHubSignature(body, signature, cfg.GitHubWebhookSecret) {
-		app.lo.Warn("GitHub webhook rejected: signature mismatch")
-		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "invalid webhook signature", nil, envelope.PermissionError)
-	}
-	event := string(r.RequestCtx.Request.Header.Peek("X-GitHub-Event"))
+	return r.SendEnvelope(integrationDetailFrom(app, row))
+}
 
-	if err := app.integration.HandleGitHubWebhook(r.RequestCtx, event, body); err != nil {
-		if errors.Is(err, integration.ErrWebhookNotConfigured) {
-			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "GitHub sync is disabled", nil, envelope.PermissionError)
-		}
-		app.lo.Error("error handling GitHub webhook", "event", event, "error", err)
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "could not process GitHub webhook", nil, envelope.InputError)
+// handleCreateIntegration creates a GitLab or GitHub instance.
+func handleCreateIntegration(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		req = integrationRequest{}
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), err.Error(), envelope.InputError)
+	}
+	provider := strings.TrimSpace(req.Provider)
+	if !validIntegrationProvider(provider) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
 
+	row, err := req.toModel(provider)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	created, err := app.integration.CreateIntegration(row)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(integrationDetailFrom(app, created))
+}
+
+// handleUpdateIntegration replaces one instance. The provider cannot change.
+func handleUpdateIntegration(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		req   = integrationRequest{}
+		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	)
+	if id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), err.Error(), envelope.InputError)
+	}
+
+	existing, err := app.integration.GetIntegration(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	row, err := req.toModel(existing.Provider)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	updated, err := app.integration.UpdateIntegration(id, row)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(integrationDetailFrom(app, updated))
+}
+
+// handleToggleIntegration flips the enabled flag of one instance.
+func handleToggleIntegration(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	)
+	if id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	row, err := app.integration.ToggleIntegration(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(integrationDetailFrom(app, row))
+}
+
+// handleDeleteIntegration removes one instance.
+func handleDeleteIntegration(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	)
+	if id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	if err := app.integration.DeleteIntegration(id); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	return r.SendEnvelope(true)
+}
+
+// integrationRequest is the flat create/update body. Exactly one provider's
+// connection fields are used, based on the target instance's provider.
+type integrationRequest struct {
+	Provider     string `json:"provider"`
+	Name         string `json:"name"`
+	Enabled      bool   `json:"enabled"`
+	SyncInterval string `json:"sync_interval"`
+	InboxID      int    `json:"inbox_id"`
+
+	MailCustomer  bool   `json:"mail_customer"`
+	CloseOnClose  bool   `json:"close_on_close"`
+	ClosedStatus  string `json:"closed_status"`
+	SLAWarnBefore string `json:"sla_warn_before"`
+
+	RedactionEnabled   bool     `json:"redaction_enabled"`
+	RedactionTerms     []string `json:"redaction_terms"`
+	AIRedactionEnabled bool     `json:"ai_redaction_enabled"`
+	AIRedactionURL     string   `json:"ai_redaction_url"`
+	AIRedactionKey     string   `json:"ai_redaction_key"`
+	AIRedactionModel   string   `json:"ai_redaction_model"`
+
+	APIToken      string `json:"api_token"`
+	WebhookSecret string `json:"webhook_secret"`
+
+	BaseURL    string   `json:"base_url"`
+	Project    string   `json:"project"`
+	Labels     []string `json:"labels"`
+	TriggerTag string   `json:"trigger_tag"`
+
+	Repositories       []string `json:"repositories"`
+	TLSInsecure        bool     `json:"tls_insecure"`
+	CACert             string   `json:"ca_cert"`
+	BaselineOnFirstRun bool     `json:"baseline_on_first_run"`
+	SyncComments       bool     `json:"sync_comments"`
+	Tags               []string `json:"tags"`
+}
+
+// toModel splits the flat body into shared columns and provider config.
+func (req integrationRequest) toModel(provider string) (models.Integration, error) {
+	providerConfig := map[string]any{}
+	switch provider {
+	case "gitlab":
+		providerConfig["base_url"] = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+		providerConfig["project"] = strings.TrimSpace(req.Project)
+		providerConfig["labels"] = nonNilStrings(req.Labels)
+		providerConfig["trigger_tag"] = strings.TrimSpace(req.TriggerTag)
+	case "github":
+		providerConfig["repositories"] = nonNilStrings(req.Repositories)
+		providerConfig["tls_insecure"] = req.TLSInsecure
+		providerConfig["ca_cert"] = strings.TrimSpace(req.CACert)
+		providerConfig["baseline_on_first_run"] = req.BaselineOnFirstRun
+		providerConfig["sync_comments"] = req.SyncComments
+		providerConfig["tags"] = nonNilStrings(req.Tags)
+	}
+	raw, err := json.Marshal(providerConfig)
+	if err != nil {
+		return models.Integration{}, err
+	}
+	return models.Integration{
+		Provider:           provider,
+		Name:               strings.TrimSpace(req.Name),
+		Enabled:            req.Enabled,
+		SyncInterval:       strings.TrimSpace(req.SyncInterval),
+		InboxID:            req.InboxID,
+		MailCustomer:       req.MailCustomer,
+		CloseOnClose:       req.CloseOnClose,
+		ClosedStatus:       strings.TrimSpace(req.ClosedStatus),
+		SLAWarnBefore:      strings.TrimSpace(req.SLAWarnBefore),
+		RedactionEnabled:   req.RedactionEnabled,
+		RedactionTerms:     pq.StringArray(nonNilStrings(req.RedactionTerms)),
+		AIRedactionEnabled: req.AIRedactionEnabled,
+		AIRedactionURL:     strings.TrimSpace(req.AIRedactionURL),
+		AIRedactionKey:     req.AIRedactionKey,
+		AIRedactionModel:   strings.TrimSpace(req.AIRedactionModel),
+		APIToken:           req.APIToken,
+		WebhookSecret:      req.WebhookSecret,
+		Config:             raw,
+	}, nil
+}
+
+// integrationListItem is the compact row used by the instance list.
+type integrationListItem struct {
+	ID           int       `json:"id"`
+	Provider     string    `json:"provider"`
+	Name         string    `json:"name"`
+	Enabled      bool      `json:"enabled"`
+	SyncInterval string    `json:"sync_interval"`
+	InboxID      int       `json:"inbox_id"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	HasToken     bool      `json:"has_token"`
+}
+
+// integrationDetail is the flat configuration returned by the detail endpoints.
+type integrationDetail struct {
+	ID        int       `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Provider  string    `json:"provider"`
+	Name      string    `json:"name"`
+	Enabled   bool      `json:"enabled"`
+
+	SyncInterval string `json:"sync_interval"`
+	InboxID      int    `json:"inbox_id"`
+
+	MailCustomer  bool   `json:"mail_customer"`
+	CloseOnClose  bool   `json:"close_on_close"`
+	ClosedStatus  string `json:"closed_status"`
+	SLAWarnBefore string `json:"sla_warn_before"`
+
+	RedactionEnabled   bool     `json:"redaction_enabled"`
+	RedactionTerms     []string `json:"redaction_terms"`
+	AIRedactionEnabled bool     `json:"ai_redaction_enabled"`
+	AIRedactionURL     string   `json:"ai_redaction_url"`
+	AIRedactionKey     string   `json:"ai_redaction_key"`
+	AIRedactionModel   string   `json:"ai_redaction_model"`
+
+	APIToken      string `json:"api_token"`
+	WebhookSecret string `json:"webhook_secret"`
+	WebhookURL    string `json:"webhook_url"`
+	HasToken      bool   `json:"has_token"`
+	HasAIKey      bool   `json:"has_ai_redaction_key"`
+
+	BaseURL    string   `json:"base_url"`
+	Project    string   `json:"project"`
+	Labels     []string `json:"labels"`
+	TriggerTag string   `json:"trigger_tag"`
+
+	Repositories       []string `json:"repositories"`
+	TLSInsecure        bool     `json:"tls_insecure"`
+	CACert             string   `json:"ca_cert"`
+	BaselineOnFirstRun bool     `json:"baseline_on_first_run"`
+	SyncComments       bool     `json:"sync_comments"`
+	Tags               []string `json:"tags"`
+}
+
+// integrationDetailFrom flattens a stored row and hides the stored token while
+// keeping the webhook secret visible for pasting into the tracker.
+func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
+	var cfg struct {
+		BaseURL            string   `json:"base_url"`
+		Project            string   `json:"project"`
+		Labels             []string `json:"labels"`
+		TriggerTag         string   `json:"trigger_tag"`
+		Repositories       []string `json:"repositories"`
+		TLSInsecure        bool     `json:"tls_insecure"`
+		CACert             string   `json:"ca_cert"`
+		BaselineOnFirstRun bool     `json:"baseline_on_first_run"`
+		SyncComments       bool     `json:"sync_comments"`
+		Tags               []string `json:"tags"`
+	}
+	if err := json.Unmarshal(row.Config, &cfg); err != nil {
+		app.lo.Warn("error decoding integration config", "id", row.ID, "provider", row.Provider, "error", err)
+	}
+	root := strings.TrimRight(app.consts.Load().(*constants).AppBaseURL, "/")
+	return integrationDetail{
+		ID:                 row.ID,
+		CreatedAt:          row.CreatedAt,
+		UpdatedAt:          row.UpdatedAt,
+		Provider:           row.Provider,
+		Name:               row.Name,
+		Enabled:            row.Enabled,
+		SyncInterval:       row.SyncInterval,
+		InboxID:            row.InboxID,
+		MailCustomer:       row.MailCustomer,
+		CloseOnClose:       row.CloseOnClose,
+		ClosedStatus:       row.ClosedStatus,
+		SLAWarnBefore:      row.SLAWarnBefore,
+		RedactionEnabled:   row.RedactionEnabled,
+		RedactionTerms:     nonNilStrings([]string(row.RedactionTerms)),
+		AIRedactionEnabled: row.AIRedactionEnabled,
+		AIRedactionURL:     row.AIRedactionURL,
+		AIRedactionKey:     "",
+		AIRedactionModel:   row.AIRedactionModel,
+		APIToken:           "",
+		WebhookSecret:      row.WebhookSecret,
+		WebhookURL:         root + "/webhooks/integrations/" + row.Provider + "/" + strconv.Itoa(row.ID),
+		HasToken:           row.APIToken != "",
+		HasAIKey:           row.AIRedactionKey != "",
+		BaseURL:            cfg.BaseURL,
+		Project:            cfg.Project,
+		Labels:             nonNilStrings(cfg.Labels),
+		TriggerTag:         cfg.TriggerTag,
+		Repositories:       nonNilStrings(cfg.Repositories),
+		TLSInsecure:        cfg.TLSInsecure,
+		CACert:             cfg.CACert,
+		BaselineOnFirstRun: cfg.BaselineOnFirstRun,
+		SyncComments:       cfg.SyncComments,
+		Tags:               nonNilStrings(cfg.Tags),
+	}
+}
+
+func validIntegrationProvider(provider string) bool {
+	return provider == "gitlab" || provider == "github"
+}
+
+func nonNilStrings(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
 }

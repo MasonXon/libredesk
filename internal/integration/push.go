@@ -2,8 +2,11 @@ package integration
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/abhinavxd/libredesk/internal/integration/models"
 )
 
 const pushTimeout = 20 * time.Second
@@ -14,12 +17,9 @@ const pushTimeout = 20 * time.Second
 //
 // Labels are merged, never replaced: labels added by hand on the issue survive.
 func (m *Manager) PushConversationLabels(conversationUUID string) error {
-	cfg, err := m.currentConfig()
+	cfgs, err := m.snapshot()
 	if err != nil {
 		return err
-	}
-	if !cfg.Enabled {
-		return nil
 	}
 
 	conv, err := m.convo.GetConversation(0, conversationUUID, "")
@@ -34,11 +34,16 @@ func (m *Manager) PushConversationLabels(conversationUUID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 	defer cancel()
 
-	if cfg.GitLabEnabled {
-		m.pushGitLabLabels(ctx, cfg, conversationUUID, labels)
-	}
-	if cfg.GitHubEnabled {
-		m.pushGitHubLabels(ctx, cfg, conversationUUID, labels)
+	for _, cfg := range cfgs {
+		if !cfg.Enabled {
+			continue
+		}
+		if cfg.GitLabEnabled {
+			m.pushGitLabLabels(ctx, cfg, conversationUUID, labels)
+		}
+		if cfg.GitHubEnabled {
+			m.pushGitHubLabels(ctx, cfg, conversationUUID, labels)
+		}
 	}
 	return nil
 }
@@ -54,8 +59,9 @@ func (m *Manager) pushGitLabLabels(ctx context.Context, cfg Config, conversation
 		return
 	}
 
-	// The mapping knows the project the issue was created in.
-	cfg.GitLabProject = mapping.Project
+	if mapping.Project != cfg.GitLabProject {
+		return
+	}
 	if err := newGitLabClient(cfg).addIssueLabels(ctx, mapping.IssueIID, labels); err != nil {
 		m.lo.Error("error pushing labels to GitLab issue",
 			"conversation_uuid", conversationUUID,
@@ -76,13 +82,23 @@ func (m *Manager) pushGitHubLabels(ctx context.Context, cfg Config, conversation
 		return
 	}
 
+	matched := make([]models.GitHubIssue, 0, len(mappings))
+	for _, mapping := range mappings {
+		if slices.Contains(cfg.GitHubRepositories, mapping.Repo) {
+			matched = append(matched, mapping)
+		}
+	}
+	if len(matched) == 0 {
+		return
+	}
+
 	gh, err := newGitHubClient(cfg)
 	if err != nil {
 		m.lo.Error("error creating GitHub client for label push", "error", err)
 		return
 	}
 
-	for _, mapping := range mappings {
+	for _, mapping := range matched {
 		issue, err := gh.getIssue(ctx, mapping.Repo, mapping.IssueNumber)
 		if err != nil {
 			m.lo.Error("error reading GitHub issue for label push",

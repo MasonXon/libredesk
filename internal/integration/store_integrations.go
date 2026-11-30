@@ -1,0 +1,431 @@
+package integration
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/abhinavxd/libredesk/internal/crypto"
+	"github.com/abhinavxd/libredesk/internal/dbutil"
+	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/httputil"
+	"github.com/abhinavxd/libredesk/internal/integration/models"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
+)
+
+// ListIntegrations returns the secret-free rows for the API list, optionally
+// limited to one provider.
+func (m *Manager) ListIntegrations(provider string) ([]models.IntegrationSummary, error) {
+	rows := []models.IntegrationSummary{}
+	if err := m.q.ListIntegrationSummaries.Select(&rows, provider); err != nil {
+		m.lo.Error("error listing integrations", "provider", provider, "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return rows, nil
+}
+
+// getIntegrationsWithSecrets returns every instance with its secrets decrypted
+// for the sync runtime.
+func (m *Manager) getIntegrationsWithSecrets(provider string) ([]models.Integration, error) {
+	rows := []models.Integration{}
+	if err := m.q.ListIntegrations.Select(&rows, provider); err != nil {
+		m.lo.Error("error listing integrations", "provider", provider, "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	for i := range rows {
+		if err := m.decryptIntegration(&rows[i]); err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
+}
+
+// GetIntegration returns one instance with its secrets decrypted.
+func (m *Manager) GetIntegration(id int) (models.Integration, error) {
+	var row models.Integration
+	if err := m.q.GetIntegration.Get(&row, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return row, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+		}
+		m.lo.Error("error fetching integration", "id", id, "error", err)
+		return row, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := m.decryptIntegration(&row); err != nil {
+		return row, err
+	}
+	return row, nil
+}
+
+// CreateIntegration stores a new GitLab or GitHub connection.
+func (m *Manager) CreateIntegration(row models.Integration) (models.Integration, error) {
+	if err := m.normalizeIntegration(&row); err != nil {
+		return models.Integration{}, err
+	}
+	if row.WebhookSecret == "" {
+		secret, err := newWebhookSecret()
+		if err != nil {
+			m.lo.Error("error generating integration webhook secret", "error", err)
+			return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		row.WebhookSecret = secret
+	}
+
+	tx, err := m.db.Beginx()
+	if err != nil {
+		m.lo.Error("error starting integration transaction", "error", err)
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext('integrations'))`); err != nil {
+		m.lo.Error("error locking integrations for create", "error", err)
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := m.checkIntegrationConflicts(tx, row, 0); err != nil {
+		return models.Integration{}, err
+	}
+
+	encrypted, err := m.encryptIntegration(row)
+	if err != nil {
+		return models.Integration{}, err
+	}
+
+	var created models.Integration
+	if err := tx.Stmtx(m.q.InsertIntegration).Get(&created, integrationArgs(encrypted)...); err != nil {
+		m.lo.Error("error inserting integration", "provider", row.Provider, "error", err)
+		if dbutil.IsUniqueViolationError(err) {
+			return models.Integration{}, envelope.NewError(envelope.ConflictError, m.i18n.T("globals.messages.errorAlreadyExists"), nil)
+		}
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := tx.Commit(); err != nil {
+		m.lo.Error("error committing integration create", "error", err)
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := m.decryptIntegration(&created); err != nil {
+		return models.Integration{}, err
+	}
+	m.InvalidateConfigCache()
+	return created, nil
+}
+
+// UpdateIntegration replaces one instance. An empty API token, AI key or
+// webhook secret keeps the stored value.
+func (m *Manager) UpdateIntegration(id int, row models.Integration) (models.Integration, error) {
+	existing, err := m.GetIntegration(id)
+	if err != nil {
+		return models.Integration{}, err
+	}
+
+	row.ID = id
+	row.Provider = existing.Provider
+	if row.APIToken == "" {
+		row.APIToken = existing.APIToken
+	}
+	if row.AIRedactionKey == "" {
+		row.AIRedactionKey = existing.AIRedactionKey
+	}
+	if row.WebhookSecret == "" {
+		row.WebhookSecret = existing.WebhookSecret
+	}
+	if err := m.normalizeIntegration(&row); err != nil {
+		return models.Integration{}, err
+	}
+
+	tx, err := m.db.Beginx()
+	if err != nil {
+		m.lo.Error("error starting integration transaction", "error", err)
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext('integrations'))`); err != nil {
+		m.lo.Error("error locking integrations for update", "error", err)
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := m.checkIntegrationConflicts(tx, row, id); err != nil {
+		return models.Integration{}, err
+	}
+
+	encrypted, err := m.encryptIntegration(row)
+	if err != nil {
+		return models.Integration{}, err
+	}
+
+	var updated models.Integration
+	args := append([]any{id}, integrationArgs(encrypted)[1:]...)
+	if err := tx.Stmtx(m.q.UpdateIntegration).Get(&updated, args...); err != nil {
+		m.lo.Error("error updating integration", "id", id, "error", err)
+		if dbutil.IsUniqueViolationError(err) {
+			return models.Integration{}, envelope.NewError(envelope.ConflictError, m.i18n.T("globals.messages.errorAlreadyExists"), nil)
+		}
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := tx.Commit(); err != nil {
+		m.lo.Error("error committing integration update", "error", err)
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := m.decryptIntegration(&updated); err != nil {
+		return models.Integration{}, err
+	}
+	m.InvalidateConfigCache()
+	return updated, nil
+}
+
+// DeleteIntegration removes an instance without touching its mappings.
+func (m *Manager) DeleteIntegration(id int) error {
+	result, err := m.q.DeleteIntegration.Exec(id)
+	if err != nil {
+		m.lo.Error("error deleting integration", "id", id, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		m.lo.Error("error reading deleted integration count", "id", id, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if affected == 0 {
+		return envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+	}
+	m.InvalidateConfigCache()
+	return nil
+}
+
+// ToggleIntegration flips the enabled flag of one instance.
+func (m *Manager) ToggleIntegration(id int) (models.Integration, error) {
+	existing, err := m.GetIntegration(id)
+	if err != nil {
+		return models.Integration{}, err
+	}
+	if !existing.Enabled {
+		candidate := existing
+		candidate.Enabled = true
+		if err := m.normalizeIntegration(&candidate); err != nil {
+			return models.Integration{}, err
+		}
+	}
+
+	var row models.Integration
+	if err := m.q.ToggleIntegration.Get(&row, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return row, envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+		}
+		m.lo.Error("error toggling integration", "id", id, "error", err)
+		return row, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := m.decryptIntegration(&row); err != nil {
+		return row, err
+	}
+	m.InvalidateConfigCache()
+	return row, nil
+}
+
+// integrationArgs returns the insert arguments in table-column order.
+func integrationArgs(row models.Integration) []any {
+	return []any{
+		row.Provider,
+		row.Name,
+		row.Enabled,
+		row.SyncInterval,
+		row.InboxID,
+		row.MailCustomer,
+		row.CloseOnClose,
+		row.ClosedStatus,
+		row.SLAWarnBefore,
+		row.RedactionEnabled,
+		row.RedactionTerms,
+		row.AIRedactionEnabled,
+		row.AIRedactionURL,
+		row.AIRedactionKey,
+		row.AIRedactionModel,
+		row.APIToken,
+		row.WebhookSecret,
+		row.Config,
+	}
+}
+
+// checkIntegrationConflicts rejects a GitLab project claimed by another
+// instance and GitHub repositories shared with another instance.
+func (m *Manager) checkIntegrationConflicts(tx *sqlx.Tx, row models.Integration, excludeID int) error {
+	switch row.Provider {
+	case providerGitLab:
+		var cfg gitlabConfig
+		if err := json.Unmarshal(row.Config, &cfg); err != nil {
+			return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		if cfg.Project == "" {
+			return nil
+		}
+		var conflicts int
+		if err := tx.Get(&conflicts, `SELECT count(*) FROM integrations
+			WHERE provider = 'gitlab' AND id <> $2
+			  AND config->>'project' = $1`, cfg.Project, excludeID); err != nil {
+			m.lo.Error("error checking GitLab project conflict", "project", cfg.Project, "error", err)
+			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		if conflicts > 0 {
+			return envelope.NewError(envelope.ConflictError, m.i18n.T("globals.messages.errorAlreadyExists"), nil)
+		}
+	case providerGitHub:
+		var cfg githubConfig
+		if err := json.Unmarshal(row.Config, &cfg); err != nil {
+			return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		if len(cfg.Repositories) == 0 {
+			return nil
+		}
+		var conflicts int
+		if err := tx.Get(&conflicts, `SELECT count(*) FROM integrations
+			WHERE provider = 'github' AND id <> $2
+			  AND jsonb_exists_any(COALESCE(config->'repositories', '[]'::jsonb), $1::text[])`,
+			pq.Array(cfg.Repositories), excludeID); err != nil {
+			m.lo.Error("error checking GitHub repository conflict", "error", err)
+			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		if conflicts > 0 {
+			return envelope.NewError(envelope.ConflictError, m.i18n.T("globals.messages.errorAlreadyExists"), nil)
+		}
+	}
+	return nil
+}
+
+// normalizeIntegration trims and defaults the shared columns and the provider
+// specific config before validation and storage.
+func (m *Manager) normalizeIntegration(row *models.Integration) error {
+	row.Provider = strings.TrimSpace(row.Provider)
+	row.Name = strings.TrimSpace(row.Name)
+	if row.Name == "" {
+		return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`name`"), nil)
+	}
+
+	row.SyncInterval = strings.TrimSpace(row.SyncInterval)
+	if row.SyncInterval == "" {
+		row.SyncInterval = "60s"
+	}
+	interval, err := time.ParseDuration(row.SyncInterval)
+	if err != nil || interval < minSyncInterval {
+		return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidDuration"), nil)
+	}
+
+	row.ClosedStatus = strings.TrimSpace(row.ClosedStatus)
+	if row.ClosedStatus == "" {
+		row.ClosedStatus = "Closed"
+	}
+	row.SLAWarnBefore = strings.TrimSpace(row.SLAWarnBefore)
+	if row.SLAWarnBefore == "" {
+		row.SLAWarnBefore = "30m"
+	}
+	warnBefore, err := time.ParseDuration(row.SLAWarnBefore)
+	if err != nil || warnBefore <= 0 {
+		return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidDuration"), nil)
+	}
+
+	row.InboxID = max(row.InboxID, 0)
+	row.AIRedactionURL = trimRightSlash(row.AIRedactionURL)
+	row.AIRedactionModel = strings.TrimSpace(row.AIRedactionModel)
+	if row.AIRedactionURL != "" && !httputil.IsValidHTTPURL(row.AIRedactionURL) {
+		return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidUrl"), nil)
+	}
+	if row.RedactionTerms == nil {
+		row.RedactionTerms = pq.StringArray{}
+	}
+
+	switch row.Provider {
+	case providerGitLab:
+		cfg := gitlabConfig{}
+		if len(row.Config) > 0 {
+			if err := json.Unmarshal(row.Config, &cfg); err != nil {
+				return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+			}
+		}
+		cfg.BaseURL = trimRightSlash(cfg.BaseURL)
+		if cfg.BaseURL == "" {
+			cfg.BaseURL = "https://gitlab.com"
+		}
+		if !httputil.IsValidHTTPURL(cfg.BaseURL) {
+			return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidUrl"), nil)
+		}
+		cfg.Project = strings.TrimSpace(cfg.Project)
+		cfg.Labels = nonNil(cfg.Labels)
+		cfg.TriggerTag = strings.TrimSpace(cfg.TriggerTag)
+		if row.Enabled && (row.APIToken == "" || cfg.Project == "") {
+			return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`api_token` or `project`"), nil)
+		}
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		row.Config = raw
+	case providerGitHub:
+		cfg := githubConfig{}
+		if len(row.Config) > 0 {
+			if err := json.Unmarshal(row.Config, &cfg); err != nil {
+				return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+			}
+		}
+		cfg.Repositories = nonNil(cfg.Repositories)
+		cfg.CACert = strings.TrimSpace(cfg.CACert)
+		cfg.Tags = nonNil(cfg.Tags)
+		if row.Enabled && (row.APIToken == "" || len(cfg.Repositories) == 0) {
+			return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`api_token` or `repositories`"), nil)
+		}
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		row.Config = raw
+	default:
+		return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+// encryptIntegration encrypts the three secret columns in-place.
+func (m *Manager) encryptIntegration(row models.Integration) (models.Integration, error) {
+	var err error
+	if row.APIToken, err = crypto.Encrypt(row.APIToken, m.encryptionKey); err != nil {
+		m.lo.Error("error encrypting integration API token", "error", err)
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if row.WebhookSecret, err = crypto.Encrypt(row.WebhookSecret, m.encryptionKey); err != nil {
+		m.lo.Error("error encrypting integration webhook secret", "error", err)
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if row.AIRedactionKey, err = crypto.Encrypt(row.AIRedactionKey, m.encryptionKey); err != nil {
+		m.lo.Error("error encrypting integration AI redaction key", "error", err)
+		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return row, nil
+}
+
+// decryptIntegration decrypts the three secret columns in-place.
+func (m *Manager) decryptIntegration(row *models.Integration) error {
+	var err error
+	if row.APIToken, err = crypto.Decrypt(row.APIToken, m.encryptionKey); err != nil {
+		m.lo.Error("error decrypting integration API token", "id", row.ID, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if row.WebhookSecret, err = crypto.Decrypt(row.WebhookSecret, m.encryptionKey); err != nil {
+		m.lo.Error("error decrypting integration webhook secret", "id", row.ID, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if row.AIRedactionKey, err = crypto.Decrypt(row.AIRedactionKey, m.encryptionKey); err != nil {
+		m.lo.Error("error decrypting integration AI redaction key", "id", row.ID, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+// newWebhookSecret returns a random secret for an instance's inbound webhook.
+func newWebhookSecret() (string, error) {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}

@@ -624,6 +624,19 @@ const deleteWebhook = (id) => http.delete(`/api/v1/webhooks/${id}`)
 const toggleWebhook = (id) => http.put(`/api/v1/webhooks/${id}/toggle`)
 const testWebhook = (id) => http.post(`/api/v1/webhooks/${id}/test`)
 
+const getIntegrations = (provider) => http.get('/api/v1/integrations', { params: { provider } })
+const getIntegration = (id) => http.get(`/api/v1/integrations/${id}`)
+const createIntegration = (data) =>
+  http.post('/api/v1/integrations', data, {
+    headers: { 'Content-Type': 'application/json' }
+  })
+const updateIntegration = (id, data) =>
+  http.put(`/api/v1/integrations/${id}`, data, {
+    headers: { 'Content-Type': 'application/json' }
+  })
+const deleteIntegration = (id) => http.delete(`/api/v1/integrations/${id}`)
+const toggleIntegration = (id) => http.put(`/api/v1/integrations/${id}/toggle`)
+
 const getContextLinks = () => http.get('/api/v1/context-links')
 const getContextLink = (id) => http.get(`/api/v1/context-links/${id}`)
 const createContextLink = (data) =>
@@ -908,6 +921,12 @@ export default {
   deleteWebhook,
   toggleWebhook,
   testWebhook,
+  getIntegrations,
+  getIntegration,
+  createIntegration,
+  updateIntegration,
+  deleteIntegration,
+  toggleIntegration,
   getContextLinks,
   getContextLink,
   createContextLink,

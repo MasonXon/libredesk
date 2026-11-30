@@ -247,10 +247,18 @@ export const adminNavItems = [
     isTitleKeyPlural: true,
     children: [
       {
-        titleKey: 'admin.integrations.settings',
-        href: '/admin/integrations',
+        titleKey: 'admin.integrations.gitlab',
+        href: '/admin/integrations/gitlab',
+        createRouteName: 'new-gitlab-integration',
         permission: 'integrations:manage',
-        icon: 'Plug'
+        icon: 'Gitlab'
+      },
+      {
+        titleKey: 'admin.integrations.github',
+        href: '/admin/integrations/github',
+        createRouteName: 'new-github-integration',
+        permission: 'integrations:manage',
+        icon: 'Github'
       },
       {
         titleKey: 'globals.terms.webhook',

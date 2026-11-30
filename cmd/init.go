@@ -1318,16 +1318,19 @@ func initIntegration(
 	users *user.Manager,
 	statuses *status.Manager,
 	webhook *webhook.Manager,
+	i18n *i18n.I18n,
 ) *integration.Manager {
 	m, err := integration.New(integration.Opts{
-		DB:           db,
-		Lo:           initLogger("integration"),
-		Settings:     settings,
-		Conversation: convo,
-		Users:        users,
-		Statuses:     statuses,
-		Webhook:      webhook,
-		QueueSize:    ko.Int("integration.queue_size"),
+		DB:            db,
+		Lo:            initLogger("integration"),
+		Settings:      settings,
+		Conversation:  convo,
+		Users:         users,
+		Statuses:      statuses,
+		Webhook:       webhook,
+		QueueSize:     ko.Int("integration.queue_size"),
+		EncryptionKey: ko.MustString("app.encryption_key"),
+		I18n:          i18n,
 	})
 	if err != nil {
 		log.Fatalf("error initializing integration manager: %v", err)

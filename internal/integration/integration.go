@@ -28,6 +28,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/webhook"
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/jmoiron/sqlx"
+	"github.com/knadh/go-i18n"
 	"github.com/zerodha/logf"
 )
 
@@ -93,15 +94,17 @@ type Manager struct {
 	seen   map[string]time.Time
 	seenMu sync.Mutex
 
-	// Short-lived config cache so message events do not each hit the settings table.
+	// Short-lived config cache so message events do not each hit the database.
 	cfgMu sync.Mutex
-	cfg   Config
+	cfgs  []Config
 	cfgAt time.Time
 
 	// locks serialises work per issue or per conversation. A slow reconcile
 	// pass therefore never blocks an inbound webhook for an unrelated issue.
-	locks   keyedMutex
-	enabled atomic.Bool
+	locks         keyedMutex
+	enabled       atomic.Bool
+	encryptionKey string
+	i18n          *i18n.I18n
 }
 
 // keyedMutex is a mutex per key that releases and forgets keys nobody waits on.
@@ -144,14 +147,16 @@ func (k *keyedMutex) lock(key string) func() {
 
 // Opts contains options for initializing the Manager.
 type Opts struct {
-	DB           *sqlx.DB
-	Lo           *logf.Logger
-	Settings     *setting.Manager
-	Conversation ConversationStore
-	Users        ContactStore
-	Statuses     StatusStore
-	Webhook      *webhook.Manager
-	QueueSize    int
+	DB            *sqlx.DB
+	Lo            *logf.Logger
+	Settings      *setting.Manager
+	Conversation  ConversationStore
+	Users         ContactStore
+	Statuses      StatusStore
+	Webhook       *webhook.Manager
+	QueueSize     int
+	EncryptionKey string
+	I18n          *i18n.I18n
 }
 
 // New creates and returns a new instance of the Manager.
@@ -167,16 +172,18 @@ func New(opts Opts) (*Manager, error) {
 	}
 
 	m := &Manager{
-		q:        q,
-		lo:       opts.Lo,
-		db:       opts.DB,
-		settings: opts.Settings,
-		convo:    opts.Conversation,
-		users:    opts.Users,
-		statuses: opts.Statuses,
-		aiClient: &http.Client{Timeout: 25 * time.Second},
-		jobs:     make(chan string, queueSize),
-		seen:     map[string]time.Time{},
+		q:             q,
+		lo:            opts.Lo,
+		db:            opts.DB,
+		settings:      opts.Settings,
+		convo:         opts.Conversation,
+		users:         opts.Users,
+		statuses:      opts.Statuses,
+		aiClient:      &http.Client{Timeout: 25 * time.Second},
+		jobs:          make(chan string, queueSize),
+		seen:          map[string]time.Time{},
+		encryptionKey: opts.EncryptionKey,
+		i18n:          opts.I18n,
 	}
 
 	if opts.Webhook != nil {
@@ -185,59 +192,88 @@ func New(opts Opts) (*Manager, error) {
 	return m, nil
 }
 
-// Run starts the periodic reconciliation loop and the event worker.
-func (m *Manager) Run(ctx context.Context) {
-	go m.eventWorker(ctx)
+const (
+	configCacheTTL = 5 * time.Second
+	reconcileTick  = 10 * time.Second
+)
 
-	for {
-		cfg, err := m.loadConfig()
-		if err != nil {
-			m.lo.Error("error loading integration settings", "error", err)
-		} else if cfg.Enabled {
-			m.reconcile(ctx, cfg)
-		}
-
-		wait := defaultSyncInterval
-		if err == nil {
-			wait = cfg.SyncInterval
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-	}
-}
-
-const configCacheTTL = 5 * time.Second
-
-// currentConfig returns the cached config when it is fresh enough.
-func (m *Manager) currentConfig() (Config, error) {
+// snapshot returns every instance's config, cached briefly so a burst of
+// events does not read the integrations table for each one.
+func (m *Manager) snapshot() ([]Config, error) {
 	m.cfgMu.Lock()
 	defer m.cfgMu.Unlock()
 	if time.Since(m.cfgAt) < configCacheTTL {
-		return m.cfg, nil
+		return m.cfgs, nil
 	}
-	cfg, err := m.loadConfig()
+	cfgs, err := m.loadIntegrations()
 	if err != nil {
-		return Config{}, err
+		return nil, err
 	}
-	m.cfg = cfg
+	m.cfgs = cfgs
 	m.cfgAt = time.Now()
-	return cfg, nil
+	enabled := false
+	for _, cfg := range cfgs {
+		if cfg.Enabled {
+			enabled = true
+			break
+		}
+	}
+	m.enabled.Store(enabled)
+	return cfgs, nil
 }
 
-// CurrentConfig returns the integration configuration, with secrets decrypted.
-func (m *Manager) CurrentConfig() (Config, error) {
-	return m.currentConfig()
+// Run starts the per-instance reconciliation loop and the event worker.
+func (m *Manager) Run(ctx context.Context) {
+	go m.eventWorker(ctx)
+
+	nextRun := map[int]time.Time{}
+	ticker := time.NewTicker(reconcileTick)
+	defer ticker.Stop()
+	now := time.Now()
+	for {
+		cfgs, err := m.snapshot()
+		if err != nil {
+			m.lo.Error("error loading integrations", "error", err)
+		} else {
+			m.reconcileDue(ctx, cfgs, nextRun, now)
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case now = <-ticker.C:
+		}
+	}
+}
+
+// reconcileDue runs the instances whose own sync interval elapsed and drops
+// instances that no longer exist from the schedule.
+func (m *Manager) reconcileDue(ctx context.Context, cfgs []Config, nextRun map[int]time.Time, now time.Time) {
+	live := make(map[int]bool, len(cfgs))
+	enabled := false
+	for _, cfg := range cfgs {
+		live[cfg.ID] = true
+		if !cfg.Enabled {
+			continue
+		}
+		enabled = true
+		if due, ok := nextRun[cfg.ID]; ok && now.Before(due) {
+			continue
+		}
+		m.reconcile(ctx, cfg)
+		nextRun[cfg.ID] = now.Add(cfg.SyncInterval)
+	}
+	for id := range nextRun {
+		if !live[id] {
+			delete(nextRun, id)
+		}
+	}
+	m.enabled.Store(enabled)
 }
 
 // HandleEvent enqueues conversations touched by a webhook event so the sync
 // runs within seconds instead of waiting for the next reconciliation cycle.
 func (m *Manager) HandleEvent(event wmodels.WebhookEvent, data any) {
-	if !m.enabled.Load() {
-		return
-	}
 	switch event {
 	case wmodels.EventConversationCreated,
 		wmodels.EventConversationTagsChanged,
@@ -249,6 +285,13 @@ func (m *Manager) HandleEvent(event wmodels.WebhookEvent, data any) {
 
 	uuid := eventConversationUUID(data)
 	if uuid == "" {
+		return
+	}
+
+	if _, err := m.snapshot(); err != nil {
+		return
+	}
+	if !m.enabled.Load() {
 		return
 	}
 
@@ -282,11 +325,16 @@ func (m *Manager) eventWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case uuid := <-m.jobs:
-			cfg, err := m.currentConfig()
-			if err != nil || !cfg.Enabled {
+			cfgs, err := m.snapshot()
+			if err != nil {
 				continue
 			}
-			m.syncConversation(ctx, cfg, uuid)
+			for _, cfg := range cfgs {
+				if !cfg.Enabled {
+					continue
+				}
+				m.syncConversation(ctx, cfg, uuid)
+			}
 		}
 	}
 }
@@ -372,6 +420,8 @@ func claimLeaseExpired(claimToken string, claimedAt null.Time, now time.Time, le
 func (m *Manager) InvalidateConfigCache() {
 	m.cfgMu.Lock()
 	m.cfgAt = time.Time{}
+	m.cfgs = nil
+	m.enabled.Store(false)
 	m.cfgMu.Unlock()
 }
 

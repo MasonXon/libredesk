@@ -46,7 +46,7 @@ func (m *Manager) reconcileGitHub(ctx context.Context, cfg Config) {
 		return
 	}
 	for _, mapping := range mappings {
-		if mapping.ConversationUUID == "" {
+		if mapping.ConversationUUID == "" || !slices.Contains(cfg.GitHubRepositories, mapping.Repo) {
 			continue
 		}
 		unlock := m.locks.lock(githubIssueLockKey(mapping.Repo, mapping.IssueNumber))
@@ -67,6 +67,9 @@ func (m *Manager) syncGitHubConversation(ctx context.Context, cfg Config, gh *gi
 		return
 	}
 	for _, mapping := range mappings {
+		if !slices.Contains(cfg.GitHubRepositories, mapping.Repo) {
+			continue
+		}
 		unlock := m.locks.lock(githubIssueLockKey(mapping.Repo, mapping.IssueNumber))
 		m.syncGitHubOutbound(ctx, cfg, gh, mapping)
 		unlock()
@@ -76,6 +79,9 @@ func (m *Manager) syncGitHubConversation(ctx context.Context, cfg Config, gh *gi
 // reconcileGitHubRepo imports issues that have no mapping yet. On the first
 // run the existing issues are baselined when that option is enabled.
 func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githubClient, repo string) {
+	if !slices.Contains(cfg.GitHubRepositories, repo) {
+		return
+	}
 	issues, err := gh.listIssues(ctx, repo)
 	if err != nil {
 		m.lo.Error("error listing GitHub issues", "repo", repo, "error", err)
@@ -478,6 +484,9 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 			repo, _ := attrs["github_repo"].(string)
 			number := attrInt(attrs, "github_issue_number")
 			if repo == "" || number == 0 {
+				continue
+			}
+			if !slices.Contains(cfg.GitHubRepositories, repo) {
 				continue
 			}
 			existing, err := m.getGitHubIssue(repo, number)

@@ -1,0 +1,186 @@
+package integration
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/abhinavxd/libredesk/internal/crypto"
+	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/integration/models"
+	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
+	"github.com/zerodha/logf"
+)
+
+const integrationTestKey = "integration-test-key-32-bytes!!!"
+
+func newIntegrationFixture(t *testing.T, name string) (*Manager, *sqlx.DB) {
+	t.Helper()
+	db := testutil.NewDB(t, name)
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{
+		DB:            db,
+		Lo:            &lo,
+		I18n:          testutil.NewI18n(t),
+		EncryptionKey: integrationTestKey,
+	})
+	if err != nil {
+		t.Fatalf("creating manager: %v", err)
+	}
+	return m, db
+}
+
+func gitlabRow(name, project, token string) models.Integration {
+	config, _ := json.Marshal(gitlabConfig{
+		BaseURL: "https://gitlab.example.com",
+		Project: project,
+		Labels:  []string{"bug"},
+	})
+	return models.Integration{
+		Provider:         providerGitLab,
+		Name:             name,
+		Enabled:          token != "",
+		SyncInterval:     "45s",
+		RedactionTerms:   pq.StringArray{"secret"},
+		RedactionEnabled: true,
+		APIToken:         token,
+		AIRedactionKey:   "ai-" + name,
+		WebhookSecret:    "webhook-" + name,
+		Config:           config,
+	}
+}
+
+func githubRow(name string, repositories []string, token string) models.Integration {
+	config, _ := json.Marshal(githubConfig{
+		Repositories: repositories,
+		Tags:         []string{"GitHub"},
+	})
+	return models.Integration{
+		Provider:       providerGitHub,
+		Name:           name,
+		Enabled:        token != "",
+		SyncInterval:   "60s",
+		APIToken:       token,
+		WebhookSecret:  "webhook-" + name,
+		RedactionTerms: pq.StringArray{},
+		Config:         config,
+	}
+}
+
+func requireErrorType(t *testing.T, err error, want string) {
+	t.Helper()
+	e, ok := err.(envelope.Error)
+	if !ok {
+		t.Fatalf("error %v is not an envelope error", err)
+	}
+	if e.ErrorType != want {
+		t.Fatalf("error type = %q, want %q", e.ErrorType, want)
+	}
+}
+
+func TestIntegrationCRUDAndEncryption(t *testing.T) {
+	m, db := newIntegrationFixture(t, "integration_crud")
+
+	created, err := m.CreateIntegration(gitlabRow("GitLab A", "team/project", "glpat-secret"))
+	if err != nil {
+		t.Fatalf("create GitLab: %v", err)
+	}
+	if created.ID == 0 {
+		t.Fatal("created integration has no ID")
+	}
+	if created.APIToken != "glpat-secret" || created.WebhookSecret != "webhook-GitLab A" {
+		t.Fatalf("secrets were not returned decrypted: %+v", created)
+	}
+
+	var storedToken, storedSecret string
+	if err := db.QueryRow(`SELECT api_token, webhook_secret FROM integrations WHERE id = $1`, created.ID).
+		Scan(&storedToken, &storedSecret); err != nil {
+		t.Fatalf("reading stored secrets: %v", err)
+	}
+	if !crypto.IsEncrypted(storedToken) || !crypto.IsEncrypted(storedSecret) {
+		t.Fatalf("secrets are stored in plaintext: token=%q secret=%q", storedToken, storedSecret)
+	}
+
+	if _, err := m.CreateIntegration(githubRow("GitHub A", []string{"acme/widgets"}, "ghp-secret")); err != nil {
+		t.Fatalf("create GitHub: %v", err)
+	}
+
+	gitlabRows, err := m.ListIntegrations(providerGitLab)
+	if err != nil || len(gitlabRows) != 1 {
+		t.Fatalf("GitLab filter: rows=%d err=%v", len(gitlabRows), err)
+	}
+	githubRows, err := m.ListIntegrations(providerGitHub)
+	if err != nil || len(githubRows) != 1 {
+		t.Fatalf("GitHub filter: rows=%d err=%v", len(githubRows), err)
+	}
+	allRows, err := m.ListIntegrations("")
+	if err != nil || len(allRows) != 2 {
+		t.Fatalf("unfiltered list: rows=%d err=%v", len(allRows), err)
+	}
+
+	update := gitlabRow("GitLab renamed", "team/project", "glpat-secret")
+	update.APIToken = ""
+	update.AIRedactionKey = ""
+	update.WebhookSecret = ""
+	update.RedactionTerms = pq.StringArray{"secret", "token"}
+	updated, err := m.UpdateIntegration(created.ID, update)
+	if err != nil {
+		t.Fatalf("update integration: %v", err)
+	}
+	if updated.Name != "GitLab renamed" || updated.APIToken != "glpat-secret" || updated.AIRedactionKey != "ai-GitLab A" {
+		t.Fatalf("blank token or AI key did not preserve the stored value: %+v", updated)
+	}
+	if updated.WebhookSecret != "webhook-GitLab A" {
+		t.Fatalf("blank webhook secret did not preserve the stored value: %+v", updated)
+	}
+
+	toggled, err := m.ToggleIntegration(created.ID)
+	if err != nil {
+		t.Fatalf("toggle integration: %v", err)
+	}
+	if toggled.Enabled {
+		t.Fatal("toggle did not disable the instance")
+	}
+
+	if err := m.DeleteIntegration(created.ID); err != nil {
+		t.Fatalf("delete integration: %v", err)
+	}
+	if _, err := m.GetIntegration(created.ID); err == nil {
+		t.Fatal("deleted integration is still readable")
+	}
+}
+
+func TestIntegrationCreatesWebhookSecretWhenBlank(t *testing.T) {
+	m, _ := newIntegrationFixture(t, "integration_webhook_secret")
+	row := githubRow("GitHub blank secret", []string{"acme/widgets"}, "")
+	row.WebhookSecret = ""
+
+	created, err := m.CreateIntegration(row)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if created.WebhookSecret == "" {
+		t.Fatal("blank webhook secret was stored as empty")
+	}
+}
+
+func TestIntegrationGitLabProjectConflict(t *testing.T) {
+	m, _ := newIntegrationFixture(t, "integration_gitlab_conflict")
+
+	if _, err := m.CreateIntegration(gitlabRow("GitLab A", "team/project", "token-a")); err != nil {
+		t.Fatalf("create first: %v", err)
+	}
+	_, err := m.CreateIntegration(gitlabRow("GitLab B", "team/project", "token-b"))
+	requireErrorType(t, err, envelope.ConflictError)
+}
+
+func TestIntegrationGitHubRepositoryOverlap(t *testing.T) {
+	m, _ := newIntegrationFixture(t, "integration_github_overlap")
+
+	if _, err := m.CreateIntegration(githubRow("GitHub A", []string{"acme/a", "acme/b"}, "token-a")); err != nil {
+		t.Fatalf("create first: %v", err)
+	}
+	_, err := m.CreateIntegration(githubRow("GitHub B", []string{"acme/c", "acme/b"}, "token-b"))
+	requireErrorType(t, err, envelope.ConflictError)
+}

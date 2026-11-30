@@ -1,18 +1,28 @@
 package integration
 
 import (
+	"encoding/json"
+	"fmt"
 	"time"
+
+	"github.com/abhinavxd/libredesk/internal/integration/models"
 )
 
 const (
+	providerGitLab = "gitlab"
+	providerGitHub = "github"
+
 	defaultSyncInterval  = time.Minute
 	defaultSLAWarnBefore = 30 * time.Minute
 	minSyncInterval      = 10 * time.Second
 )
 
-// Config is the integration configuration read from settings on every cycle,
-// so changes apply without restarting the app.
+// Config is the runtime configuration of one integration instance.
 type Config struct {
+	ID       int
+	Provider string
+	Name     string
+
 	RootURL      string
 	SyncInterval time.Duration
 	Enabled      bool
@@ -49,47 +59,118 @@ type Config struct {
 	AIRedactionModel   string
 }
 
-// loadConfig reads the integration settings and normalises them.
-func (m *Manager) loadConfig() (Config, error) {
-	s, err := m.settings.GetAll()
+// gitlabConfig is the provider-specific part of a GitLab instance.
+type gitlabConfig struct {
+	BaseURL    string   `json:"base_url"`
+	Project    string   `json:"project"`
+	Labels     []string `json:"labels"`
+	TriggerTag string   `json:"trigger_tag"`
+}
+
+// githubConfig is the provider-specific part of a GitHub instance.
+type githubConfig struct {
+	Repositories       []string `json:"repositories"`
+	TLSInsecure        bool     `json:"tls_insecure"`
+	CACert             string   `json:"ca_cert"`
+	BaselineOnFirstRun bool     `json:"baseline_on_first_run"`
+	SyncComments       bool     `json:"sync_comments"`
+	Tags               []string `json:"tags"`
+}
+
+// loadIntegrations reads every instance and turns it into a runtime config.
+func (m *Manager) loadIntegrations() ([]Config, error) {
+	rootURL, err := m.settings.GetAppRootURL()
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := m.getIntegrationsWithSecrets("")
+	if err != nil {
+		return nil, err
+	}
+
+	cfgs := make([]Config, 0, len(rows))
+	for _, row := range rows {
+		cfg, err := m.configFromModel(row)
+		if err != nil {
+			return nil, err
+		}
+		cfg.RootURL = trimRightSlash(rootURL)
+		cfgs = append(cfgs, cfg)
+	}
+	return cfgs, nil
+}
+
+// GetIntegrationConfig returns the runtime config of one instance.
+func (m *Manager) GetIntegrationConfig(id int) (Config, error) {
+	row, err := m.GetIntegration(id)
 	if err != nil {
 		return Config{}, err
 	}
+	cfg, err := m.configFromModel(row)
+	if err != nil {
+		return Config{}, err
+	}
+	rootURL, err := m.settings.GetAppRootURL()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.RootURL = trimRightSlash(rootURL)
+	return cfg, nil
+}
 
+// configFromModel maps one stored instance to its runtime config. Only the
+// fields of the row's own provider are enabled.
+func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 	cfg := Config{
-		RootURL:      trimRightSlash(s.RootURL),
-		SyncInterval: parseDurationOr(s.SyncInterval, defaultSyncInterval),
-		InboxID:      s.InboxID,
+		ID:           row.ID,
+		Provider:     row.Provider,
+		Name:         row.Name,
+		SyncInterval: parseDurationOr(row.SyncInterval, defaultSyncInterval),
+		InboxID:      row.InboxID,
 
-		MailCustomer:  s.MailCustomer,
-		CloseOnClose:  s.CloseOnClose,
-		ClosedStatus:  s.ClosedStatus,
-		SLAWarnBefore: parseDurationOr(s.SLAWarnBefore, defaultSLAWarnBefore),
+		MailCustomer:  row.MailCustomer,
+		CloseOnClose:  row.CloseOnClose,
+		ClosedStatus:  row.ClosedStatus,
+		SLAWarnBefore: parseDurationOr(row.SLAWarnBefore, defaultSLAWarnBefore),
 
-		GitLabEnabled:       s.GitLabEnabled,
-		GitLabBaseURL:       trimRightSlash(s.GitLabBaseURL),
-		GitLabToken:         s.GitLabToken,
-		GitLabProject:       s.GitLabProject,
-		GitLabLabels:        nonNil(s.GitLabLabels),
-		GitLabTriggerTag:    s.GitLabTriggerTag,
-		GitLabWebhookSecret: s.GitLabWebhookSecret,
+		RedactionEnabled:   row.RedactionEnabled,
+		RedactionTerms:     nonNil([]string(row.RedactionTerms)),
+		AIRedactionEnabled: row.AIRedactionEnabled,
+		AIRedactionURL:     trimRightSlash(row.AIRedactionURL),
+		AIRedactionKey:     row.AIRedactionKey,
+		AIRedactionModel:   row.AIRedactionModel,
+	}
 
-		GitHubEnabled:            s.GitHubEnabled,
-		GitHubToken:              s.GitHubToken,
-		GitHubRepositories:       nonNil(s.GitHubRepositories),
-		GitHubTLSInsecure:        s.GitHubTLSInsecure,
-		GitHubCACert:             s.GitHubCACert,
-		GitHubBaselineOnFirstRun: s.GitHubBaselineOnFirstRun,
-		GitHubSyncComments:       s.GitHubSyncComments,
-		GitHubTags:               nonNil(s.GitHubTags),
-		GitHubWebhookSecret:      s.GitHubWebhookSecret,
-
-		RedactionEnabled:   s.RedactionEnabled,
-		RedactionTerms:     nonNil(s.RedactionTerms),
-		AIRedactionEnabled: s.AIRedactionEnabled,
-		AIRedactionURL:     trimRightSlash(s.AIRedactionURL),
-		AIRedactionKey:     s.AIRedactionKey,
-		AIRedactionModel:   s.AIRedactionModel,
+	switch row.Provider {
+	case providerGitLab:
+		var providerCfg gitlabConfig
+		if err := json.Unmarshal(row.Config, &providerCfg); err != nil {
+			return Config{}, err
+		}
+		cfg.GitLabEnabled = row.Enabled
+		cfg.GitLabBaseURL = trimRightSlash(providerCfg.BaseURL)
+		cfg.GitLabToken = row.APIToken
+		cfg.GitLabProject = providerCfg.Project
+		cfg.GitLabLabels = nonNil(providerCfg.Labels)
+		cfg.GitLabTriggerTag = providerCfg.TriggerTag
+		cfg.GitLabWebhookSecret = row.WebhookSecret
+	case providerGitHub:
+		var providerCfg githubConfig
+		if err := json.Unmarshal(row.Config, &providerCfg); err != nil {
+			return Config{}, err
+		}
+		cfg.GitHubEnabled = row.Enabled
+		cfg.GitHubToken = row.APIToken
+		cfg.GitHubRepositories = nonNil(providerCfg.Repositories)
+		cfg.GitHubTLSInsecure = providerCfg.TLSInsecure
+		cfg.GitHubCACert = providerCfg.CACert
+		cfg.GitHubBaselineOnFirstRun = providerCfg.BaselineOnFirstRun
+		cfg.GitHubSyncComments = providerCfg.SyncComments
+		cfg.GitHubTags = nonNil(providerCfg.Tags)
+		cfg.GitHubWebhookSecret = row.WebhookSecret
+	default:
+		return Config{}, fmt.Errorf("invalid integration provider: %s", row.Provider)
 	}
 
 	if cfg.SyncInterval < minSyncInterval {
@@ -105,8 +186,6 @@ func (m *Manager) loadConfig() (Config, error) {
 	cfg.GitLabEnabled = cfg.GitLabEnabled && cfg.GitLabToken != "" && cfg.GitLabProject != ""
 	cfg.GitHubEnabled = cfg.GitHubEnabled && cfg.GitHubToken != "" && len(cfg.GitHubRepositories) > 0
 	cfg.Enabled = cfg.GitLabEnabled || cfg.GitHubEnabled
-
-	m.enabled.Store(cfg.Enabled)
 	return cfg, nil
 }
 

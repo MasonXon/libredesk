@@ -11,3 +11,7 @@ dist/
 static/widget.min.js
 
 .playwright-mcp/
+
+.claude-flow/
+.idea/
+.swarm/

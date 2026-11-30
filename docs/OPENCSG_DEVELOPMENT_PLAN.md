@@ -257,6 +257,24 @@ Acceptance criteria:
 - `first_reply_at` remains null after classification.
 - Classification reason is visible as a private note.
 
+#### Implementation status (Phase 2)
+
+Implemented in `internal/classifier`, `internal/aiagent` and `internal/automation`:
+
+- Assistants carry a `type` (`support` | `classification`) and, for classification assistants, a `classification_categories` JSON list. Each category has a key, a description, and the routing it applies: team, SLA policy, priority and tags. New columns are added by migration `v2.10.0-rc.6` and in `schema.sql`; the assistant form has a type selector and a category editor.
+- Classification is an automation action, not a standalone feature: `ai_classify` with `Value = [assistantID]` (an optional second value `force` skips the guards below). Automation supplies the trigger (`new_conversation`, `conversation_update`, `time_trigger`), the filters (`previous_*`, tags, subject, custom attributes), `all` / `first_match` execution and the execution log, so reopened conversations and rule-specific timing need no extra code. A conversation already routed by an earlier rule is left alone unless the action forces it.
+- `conversation.ApplyAction` validates the action and calls `classifier.Enqueue`, which only queues the job; the model call runs on the classifier's own worker pool so automation workers are never blocked.
+- The queue is unbounded and deduped per conversation, so a burst of triggers cannot drop work. A conversation with no readable content yet, or a failed/malformed model answer, is retried twice (3s, 10s) before being logged and abandoned. The classifier also re-reads the conversation after a 2s settle delay, which covers slow message commits.
+- The assistant runs the classification with `ai.CompletionRaw` (fixed JSON output: `category`, `confidence`, `reason`).
+- Apply order matches 5.2: team (which also applies the team SLA) → optional SLA override → priority → tags (category tags plus the assistant's marker tag) → private note with the reason → custom attributes `ai_category`, `ai_confidence`, `ai_reason`, `ai_classified_at`, `ai_assistant_id`.
+- Idempotency: a conversation with `ai_classified_at` set is never classified again unless the action forces it.
+- Low confidence: below the assistant's `min_confidence`, either nothing happens (`skip`) or the conversation goes to the assistant's `fallback_team_id` (`fallback`).
+- After tagging, the classifier pushes the conversation tags to the linked GitLab/GitHub issue as **additional** labels (existing issue labels are kept). Assignee write-back is not implemented: mapping LibreDesk agents to GitLab/GitHub accounts needs an explicit account mapping that does not exist yet.
+- The private note is written with `SendPrivateNote`, so `first_reply_at` is untouched.
+- Manual reclassification: `POST /api/v1/conversations/{uuid}/classify` (optional `{"assistant_id": N}`) and **Classify with AI** in the conversation's more-actions menu. Without an explicit assistant it reuses the one recorded in `ai_assistant_id`, then the only enabled classification assistant.
+- The assistant test tab classifies a sample message without side effects (`POST /api/v1/ai/assistants/{id}/classify-preview`) and shows the category, confidence, reason and whether the routing would be applied.
+- Classifier settings live on the assistant: `min_confidence`, `low_confidence_action`, `fallback_team_id`, `classification_tag`. The old `ai.classification.*` settings and the standalone **Admin → AI → Classification** page are gone.
+
 ### Phase 3 — Native GitLab/GitHub integration
 
 Goal: move adapter integration logic into the forked Go code.
@@ -316,6 +334,21 @@ Acceptance criteria:
 - A newly tagged `转研发` ticket creates a GitLab issue without waiting for the next 60-second poll.
 - SLA warnings/breaches penetrate to GitLab issues reliably.
 - Missed events are reconciled by periodic scans.
+
+### Implementation status (Phases 3 and 4)
+
+Implemented in `internal/integration`:
+
+- `gitlab.go` / `github.go`: API clients for issue creation, note and comment listing, comment creation, issue state reads, and label updates.
+- `redact.go`: the `bridge.py` rules (IPv4/IPv6, emails, phone numbers, ID numbers, internal hosts, credentials, URL credentials, configured terms) plus the optional OpenAI-compatible AI pass and its re-check. Redaction can be disabled in the UI; it is enabled by default.
+- `sync.go` / `github_sync.go`: GitLab ticket creation from the trigger tag, note import, close mirroring and SLA reminders; GitHub issue import, reply push-back and comment import.
+- `store.go` + `queries.sql`: PostgreSQL state replacing `state.json` — `integration_gitlab_issues`, `integration_github_issues`, `integration_github_repos`, `integration_sla_notices`.
+- Event-driven triggering: `webhook.Manager.Subscribe` notifies the integration worker on `conversation.created`, `conversation.tags_changed`, `conversation.status_changed` and `message.created`, so tagging a conversation creates the GitLab issue immediately. The periodic pass remains as reconciliation.
+- Inbound webhooks: `POST /webhooks/integrations/gitlab` (verified with the `X-Gitlab-Token` header) imports issue notes and mirrors issue closes; `POST /webhooks/integrations/github` (verified with the HMAC-SHA256 `X-Hub-Signature-256` header) imports new issues and issue comments. Both secrets are configured in **Admin → Integrations**. Without webhooks the periodic pass still picks up inbound changes.
+- Migration: conversations carrying the adapter's `gitlab_issue` / `github_issue` + `github_repo` + `github_issue_number` custom attributes are adopted automatically. Cursors start at the current head (latest note/comment/outgoing message), so history is not replayed.
+- Label write-back: `integration.Manager.PushConversationLabels` merges conversation tags into the linked issue's labels (GitLab `add_labels`, GitHub fetch-then-PATCH). AI classification calls it after tagging, so the issue reflects the category without a separate adapter step.
+
+All configuration lives under `integration.*` settings and is editable in **Admin → Integrations**.
 
 ### Phase 5 — Remove adapter dependency
 

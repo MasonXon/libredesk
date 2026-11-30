@@ -5,6 +5,8 @@ package aiagent
 import (
 	"database/sql"
 	"embed"
+	"encoding/json"
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -281,7 +283,7 @@ func (m *Manager) CreateAssistant(a models.Assistant) (models.Assistant, error) 
 	}
 
 	var id int
-	if err := tx.Stmtx(m.q.InsertAssistant).QueryRow(userID, a.Description, a.Instructions, a.Guardrails, a.Tone, a.ResponseLength, a.MaxTurns, a.FallbackTeamID, a.Enabled, a.Expectation, a.HandoffEnabled, a.Languages, a.CitationsEnabled).Scan(&id); err != nil {
+	if err := tx.Stmtx(m.q.InsertAssistant).QueryRow(userID, a.Description, a.Instructions, a.Guardrails, a.Tone, a.ResponseLength, a.MaxTurns, a.FallbackTeamID, a.Enabled, a.Expectation, a.HandoffEnabled, a.Languages, a.CitationsEnabled, a.Type, a.ClassificationCategories, a.MinConfidence, a.LowConfidenceAction, a.ClassificationTag).Scan(&id); err != nil {
 		m.lo.Error("error creating assistant", "error", err)
 		return models.Assistant{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -318,7 +320,7 @@ func (m *Manager) UpdateAssistant(id int, a models.Assistant) (models.Assistant,
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.Stmtx(m.q.UpdateAssistant).Exec(id, a.Description, a.Instructions, a.Guardrails, a.Tone, a.ResponseLength, a.MaxTurns, a.FallbackTeamID, a.Enabled, a.Expectation, a.HandoffEnabled, a.Languages, a.CitationsEnabled); err != nil {
+	if _, err := tx.Stmtx(m.q.UpdateAssistant).Exec(id, a.Description, a.Instructions, a.Guardrails, a.Tone, a.ResponseLength, a.MaxTurns, a.FallbackTeamID, a.Enabled, a.Expectation, a.HandoffEnabled, a.Languages, a.CitationsEnabled, a.Type, a.ClassificationCategories, a.MinConfidence, a.LowConfidenceAction, a.ClassificationTag); err != nil {
 		m.lo.Error("error updating assistant", "error", err)
 		return models.Assistant{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -423,6 +425,54 @@ func (m *Manager) validate(a *models.Assistant) error {
 		a.MaxTurns = 6
 	}
 	a.Languages = normalizeLanguages(a.Languages)
+	return m.validateType(a)
+}
+
+// validateType validates the assistant type and its category list, and
+// normalizes the categories into canonical JSON.
+func (m *Manager) validateType(a *models.Assistant) error {
+	if a.Type == "" {
+		a.Type = models.AssistantTypeSupport
+	}
+	if !slices.Contains(models.AssistantTypes, a.Type) {
+		return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidValue"), nil)
+	}
+
+	categories, err := normalizeCategories(a.ClassificationCategories)
+	if err != nil {
+		if errors.Is(err, errDuplicateCategoryKey) {
+			return envelope.NewError(envelope.InputError, m.i18n.T("validation.duplicateCategoryKey"), nil)
+		}
+		return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidValue"), nil)
+	}
+
+	if a.Type == models.AssistantTypeClassification {
+		if strings.TrimSpace(a.Instructions) == "" {
+			return envelope.NewError(envelope.InputError, m.i18n.T("validation.classificationInstructionsRequired"), nil)
+		}
+		if len(models.ParseCategories(categories)) == 0 {
+			return envelope.NewError(envelope.InputError, m.i18n.T("validation.classificationCategoriesRequired"), nil)
+		}
+		if a.MinConfidence <= 0 || a.MinConfidence > 1 {
+			a.MinConfidence = models.DefaultMinConfidence
+		}
+		if a.LowConfidenceAction != models.LowConfidenceFallback {
+			a.LowConfidenceAction = models.LowConfidenceSkip
+		}
+		if a.LowConfidenceAction == models.LowConfidenceFallback && (!a.FallbackTeamID.Valid || a.FallbackTeamID.Int <= 0) {
+			return envelope.NewError(envelope.InputError, m.i18n.T("validation.classificationFallbackTeamRequired"), nil)
+		}
+		a.ClassificationTag = strings.TrimSpace(a.ClassificationTag)
+	} else {
+		// Only classification assistants carry categories and classifier knobs.
+		// FallbackTeamID stays: a support assistant hands off to it.
+		categories = json.RawMessage(`[]`)
+		a.MinConfidence = 0
+		a.LowConfidenceAction = ""
+		a.ClassificationTag = ""
+	}
+
+	a.ClassificationCategories = categories
 	return nil
 }
 

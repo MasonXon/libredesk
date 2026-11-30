@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import api from '@/api'
 
 export const useAIAssistantStore = defineStore('aiAssistant', () => {
@@ -21,8 +21,19 @@ export const useAIAssistantStore = defineStore('aiAssistant', () => {
     loaded.value = false
   }
 
+  // Only support assistants can hold a persona; classification assistants route
+  // conversations instead.
+  const supportAssistants = computed(() =>
+    assistants.value.filter((assistant) => assistant.type !== 'classification')
+  )
+  const classificationAssistants = computed(() =>
+    assistants.value.filter((assistant) => assistant.type === 'classification')
+  )
+
   return {
     assistants,
+    supportAssistants,
+    classificationAssistants,
     loadAssistants,
     invalidate
   }

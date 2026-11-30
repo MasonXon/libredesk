@@ -197,6 +197,12 @@ const routes = [
             meta: { titleKey: 'globals.terms.general' }
           },
           {
+            path: 'integrations',
+            name: 'integrations',
+            component: () => import('@main/views/admin/integrations/Integrations.vue'),
+            meta: { titleKey: 'globals.terms.integration' }
+          },
+          {
             path: 'ai',
             redirect: { name: 'ai-providers' }
           },

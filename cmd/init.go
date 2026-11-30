@@ -21,6 +21,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/autoassigner"
 	"github.com/abhinavxd/libredesk/internal/automation"
 	businesshours "github.com/abhinavxd/libredesk/internal/business_hours"
+	"github.com/abhinavxd/libredesk/internal/classifier"
 	"github.com/abhinavxd/libredesk/internal/colorlog"
 	contextlink "github.com/abhinavxd/libredesk/internal/context_link"
 	"github.com/abhinavxd/libredesk/internal/conversation"
@@ -36,6 +37,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
 	whatsappChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/whatsapp"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
+	"github.com/abhinavxd/libredesk/internal/integration"
 	"github.com/abhinavxd/libredesk/internal/macro"
 	"github.com/abhinavxd/libredesk/internal/media"
 	fs "github.com/abhinavxd/libredesk/internal/media/stores/localfs"
@@ -1252,6 +1254,56 @@ func initWebhook(db *sqlx.DB, i18n *i18n.I18n, dialControl ssrf.Control) *webhoo
 	})
 	if err != nil {
 		log.Fatalf("error initializing webhook manager: %v", err)
+	}
+	return m
+}
+
+// initIntegration inits the GitLab/GitHub integration manager.
+func initIntegration(
+	db *sqlx.DB,
+	settings *setting.Manager,
+	convo *conversation.Manager,
+	users *user.Manager,
+	statuses *status.Manager,
+	webhook *webhook.Manager,
+) *integration.Manager {
+	m, err := integration.New(integration.Opts{
+		DB:           db,
+		Lo:           initLogger("integration"),
+		Settings:     settings,
+		Conversation: convo,
+		Users:        users,
+		Statuses:     statuses,
+		Webhook:      webhook,
+		QueueSize:    ko.Int("integration.queue_size"),
+	})
+	if err != nil {
+		log.Fatalf("error initializing integration manager: %v", err)
+	}
+	return m
+}
+
+// initClassifier inits the AI conversation classifier.
+func initClassifier(
+	db *sqlx.DB,
+	aiManager *ai.Manager,
+	convo *conversation.Manager,
+	aiAgent *aiagent.Manager,
+	users *user.Manager,
+	integration *integration.Manager,
+) *classifier.Manager {
+	m, err := classifier.New(classifier.Opts{
+		DB:           db,
+		Lo:           initLogger("classifier"),
+		AI:           aiManager,
+		Conversation: convo,
+		Assistants:   aiAgent,
+		Users:        users,
+		Issues:       integration,
+		WorkerCount:  ko.Int("classifier.worker_count"),
+	})
+	if err != nil {
+		log.Fatalf("error initializing classifier manager: %v", err)
 	}
 	return m
 }

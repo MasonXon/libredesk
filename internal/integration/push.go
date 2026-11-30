@@ -1,0 +1,143 @@
+package integration
+
+import (
+	"context"
+	"strings"
+	"time"
+)
+
+const pushTimeout = 20 * time.Second
+
+// PushConversationLabels adds the conversation's tags as labels to every linked
+// GitLab and GitHub issue. It is how AI classification reaches the issue
+// tracker, so a classified conversation and its issue never disagree.
+//
+// Labels are merged, never replaced: labels added by hand on the issue survive.
+func (m *Manager) PushConversationLabels(conversationUUID string) error {
+	cfg, err := m.currentConfig()
+	if err != nil {
+		return err
+	}
+	if !cfg.Enabled {
+		return nil
+	}
+
+	conv, err := m.convo.GetConversation(0, conversationUUID, "")
+	if err != nil {
+		return err
+	}
+	labels := conversationTags(conv)
+	if len(labels) == 0 {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
+	defer cancel()
+
+	if cfg.GitLabEnabled {
+		m.pushGitLabLabels(ctx, cfg, conversationUUID, labels)
+	}
+	if cfg.GitHubEnabled {
+		m.pushGitHubLabels(ctx, cfg, conversationUUID, labels)
+	}
+	return nil
+}
+
+// pushGitLabLabels adds the labels to the conversation's GitLab issue, if any.
+func (m *Manager) pushGitLabLabels(ctx context.Context, cfg Config, conversationUUID string, labels []string) {
+	mapping, err := m.getGitLabIssue(conversationUUID)
+	if err != nil {
+		m.lo.Error("error reading GitLab mapping for label push", "conversation_uuid", conversationUUID, "error", err)
+		return
+	}
+	if mapping == nil {
+		return
+	}
+
+	// The mapping knows the project the issue was created in.
+	cfg.GitLabProject = mapping.Project
+	if err := newGitLabClient(cfg).addIssueLabels(ctx, mapping.IssueIID, labels); err != nil {
+		m.lo.Error("error pushing labels to GitLab issue",
+			"conversation_uuid", conversationUUID,
+			"project", mapping.Project,
+			"issue_iid", mapping.IssueIID,
+			"error", err)
+	}
+}
+
+// pushGitHubLabels adds the labels to the conversation's GitHub issues, if any.
+func (m *Manager) pushGitHubLabels(ctx context.Context, cfg Config, conversationUUID string, labels []string) {
+	mappings, err := m.listGitHubIssuesByConversation(conversationUUID)
+	if err != nil {
+		m.lo.Error("error reading GitHub mappings for label push", "conversation_uuid", conversationUUID, "error", err)
+		return
+	}
+	if len(mappings) == 0 {
+		return
+	}
+
+	gh, err := newGitHubClient(cfg)
+	if err != nil {
+		m.lo.Error("error creating GitHub client for label push", "error", err)
+		return
+	}
+
+	for _, mapping := range mappings {
+		issue, err := gh.getIssue(ctx, mapping.Repo, mapping.IssueNumber)
+		if err != nil {
+			m.lo.Error("error reading GitHub issue for label push",
+				"conversation_uuid", conversationUUID,
+				"repo", mapping.Repo,
+				"issue_number", mapping.IssueNumber,
+				"error", err)
+			continue
+		}
+
+		current := make([]string, 0, len(issue.Labels))
+		for _, label := range issue.Labels {
+			current = append(current, label.Name)
+		}
+		if hasAllLabels(current, labels) {
+			continue
+		}
+		merged := mergeLabels(current, labels)
+		if err := gh.setIssueLabels(ctx, mapping.Repo, mapping.IssueNumber, merged); err != nil {
+			m.lo.Error("error pushing labels to GitHub issue",
+				"conversation_uuid", conversationUUID,
+				"repo", mapping.Repo,
+				"issue_number", mapping.IssueNumber,
+				"error", err)
+		}
+	}
+}
+
+// hasAllLabels reports whether every wanted label is already present.
+func hasAllLabels(existing, wanted []string) bool {
+	seen := make(map[string]bool, len(existing))
+	for _, label := range existing {
+		seen[strings.ToLower(strings.TrimSpace(label))] = true
+	}
+	for _, label := range wanted {
+		if !seen[strings.ToLower(strings.TrimSpace(label))] {
+			return false
+		}
+	}
+	return true
+}
+
+// mergeLabels returns existing labels followed by the new ones, deduped
+// case-insensitively and keeping the first spelling.
+func mergeLabels(existing, added []string) []string {
+	out := make([]string, 0, len(existing)+len(added))
+	seen := make(map[string]bool, len(existing)+len(added))
+	for _, label := range append(append([]string{}, existing...), added...) {
+		label = strings.TrimSpace(label)
+		key := strings.ToLower(label)
+		if label == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, label)
+	}
+	return out
+}

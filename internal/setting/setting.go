@@ -55,6 +55,11 @@ func New(opts Opts) (*Manager, error) {
 	encryptedFields := map[string]bool{
 		"notification.email.password":         true,
 		"notification.push.vapid_private_key": true,
+		"integration.gitlab.token":            true,
+		"integration.gitlab.webhook_secret":   true,
+		"integration.github.token":            true,
+		"integration.github.webhook_secret":   true,
+		"integration.ai_redaction.key":        true,
 	}
 
 	return &Manager{

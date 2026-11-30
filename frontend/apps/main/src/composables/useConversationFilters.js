@@ -3,6 +3,7 @@ import { useConversationStore } from '@/stores/conversation'
 import { useInboxStore } from '@/stores/inbox'
 import { useSlaStore } from '@/stores/sla'
 import { useCustomAttributeStore } from '@/stores/customAttributes'
+import { useAIAssistantStore } from '@/stores/aiAssistant'
 import { FIELD_TYPE, FIELD_OPERATORS } from '@/constants/filterConfig'
 import { useI18n } from 'vue-i18n'
 
@@ -11,6 +12,7 @@ export function useConversationFilters () {
     const iStore = useInboxStore()
     const slaStore = useSlaStore()
     const customAttributeStore = useCustomAttributeStore()
+    const aiAssistantStore = useAIAssistantStore()
     const { t } = useI18n()
 
     const customAttributeDataTypeToFieldType = {
@@ -292,6 +294,14 @@ export function useConversationFilters () {
         }
     }))
 
+    // Only classification assistants can route a conversation.
+    const classificationAssistantOptions = computed(() =>
+        aiAssistantStore.classificationAssistants.map((assistant) => ({
+            label: assistant.name,
+            value: assistant.id
+        }))
+    )
+
     const conversationActions = computed(() => ({
         assign_team: {
             label: t('actions.assignTeam'),
@@ -352,6 +362,11 @@ export function useConversationFilters () {
         trigger_webhook: {
             label: t('actions.triggerWebhook'),
             type: FIELD_TYPE.WEBHOOK
+        },
+        ai_classify: {
+            label: t('actions.aiClassify'),
+            type: FIELD_TYPE.SELECT,
+            options: classificationAssistantOptions.value
         }
     }))
 

@@ -23,6 +23,7 @@ import (
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	"github.com/abhinavxd/libredesk/internal/authz"
 	businesshours "github.com/abhinavxd/libredesk/internal/business_hours"
+	"github.com/abhinavxd/libredesk/internal/classifier"
 	"github.com/abhinavxd/libredesk/internal/colorlog"
 	"github.com/abhinavxd/libredesk/internal/csat"
 	customAttribute "github.com/abhinavxd/libredesk/internal/custom_attribute"
@@ -44,6 +45,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	"github.com/abhinavxd/libredesk/internal/importer"
 	"github.com/abhinavxd/libredesk/internal/inbox"
+	"github.com/abhinavxd/libredesk/internal/integration"
 	"github.com/abhinavxd/libredesk/internal/media"
 	"github.com/abhinavxd/libredesk/internal/oidc"
 	"github.com/abhinavxd/libredesk/internal/ratelimit"
@@ -137,6 +139,8 @@ type App struct {
 	customAttribute    *customAttribute.Manager
 	report             *report.Manager
 	webhook            *webhook.Manager
+	integration        *integration.Manager
+	classifier         *classifier.Manager
 	contextLink        *contextlink.Manager
 	rateLimit          *ratelimit.Limiter
 	clientIPHeader     string
@@ -277,6 +281,8 @@ func main() {
 		aiAgent                     = initAIAgent(db, i18n, ai, conversation, inbox, media, settings, user, notifier, rdb)
 		helpCenter                  = initHelpCenter(db, i18n, ai)
 		autoassigner                = initAutoAssigner(team, user, conversation)
+		integrationManager          = initIntegration(db, settings, conversation, user, status, webhook)
+		classifierManager           = initClassifier(db, ai, conversation, aiAgent, user, integrationManager)
 		rateLimiter                 = initRateLimit(rdb, ko.String("app.server.client_ip_header"))
 	)
 
@@ -288,6 +294,7 @@ func main() {
 	}
 	automation.SetSystemUserID(systemUser.ID)
 	conversation.SetAIAgent(aiAgent)
+	conversation.SetClassifier(classifierManager)
 
 	waClient := initWhatsAppClient()
 	waTemplates := initWhatsAppTemplates(db, i18n, waClient, inbox)
@@ -319,6 +326,8 @@ func main() {
 	go pushNotification.Run(ctx)
 	go aiAgent.Run(ctx, cmp.Or(ko.Int("ai_agent.worker_count"), 10))
 	go ai.Run(ctx)
+	go integrationManager.Run(ctx)
+	go classifierManager.Run(ctx)
 
 	var app = &App{
 		ctx:              ctx,
@@ -357,6 +366,8 @@ func main() {
 		helpcenter:       helpCenter,
 		importer:         initImporter(i18n),
 		webhook:          webhook,
+		integration:      integrationManager,
+		classifier:       classifierManager,
 		contextLink:      initContextLink(db, i18n),
 		proactive:        initProactive(db, i18n),
 		rateLimit:        rateLimiter,

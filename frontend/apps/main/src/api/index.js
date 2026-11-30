@@ -524,6 +524,8 @@ const updateAIAssistant = (id, data) =>
 const deleteAIAssistant = (id) => http.delete(`/api/v1/ai/assistants/${id}`)
 const previewAIAssistant = (id, data) =>
   http.post(`/api/v1/ai/assistants/${id}/preview`, data, { timeout: AI_TIMEOUT })
+const classifyPreviewAIAssistant = (id, data) =>
+  http.post(`/api/v1/ai/assistants/${id}/classify-preview`, data, { timeout: AI_TIMEOUT })
 const getAIAssistantStats = (id, range) =>
   http.get(`/api/v1/ai/assistants/${id}/stats`, { params: range ? { range } : {} })
 const getAISnippets = () => http.get('/api/v1/ai/snippets')
@@ -541,6 +543,8 @@ const getAIFaqLearning = () => http.get('/api/v1/ai/faq-learning')
 const updateAIFaqLearning = (data) => http.put('/api/v1/ai/faq-learning', data)
 const aiGenerateReply = (data) => http.post('/api/v1/ai/generate-reply', data, { timeout: AI_TIMEOUT })
 const aiSummarizeConversation = (data) => http.post('/api/v1/ai/summarize', data, { timeout: AI_TIMEOUT })
+const classifyConversation = (uuid, data = {}) =>
+  http.post(`/api/v1/conversations/${uuid}/classify`, data)
 const aiSuggestTags = (data) => http.post('/api/v1/ai/suggest-tags', data, { timeout: AI_TIMEOUT })
 const aiCopilot = (data) => http.post('/api/v1/ai/copilot', data, { timeout: AI_TIMEOUT })
 const approveAIToolRun = (id) =>
@@ -829,6 +833,7 @@ export default {
   updateAIAssistant,
   deleteAIAssistant,
   previewAIAssistant,
+  classifyPreviewAIAssistant,
   getAIAssistantStats,
   getAISnippets,
   createAISnippet,
@@ -868,6 +873,7 @@ export default {
   updateAIFaqLearning,
   aiGenerateReply,
   aiSummarizeConversation,
+  classifyConversation,
   aiSuggestTags,
   aiCopilot,
   approveAIToolRun,

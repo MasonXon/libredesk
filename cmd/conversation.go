@@ -12,6 +12,7 @@ import (
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/automation/models"
+	"github.com/abhinavxd/libredesk/internal/classifier"
 	"github.com/abhinavxd/libredesk/internal/conversation"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/countries"
@@ -1030,11 +1031,51 @@ func handleCreateConversation(r *fastglue.Request) error {
 	if agentInitiated {
 		if c, err := app.conversation.GetConversation(0, conversationUUID, ""); err == nil {
 			app.webhook.TriggerEvent(wmodels.EventConversationCreated, c)
+			// Run new-conversation automations too: agent-created conversations
+			// never pass through the incoming message hooks.
+			app.automation.EvaluateNewConversationRules(c)
 		}
 	}
 
 	conversation, _ := app.conversation.GetConversation(conversationID, "", "")
 	return r.SendEnvelope(conversation)
+}
+
+// handleClassifyConversation enqueues an AI classification of a conversation.
+func handleClassifyConversation(r *fastglue.Request) error {
+	var (
+		app  = r.Context.(*App)
+		uuid = r.RequestCtx.UserValue("uuid").(string)
+		req  struct {
+			AssistantID int `json:"assistant_id"`
+		}
+	)
+
+	if _, err := app.conversation.GetConversation(0, uuid, ""); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	// The body is optional: without an assistant the classifier reuses the one
+	// that routed the conversation last.
+	if len(r.RequestCtx.PostBody()) > 0 {
+		if err := r.Decode(&req, "json"); err != nil {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+		}
+	}
+
+	assistantID, err := app.classifier.ResolveAssistant(uuid, req.AssistantID)
+	if err != nil {
+		if errors.Is(err, classifier.ErrNoAssistant) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("validation.classificationAssistantRequired"), nil, envelope.InputError)
+		}
+		return sendErrorEnvelope(r, err)
+	}
+	if err := app.classifier.Enqueue(uuid, assistantID, true); err != nil {
+		app.lo.Error("error enqueueing conversation classification", "conversation_uuid", uuid, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+
+	return r.SendEnvelope(map[string]any{"queued": true, "assistant_id": assistantID})
 }
 
 // handleGetWhatsAppOpenConversation returns the open conversation a contact already has in a WhatsApp inbox. UUID is empty when the agent cannot access it.

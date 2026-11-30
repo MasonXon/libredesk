@@ -128,6 +128,7 @@ type Manager struct {
 	continuityConfig           ContinuityConfig
 	subjectRefFormat           string
 	aiAgent                    AIAgentEngine
+	classifier                 Classifier
 }
 
 type replyNotificationGroup struct {
@@ -147,6 +148,17 @@ type AIAgentEngine interface {
 // SetAIAgent wires the AI agent engine after construction to avoid an import cycle.
 func (c *Manager) SetAIAgent(e AIAgentEngine) {
 	c.aiAgent = e
+}
+
+// Classifier enqueues AI classification of a conversation. Classification runs
+// asynchronously so the expensive model call never blocks the caller.
+type Classifier interface {
+	Enqueue(conversationUUID string, assistantID int, force bool) error
+}
+
+// SetClassifier wires the AI classifier after construction to avoid an import cycle.
+func (c *Manager) SetClassifier(cl Classifier) {
+	c.classifier = cl
 }
 
 // WidgetConversationView represents the conversation data for widget clients
@@ -1763,6 +1775,24 @@ func (m *Manager) ApplyAction(action amodels.RuleAction, conv models.Conversatio
 			"conversation": conv,
 			"actor_id":     user.ID,
 		})
+		return nil
+	case amodels.ActionAIClassify:
+		assistantID, err := strconv.Atoi(action.Value[0])
+		if err != nil {
+			return fmt.Errorf("invalid assistant ID %q: %w", action.Value[0], err)
+		}
+		if assistantID <= 0 {
+			return fmt.Errorf("invalid assistant ID %q", action.Value[0])
+		}
+		if m.classifier == nil {
+			return fmt.Errorf("ai classifier is not configured")
+		}
+		// A second value of "force" reclassifies even when the conversation was
+		// already routed, overriding an existing team assignment.
+		force := len(action.Value) > 1 && strings.EqualFold(strings.TrimSpace(action.Value[1]), "force")
+		if err := m.classifier.Enqueue(conv.UUID, assistantID, force); err != nil {
+			return fmt.Errorf("enqueueing AI classification: %w", err)
+		}
 		return nil
 	case amodels.ActionNotify:
 		subject := strings.TrimSpace(action.Subject)

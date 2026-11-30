@@ -1,0 +1,108 @@
+package integration
+
+import (
+	"context"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+const gitlabPageSize = 100
+
+// gitlabIssue is the subset of the GitLab issue payload the sync uses.
+type gitlabIssue struct {
+	IID    int    `json:"iid"`
+	WebURL string `json:"web_url"`
+	State  string `json:"state"`
+}
+
+// gitlabNote is a single issue note.
+type gitlabNote struct {
+	ID     int64  `json:"id"`
+	Body   string `json:"body"`
+	System bool   `json:"system"`
+	WebURL string `json:"web_url"`
+	Author struct {
+		Name string `json:"name"`
+	} `json:"author"`
+}
+
+// gitlabClient talks to the GitLab REST API v4.
+type gitlabClient struct {
+	c       *jsonClient
+	project string
+}
+
+func newGitLabClient(cfg Config) *gitlabClient {
+	return &gitlabClient{
+		c: &jsonClient{
+			client:  newHTTPClient(),
+			baseURL: cfg.GitLabBaseURL,
+			headers: map[string]string{"PRIVATE-TOKEN": cfg.GitLabToken},
+		},
+		project: cfg.GitLabProject,
+	}
+}
+
+func (g *gitlabClient) issuesPath() string {
+	return "/api/v4/projects/" + url.PathEscape(g.project) + "/issues"
+}
+
+// createIssue opens an issue and returns its IID, URL and state.
+func (g *gitlabClient) createIssue(ctx context.Context, title, description string, labels []string) (gitlabIssue, error) {
+	payload := map[string]any{
+		"title":       title,
+		"description": description,
+	}
+	if len(labels) > 0 {
+		payload["labels"] = strings.Join(labels, ",")
+	}
+
+	var issue gitlabIssue
+	_, err := g.c.do(ctx, "POST", g.issuesPath(), nil, payload, &issue)
+	return issue, err
+}
+
+// getIssue fetches a single issue.
+func (g *gitlabClient) getIssue(ctx context.Context, iid int) (gitlabIssue, error) {
+	var issue gitlabIssue
+	_, err := g.c.do(ctx, "GET", g.issuesPath()+"/"+strconv.Itoa(iid), nil, nil, &issue)
+	return issue, err
+}
+
+// listNotes returns all notes of an issue ordered by creation time.
+func (g *gitlabClient) listNotes(ctx context.Context, iid int) ([]gitlabNote, error) {
+	notes := []gitlabNote{}
+	for page := 1; page <= 50; page++ {
+		var batch []gitlabNote
+		q := url.Values{}
+		q.Set("per_page", strconv.Itoa(gitlabPageSize))
+		q.Set("page", strconv.Itoa(page))
+		q.Set("sort", "asc")
+		q.Set("order_by", "created_at")
+		if _, err := g.c.do(ctx, "GET", g.issuesPath()+"/"+strconv.Itoa(iid)+"/notes", q, nil, &batch); err != nil {
+			return nil, err
+		}
+		notes = append(notes, batch...)
+		if len(batch) < gitlabPageSize {
+			break
+		}
+	}
+	return notes, nil
+}
+
+// addIssueLabels adds labels to an issue without touching its existing ones.
+func (g *gitlabClient) addIssueLabels(ctx context.Context, iid int, labels []string) error {
+	if len(labels) == 0 {
+		return nil
+	}
+	payload := map[string]any{"add_labels": strings.Join(labels, ",")}
+	_, err := g.c.do(ctx, "PUT", g.issuesPath()+"/"+strconv.Itoa(iid), nil, payload, nil)
+	return err
+}
+
+// createNote posts a comment on an issue.
+func (g *gitlabClient) createNote(ctx context.Context, iid int, body string) error {
+	_, err := g.c.do(ctx, "POST", g.issuesPath()+"/"+strconv.Itoa(iid)+"/notes", nil, map[string]string{"body": body}, nil)
+	return err
+}

@@ -36,7 +36,62 @@
           </TabsContent>
 
           <TabsContent value="test">
-            <Card>
+            <Card v-if="isClassificationAssistant">
+              <CardHeader>
+                <CardTitle>{{ t('admin.ai.assistant.preview.classifyTitle') }}</CardTitle>
+              </CardHeader>
+              <CardContent class="space-y-4">
+                <Textarea
+                  v-model="previewMessage"
+                  rows="3"
+                  :placeholder="t('admin.ai.assistant.preview.classifyPlaceholder')"
+                  @keydown.enter.ctrl.prevent="submitPreview"
+                  @keydown.enter.meta.prevent="submitPreview"
+                />
+                <div class="flex items-center justify-end gap-3">
+                  <span class="text-xs text-muted-foreground">{{
+                    t('admin.ai.assistant.preview.shortcutHint')
+                  }}</span>
+                  <Button
+                    :isLoading="previewLoading"
+                    :disabled="!previewMessage.trim()"
+                    @click="runPreview"
+                  >
+                    {{ t('admin.ai.assistant.preview.run') }}
+                  </Button>
+                </div>
+                <div v-if="classificationPreview" class="space-y-2">
+                  <div class="flex items-center gap-2 text-sm">
+                    <span class="font-medium">{{
+                      t('admin.ai.assistant.preview.categoryLabel')
+                    }}</span>
+                    <code class="rounded-md bg-muted px-1.5 py-0.5">{{
+                      classificationPreview.category || '—'
+                    }}</code>
+                    <span class="text-muted-foreground">
+                      {{ Math.round((classificationPreview.confidence || 0) * 100) }}%
+                    </span>
+                  </div>
+                  <p v-if="classificationPreview.reason" class="text-sm text-muted-foreground">
+                    {{ classificationPreview.reason }}
+                  </p>
+                  <p
+                    class="text-sm"
+                    :class="
+                      classificationPreview.matched ? 'text-muted-foreground' : 'text-destructive'
+                    "
+                  >
+                    {{
+                      classificationPreview.matched
+                        ? t('admin.ai.assistant.preview.wouldApply')
+                        : t('admin.ai.assistant.preview.wouldSkip')
+                    }}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card v-else>
               <CardHeader>
                 <CardTitle>{{ t('admin.ai.assistant.preview.title') }}</CardTitle>
               </CardHeader>
@@ -210,6 +265,8 @@ const previewMessage = ref('')
 const previewReply = ref('')
 const previewSources = ref([])
 const previewLoading = ref(false)
+const classificationPreview = ref(null)
+const isClassificationAssistant = computed(() => assistant.value?.type === 'classification')
 const previewReferences = computed(() => previewSources.value.filter((source) => source.url))
 
 const fmtNumber = (value) => Number(value ?? 0).toLocaleString()
@@ -314,12 +371,20 @@ const submitPreview = () => {
 const runPreview = async () => {
   try {
     previewLoading.value = true
+    if (isClassificationAssistant.value) {
+      const resp = await api.classifyPreviewAIAssistant(props.id, {
+        message: previewMessage.value
+      })
+      classificationPreview.value = resp.data.data
+      return
+    }
     const resp = await api.previewAIAssistant(props.id, { message: previewMessage.value })
     previewReply.value = resp.data.data.reply
     previewSources.value = resp.data.data.sources || []
   } catch (error) {
     previewReply.value = ''
     previewSources.value = []
+    classificationPreview.value = null
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
       description: handleHTTPError(error).message
@@ -375,6 +440,7 @@ watch(
     previewMessage.value = ''
     previewReply.value = ''
     previewSources.value = []
+    classificationPreview.value = null
     loadAssistant()
   }
 )

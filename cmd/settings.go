@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/mail"
 	"strings"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
@@ -169,6 +170,139 @@ func handleUpdateEmailNotificationSettings(r *fastglue.Request) error {
 	app.Lock()
 	app.restartRequired = true
 	app.Unlock()
+
+	return r.SendEnvelope(true)
+}
+
+// secretMaskLength is the number of mask characters returned in place of a stored secret.
+const secretMaskLength = 10
+
+// maskSecret replaces a stored secret with a fixed placeholder so it is never sent to the browser.
+func maskSecret(secret string) string {
+	if secret == "" {
+		return ""
+	}
+	return strings.Repeat(stringutil.PasswordDummy, secretMaskLength)
+}
+
+// isMaskedSecret reports whether the value is the placeholder returned by maskSecret.
+func isMaskedSecret(value string) bool {
+	return value == strings.Repeat(stringutil.PasswordDummy, secretMaskLength)
+}
+
+// handleGetIntegrationSettings fetches the external integration settings.
+func handleGetIntegrationSettings(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+	)
+
+	out, err := app.setting.GetByPrefix("integration.")
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	integrations := models.Integrations{}
+	if err := json.Unmarshal(out, &integrations); err != nil {
+		app.lo.Error("error decoding integration settings", "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+
+	integrations.GitLabToken = maskSecret(integrations.GitLabToken)
+	integrations.GitLabWebhookSecret = maskSecret(integrations.GitLabWebhookSecret)
+	integrations.GitHubToken = maskSecret(integrations.GitHubToken)
+	integrations.GitHubWebhookSecret = maskSecret(integrations.GitHubWebhookSecret)
+	integrations.AIRedactionKey = maskSecret(integrations.AIRedactionKey)
+
+	return r.SendEnvelope(integrations)
+}
+
+// handleUpdateIntegrationSettings updates the external integration settings.
+func handleUpdateIntegrationSettings(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		req = models.Integrations{}
+		cur = models.Integrations{}
+	)
+
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
+
+	req.SyncInterval = strings.TrimSpace(req.SyncInterval)
+	req.GitLabBaseURL = strings.TrimRight(strings.TrimSpace(req.GitLabBaseURL), "/")
+	req.GitLabProject = strings.TrimSpace(req.GitLabProject)
+	req.GitLabTriggerTag = strings.TrimSpace(req.GitLabTriggerTag)
+	req.GitHubCACert = strings.TrimSpace(req.GitHubCACert)
+	req.AIRedactionURL = strings.TrimRight(strings.TrimSpace(req.AIRedactionURL), "/")
+	req.AIRedactionModel = strings.TrimSpace(req.AIRedactionModel)
+	req.ClosedStatus = strings.TrimSpace(req.ClosedStatus)
+	req.SLAWarnBefore = strings.TrimSpace(req.SLAWarnBefore)
+	req.InboxID = max(req.InboxID, 0)
+
+	if interval, err := time.ParseDuration(req.SyncInterval); err != nil || interval <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("validation.invalidDuration"), nil, envelope.InputError)
+	}
+	if req.SLAWarnBefore != "" {
+		if warn, err := time.ParseDuration(req.SLAWarnBefore); err != nil || warn <= 0 {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("validation.invalidDuration"), nil, envelope.InputError)
+		}
+	}
+
+	validURLs := []string{req.GitLabBaseURL, req.AIRedactionURL}
+	for _, u := range validURLs {
+		if u != "" && !httputil.IsValidHTTPURL(u) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("validation.invalidUrl"), nil, envelope.InputError)
+		}
+	}
+
+	out, err := app.setting.GetByPrefix("integration.")
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := json.Unmarshal(out, &cur); err != nil {
+		app.lo.Error("error decoding integration settings", "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+
+	// Retain stored secrets when the client leaves them blank or echoes the mask back.
+	if req.GitLabToken == "" || isMaskedSecret(req.GitLabToken) {
+		req.GitLabToken = cur.GitLabToken
+	}
+	if req.GitLabWebhookSecret == "" || isMaskedSecret(req.GitLabWebhookSecret) {
+		req.GitLabWebhookSecret = cur.GitLabWebhookSecret
+	}
+	if req.GitHubToken == "" || isMaskedSecret(req.GitHubToken) {
+		req.GitHubToken = cur.GitHubToken
+	}
+	if req.GitHubWebhookSecret == "" || isMaskedSecret(req.GitHubWebhookSecret) {
+		req.GitHubWebhookSecret = cur.GitHubWebhookSecret
+	}
+	if req.AIRedactionKey == "" || isMaskedSecret(req.AIRedactionKey) {
+		req.AIRedactionKey = cur.AIRedactionKey
+	}
+
+	// JSON null would overwrite the stored arrays; keep lists empty instead.
+	if req.GitLabLabels == nil {
+		req.GitLabLabels = []string{}
+	}
+	if req.GitHubRepositories == nil {
+		req.GitHubRepositories = []string{}
+	}
+	if req.RedactionTerms == nil {
+		req.RedactionTerms = []string{}
+	}
+	if req.GitHubTags == nil {
+		req.GitHubTags = []string{}
+	}
+
+	if err := app.setting.Update(req); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	if err := reloadSettings(app); err != nil {
+		app.lo.Error("error reloading settings", "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
 
 	return r.SendEnvelope(true)
 }

@@ -57,6 +57,10 @@ type Manager struct {
 	encryptionKey string
 	maxRetries    int
 	retryBackoff  time.Duration
+
+	// In-process listeners notified for every triggered event.
+	subscribers   []func(models.WebhookEvent, any)
+	subscribersMu sync.RWMutex
 }
 
 // Opts contains options for initializing the Manager.
@@ -286,6 +290,25 @@ func (m *Manager) TriggerEvent(event models.WebhookEvent, data any) {
 	}:
 	default:
 		m.lo.Error("webhook delivery queue is full, dropping webhook delivery", "event", event, "queue_size", len(m.deliveryQueue))
+	}
+
+	m.notifySubscribers(event, data)
+}
+
+// Subscribe registers an in-process listener for every triggered event.
+// Listeners run on the caller's goroutine and must not block.
+func (m *Manager) Subscribe(fn func(models.WebhookEvent, any)) {
+	m.subscribersMu.Lock()
+	defer m.subscribersMu.Unlock()
+	m.subscribers = append(m.subscribers, fn)
+}
+
+// notifySubscribers calls the in-process listeners registered with Subscribe.
+func (m *Manager) notifySubscribers(event models.WebhookEvent, data any) {
+	m.subscribersMu.RLock()
+	defer m.subscribersMu.RUnlock()
+	for _, fn := range m.subscribers {
+		fn(event, data)
 	}
 }
 

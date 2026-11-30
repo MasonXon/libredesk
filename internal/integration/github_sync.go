@@ -1,0 +1,397 @@
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"html"
+	"strconv"
+	"strings"
+	"time"
+
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/integration/models"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/volatiletech/null/v9"
+)
+
+// githubUnknownEmail is used for GitHub accounts without a public email, so all
+// such issues share one contact, matching the previous adapter.
+const githubUnknownEmail = "noreply@github.com"
+
+// reconcileGitHub imports new issues, pushes replies and imports comments.
+func (m *Manager) reconcileGitHub(ctx context.Context, cfg Config) {
+	gh, err := newGitHubClient(cfg)
+	if err != nil {
+		m.lo.Error("error creating GitHub client", "error", err)
+		return
+	}
+
+	m.discoverGitHubMappings(ctx, cfg, gh)
+
+	for _, repo := range cfg.GitHubRepositories {
+		m.reconcileGitHubRepo(ctx, cfg, gh, repo)
+	}
+
+	mappings, err := m.listGitHubIssues()
+	if err != nil {
+		m.lo.Error("error listing GitHub issue mappings", "error", err)
+		return
+	}
+	for _, mapping := range mappings {
+		if mapping.ConversationUUID == "" {
+			continue
+		}
+		m.syncGitHubOutbound(ctx, cfg, gh, mapping)
+		if cfg.GitHubSyncComments {
+			m.syncGitHubComments(ctx, cfg, gh, mapping)
+		}
+	}
+}
+
+// syncGitHubConversation pushes replies of a mapped conversation right after
+// an event. Comments keep arriving through the periodic pass.
+func (m *Manager) syncGitHubConversation(ctx context.Context, cfg Config, gh *githubClient, conv cmodels.Conversation) {
+	mappings, err := m.listGitHubIssuesByConversation(conv.UUID)
+	if err != nil {
+		m.lo.Error("error reading GitHub mappings", "conversation_uuid", conv.UUID, "error", err)
+		return
+	}
+	for _, mapping := range mappings {
+		m.syncGitHubOutbound(ctx, cfg, gh, mapping)
+	}
+}
+
+// reconcileGitHubRepo imports issues that have no mapping yet. On the first
+// run the existing issues are baselined when that option is enabled.
+func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githubClient, repo string) {
+	issues, err := gh.listIssues(ctx, repo)
+	if err != nil {
+		m.lo.Error("error listing GitHub issues", "repo", repo, "error", err)
+		return
+	}
+
+	repoState, err := m.getGitHubRepo(repo)
+	if err != nil {
+		m.lo.Error("error reading GitHub repo state", "repo", repo, "error", err)
+		return
+	}
+
+	if repoState == nil && cfg.GitHubBaselineOnFirstRun {
+		baselined := 0
+		for _, issue := range issues {
+			if issue.PullRequest != nil {
+				continue
+			}
+			if err := m.insertGitHubIssue(repo, issue.Number, "", issue.HTMLURL, issue.State, 0, 0); err != nil {
+				m.lo.Error("error baselining GitHub issue", "repo", repo, "number", issue.Number, "error", err)
+				continue
+			}
+			baselined++
+		}
+		if err := m.markGitHubRepoBaselined(repo); err != nil {
+			m.lo.Error("error marking GitHub repo baselined", "repo", repo, "error", err)
+		}
+		m.lo.Info("baselined GitHub repository, only new issues are imported", "repo", repo, "issues", baselined)
+		return
+	}
+	if repoState == nil {
+		if err := m.markGitHubRepoBaselined(repo); err != nil {
+			m.lo.Error("error marking GitHub repo baselined", "repo", repo, "error", err)
+		}
+	}
+
+	for _, issue := range issues {
+		if issue.PullRequest != nil {
+			continue
+		}
+		existing, err := m.getGitHubIssue(repo, issue.Number)
+		if err != nil {
+			m.lo.Error("error reading GitHub issue mapping", "repo", repo, "number", issue.Number, "error", err)
+			continue
+		}
+		if existing == nil {
+			m.createGitHubTicket(ctx, cfg, gh, repo, issue)
+			continue
+		}
+		if existing.IssueState != issue.State || existing.IssueURL != issue.HTMLURL {
+			if err := m.updateGitHubIssueState(repo, issue.Number, issue.State, issue.HTMLURL); err != nil {
+				m.lo.Error("error updating GitHub issue state", "repo", repo, "number", issue.Number, "error", err)
+			}
+		}
+	}
+}
+
+// createGitHubTicket imports a GitHub issue as a contact-initiated conversation.
+func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *githubClient, repo string, issue githubIssue) {
+	if cfg.InboxID <= 0 {
+		m.lo.Error("integration inbox is not configured, cannot import GitHub issues")
+		return
+	}
+
+	actor, err := m.systemUser()
+	if err != nil {
+		m.lo.Error("error fetching system user for integration", "error", err)
+		return
+	}
+
+	body, findings := m.redactText(ctx, cfg, strings.TrimSpace(issue.Body))
+	if body == "" {
+		body = "（issue 正文为空）"
+	}
+	title := strings.TrimSpace(issue.Title)
+	if title == "" {
+		title = "(无标题)"
+	}
+
+	author := issue.User.Login
+	if author == "" {
+		author = "github-user"
+	}
+	email := strings.TrimSpace(issue.User.Email)
+	if email == "" {
+		email = githubUnknownEmail
+	}
+
+	contact := umodels.User{
+		Email:            null.StringFrom(email),
+		FirstName:        author,
+		CustomAttributes: json.RawMessage(`{}`),
+	}
+	if err := m.users.ResolveContact(&contact, umodels.ContactSync); err != nil {
+		m.lo.Error("error resolving GitHub contact", "repo", repo, "number", issue.Number, "error", err)
+		return
+	}
+
+	attributes := map[string]any{
+		"github_issue":        issue.HTMLURL,
+		"github_repo":         repo,
+		"github_issue_number": issue.Number,
+		"source":              "github",
+	}
+	subject := fmt.Sprintf("[GitHub %s#%d] %s", repo, issue.Number, title)
+
+	_, uuid, err := m.convo.CreateConversation(
+		contact.ID,
+		cfg.InboxID,
+		"",
+		time.Now(),
+		subject,
+		true,
+		nil,
+		attributes,
+		0,
+		0,
+	)
+	if err != nil {
+		m.lo.Error("error creating conversation for GitHub issue", "repo", repo, "number", issue.Number, "error", err)
+		return
+	}
+
+	existing, err := m.getGitHubIssue(repo, issue.Number)
+	if err != nil {
+		m.lo.Error("error reading GitHub issue mapping", "repo", repo, "number", issue.Number, "error", err)
+		return
+	}
+	if existing == nil {
+		if err := m.insertGitHubIssue(repo, issue.Number, uuid, issue.HTMLURL, issue.State, 0, 0); err != nil {
+			m.lo.Error("error storing GitHub issue mapping", "repo", repo, "number", issue.Number, "error", err)
+			if err := m.convo.DeleteConversation(uuid); err != nil {
+				m.lo.Error("error deleting conversation after mapping failure", "conversation_uuid", uuid, "error", err)
+			}
+			return
+		}
+	} else if err := m.updateGitHubIssueConversation(repo, issue.Number, uuid); err != nil {
+		m.lo.Error("error linking conversation to GitHub issue", "repo", repo, "number", issue.Number, "error", err)
+		return
+	}
+
+	content := fmt.Sprintf("%s\n\n---\n来源：GitHub %s#%d\n链接：%s", body, repo, issue.Number, html.EscapeString(issue.HTMLURL))
+	if _, err := m.convo.CreateContactMessage(nil, contact.ID, uuid, content, cmodels.ContentTypeHTML, true, "", actor.ID); err != nil {
+		m.lo.Error("error creating first message for GitHub issue", "conversation_uuid", uuid, "error", err)
+		if err := m.deleteGitHubIssue(repo, issue.Number); err != nil {
+			m.lo.Error("error rolling back GitHub issue mapping", "repo", repo, "number", issue.Number, "error", err)
+		}
+		if err := m.convo.DeleteConversation(uuid); err != nil {
+			m.lo.Error("error deleting conversation after message failure", "conversation_uuid", uuid, "error", err)
+		}
+		return
+	}
+
+	if conv, err := m.convo.GetConversation(0, uuid, ""); err == nil {
+		m.addTags(conv, actor, cfg.GitHubTags)
+	}
+	m.auditRedaction(actor, uuid, findings, fmt.Sprintf("GitHub %s#%d", repo, issue.Number))
+	m.lo.Info("imported GitHub issue", "repo", repo, "number", issue.Number, "conversation_uuid", uuid)
+}
+
+// syncGitHubOutbound pushes new public agent replies as issue comments.
+func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *githubClient, mapping models.GitHubIssue) {
+	// The newest messages, matching the previous adapter's first page.
+	messages, err := m.convo.GetAllConversationMessages(mapping.ConversationUUID, boolPtr(false), []string{cmodels.MessageOutgoing}, 100)
+	if err != nil {
+		m.lo.Error("error loading conversation replies for GitHub", "conversation_uuid", mapping.ConversationUUID, "error", err)
+		return
+	}
+
+	actor, err := m.systemUser()
+	if err != nil {
+		m.lo.Error("error fetching system user for integration", "error", err)
+		return
+	}
+
+	cursor := mapping.LastOutgoingMessageID
+	for _, message := range messages {
+		if int64(message.ID) <= cursor {
+			continue
+		}
+
+		text := strings.TrimSpace(message.TextContent)
+		if text == "" {
+			text = strings.TrimSpace(message.Content)
+		}
+		if text == "" || strings.Contains(text, autoMarker) {
+			cursor = int64(message.ID)
+			continue
+		}
+
+		safe, findings := m.redactText(ctx, cfg, text)
+		if safe == "" {
+			cursor = int64(message.ID)
+			continue
+		}
+
+		if err := gh.createComment(ctx, mapping.Repo, mapping.IssueNumber, autoMarker+"\n"+safe); err != nil {
+			m.lo.Error("error pushing reply to GitHub", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)
+			break
+		}
+		m.auditRedaction(actor, mapping.ConversationUUID, findings, fmt.Sprintf("工单回复 -> GitHub %s#%d", mapping.Repo, mapping.IssueNumber))
+		cursor = int64(message.ID)
+	}
+
+	if err := m.updateGitHubCursors(mapping.Repo, mapping.IssueNumber, mapping.LastCommentID, cursor, mapping.IssueState); err != nil {
+		m.lo.Error("error updating GitHub cursors", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)
+	}
+}
+
+// syncGitHubComments imports new issue comments as private notes.
+func (m *Manager) syncGitHubComments(ctx context.Context, cfg Config, gh *githubClient, mapping models.GitHubIssue) {
+	comments, err := gh.listComments(ctx, mapping.Repo, mapping.IssueNumber)
+	if err != nil {
+		m.lo.Error("error listing GitHub comments", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)
+		return
+	}
+
+	cursor := mapping.LastCommentID
+	for _, comment := range comments {
+		if comment.ID <= cursor {
+			continue
+		}
+
+		text := strings.TrimSpace(comment.Body)
+		if text == "" || strings.Contains(text, autoMarker) {
+			cursor = comment.ID
+			continue
+		}
+
+		if err := m.importGitHubComment(ctx, cfg, mapping, comment.User.Login, text, comment.HTMLURL); err != nil {
+			m.lo.Error("error writing GitHub comment into conversation", "conversation_uuid", mapping.ConversationUUID, "error", err)
+			break
+		}
+		cursor = comment.ID
+	}
+
+	if err := m.updateGitHubCursors(mapping.Repo, mapping.IssueNumber, cursor, mapping.LastOutgoingMessageID, mapping.IssueState); err != nil {
+		m.lo.Error("error updating GitHub comment cursor", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)
+	}
+}
+
+// discoverGitHubMappings adopts mappings stored as conversation custom
+// attributes by the previous adapter, without replaying history.
+func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *githubClient) {
+	for page := 1; page <= 100; page++ {
+		rows, err := m.listConversationsWithAttr("github_issue", page, pageSize)
+		if err != nil {
+			m.lo.Error("error listing conversations with GitHub attribute", "error", err)
+			return
+		}
+		for _, row := range rows {
+			conv, err := m.convo.GetConversation(0, row.UUID, "")
+			if err != nil {
+				continue
+			}
+			attrs := conversationCustomAttributes(conv)
+			repo, _ := attrs["github_repo"].(string)
+			number := attrInt(attrs, "github_issue_number")
+			if repo == "" || number == 0 {
+				continue
+			}
+			existing, err := m.getGitHubIssue(repo, number)
+			if err != nil {
+				continue
+			}
+			// Already linked to a conversation, nothing to adopt.
+			if existing != nil && existing.ConversationUUID != "" {
+				continue
+			}
+
+			lastOutgoing, err := m.maxOutgoingMessageID(row.UUID)
+			if err != nil {
+				m.lo.Error("error reading outgoing message cursor", "conversation_uuid", row.UUID, "error", err)
+				continue
+			}
+			var lastComment int64
+			if comments, err := gh.listComments(ctx, repo, number); err == nil {
+				for _, comment := range comments {
+					lastComment = max(lastComment, comment.ID)
+				}
+			}
+
+			issueURL, _ := attrs["github_issue"].(string)
+			if existing == nil {
+				if err := m.insertGitHubIssue(repo, number, row.UUID, issueURL, "open", lastComment, lastOutgoing); err != nil {
+					m.lo.Error("error adopting GitHub issue mapping", "repo", repo, "number", number, "error", err)
+					continue
+				}
+			} else {
+				// A baselined row exists for this issue; attach the conversation
+				// without replaying history.
+				if err := m.updateGitHubIssueConversation(repo, number, row.UUID); err != nil {
+					m.lo.Error("error attaching conversation to baselined GitHub issue", "repo", repo, "number", number, "error", err)
+					continue
+				}
+				if err := m.updateGitHubCursors(repo, number, lastComment, lastOutgoing, existing.IssueState); err != nil {
+					m.lo.Error("error initialising GitHub cursors", "repo", repo, "number", number, "error", err)
+					continue
+				}
+			}
+			m.lo.Info("adopted existing GitHub issue", "repo", repo, "number", number, "conversation_uuid", row.UUID)
+		}
+		if len(rows) < pageSize {
+			return
+		}
+	}
+}
+
+// attrInt converts a custom attribute value to an int.
+func attrInt(attrs map[string]any, key string) int {
+	switch value := attrs[key].(type) {
+	case float64:
+		return int(value)
+	case int:
+		return value
+	case json.Number:
+		n, err := value.Int64()
+		if err != nil {
+			return 0
+		}
+		return int(n)
+	case string:
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return 0
+		}
+		return n
+	}
+	return 0
+}

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/lib/pq"
@@ -14,11 +15,55 @@ const (
 	FAQStatusRejected = "rejected"
 )
 
+// Assistant types decide what an assistant is used for.
+const (
+	// AssistantTypeSupport replies to customers on assigned conversations.
+	AssistantTypeSupport = "support"
+	// AssistantTypeClassification classifies conversations into categories.
+	AssistantTypeClassification = "classification"
+)
+
+// Low confidence actions decide what a classification assistant does when its
+// answer falls below the configured confidence.
+const (
+	LowConfidenceSkip     = "skip"
+	LowConfidenceFallback = "fallback"
+)
+
 // Tone and response-length presets shape the customer-facing voice.
 var (
 	Tones           = []string{"friendly", "professional", "neutral", "casual"}
 	ResponseLengths = []string{"concise", "balanced", "detailed"}
+	AssistantTypes  = []string{AssistantTypeSupport, AssistantTypeClassification}
 )
+
+// DefaultMinConfidence is the confidence a classification result must reach to
+// be applied when the assistant does not configure one.
+const DefaultMinConfidence = 0.6
+
+// Category is one target a classification assistant can pick, along with the
+// routing it applies to a conversation.
+type Category struct {
+	Key         string   `json:"key"`
+	Description string   `json:"description"`
+	TeamID      int      `json:"team_id"`
+	SLAPolicyID int      `json:"sla_policy_id"`
+	PriorityID  int      `json:"priority_id"`
+	Tags        []string `json:"tags"`
+}
+
+// ParseCategories decodes a raw category list, returning an empty list for
+// malformed input so callers never operate on a partially parsed list.
+func ParseCategories(raw json.RawMessage) []Category {
+	categories := []Category{}
+	if len(raw) == 0 {
+		return categories
+	}
+	if err := json.Unmarshal(raw, &categories); err != nil {
+		return []Category{}
+	}
+	return categories
+}
 
 // Assistant is one AI assistant: a persona plus the ai_assistant user that carries its identity.
 type Assistant struct {
@@ -41,6 +86,19 @@ type Assistant struct {
 	Languages        pq.StringArray `db:"languages" json:"languages"`
 	Enabled          bool           `db:"enabled" json:"enabled"`
 	ToolIDs          []int          `db:"-" json:"tool_ids"`
+
+	// Type is either support or classification.
+	Type string `db:"type" json:"type"`
+	// ClassificationCategories holds the category list of a classification
+	// assistant as a JSON array.
+	ClassificationCategories json.RawMessage `db:"classification_categories" json:"classification_categories"`
+	// MinConfidence is the lowest confidence a classification result may have
+	// to be applied.
+	MinConfidence float64 `db:"min_confidence" json:"min_confidence"`
+	// LowConfidenceAction is skip or fallback.
+	LowConfidenceAction string `db:"low_confidence_action" json:"low_confidence_action"`
+	// ClassificationTag is added to every conversation the assistant classifies.
+	ClassificationTag string `db:"classification_tag" json:"classification_tag"`
 
 	// RemoveAvatar, when set on a save request, clears the assistant's current avatar.
 	RemoveAvatar bool `db:"-" json:"remove_avatar"`

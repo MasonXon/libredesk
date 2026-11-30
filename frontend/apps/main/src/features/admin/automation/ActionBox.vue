@@ -167,6 +167,7 @@ import CloseButton from '@main/components/button/CloseButton.vue'
 import { useWebhookStore } from '@main/stores/webhook'
 import { useUsersStore } from '@main/stores/users'
 import { useTeamStore } from '@main/stores/team'
+import { useAIAssistantStore } from '@main/stores/aiAssistant'
 import {
   Select,
   SelectContent,
@@ -213,12 +214,14 @@ const emit = defineEmits(['update-actions', 'add-action', 'remove-action'])
 const webhookStore = useWebhookStore()
 const uStore = useUsersStore()
 const tStore = useTeamStore()
+const aiAssistantStore = useAIAssistantStore()
 const { conversationActions } = useConversationFilters()
 const messageVariablesHelp = computed(
   () => `${t('globals.terms.variable', 2)}: ${formatTemplateVariables(MESSAGE_VARIABLES)}`
 )
 
 webhookStore.fetchWebhooks()
+aiAssistantStore.loadAssistants()
 
 const recipientKeywords = computed(() => [
   { label: t('globals.terms.assignee'), value: 'assignee' },

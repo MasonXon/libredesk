@@ -31,7 +31,47 @@ type EmailNotification struct {
 	Enabled       bool   `json:"notification.email.enabled" db:"notification.email.enabled"`
 }
 
+// Integrations holds the configuration for the external sync adapter, its
+// redaction rules, and the shared sync interval.
+type Integrations struct {
+	SyncInterval string `json:"integration.sync_interval"`
+
+	// Inbox used for tickets imported from GitHub, zero means none configured.
+	InboxID       int    `json:"integration.inbox_id"`
+	MailCustomer  bool   `json:"integration.mail_customer"`
+	CloseOnClose  bool   `json:"integration.close_on_close"`
+	ClosedStatus  string `json:"integration.closed_status"`
+	SLAWarnBefore string `json:"integration.sla_warn_before"`
+
+	GitLabEnabled       bool     `json:"integration.gitlab.enabled"`
+	GitLabBaseURL       string   `json:"integration.gitlab.base_url"`
+	GitLabToken         string   `json:"integration.gitlab.token"`
+	GitLabProject       string   `json:"integration.gitlab.project"`
+	GitLabLabels        []string `json:"integration.gitlab.labels"`
+	GitLabTriggerTag    string   `json:"integration.gitlab.trigger_tag"`
+	GitLabWebhookSecret string   `json:"integration.gitlab.webhook_secret"`
+
+	GitHubEnabled            bool     `json:"integration.github.enabled"`
+	GitHubToken              string   `json:"integration.github.token"`
+	GitHubRepositories       []string `json:"integration.github.repositories"`
+	GitHubTLSInsecure        bool     `json:"integration.github.tls_insecure"`
+	GitHubCACert             string   `json:"integration.github.ca_cert"`
+	GitHubBaselineOnFirstRun bool     `json:"integration.github.baseline_on_first_run"`
+	GitHubSyncComments       bool     `json:"integration.github.sync_comments"`
+	GitHubTags               []string `json:"integration.github.tags"`
+	GitHubWebhookSecret      string   `json:"integration.github.webhook_secret"`
+
+	RedactionEnabled bool     `json:"integration.redaction.enabled"`
+	RedactionTerms   []string `json:"integration.redaction.terms"`
+
+	AIRedactionEnabled bool   `json:"integration.ai_redaction.enabled"`
+	AIRedactionURL     string `json:"integration.ai_redaction.url"`
+	AIRedactionKey     string `json:"integration.ai_redaction.key"`
+	AIRedactionModel   string `json:"integration.ai_redaction.model"`
+}
+
 type Settings struct {
 	EmailNotification
 	General
+	Integrations
 }

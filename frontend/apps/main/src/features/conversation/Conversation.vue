@@ -93,6 +93,13 @@
             >
               {{ t('conversation.summarize') }}
             </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="canClassify"
+              :disabled="isClassifying"
+              @click="classifyConversation"
+            >
+              {{ t('conversation.reclassify') }}
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -113,6 +120,7 @@ const MOBILE_ICON_BUTTON_CLASS = 'w-11 h-11 lg:w-8 lg:h-8 p-0'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
+import { useAIAssistantStore } from '@main/stores/aiAssistant'
 import { Clock, MoreHorizontal, ChevronLeft, PanelRight, PanelRightClose } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { useIsMobile } from '@shared-ui/composables'
@@ -146,6 +154,7 @@ import { permissions as perms } from '@main/constants/permissions.js'
 defineProps({ detailsOpen: { type: Boolean, default: false } })
 const conversationStore = useConversationStore()
 const userStore = useUserStore()
+const aiAssistantStore = useAIAssistantStore()
 const emitter = useEmitter()
 const palette = useCommandPalette()
 const { t } = useI18n()
@@ -199,6 +208,32 @@ const isWhatsAppChannel = computed(
 
 const isSummarizing = ref(false)
 
+const isClassifying = ref(false)
+const canClassify = computed(
+  () =>
+    userStore.can(perms.CONVERSATIONS_UPDATE_TEAM_ASSIGNEE) &&
+    aiAssistantStore.classificationAssistants.length > 0
+)
+
+const classifyConversation = async () => {
+  const conversation = conversationStore.current
+  if (!conversation || isClassifying.value) return
+  try {
+    isClassifying.value = true
+    await api.classifyConversation(conversation.uuid)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('conversation.reclassifyQueued')
+    })
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    isClassifying.value = false
+  }
+}
+
 const summarize = async () => {
   const conversation = conversationStore.current
   if (!conversation || isSummarizing.value) return
@@ -237,6 +272,9 @@ const paletteActions = {
 }
 const onPaletteAction = (action) => paletteActions[action]?.()
 
-onMounted(() => emitter.on(EMITTER_EVENTS.CONVERSATION_ACTION, onPaletteAction))
+onMounted(() => {
+  emitter.on(EMITTER_EVENTS.CONVERSATION_ACTION, onPaletteAction)
+  aiAssistantStore.loadAssistants()
+})
 onUnmounted(() => emitter.off(EMITTER_EVENTS.CONVERSATION_ACTION, onPaletteAction))
 </script>

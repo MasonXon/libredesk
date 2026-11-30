@@ -1,0 +1,112 @@
+package integration
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const (
+	httpTimeout      = 30 * time.Second
+	maxResponseBody  = 4 << 20
+	errorBodySnippet = 300
+)
+
+// jsonClient is a small JSON HTTP client shared by the GitLab and GitHub clients.
+type jsonClient struct {
+	client  *http.Client
+	baseURL string
+	headers map[string]string
+}
+
+// do performs a request and decodes a successful JSON response into out.
+// It returns the HTTP status code; a status >= 400 also returns an error
+// carrying a snippet of the response body.
+func (c *jsonClient) do(ctx context.Context, method, path string, query url.Values, body, out any) (int, error) {
+	endpoint := c.baseURL + path
+	if len(query) > 0 {
+		endpoint += "?" + query.Encode()
+	}
+
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
+		}
+		reader = bytes.NewReader(raw)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
+	if err != nil {
+		return 0, err
+	}
+	for k, v := range c.headers {
+		req.Header.Set(k, v)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
+	if err != nil {
+		return resp.StatusCode, err
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		return resp.StatusCode, fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, truncate(string(raw), errorBodySnippet))
+	}
+	if out == nil || len(raw) == 0 {
+		return resp.StatusCode, nil
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return resp.StatusCode, fmt.Errorf("decoding %s %s response: %w", method, path, err)
+	}
+	return resp.StatusCode, nil
+}
+
+// newHTTPClient builds a client for the GitLab API.
+func newHTTPClient() *http.Client {
+	return &http.Client{Timeout: httpTimeout}
+}
+
+// newGitHubHTTPClient builds a client that trusts a configured CA bundle, or
+// skips verification when explicitly allowed for TLS-intercepting proxies.
+func newGitHubHTTPClient(cfg Config) (*http.Client, error) {
+	if cfg.GitHubCACert == "" && !cfg.GitHubTLSInsecure {
+		return newHTTPClient(), nil
+	}
+
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	if cfg.GitHubCACert != "" {
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM([]byte(cfg.GitHubCACert)) {
+			return nil, fmt.Errorf("github CA certificate is not valid PEM")
+		}
+		tlsConfig.RootCAs = pool
+	}
+	if cfg.GitHubTLSInsecure {
+		tlsConfig.InsecureSkipVerify = true
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = tlsConfig
+	return &http.Client{Timeout: httpTimeout, Transport: transport}, nil
+}
+
+func trimRightSlash(s string) string {
+	return strings.TrimRight(strings.TrimSpace(s), "/")
+}

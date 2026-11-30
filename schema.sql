@@ -862,7 +862,15 @@ CREATE TABLE ai_assistants (
 	citations_enabled BOOLEAN NOT NULL DEFAULT false,
 	languages TEXT[] NOT NULL DEFAULT '{}',
 	enabled BOOLEAN NOT NULL DEFAULT true,
+	type TEXT NOT NULL DEFAULT 'support',
+	classification_categories JSONB NOT NULL DEFAULT '[]'::jsonb,
+	min_confidence DOUBLE PRECISION NOT NULL DEFAULT 0.6,
+	low_confidence_action TEXT NOT NULL DEFAULT 'skip',
+	classification_tag TEXT NOT NULL DEFAULT '',
 	CONSTRAINT constraint_ai_assistants_on_tone CHECK (tone IN ('friendly', 'professional', 'neutral', 'casual')),
+	CONSTRAINT constraint_ai_assistants_on_type CHECK (type IN ('support', 'classification')),
+	CONSTRAINT constraint_ai_assistants_on_low_confidence_action CHECK (low_confidence_action IN ('skip', 'fallback')),
+	CONSTRAINT constraint_ai_assistants_on_min_confidence CHECK (min_confidence >= 0 AND min_confidence <= 1),
 	CONSTRAINT constraint_ai_assistants_on_response_length CHECK (response_length IN ('concise', 'balanced', 'detailed')),
 	CONSTRAINT constraint_ai_assistants_on_max_turns CHECK (max_turns > 0 AND max_turns <= 20)
 );
@@ -1114,6 +1122,57 @@ VALUES
 ('make_professional', 'Rephrase the text to make it sound more formal and professional and to the point.', 'Make Professional'),
 ('fix_grammar_spelling', 'Fix any spelling and grammar mistakes in the text while retaining the original meaning and tone.', 'Fix Grammar & Spelling');
 
+DROP TABLE IF EXISTS integration_gitlab_issues CASCADE;
+CREATE TABLE integration_gitlab_issues (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	conversation_uuid UUID NOT NULL REFERENCES conversations(uuid) ON DELETE CASCADE ON UPDATE CASCADE,
+	project TEXT NOT NULL,
+	issue_iid INT NOT NULL,
+	issue_url TEXT NOT NULL DEFAULT '',
+	issue_state TEXT NOT NULL DEFAULT 'opened',
+	last_note_id BIGINT NOT NULL DEFAULT 0,
+	UNIQUE (conversation_uuid),
+	UNIQUE (project, issue_iid)
+);
+
+DROP TABLE IF EXISTS integration_github_issues CASCADE;
+CREATE TABLE integration_github_issues (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	repo TEXT NOT NULL,
+	issue_number INT NOT NULL,
+	conversation_uuid UUID NULL REFERENCES conversations(uuid) ON DELETE SET NULL ON UPDATE CASCADE,
+	issue_url TEXT NOT NULL DEFAULT '',
+	issue_state TEXT NOT NULL DEFAULT 'open',
+	last_comment_id BIGINT NOT NULL DEFAULT 0,
+	last_outgoing_message_id BIGINT NOT NULL DEFAULT 0,
+	UNIQUE (repo, issue_number)
+);
+CREATE INDEX index_integration_github_issues_on_conversation_uuid
+	ON integration_github_issues (conversation_uuid);
+
+DROP TABLE IF EXISTS integration_github_repos CASCADE;
+CREATE TABLE integration_github_repos (
+	repo TEXT PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	baselined BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+DROP TABLE IF EXISTS integration_sla_notices CASCADE;
+CREATE TABLE integration_sla_notices (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	conversation_uuid UUID NOT NULL REFERENCES conversations(uuid) ON DELETE CASCADE ON UPDATE CASCADE,
+	metric TEXT NOT NULL,
+	deadline_at TIMESTAMPTZ NOT NULL,
+	notice_type TEXT NOT NULL,
+	UNIQUE (conversation_uuid, metric, deadline_at, notice_type)
+);
+
 -- Default settings
 INSERT INTO settings ("key", value)
 VALUES
@@ -1144,7 +1203,35 @@ VALUES
     ('notification.email.max_msg_retries', '3'::jsonb),
     ('notification.email.enabled', 'false'::jsonb),
     ('notification.push.vapid_public_key', '""'::jsonb),
-    ('notification.push.vapid_private_key', '""'::jsonb);
+    ('notification.push.vapid_private_key', '""'::jsonb),
+    ('integration.sync_interval', '"60s"'::jsonb),
+    ('integration.gitlab.enabled', 'false'::jsonb),
+    ('integration.gitlab.base_url', '""'::jsonb),
+    ('integration.gitlab.token', '""'::jsonb),
+    ('integration.gitlab.project', '""'::jsonb),
+    ('integration.gitlab.labels', '[]'::jsonb),
+    ('integration.gitlab.trigger_tag', '"转研发"'::jsonb),
+    ('integration.gitlab.webhook_secret', '""'::jsonb),
+    ('integration.github.enabled', 'false'::jsonb),
+    ('integration.github.token', '""'::jsonb),
+    ('integration.github.repositories', '[]'::jsonb),
+    ('integration.github.tls_insecure', 'false'::jsonb),
+    ('integration.github.ca_cert', '""'::jsonb),
+    ('integration.github.webhook_secret', '""'::jsonb),
+    ('integration.redaction.enabled', 'true'::jsonb),
+    ('integration.redaction.terms', '[]'::jsonb),
+    ('integration.ai_redaction.enabled', 'false'::jsonb),
+    ('integration.ai_redaction.url', '""'::jsonb),
+    ('integration.ai_redaction.key', '""'::jsonb),
+    ('integration.ai_redaction.model', '""'::jsonb),
+    ('integration.inbox_id', '0'::jsonb),
+    ('integration.mail_customer', 'true'::jsonb),
+    ('integration.close_on_close', 'false'::jsonb),
+    ('integration.closed_status', '"Closed"'::jsonb),
+    ('integration.sla_warn_before', '"30m"'::jsonb),
+    ('integration.github.baseline_on_first_run', 'true'::jsonb),
+    ('integration.github.sync_comments', 'true'::jsonb),
+    ('integration.github.tags', '["GitHub"]'::jsonb);
 
 -- Default conversation priorities
 INSERT INTO conversation_priorities (name) VALUES
@@ -1175,7 +1262,7 @@ VALUES
 	(
 		'Admin',
 		'Role for users who have complete access to everything.',
-		'{webhooks:manage,context_links:manage,activity_logs:manage,custom_attributes:manage,contacts:read_all,contacts:read,contacts:write,contacts:block,contacts:delete,contacts:export,contact_notes:read,contact_notes:write,contact_notes:delete,conversations:write,ai:manage,help_center:manage,general_settings:manage,notification_settings:manage,oidc:manage,conversations:read_all,conversations:read_unassigned,conversations:read_assigned,conversations:read_team_inbox,conversations:read_team_all,conversations:read,conversations:update_user_assignee,conversations:update_team_assignee,conversations:update_priority,conversations:update_status,conversations:update_tags,messages:read,messages:write,messages:write_private,view:manage,shared_views:manage,status:manage,tags:manage,macros:manage,users:manage,teams:manage,automations:manage,inboxes:manage,roles:manage,reports:manage,templates:manage,business_hours:manage,sla:manage}'
+		'{webhooks:manage,context_links:manage,activity_logs:manage,custom_attributes:manage,contacts:read_all,contacts:read,contacts:write,contacts:block,contacts:delete,contacts:export,contact_notes:read,contact_notes:write,contact_notes:delete,conversations:write,ai:manage,integrations:manage,help_center:manage,general_settings:manage,notification_settings:manage,oidc:manage,conversations:read_all,conversations:read_unassigned,conversations:read_assigned,conversations:read_team_inbox,conversations:read_team_all,conversations:read,conversations:update_user_assignee,conversations:update_team_assignee,conversations:update_priority,conversations:update_status,conversations:update_tags,messages:read,messages:write,messages:write_private,view:manage,shared_views:manage,status:manage,tags:manage,macros:manage,users:manage,teams:manage,automations:manage,inboxes:manage,roles:manage,reports:manage,templates:manage,business_hours:manage,sla:manage}'
 	);
 
 

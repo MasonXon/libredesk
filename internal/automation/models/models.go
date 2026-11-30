@@ -25,6 +25,9 @@ const (
 	ActionNotify          = "notify"
 	ActionSnooze          = "snooze"
 	ActionTriggerWebhook  = "trigger_webhook"
+	// ActionAIClassify classifies the conversation with a classification
+	// assistant and applies the routing of the matched category.
+	ActionAIClassify = "ai_classify"
 
 	OperatorAnd = "AND"
 	OperatorOR  = "OR"
@@ -96,6 +99,7 @@ var ActionPermissions = map[string]string{
 	ActionSetTags:         authzModels.PermConversationsUpdateTags,
 	ActionRemoveTags:      authzModels.PermConversationsUpdateTags,
 	ActionSnooze:          authzModels.PermConversationsUpdateStatus,
+	ActionAIClassify:      authzModels.PermConversationsUpdateTeamAssignee,
 }
 
 // RuleRecord represents a rule record in the database

@@ -275,7 +275,7 @@ const scrollRef = ref(null)
 // Persona selection is global per agent (a stored assistant whose instructions Copilot borrows for
 // tone), not per conversation. 0 means the default Copilot.
 const ASSISTANT_STORAGE_KEY = 'copilot_assistant_id'
-const assistants = computed(() => aiAssistantStore.assistants)
+const assistants = computed(() => aiAssistantStore.supportAssistants)
 const selectedAssistantId = ref(0)
 
 const persistAssistant = (value) => {

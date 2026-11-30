@@ -34,6 +34,20 @@ export const createAssistantColumns = (t, { onEdit } = {}) => [
       )
   },
   {
+    accessorKey: 'type',
+    meta: { compact: true },
+    enableGlobalFilter: false,
+    header: () => h('div', null, t('globals.terms.type')),
+    cell: ({ row }) =>
+      h(
+        'div',
+        null,
+        h(Badge, { variant: 'secondary' }, () =>
+          t(`admin.ai.assistant.typeOption.${row.getValue('type') || 'support'}`)
+        )
+      )
+  },
+  {
     accessorKey: 'enabled',
     meta: { compact: true },
     enableGlobalFilter: false,

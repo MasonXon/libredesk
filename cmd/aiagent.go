@@ -5,6 +5,7 @@ import (
 	"mime/multipart"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	amodels "github.com/abhinavxd/libredesk/internal/aiagent/models"
 	authmodels "github.com/abhinavxd/libredesk/internal/auth/models"
@@ -16,6 +17,7 @@ import (
 type compactAssistant struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
 // handleGetAIAssistants returns all AI assistants.
@@ -39,7 +41,7 @@ func handleGetAIAssistantsCompact(r *fastglue.Request) error {
 	out := make([]compactAssistant, 0, len(assistants))
 	for _, a := range assistants {
 		if a.Enabled {
-			out = append(out, compactAssistant{ID: a.ID, Name: a.Name})
+			out = append(out, compactAssistant{ID: a.ID, Name: a.Name, Type: a.Type})
 		}
 	}
 	return r.SendEnvelope(out)
@@ -146,6 +148,35 @@ func handleAIAssistantPreview(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(map[string]any{"reply": reply, "sources": sources})
+}
+
+// handleAIAssistantClassifyPreview classifies a sample message with a
+// classification assistant and reports what would be applied. It has no side
+// effects, so admins can tune an assistant before wiring it into a rule.
+func handleAIAssistantClassifyPreview(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		req struct {
+			Message string `json:"message"`
+		}
+	)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	if err := r.Decode(&req, "json"); err != nil {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
+	}
+	if strings.TrimSpace(req.Message) == "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.required"), nil, envelope.InputError)
+	}
+
+	result, err := app.classifier.Preview(r.RequestCtx, id, req.Message)
+	if err != nil {
+		app.lo.Error("error previewing classification", "assistant_id", id, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	return r.SendEnvelope(result)
 }
 
 func handleGetAIAssistantStats(r *fastglue.Request) error {

@@ -551,6 +551,7 @@
   "admin.integrations.redaction.terms": "Sensitive terms",
   "admin.integrations.redaction.terms.description": "Matches are replaced with a mask.",
   "admin.integrations.redaction.terms.placeholder": "Add a term",
+  "admin.integrations.settings": "Integration settings",
   "admin.integrations.slaWarnBefore": "SLA warning lead time",
   "admin.integrations.slaWarnBefore.description": "How early an SLA warning is posted to the GitLab issue, e.g. 30m.",
   "admin.integrations.sync": "Sync",

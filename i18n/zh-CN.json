@@ -551,6 +551,7 @@
   "admin.integrations.redaction.terms": "敏感词",
   "admin.integrations.redaction.terms.description": "命中的内容会被替换为掩码。",
   "admin.integrations.redaction.terms.placeholder": "输入敏感词",
+  "admin.integrations.settings": "集成设置",
   "admin.integrations.slaWarnBefore": "SLA 提前提醒",
   "admin.integrations.slaWarnBefore.description": "SLA 到期前多久在 GitLab Issue 中提醒，例如 30m。",
   "admin.integrations.sync": "同步",

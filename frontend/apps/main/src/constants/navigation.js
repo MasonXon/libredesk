@@ -18,12 +18,6 @@ export const adminNavItems = [
         icon: 'Settings'
       },
       {
-        titleKey: 'globals.terms.integration',
-        href: '/admin/integrations',
-        permission: 'integrations:manage',
-        icon: 'Plug'
-      },
-      {
         titleKey: 'globals.terms.businessHour',
         href: '/admin/business-hours',
         createRouteName: 'new-business-hours',
@@ -252,6 +246,12 @@ export const adminNavItems = [
     titleKey: 'globals.terms.integration',
     isTitleKeyPlural: true,
     children: [
+      {
+        titleKey: 'admin.integrations.settings',
+        href: '/admin/integrations',
+        permission: 'integrations:manage',
+        icon: 'Plug'
+      },
       {
         titleKey: 'globals.terms.webhook',
         href: '/admin/webhooks',

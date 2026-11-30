@@ -200,7 +200,7 @@ const routes = [
             path: 'integrations',
             name: 'integrations',
             component: () => import('@main/views/admin/integrations/Integrations.vue'),
-            meta: { titleKey: 'globals.terms.integration' }
+            meta: { titleKey: 'admin.integrations.settings' }
           },
           {
             path: 'ai',

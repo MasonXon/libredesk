@@ -113,6 +113,16 @@
             />
           </FormItem>
         </FormField>
+        <FormField v-slot="{ componentField, handleChange }" name="check_updates">
+          <FormItem>
+            <SwitchField
+              :title="t('admin.general.checkUpdates')"
+              :description="t('admin.general.checkUpdates.description')"
+              :checked="componentField.modelValue"
+              @update:checked="handleChange"
+            />
+          </FormItem>
+        </FormField>
       </FormGrid>
     </fieldset>
     <fieldset class="min-w-0">
@@ -133,6 +143,36 @@
             <FormControl>
               <Input type="text" v-bind="field" />
             </FormControl>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+        <FormField v-slot="{ field }" name="brand_name">
+          <FormItem>
+            <FormLabel>{{ t('globals.terms.brandName') }}</FormLabel>
+            <FormControl>
+              <Input
+                type="text"
+                v-bind="field"
+                :placeholder="props.initialValues?.site_name"
+              />
+            </FormControl>
+            <FormDescription>
+              {{ t('admin.general.brandName.description') }}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+      </FormGrid>
+      <FormGrid class="mt-5">
+        <FormField v-slot="{ field }" name="email_footer">
+          <FormItem>
+            <FormLabel>{{ t('admin.general.emailFooter') }}</FormLabel>
+            <FormControl>
+              <Textarea rows="4" v-bind="field" class="font-mono text-xs" />
+            </FormControl>
+            <FormDescription>
+              {{ t('admin.general.emailFooter.description') }}
+            </FormDescription>
             <FormMessage />
           </FormItem>
         </FormField>
@@ -220,6 +260,7 @@ import {
   TagsInputItemText
 } from '@shared-ui/components/ui/tags-input/index.js'
 import { Input } from '@shared-ui/components/ui/input/index.js'
+import { Textarea } from '@shared-ui/components/ui/textarea/index.js'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { useEmitter } from '@main/composables/useEmitter.js'
 import { handleHTTPError } from '@shared-ui/utils/http.js'

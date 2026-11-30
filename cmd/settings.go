@@ -30,11 +30,15 @@ func handleGetGeneralSettings(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 	// Set the app.update to the settings, adding `app` prefix to the key to match the settings structure in db.
-	settings["app.update"] = app.update
+	app.Lock()
+	update := app.update
+	restartRequired := app.restartRequired
+	app.Unlock()
+	settings["app.update"] = update
 	// Set app version.
 	settings["app.version"] = versionString
 	// Set restart required flag.
-	settings["app.restart_required"] = app.restartRequired
+	settings["app.restart_required"] = restartRequired
 	return r.SendEnvelope(settings)
 }
 
@@ -51,11 +55,21 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 
 	// Trim whitespace from string fields.
 	req.SiteName = strings.TrimSpace(req.SiteName)
+	req.BrandName = strings.TrimSpace(req.BrandName)
+	req.EmailFooter = strings.TrimSpace(req.EmailFooter)
 	req.FaviconURL = strings.TrimSpace(req.FaviconURL)
 	req.LogoURL = strings.TrimSpace(req.LogoURL)
 	req.Timezone = strings.TrimSpace(req.Timezone)
 	if req.Timezone != "" && !stringutil.IsValidTimezone(req.Timezone) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid timezone.", nil, envelope.InputError)
+	}
+	// Keep the current value when the client doesn't send the key. The whole
+	// record is replaced on update, so a missing key would otherwise disable checks.
+	if req.CheckUpdates == nil {
+		app.Lock()
+		enabled := ko.Bool("app.check_updates")
+		app.Unlock()
+		req.CheckUpdates = &enabled
 	}
 	// Trim whitespace and trailing slash from root URL.
 	req.RootURL = strings.TrimRight(strings.TrimSpace(req.RootURL), "/")
@@ -76,6 +90,13 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 		app.lo.Error("error reloading settings", "error", err)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
+
+	// Drop a pending update prompt as soon as update checks are disabled.
+	app.Lock()
+	if !ko.Bool("app.check_updates") {
+		app.update = nil
+	}
+	app.Unlock()
 
 	// Check if language changed and reload i18n if needed.
 	app.Lock()

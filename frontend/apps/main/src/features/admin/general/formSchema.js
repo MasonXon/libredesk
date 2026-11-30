@@ -8,6 +8,8 @@ export const createFormSchema = (t) => z.object({
     .min(1, {
       message: t('admin.general.siteName.min'),
     }),
+  brand_name: z.string().optional(),
+  email_footer: z.string().optional(),
   lang: z.string().optional(),
   timezone: z.string().optional(),
   business_hours_id: z.string().optional(),
@@ -41,5 +43,6 @@ export const createFormSchema = (t) => z.object({
     }),
   allowed_file_upload_extensions: z.array(z.string()).nullable().optional().default([]),
   show_conversation_subject: z.boolean().optional(),
-  block_assign_away_reassigning: z.boolean().optional()
+  block_assign_away_reassigning: z.boolean().optional(),
+  check_updates: z.boolean().optional()
 })

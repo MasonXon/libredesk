@@ -2,6 +2,8 @@ package models
 
 type General struct {
 	SiteName                    string   `json:"app.site_name"`
+	BrandName                   string   `json:"app.brand_name"`
+	EmailFooter                 string   `json:"app.email_footer"`
 	Lang                        string   `json:"app.lang"`
 	MaxFileUploadSize           int      `json:"app.max_file_upload_size"`
 	FaviconURL                  string   `json:"app.favicon_url"`
@@ -12,6 +14,7 @@ type General struct {
 	BusinessHoursID             string   `json:"app.business_hours_id"`
 	ShowConversationSubject     bool     `json:"app.show_conversation_subject"`
 	BlockAssignAwayReassigning  bool     `json:"app.block_assign_away_reassigning"`
+	CheckUpdates                *bool    `json:"app.check_updates"`
 }
 
 type EmailNotification struct {

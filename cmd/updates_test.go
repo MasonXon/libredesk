@@ -82,6 +82,9 @@ func TestIsNewRelease(t *testing.T) {
 		{"stable to newer patch", "v2.9.10", "v2.9.11", true},
 		{"stable to newer minor", "v2.9.10", "v2.10.0", true},
 		{"stable to newer major", "v2.9.10", "v3.0.0", true},
+		{"unversioned build", "dev", "v2.9.1", false},
+		{"four part fork tag", "v2.9.2.1", "v2.9.1", false},
+		{"invalid release version", "v2.9.0", "dev", false},
 	}
 
 	for _, tc := range tests {

@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"strings"
 	"sync"
+	"sync/atomic"
 	texttemplate "text/template"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
@@ -34,9 +35,29 @@ type Manager struct {
 	notificationTpls *template.Template
 	webTpls          *template.Template
 	funcMap          template.FuncMap
+	brandReplacer    atomic.Value // func(string) string
 	q                queries
 	lo               *logf.Logger
 	i18n             *i18n.I18n
+}
+
+// SetBrandReplacer sets the function used to swap upstream brand mentions in
+// stored template text for the deployment's brand. It is applied to template
+// bodies and subjects only, never to message content supplied at render time.
+func (m *Manager) SetBrandReplacer(fn func(string) string) {
+	if fn == nil {
+		return
+	}
+	m.brandReplacer.Store(fn)
+}
+
+// applyBrand runs the configured brand replacer over stored template text.
+func (m *Manager) applyBrand(s string) string {
+	fn, _ := m.brandReplacer.Load().(func(string) string)
+	if fn == nil {
+		return s
+	}
+	return fn(s)
 }
 
 // queries contains prepared SQL queries.

@@ -247,7 +247,7 @@ func handleCreateAgent(r *fastglue.Request) error {
 
 		if err := app.notifier.Send(notifier.Message{
 			RecipientEmails: []string{req.Email},
-			Subject:         app.i18n.T("globals.messages.welcomeToLibredesk"),
+			Subject:         app.consts.Load().(*constants).BrandString(app.i18n.T("globals.messages.welcomeToLibredesk")),
 			Content:         content,
 			Provider:        notifier.ProviderEmail,
 		}); err != nil {

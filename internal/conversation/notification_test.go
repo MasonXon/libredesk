@@ -89,6 +89,7 @@ func TestAutomationNotifyUsesSystemLayout(t *testing.T) {
 	funcs := htmltemplate.FuncMap{
 		"RootURL":     func() string { return "https://support.example.com" },
 		"SiteName":    func() string { return "Support" },
+		"BrandName":   func() string { return "Support" },
 		"LogoURL":     func() string { return "" },
 		"EmailFooter": func() htmltemplate.HTML { return htmltemplate.HTML("<span>Powered by Support</span>") },
 	}

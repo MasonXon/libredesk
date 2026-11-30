@@ -2,6 +2,8 @@ package models
 
 type General struct {
 	SiteName                    string   `json:"app.site_name"`
+	BrandName                   string   `json:"app.brand_name"`
+	EmailFooter                 string   `json:"app.email_footer"`
 	Lang                        string   `json:"app.lang"`
 	MaxFileUploadSize           int      `json:"app.max_file_upload_size"`
 	FaviconURL                  string   `json:"app.favicon_url"`

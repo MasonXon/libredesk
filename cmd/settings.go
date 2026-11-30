@@ -50,6 +50,8 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 
 	// Trim whitespace from string fields.
 	req.SiteName = strings.TrimSpace(req.SiteName)
+	req.BrandName = strings.TrimSpace(req.BrandName)
+	req.EmailFooter = strings.TrimSpace(req.EmailFooter)
 	req.FaviconURL = strings.TrimSpace(req.FaviconURL)
 	req.LogoURL = strings.TrimSpace(req.LogoURL)
 	req.Timezone = strings.TrimSpace(req.Timezone)

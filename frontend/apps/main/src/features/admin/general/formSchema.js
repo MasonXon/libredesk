@@ -8,6 +8,8 @@ export const createFormSchema = (t) => z.object({
     .min(1, {
       message: t('admin.general.siteName.min'),
     }),
+  brand_name: z.string().optional(),
+  email_footer: z.string().optional(),
   lang: z.string().optional(),
   timezone: z.string().optional(),
   business_hours_id: z.string().optional(),

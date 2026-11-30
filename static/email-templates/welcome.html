@@ -1,13 +1,7 @@
 {{ define "welcome" }}
 {{ template "header" . }}
 
-<h1>
-    {{ if ne SiteName "" }}
-    Welcome to {{ SiteName }}
-    {{ else }}
-    Welcome to libredesk
-    {{ end }}
-</h1>
+<h1>Welcome to {{ BrandName }}</h1>
 
 <p>A new account has been created for you with <strong>{{ .Email }}</strong>.</p>
 

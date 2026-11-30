@@ -150,11 +150,13 @@
                             </div>
                         </td>
                     </tr>
+                    {{ if EmailFooter }}
                     <tr>
                         <td class="footer" align="center" style="padding-top: 16px; text-align: center; font-size: 12px; line-height: 18px; color: #71717a;">
-                            <span>Powered by <a href="https://libredesk.io/" target="_blank" style="color: #71717a; text-decoration: none;">libredesk</a></span>
+                            {{ EmailFooter }}
                         </td>
                     </tr>
+                    {{ end }}
                 </table>
             </td>
         </tr>

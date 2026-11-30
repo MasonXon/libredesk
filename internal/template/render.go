@@ -47,7 +47,7 @@ func (m *Manager) RenderStoredTemplate(name string, data any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rendered, err := renderString(data, tmpl.Body, m.funcMap)
+	rendered, err := renderString(data, m.applyBrand(tmpl.Body), m.funcMap)
 	if err != nil {
 		m.lo.Warn("saved template interpolation failed, using original content", "template", name, "error", err)
 	}
@@ -67,6 +67,8 @@ func (m *Manager) RenderEmailWithTemplate(data any, content string) (string, err
 	if defaultTmpl.Body == "" {
 		defaultTmpl.Body = `{{ template "content" . }}`
 	}
+	// Only the stored layout is rebranded; the reply content is inserted as a value.
+	defaultTmpl.Body = m.applyBrand(defaultTmpl.Body)
 
 	baseTemplate, err := template.New(TmplBase).Funcs(m.funcMap).Parse(defaultTmpl.Body)
 	if err != nil {
@@ -130,7 +132,7 @@ func (m *Manager) RenderStoredEmailTemplate(name string, data any) (string, stri
 		return "", "", err
 	}
 
-	subject, err := executeSubjectTemplate(tmpl.Subject.String)
+	subject, err := executeSubjectTemplate(m.applyBrand(tmpl.Subject.String))
 	if err != nil {
 		return "", "", err
 	}
@@ -164,6 +166,8 @@ func (m *Manager) RenderWebPage(ctx *fasthttp.RequestCtx, tmplFile string, data 
 }
 
 func (m *Manager) RenderNotificationEmail(content string, data any) (string, error) {
+	content = m.applyBrand(content)
+
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()
 

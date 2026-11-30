@@ -86,9 +86,45 @@ type constants struct {
 	FaviconURL                  string
 	LogoURL                     string
 	SiteName                    string
+	BrandName                   string
+	EmailFooter                 string
 	UploadProvider              string
 	AllowedUploadFileExtensions []string
 	MaxFileUploadSizeMB         int
+}
+
+// brandTokens are the upstream brand names that are swapped for the configured
+// brand in outgoing email content.
+var brandTokens = []string{"Libredesk", "LibreDesk", "libredesk"}
+
+// BrandString replaces upstream brand mentions in s with the configured brand
+// name. A single-pass replacer is used so brand names that contain an upstream
+// token are not substituted repeatedly.
+func (c *constants) BrandString(s string) string {
+	if c.BrandName == "" {
+		return s
+	}
+	pairs := make([]string, 0, len(brandTokens)*2)
+	for _, token := range brandTokens {
+		if token == c.BrandName {
+			continue
+		}
+		pairs = append(pairs, token, c.BrandName)
+	}
+	if len(pairs) == 0 {
+		return s
+	}
+	return strings.NewReplacer(pairs...).Replace(s)
+}
+
+// EmailFooterHTML returns the admin-configured HTML footer embedded in outgoing
+// emails. The HTML is inserted as-is, but upstream brand mentions are replaced
+// with the configured brand name. An empty string disables the footer.
+func (c *constants) EmailFooterHTML() template.HTML {
+	if c.EmailFooter == "" {
+		return ""
+	}
+	return template.HTML(c.BrandString(c.EmailFooter))
 }
 
 // Config loads config from files and environment variables into koanf.
@@ -167,11 +203,15 @@ func initFlags() {
 
 // initConstants initializes the app constants.
 func initConstants() *constants {
+	siteName := ko.String("app.site_name")
+
 	return &constants{
 		AppBaseURL:                  ko.String("app.root_url"),
 		FaviconURL:                  ko.String("app.favicon_url"),
 		LogoURL:                     ko.String("app.logo_url"),
-		SiteName:                    ko.String("app.site_name"),
+		SiteName:                    siteName,
+		BrandName:                   cmp.Or(ko.String("app.brand_name"), siteName, "libredesk"),
+		EmailFooter:                 ko.String("app.email_footer"),
 		UploadProvider:              ko.MustString("upload.provider"),
 		AllowedUploadFileExtensions: ko.Strings("app.allowed_file_upload_extensions"),
 		MaxFileUploadSizeMB:         ko.Int("app.max_file_upload_size"),
@@ -457,6 +497,7 @@ func initTemplate(db *sqlx.DB, fs stuffbin.FileSystem, consts *constants, i18n *
 	if err != nil {
 		log.Fatalf("error initializing template manager: %v", err)
 	}
+	m.SetBrandReplacer(consts.BrandString)
 	return m
 }
 
@@ -487,6 +528,12 @@ func getTmplFuncs(consts *constants, i18n *i18n.I18n, fs stuffbin.FileSystem) te
 		},
 		"SiteName": func() string {
 			return consts.SiteName
+		},
+		"BrandName": func() string {
+			return consts.BrandName
+		},
+		"EmailFooter": func() template.HTML {
+			return consts.EmailFooterHTML()
 		},
 		"L": func() any {
 			return i18n
@@ -548,7 +595,12 @@ func reloadTemplates(app *App) error {
 		return err
 	}
 
-	return app.tmpl.Reload(webTpls, tpls, funcMap)
+	if err := app.tmpl.Reload(webTpls, tpls, funcMap); err != nil {
+		return err
+	}
+	// Rebind the brand replacer so it uses the freshly loaded constants.
+	app.tmpl.SetBrandReplacer(app.consts.Load().(*constants).BrandString)
+	return nil
 }
 
 // parseWebTemplates parses the top-level web templates and the per-template help center pages.

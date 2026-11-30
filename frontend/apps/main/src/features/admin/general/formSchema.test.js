@@ -117,6 +117,21 @@ describe('General Form Schema', () => {
         expect(() => schema.parse({ ...validForm, show_conversation_subject: 'true' })).toThrow()
     })
 
+    test('brand_name optional', () => {
+        expect(() => schema.parse({ ...validForm, brand_name: 'CSGHub' })).not.toThrow()
+    })
+
+    test('email_footer optional', () => {
+        expect(() => schema.parse({
+            ...validForm,
+            email_footer: '<span>Powered by CSGHub</span>'
+        })).not.toThrow()
+    })
+
+    test('email_footer empty accepted', () => {
+        expect(() => schema.parse({ ...validForm, email_footer: '' })).not.toThrow()
+    })
+
     test('empty object', () => {
         expect(() => schema.parse({})).toThrow()
     })

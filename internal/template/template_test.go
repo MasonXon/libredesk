@@ -463,12 +463,34 @@ func TestBrokenNotificationTemplateDoesNotAffectLaterEmails(t *testing.T) {
 	}
 }
 
+func TestNotificationTemplateBrandReplacement(t *testing.T) {
+	m := emailTemplateManager(t)
+	m.SetBrandReplacer(func(s string) string {
+		return strings.ReplaceAll(s, "Libredesk", "CSGHub")
+	})
+
+	got, err := m.RenderNotificationEmail(
+		`<p>Best regards, Libredesk</p><p>{{ .Message }}</p>`,
+		map[string]any{"Message": "Libredesk is mentioned by the customer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "Best regards, CSGHub") {
+		t.Fatal("stored template text was not rebranded")
+	}
+	if !strings.Contains(got, "Libredesk is mentioned by the customer") {
+		t.Fatal("message content was rebranded")
+	}
+}
+
 func emailTemplateManager(t *testing.T) *Manager {
 	t.Helper()
 	funcs := template.FuncMap{
-		"RootURL":  func() string { return "https://support.example.com" },
-		"SiteName": func() string { return "Support" },
-		"LogoURL":  func() string { return "" },
+		"RootURL":     func() string { return "https://support.example.com" },
+		"SiteName":    func() string { return "Support" },
+		"BrandName":   func() string { return "Support" },
+		"LogoURL":     func() string { return "" },
+		"EmailFooter": func() template.HTML { return template.HTML("") },
 	}
 	layout, err := template.New("emails").Option("missingkey=error").Funcs(funcs).ParseFiles(
 		"../../static/email-templates/base.html", "../../static/email-templates/welcome.html", "../../static/email-templates/reset-password.html")

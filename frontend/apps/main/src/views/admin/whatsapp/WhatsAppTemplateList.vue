@@ -234,7 +234,9 @@ const columns = [
     enableHiding: false,
     enableSorting: false,
     cell: ({ row }) => {
-      if ((row.original.name || '').startsWith(RESERVED_NAME_PREFIX)) return null
+      if ((row.original.name || '').startsWith(RESERVED_NAME_PREFIX)) {
+        return h('span', { class: 'block size-8 max-md:size-11', 'aria-hidden': 'true' })
+      }
       return h(
         Button,
         {

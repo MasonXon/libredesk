@@ -34,13 +34,16 @@
                       : 'none'
                   : undefined
               "
-              class="h-11 px-4 text-left text-sm font-medium text-muted-foreground"
-              :class="{
-                'max-sm:hidden': isHiddenOnPhone(header.column.id, headerIndex),
-                'whitespace-nowrap': header.column.columnDef.meta?.compact || header.column.id === 'actions',
-                'w-px': header.column.id === 'actions',
-                'min-w-40': !header.column.columnDef.meta?.compact && header.column.id !== 'actions'
-              }"
+              class="px-4 text-left text-sm font-medium text-muted-foreground"
+              :class="[
+                headerHeightClass,
+                {
+                  'max-sm:hidden': isHiddenOnPhone(header.column.id, headerIndex),
+                  'whitespace-nowrap': header.column.columnDef.meta?.compact || header.column.id === 'actions',
+                  'w-px': header.column.id === 'actions',
+                  'min-w-40': !header.column.columnDef.meta?.compact && header.column.id !== 'actions'
+                }
+              ]"
             >
               <Button
                 v-if="header.column.getCanSort()"
@@ -173,8 +176,9 @@ const { t } = useI18n()
 const overlayLoading = inject(LOADING_OVERLAY_INJECTION_KEY, ref(false))
 
 // Hidden until row-hover on pointer devices; always shown on touch, focus, and while the menu is open.
+// max-md:py-1.5 is interlocked with the max-md:size-11 trigger, the cell's py-3, and the h-14 header; changing any of them will misalign the header.
 const actionCellClass =
-  'w-px whitespace-nowrap transition-opacity duration-150 can-hover:opacity-0 can-hover:group-hover/row:opacity-100 focus-within:!opacity-100 [&:has([data-state=open])]:!opacity-100 max-md:[&_button]:size-11'
+  'w-px whitespace-nowrap transition-opacity duration-150 can-hover:opacity-0 can-hover:group-hover/row:opacity-100 focus-within:!opacity-100 [&:has([data-state=open])]:!opacity-100 max-md:py-1.5 max-md:[&_button]:size-11'
 
 const isHiddenOnPhone = (columnId, index) =>
   (index > 1 && columnId !== 'actions') || ['created_at', 'updated_at'].includes(columnId)
@@ -210,6 +214,10 @@ const props = defineProps({
 
 const sorting = ref([])
 const globalFilter = defineModel('search', { type: String, default: '' })
+
+const headerHeightClass = computed(() =>
+  props.columns.some((column) => column.id === 'actions') ? 'h-14' : 'h-11'
+)
 
 const emptyText = computed(() => props.emptyText || t('globals.messages.noResultsFound'))
 

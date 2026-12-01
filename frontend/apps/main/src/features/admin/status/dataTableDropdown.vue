@@ -3,7 +3,7 @@
     <DataTableActionTrigger
       v-if="!CONVERSATION_DEFAULT_STATUSES_LIST.includes(props.status.name)"
     />
-    <div v-else class="size-8 invisible"></div>
+    <div v-else class="size-8 max-md:size-11 invisible"></div>
     <DropdownMenuContent>
       <DropdownMenuItem @click="editStatus">
         <Pencil class="mr-2 h-4 w-4" />

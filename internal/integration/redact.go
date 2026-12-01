@@ -18,14 +18,15 @@ var (
 )
 
 const (
-	redactedIP      = "[IP已脱敏]"
-	redactedEmail   = "[邮箱已脱敏]"
-	redactedPhone   = "[电话已脱敏]"
-	redactedID      = "[证件号已脱敏]"
-	redactedHost    = "[内部域名已脱敏]"
-	redactedTerm    = "[信息已脱敏]"
-	redactedSecret  = "[已脱敏]"
-	redactedURLAuth = "[已脱敏]@"
+	redactedIP       = "[IP已脱敏]"
+	redactedEmail    = "[邮箱已脱敏]"
+	redactedPhone    = "[电话已脱敏]"
+	redactedID       = "[证件号已脱敏]"
+	redactedHost     = "[内部域名已脱敏]"
+	redactedTerm     = "[信息已脱敏]"
+	redactedSecret   = "[已脱敏]"
+	redactedURLAuth  = "[已脱敏]@"
+	aiFailureFinding = "AI失败"
 )
 
 // redactText removes customer identifiers and secrets from text before it
@@ -35,18 +36,24 @@ func (m *Manager) redactText(ctx context.Context, cfg Config, text string) (stri
 	if text == "" {
 		return "", nil
 	}
-	if !cfg.RedactionEnabled {
+	rulesOn := cfg.RedactionEnabled
+	aiOn := cfg.AIRedactionEnabled && cfg.AIProviderID > 0
+	if !rulesOn && !aiOn {
 		return strings.TrimSpace(text), nil
 	}
 
-	out, findings := applyRedactionRules(cfg, text)
+	out, findings := text, []string{}
+	if rulesOn {
+		out, findings = applyRedactionRules(cfg, text)
+	}
 
-	// The AI pass runs after the rules and the result is re-checked by them.
-	if cfg.AIRedactionEnabled && cfg.AIProviderID > 0 {
+	// Re-checking AI output guards against identifiers the model leaves in.
+	if aiOn {
 		aiOut, err := m.ai.Redact(ctx, cfg.AIProviderID, out)
 		if err != nil {
-			m.lo.Warn("AI redaction unavailable, keeping rule-based result", "error", err)
-			findings = append(findings, "AI失败")
+			m.lo.Warn("AI redaction unavailable, falling back to rule-based redaction", "error", err)
+			out, findings = applyRedactionRules(cfg, text)
+			findings = append(findings, aiFailureFinding)
 		} else {
 			rechecked, recheckFindings := applyRedactionRules(cfg, aiOut)
 			out = rechecked

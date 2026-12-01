@@ -593,13 +593,37 @@ func (m *Manager) auditRedaction(actor umodels.User, conversationUUID string, fi
 	if err != nil {
 		return
 	}
-	m.addTags(conv, actor, []string{redactionTag})
 
-	note := fmt.Sprintf("内部审计：来自 %s 的内容已脱敏（命中：%s），原敏感内容未写入工单回复。",
-		html.EscapeString(source), html.EscapeString(strings.Join(uniqueStrings(findings), ", ")))
+	hits := make([]string, 0, len(findings))
+	for _, finding := range findings {
+		if finding != aiFailureFinding {
+			hits = append(hits, finding)
+		}
+	}
+
+	var note string
+	if redactionApplied(findings) {
+		m.addTags(conv, actor, []string{redactionTag})
+		note = fmt.Sprintf("内部审计：来自 %s 的内容已脱敏（命中：%s），原敏感内容未写入工单回复。",
+			html.EscapeString(source), html.EscapeString(strings.Join(uniqueStrings(hits), ", ")))
+	} else {
+		note = fmt.Sprintf("内部审计：来自 %s 的内容未脱敏（%s），请检查其中的敏感信息。",
+			html.EscapeString(source), html.EscapeString(strings.Join(uniqueStrings(findings), ", ")))
+	}
 	if _, err := m.convo.SendPrivateNote(nil, actor.ID, conversationUUID, note, nil); err != nil {
 		m.lo.Error("error writing redaction audit note", "conversation_uuid", conversationUUID, "error", err)
 	}
+}
+
+// redactionApplied reports whether the findings contain a real rule hit,
+// rather than only the label recorded when the AI provider failed.
+func redactionApplied(findings []string) bool {
+	for _, finding := range findings {
+		if finding != aiFailureFinding {
+			return true
+		}
+	}
+	return false
 }
 
 // warnBefore returns how long before an SLA deadline of the given metric the

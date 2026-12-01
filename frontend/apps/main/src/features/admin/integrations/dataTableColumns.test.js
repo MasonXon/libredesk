@@ -16,7 +16,7 @@ afterEach(() => {
   root = undefined
 })
 
-const redactionColumn = () => columns.find((column) => column.accessorKey === 'redaction_enabled')
+const redactionColumn = () => columns.find((column) => column.id === 'redaction_enabled')
 
 const renderCell = (value) => {
   root = document.createElement('div')
@@ -39,5 +39,19 @@ describe('Integrations table columns', () => {
 
   test('renders disabled for instances without redaction', () => {
     expect(renderCell(false)).toBe('globals.terms.disabled')
+  })
+
+  test.each([
+    [true, true, true],
+    [true, false, true],
+    [false, true, true],
+    [false, false, false]
+  ])('enables the badge when rules=%s and AI=%s', (rules, ai, want) => {
+    expect(
+      redactionColumn().accessorFn({
+        redaction_enabled: rules,
+        ai_redaction_enabled: ai
+      })
+    ).toBe(want)
   })
 })

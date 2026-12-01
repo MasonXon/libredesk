@@ -35,7 +35,7 @@ export const createColumns = (t) => [
     header: () => h('div', null, t('globals.terms.enabled')),
     cell: ({ row }) => {
       const enabled = row.getValue('enabled')
-      return h('div', null, [
+      return h('div', { class: 'flex items-center' }, [
         h(
           Badge,
           {
@@ -55,13 +55,14 @@ export const createColumns = (t) => [
     cell: ({ row }) => h('div', { class: 'font-mono text-xs' }, row.getValue('sync_interval'))
   },
   {
-    accessorKey: 'redaction_enabled',
+    id: 'redaction_enabled',
+    accessorFn: (row) => row.redaction_enabled || row.ai_redaction_enabled,
     meta: { compact: true },
     enableGlobalFilter: false,
     header: () => h('div', null, t('admin.integrations.redaction')),
     cell: ({ row }) => {
       const enabled = row.getValue('redaction_enabled')
-      return h('div', null, [
+      return h('div', { class: 'flex items-center' }, [
         h(
           Badge,
           {

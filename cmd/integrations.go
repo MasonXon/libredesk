@@ -116,15 +116,16 @@ func handleGetIntegrations(r *fastglue.Request) error {
 	out := make([]integrationListItem, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, integrationListItem{
-			ID:               row.ID,
-			Provider:         row.Provider,
-			Name:             row.Name,
-			Enabled:          row.Enabled,
-			SyncInterval:     row.SyncInterval,
-			RedactionEnabled: row.RedactionEnabled,
-			InboxID:          row.InboxID,
-			UpdatedAt:        row.UpdatedAt,
-			HasToken:         row.HasToken,
+			ID:                 row.ID,
+			Provider:           row.Provider,
+			Name:               row.Name,
+			Enabled:            row.Enabled,
+			SyncInterval:       row.SyncInterval,
+			RedactionEnabled:   row.RedactionEnabled,
+			AIRedactionEnabled: row.AIRedactionEnabled,
+			InboxID:            row.InboxID,
+			UpdatedAt:          row.UpdatedAt,
+			HasToken:           row.HasToken,
 		})
 	}
 	return r.SendEnvelope(out)
@@ -312,15 +313,16 @@ func (req integrationRequest) toModel(provider string) (models.Integration, erro
 
 // integrationListItem is the compact row used by the instance list.
 type integrationListItem struct {
-	ID               int       `json:"id"`
-	Provider         string    `json:"provider"`
-	Name             string    `json:"name"`
-	Enabled          bool      `json:"enabled"`
-	SyncInterval     string    `json:"sync_interval"`
-	RedactionEnabled bool      `json:"redaction_enabled"`
-	InboxID          int       `json:"inbox_id"`
-	UpdatedAt        time.Time `json:"updated_at"`
-	HasToken         bool      `json:"has_token"`
+	ID                 int       `json:"id"`
+	Provider           string    `json:"provider"`
+	Name               string    `json:"name"`
+	Enabled            bool      `json:"enabled"`
+	SyncInterval       string    `json:"sync_interval"`
+	RedactionEnabled   bool      `json:"redaction_enabled"`
+	AIRedactionEnabled bool      `json:"ai_redaction_enabled"`
+	InboxID            int       `json:"inbox_id"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	HasToken           bool      `json:"has_token"`
 }
 
 // integrationDetail is the flat configuration returned by the detail endpoints.

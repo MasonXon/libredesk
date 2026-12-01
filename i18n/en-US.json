@@ -517,7 +517,7 @@
   "admin.integrations.aiRedaction.enabled": "Enable AI redaction",
   "admin.integrations.aiRedaction.noProvider": "No completion provider is configured. Add one under Admin → AI → Providers first.",
   "admin.integrations.aiRedaction.provider": "AI provider",
-  "admin.integrations.aiRedaction.provider.description": "Completion provider used to redact replies before they leave LibreDesk. The rules still run first.",
+  "admin.integrations.aiRedaction.provider.description": "Completion provider used to redact replies before they leave LibreDesk. When redaction is enabled, the rules run first; AI output is always rechecked.",
   "admin.integrations.aiRedaction.provider.placeholder": "Select a provider",
   "admin.integrations.closeOnClose": "Close conversation when the issue closes",
   "admin.integrations.closeOnClose.description": "Move the conversation to the closed status when its GitLab issue is closed.",

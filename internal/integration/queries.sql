@@ -246,6 +246,7 @@ SELECT
     enabled,
     sync_interval,
     redaction_enabled,
+    ai_redaction_enabled,
     inbox_id,
     (api_token <> '') AS has_token
 FROM integrations

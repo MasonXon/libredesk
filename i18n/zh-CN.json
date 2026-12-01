@@ -517,7 +517,7 @@
   "admin.integrations.aiRedaction.enabled": "启用 AI 脱敏",
   "admin.integrations.aiRedaction.noProvider": "尚未配置补全提供商，请先到「管理 → AI → 提供商」添加。",
   "admin.integrations.aiRedaction.provider": "AI 提供商",
-  "admin.integrations.aiRedaction.provider.description": "用于在内容写入外部工单系统前进行脱敏的补全提供商。规则脱敏会先执行。",
+  "admin.integrations.aiRedaction.provider.description": "用于在内容写入外部工单系统前进行脱敏的补全提供商。启用脱敏时规则先跑；AI 结果总会复检。",
   "admin.integrations.aiRedaction.provider.placeholder": "选择提供商",
   "admin.integrations.closeOnClose": "Issue 关闭时关闭会话",
   "admin.integrations.closeOnClose.description": "GitLab Issue 关闭时，把会话状态改为已关闭。",

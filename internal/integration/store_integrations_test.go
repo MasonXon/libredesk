@@ -38,16 +38,17 @@ func gitlabRow(name, project, token string) models.Integration {
 		Labels:  []string{"bug"},
 	})
 	return models.Integration{
-		Provider:         providerGitLab,
-		Name:             name,
-		Enabled:          token != "",
-		SyncInterval:     "45s",
-		RedactionTerms:   pq.StringArray{"secret"},
-		RedactionEnabled: true,
-		APIToken:         token,
-		AIRedactionKey:   "ai-" + name,
-		WebhookSecret:    "webhook-" + name,
-		Config:           config,
+		Provider:           providerGitLab,
+		Name:               name,
+		Enabled:            token != "",
+		SyncInterval:       "45s",
+		RedactionTerms:     pq.StringArray{"secret"},
+		RedactionEnabled:   true,
+		AIRedactionEnabled: true,
+		APIToken:           token,
+		AIRedactionKey:     "ai-" + name,
+		WebhookSecret:      "webhook-" + name,
+		Config:             config,
 	}
 }
 
@@ -121,8 +122,14 @@ func TestIntegrationCRUDAndEncryption(t *testing.T) {
 	if !gitlabRows[0].RedactionEnabled {
 		t.Fatal("GitLab summary did not report redaction enabled")
 	}
+	if !gitlabRows[0].AIRedactionEnabled {
+		t.Fatal("GitLab summary did not report AI redaction enabled")
+	}
 	if githubRows[0].RedactionEnabled {
 		t.Fatal("GitHub summary reported redaction enabled")
+	}
+	if githubRows[0].AIRedactionEnabled {
+		t.Fatal("GitHub summary reported AI redaction enabled")
 	}
 
 	update := gitlabRow("GitLab renamed", "team/project", "glpat-secret")

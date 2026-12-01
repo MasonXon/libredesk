@@ -55,6 +55,25 @@ export const createColumns = (t) => [
     cell: ({ row }) => h('div', { class: 'font-mono text-xs' }, row.getValue('sync_interval'))
   },
   {
+    accessorKey: 'redaction_enabled',
+    meta: { compact: true },
+    enableGlobalFilter: false,
+    header: () => h('div', null, t('admin.integrations.redaction')),
+    cell: ({ row }) => {
+      const enabled = row.getValue('redaction_enabled')
+      return h('div', null, [
+        h(
+          Badge,
+          {
+            variant: enabled ? 'success' : 'secondary',
+            class: 'text-xs'
+          },
+          () => (enabled ? t('globals.terms.enabled') : t('globals.terms.disabled'))
+        )
+      ])
+    }
+  },
+  {
     accessorKey: 'updated_at',
     meta: { compact: true },
     enableGlobalFilter: false,

@@ -245,6 +245,7 @@ SELECT
     name,
     enabled,
     sync_interval,
+    redaction_enabled,
     inbox_id,
     (api_token <> '') AS has_token
 FROM integrations

@@ -118,6 +118,12 @@ func TestIntegrationCRUDAndEncryption(t *testing.T) {
 	if err != nil || len(allRows) != 2 {
 		t.Fatalf("unfiltered list: rows=%d err=%v", len(allRows), err)
 	}
+	if !gitlabRows[0].RedactionEnabled {
+		t.Fatal("GitLab summary did not report redaction enabled")
+	}
+	if githubRows[0].RedactionEnabled {
+		t.Fatal("GitHub summary reported redaction enabled")
+	}
 
 	update := gitlabRow("GitLab renamed", "team/project", "glpat-secret")
 	update.APIToken = ""

@@ -39,15 +39,16 @@ type Integration struct {
 // IntegrationSummary is the secret-free row used by the API list. HasToken
 // reports whether an API token is stored without decrypting it.
 type IntegrationSummary struct {
-	ID           int       `db:"id" json:"id"`
-	CreatedAt    time.Time `db:"created_at" json:"created_at"`
-	UpdatedAt    time.Time `db:"updated_at" json:"updated_at"`
-	Provider     string    `db:"provider" json:"provider"`
-	Name         string    `db:"name" json:"name"`
-	Enabled      bool      `db:"enabled" json:"enabled"`
-	SyncInterval string    `db:"sync_interval" json:"sync_interval"`
-	InboxID      int       `db:"inbox_id" json:"inbox_id"`
-	HasToken     bool      `db:"has_token" json:"has_token"`
+	ID               int       `db:"id" json:"id"`
+	CreatedAt        time.Time `db:"created_at" json:"created_at"`
+	UpdatedAt        time.Time `db:"updated_at" json:"updated_at"`
+	Provider         string    `db:"provider" json:"provider"`
+	Name             string    `db:"name" json:"name"`
+	Enabled          bool      `db:"enabled" json:"enabled"`
+	SyncInterval     string    `db:"sync_interval" json:"sync_interval"`
+	RedactionEnabled bool      `db:"redaction_enabled" json:"redaction_enabled"`
+	InboxID          int       `db:"inbox_id" json:"inbox_id"`
+	HasToken         bool      `db:"has_token" json:"has_token"`
 }
 
 // GitLabIssue maps a conversation to the GitLab issue created for it. A row

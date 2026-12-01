@@ -281,7 +281,7 @@ func main() {
 		aiAgent                     = initAIAgent(db, i18n, ai, conversation, inbox, media, settings, user, notifier, rdb)
 		helpCenter                  = initHelpCenter(db, i18n, ai)
 		autoassigner                = initAutoAssigner(team, user, conversation)
-		integrationManager          = initIntegration(db, settings, conversation, user, status, webhook, i18n)
+		integrationManager          = initIntegration(db, settings, conversation, user, status, sla, ai, webhook, i18n)
 		classifierManager           = initClassifier(db, ai, conversation, aiAgent, user, integrationManager)
 		rateLimiter                 = initRateLimit(rdb, ko.String("app.server.client_ip_header"))
 	)

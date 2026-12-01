@@ -21,18 +21,17 @@ const SHARED_FIELDS = [
   'close_on_close',
   'closed_status',
   'sla_warn_before',
+  'sla_warn_mode',
   'redaction_enabled',
   'redaction_terms',
   'ai_redaction_enabled',
-  'ai_redaction_url',
-  'ai_redaction_key',
-  'ai_redaction_model',
+  'ai_redaction_provider_id',
   'api_token',
   'webhook_secret'
 ]
 
 const PROVIDER_FIELDS = {
-  gitlab: ['base_url', 'project', 'labels', 'trigger_tag'],
+  gitlab: ['base_url', 'projects', 'labels', 'trigger_tag'],
   github: [
     'repositories',
     'tls_insecure',
@@ -43,7 +42,7 @@ const PROVIDER_FIELDS = {
   ]
 }
 
-const ARRAY_FIELDS = new Set(['redaction_terms', 'labels', 'repositories', 'tags'])
+const ARRAY_FIELDS = new Set(['redaction_terms', 'labels', 'projects', 'repositories', 'tags'])
 
 export const createFormSchema = (t, { provider = 'gitlab', isNew = true } = {}) =>
   z
@@ -70,16 +69,15 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true } = {}) 
           message: t('validation.invalidDuration')
         })
         .default(''),
+      sla_warn_mode: z.enum(['fixed', 'auto']).default('fixed'),
       redaction_enabled: z.boolean().default(false),
       redaction_terms: z.array(z.string()).default([]),
       ai_redaction_enabled: z.boolean().default(false),
-      ai_redaction_url: optionalURL(t('validation.invalidUrl')),
-      ai_redaction_key: z.string().default(''),
-      ai_redaction_model: z.string().trim().default(''),
+      ai_redaction_provider_id: z.coerce.number().int().nonnegative().default(0),
       api_token: z.string().default(''),
       webhook_secret: z.string().default(''),
       base_url: optionalURL(t('validation.invalidUrl')),
-      project: z.string().trim().default(''),
+      projects: z.array(z.string()).default([]),
       labels: z.array(z.string()).default([]),
       trigger_tag: z.string().trim().default(''),
       repositories: z.array(z.string()).default([]),
@@ -90,6 +88,14 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true } = {}) 
       tags: z.array(z.string()).default([])
     })
     .superRefine((values, ctx) => {
+      if (values.ai_redaction_enabled && values.ai_redaction_provider_id <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['ai_redaction_provider_id'],
+          message: requiredMessage(t, 'admin.integrations.aiRedaction.provider')
+        })
+      }
+
       if (!values.enabled) return
 
       if (!values.api_token && isNew) {
@@ -106,11 +112,11 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true } = {}) 
       }
 
       if (provider === 'gitlab') {
-        if (!values.project) {
+        if (values.projects.length === 0) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            path: ['project'],
-            message: requiredMessage(t, 'admin.integrations.gitlab.project')
+            path: ['projects'],
+            message: requiredMessage(t, 'admin.integrations.gitlab.projects')
           })
         }
         return

@@ -9,7 +9,7 @@
       :provider="provider"
       :isNewForm="isNewForm"
       :hasToken="hasToken"
-      :hasAIKey="hasAIKey"
+      :aiProviders="aiProviders"
       :webhookUrl="webhookUrl"
     >
       <template #footer>
@@ -19,6 +19,13 @@
       </template>
     </IntegrationForm>
   </LoadingOverlay>
+  <WebhookSetupDialog
+    :open="showWebhookDialog"
+    :provider="provider"
+    :webhookUrl="createdWebhookUrl"
+    :webhookSecret="createdWebhookSecret"
+    @done="finishCreate"
+  />
 </template>
 
 <script setup>
@@ -29,6 +36,7 @@ import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import api from '@/api'
 import IntegrationForm from '@/features/admin/integrations/IntegrationForm.vue'
+import WebhookSetupDialog from '@/views/admin/integrations/WebhookSetupDialog.vue'
 import {
   buildIntegrationPayload,
   createFormSchema
@@ -48,8 +56,11 @@ const provider = computed(() => route.meta.provider)
 const isLoading = ref(false)
 const formLoading = ref(false)
 const hasToken = ref(false)
-const hasAIKey = ref(false)
 const webhookUrl = ref('')
+const aiProviders = ref([])
+const showWebhookDialog = ref(false)
+const createdWebhookUrl = ref('')
+const createdWebhookSecret = ref('')
 
 const props = defineProps({
   id: {
@@ -69,16 +80,15 @@ const initialValues = {
   close_on_close: false,
   closed_status: 'Closed',
   sla_warn_before: '30m',
+  sla_warn_mode: 'fixed',
   redaction_enabled: true,
   redaction_terms: [],
   ai_redaction_enabled: false,
-  ai_redaction_url: '',
-  ai_redaction_key: '',
-  ai_redaction_model: '',
+  ai_redaction_provider_id: 0,
   api_token: '',
   webhook_secret: '',
   base_url: '',
-  project: '',
+  projects: [],
   labels: [],
   trigger_tag: '',
   repositories: [],
@@ -93,6 +103,8 @@ const form = useForm({
   validationSchema: toTypedSchema(
     createFormSchema(t, { provider: provider.value, isNew: isNewForm.value })
   ),
+  // Hiding the fixed lead time in auto mode must not drop the fallback value.
+  keepValuesOnUnmount: true,
   initialValues
 })
 
@@ -103,8 +115,11 @@ const onSubmit = form.handleSubmit(async (values) => {
     if (props.id) {
       await api.updateIntegration(props.id, payload)
     } else {
-      await api.createIntegration(payload)
-      router.push({ name: `${provider.value}-integration-list` })
+      const resp = await api.createIntegration(payload)
+      const created = resp.data.data
+      createdWebhookUrl.value = created.webhook_url
+      createdWebhookSecret.value = created.webhook_secret
+      showWebhookDialog.value = true
     }
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'success',
@@ -120,6 +135,11 @@ const onSubmit = form.handleSubmit(async (values) => {
   }
 })
 
+const finishCreate = () => {
+  showWebhookDialog.value = false
+  router.push({ name: `${provider.value}-integration-list` })
+}
+
 const breadcrumbLinks = [
   { path: `${provider.value}-integration-list`, label: t('admin.integrations.list') },
   {
@@ -129,6 +149,16 @@ const breadcrumbLinks = [
 ]
 
 onMounted(async () => {
+  try {
+    const resp = await api.getAIProviders('completion')
+    aiProviders.value = resp.data.data || []
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  }
+
   if (!props.id) return
 
   try {
@@ -136,13 +166,11 @@ onMounted(async () => {
     const resp = await api.getIntegration(props.id)
     const integration = resp.data.data
     hasToken.value = integration.has_token
-    hasAIKey.value = integration.has_ai_redaction_key
     webhookUrl.value = integration.webhook_url
     form.setValues(
       {
         ...integration,
-        api_token: '',
-        ai_redaction_key: ''
+        api_token: ''
       },
       false
     )

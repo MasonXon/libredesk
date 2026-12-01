@@ -127,12 +127,15 @@ func (m *Manager) UpdateIntegration(id int, row models.Integration) (models.Inte
 	if row.APIToken == "" {
 		row.APIToken = existing.APIToken
 	}
-	if row.AIRedactionKey == "" {
-		row.AIRedactionKey = existing.AIRedactionKey
-	}
 	if row.WebhookSecret == "" {
 		row.WebhookSecret = existing.WebhookSecret
 	}
+	// The AI redaction endpoint is no longer configured here; the redaction now
+	// runs through a configured AI provider. The old columns are kept as they
+	// are so an upgrade does not lose them.
+	row.AIRedactionURL = existing.AIRedactionURL
+	row.AIRedactionKey = existing.AIRedactionKey
+	row.AIRedactionModel = existing.AIRedactionModel
 	if err := m.normalizeIntegration(&row); err != nil {
 		return models.Integration{}, err
 	}
@@ -237,20 +240,22 @@ func integrationArgs(row models.Integration) []any {
 		row.CloseOnClose,
 		row.ClosedStatus,
 		row.SLAWarnBefore,
+		row.SLAWarnMode,
 		row.RedactionEnabled,
 		row.RedactionTerms,
 		row.AIRedactionEnabled,
 		row.AIRedactionURL,
 		row.AIRedactionKey,
 		row.AIRedactionModel,
+		row.AIRedactionProviderID,
 		row.APIToken,
 		row.WebhookSecret,
 		row.Config,
 	}
 }
 
-// checkIntegrationConflicts rejects a GitLab project claimed by another
-// instance and GitHub repositories shared with another instance.
+// checkIntegrationConflicts rejects a GitLab project or GitHub repository
+// already claimed by another instance.
 func (m *Manager) checkIntegrationConflicts(tx *sqlx.Tx, row models.Integration, excludeID int) error {
 	switch row.Provider {
 	case providerGitLab:
@@ -258,14 +263,16 @@ func (m *Manager) checkIntegrationConflicts(tx *sqlx.Tx, row models.Integration,
 		if err := json.Unmarshal(row.Config, &cfg); err != nil {
 			return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
-		if cfg.Project == "" {
+		projects := gitLabProjects(cfg)
+		if len(projects) == 0 {
 			return nil
 		}
 		var conflicts int
 		if err := tx.Get(&conflicts, `SELECT count(*) FROM integrations
 			WHERE provider = 'gitlab' AND id <> $2
-			  AND config->>'project' = $1`, cfg.Project, excludeID); err != nil {
-			m.lo.Error("error checking GitLab project conflict", "project", cfg.Project, "error", err)
+			  AND jsonb_exists_any(COALESCE(config->'projects', '[]'::jsonb), $1::text[])`,
+			pq.Array(projects), excludeID); err != nil {
+			m.lo.Error("error checking GitLab project conflict", "projects", projects, "error", err)
 			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
 		if conflicts > 0 {
@@ -324,13 +331,18 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 	if err != nil || warnBefore <= 0 {
 		return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidDuration"), nil)
 	}
+	row.SLAWarnMode = strings.TrimSpace(row.SLAWarnMode)
+	if row.SLAWarnMode == "" {
+		row.SLAWarnMode = slaWarnModeFixed
+	}
+	if row.SLAWarnMode != slaWarnModeFixed && row.SLAWarnMode != slaWarnModeAuto {
+		return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidValue"), nil)
+	}
 
 	row.InboxID = max(row.InboxID, 0)
 	row.AIRedactionURL = trimRightSlash(row.AIRedactionURL)
 	row.AIRedactionModel = strings.TrimSpace(row.AIRedactionModel)
-	if row.AIRedactionURL != "" && !httputil.IsValidHTTPURL(row.AIRedactionURL) {
-		return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidUrl"), nil)
-	}
+	row.AIRedactionProviderID = max(row.AIRedactionProviderID, 0)
 	if row.RedactionTerms == nil {
 		row.RedactionTerms = pq.StringArray{}
 	}
@@ -350,11 +362,15 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		if !httputil.IsValidHTTPURL(cfg.BaseURL) {
 			return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidUrl"), nil)
 		}
-		cfg.Project = strings.TrimSpace(cfg.Project)
+		cfg.Projects = trimProjects(cfg.Projects)
+		if len(cfg.Projects) == 0 {
+			cfg.Projects = trimProjects([]string{cfg.Project})
+		}
+		cfg.Project = ""
 		cfg.Labels = nonNil(cfg.Labels)
 		cfg.TriggerTag = strings.TrimSpace(cfg.TriggerTag)
-		if row.Enabled && (row.APIToken == "" || cfg.Project == "") {
-			return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`api_token` or `project`"), nil)
+		if row.Enabled && (row.APIToken == "" || len(cfg.Projects) == 0) {
+			return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`api_token` or `projects`"), nil)
 		}
 		raw, err := json.Marshal(cfg)
 		if err != nil {
@@ -383,6 +399,21 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return nil
+}
+
+// trimProjects drops empty and duplicate project entries.
+func trimProjects(projects []string) []string {
+	out := make([]string, 0, len(projects))
+	seen := map[string]bool{}
+	for _, project := range projects {
+		project = strings.TrimSpace(project)
+		if project == "" || seen[project] {
+			continue
+		}
+		seen[project] = true
+		out = append(out, project)
+	}
+	return out
 }
 
 // encryptIntegration encrypts the three secret columns in-place.

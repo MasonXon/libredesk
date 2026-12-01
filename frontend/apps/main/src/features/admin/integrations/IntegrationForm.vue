@@ -1,11 +1,11 @@
 <template>
-  <form novalidate class="space-y-6 w-full max-w-3xl">
+  <form novalidate class="integration-form space-y-6 w-full max-w-3xl">
     <section class="rounded-md border border-border bg-card">
       <div class="border-b border-border bg-muted/30 px-5 py-3">
         <h4 class="ui-subheading">{{ $t('admin.integrations.connection') }}</h4>
       </div>
       <div class="p-5">
-        <FormGrid>
+        <FormGrid class="integration-grid">
           <FormField v-slot="{ componentField }" name="name">
             <FormItem>
               <FormLabel>{{ $t('globals.terms.name') }}</FormLabel>
@@ -62,12 +62,28 @@
               </FormItem>
             </FormField>
 
-            <FormField v-slot="{ componentField }" name="project">
+            <FormField v-slot="{ componentField, handleChange }" name="projects">
               <FormItem>
-                <FormLabel>{{ $t('admin.integrations.gitlab.project') }}</FormLabel>
+                <FormLabel>{{ $t('admin.integrations.gitlab.projects') }}</FormLabel>
                 <FormControl>
-                  <Input type="text" placeholder="group/project" v-bind="componentField" />
+                  <TagsInput
+                    :modelValue="componentField.modelValue || []"
+                    @update:modelValue="handleChange"
+                  >
+                    <TagsInputItem
+                      v-for="item in componentField.modelValue || []"
+                      :key="item"
+                      :value="item"
+                    >
+                      <TagsInputItemText />
+                      <TagsInputItemDelete />
+                    </TagsInputItem>
+                    <TagsInputInput placeholder="group/project" />
+                  </TagsInput>
                 </FormControl>
+                <FormDescription>
+                  {{ $t('admin.integrations.gitlab.projects.description') }}
+                </FormDescription>
                 <FormMessage />
               </FormItem>
             </FormField>
@@ -180,7 +196,7 @@
         <h4 class="ui-subheading">{{ $t('admin.integrations.sync') }}</h4>
       </div>
       <div class="p-5">
-        <FormGrid>
+        <FormGrid class="integration-grid">
           <FormField v-slot="{ componentField }" name="sync_interval">
             <FormItem>
               <FormLabel>{{ $t('admin.integrations.syncInterval') }}</FormLabel>
@@ -245,7 +261,38 @@
               </FormItem>
             </FormField>
 
-            <FormField v-slot="{ componentField }" name="sla_warn_before">
+            <FormField v-slot="{ componentField }" name="sla_warn_mode">
+              <FormItem>
+                <FormLabel>{{ $t('admin.integrations.slaWarnMode') }}</FormLabel>
+                <FormControl>
+                  <Select v-bind="componentField">
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="fixed">
+                          {{ $t('admin.integrations.slaWarnMode.fixed') }}
+                        </SelectItem>
+                        <SelectItem value="auto">
+                          {{ $t('admin.integrations.slaWarnMode.auto') }}
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </FormControl>
+                <FormDescription>
+                  {{ $t('admin.integrations.slaWarnMode.description') }}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            </FormField>
+
+            <FormField
+              v-if="slaWarnMode === 'fixed'"
+              v-slot="{ componentField }"
+              name="sla_warn_before"
+            >
               <FormItem>
                 <FormLabel>{{ $t('admin.integrations.slaWarnBefore') }}</FormLabel>
                 <FormControl>
@@ -332,7 +379,7 @@
         <h4 class="ui-subheading">{{ $t('admin.integrations.redaction') }}</h4>
       </div>
       <div class="p-5">
-        <FormGrid>
+        <FormGrid class="integration-grid">
           <FormField v-slot="{ componentField, handleChange }" name="redaction_enabled">
             <FormItem>
               <SwitchField
@@ -384,44 +431,39 @@
             </FormItem>
           </FormField>
 
-          <FormField v-slot="{ componentField }" name="ai_redaction_url">
+          <FormField v-slot="{ componentField }" name="ai_redaction_provider_id">
             <FormItem>
-              <FormLabel>{{ $t('admin.integrations.aiRedaction.url') }}</FormLabel>
+              <FormLabel>{{ $t('admin.integrations.aiRedaction.provider') }}</FormLabel>
               <FormControl>
-                <Input
-                  type="url"
-                  placeholder="https://redact.example.com"
-                  v-bind="componentField"
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          </FormField>
-
-          <FormField v-slot="{ componentField }" name="ai_redaction_key">
-            <FormItem>
-              <div class="flex items-center gap-2">
-                <FormLabel>{{ $t('admin.integrations.aiRedaction.key') }}</FormLabel>
-                <Badge v-if="hasAIKey" variant="secondary" class="text-xs">
-                  {{ $t('admin.integrations.hasToken') }}
-                </Badge>
-              </div>
-              <FormControl>
-                <Input type="password" autocomplete="new-password" v-bind="componentField" />
+                <Select v-bind="componentField">
+                  <SelectTrigger>
+                    <SelectValue
+                      :placeholder="$t('admin.integrations.aiRedaction.provider.placeholder')"
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem :value="0">
+                        {{ $t('globals.terms.none') }}
+                      </SelectItem>
+                      <SelectItem
+                        v-for="provider in aiProviders"
+                        :key="provider.id"
+                        :value="provider.id"
+                      >
+                        {{ provider.name }}
+                      </SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </FormControl>
               <FormDescription>
-                {{ $t('admin.integrations.token.description') }}
+                {{
+                  aiProviders.length
+                    ? $t('admin.integrations.aiRedaction.provider.description')
+                    : $t('admin.integrations.aiRedaction.noProvider')
+                }}
               </FormDescription>
-              <FormMessage />
-            </FormItem>
-          </FormField>
-
-          <FormField v-slot="{ componentField }" name="ai_redaction_model">
-            <FormItem>
-              <FormLabel>{{ $t('admin.integrations.aiRedaction.model') }}</FormLabel>
-              <FormControl>
-                <Input type="text" v-bind="componentField" />
-              </FormControl>
               <FormMessage />
             </FormItem>
           </FormField>
@@ -505,6 +547,14 @@ import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
 import { Textarea } from '@shared-ui/components/ui/textarea'
 import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@shared-ui/components/ui/select'
+import {
   TagsInput,
   TagsInputInput,
   TagsInputItem,
@@ -530,9 +580,9 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
-  hasAIKey: {
-    type: Boolean,
-    default: false
+  aiProviders: {
+    type: Array,
+    default: () => []
   },
   webhookUrl: {
     type: String,
@@ -542,9 +592,27 @@ const props = defineProps({
 
 const { t } = useI18n()
 
+const slaWarnMode = computed(() => props.form.values.sla_warn_mode || 'fixed')
+
 const tokenPlaceholder = computed(() =>
   props.hasToken
     ? t('admin.integrations.token.description')
     : t('admin.integrations.tokenPlaceholder')
 )
 </script>
+
+<style scoped>
+.integration-form {
+  container-type: inline-size;
+}
+
+.integration-grid.form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 36rem) {
+  .integration-grid.form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

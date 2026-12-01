@@ -505,6 +505,14 @@ const getAIConfig = (type) => http.get(`/api/v1/ai/config/${type}`)
 const updateAIConfig = (type, data) => http.put(`/api/v1/ai/config/${type}`, data)
 const testAIConfig = (type, data) =>
   http.post(`/api/v1/ai/config/${type}/test`, data, { timeout: AI_TIMEOUT })
+const getAIProviders = (type) => http.get('/api/v1/ai/providers', { params: { type } })
+const getAIProvider = (id) => http.get(`/api/v1/ai/providers/${id}`)
+const createAIProvider = (data) => http.post('/api/v1/ai/providers', data)
+const updateAIProvider = (id, data) => http.put(`/api/v1/ai/providers/${id}`, data)
+const deleteAIProvider = (id) => http.delete(`/api/v1/ai/providers/${id}`)
+const setDefaultAIProvider = (id) => http.put(`/api/v1/ai/providers/${id}/default`)
+const testAIProvider = (id, data) =>
+  http.post(`/api/v1/ai/providers/${id}/test`, data, { timeout: AI_TIMEOUT })
 const getAITools = () => http.get('/api/v1/ai/tools')
 const getAITool = (id) => http.get(`/api/v1/ai/tools/${id}`)
 const createAITool = (data) => http.post('/api/v1/ai/tools', data)
@@ -834,6 +842,13 @@ export default {
   getAIConfig,
   updateAIConfig,
   testAIConfig,
+  getAIProviders,
+  getAIProvider,
+  createAIProvider,
+  updateAIProvider,
+  deleteAIProvider,
+  setDefaultAIProvider,
+  testAIProvider,
   getAITools,
   getAITool,
   createAITool,

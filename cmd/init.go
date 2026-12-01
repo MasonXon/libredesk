@@ -1317,6 +1317,8 @@ func initIntegration(
 	convo *conversation.Manager,
 	users *user.Manager,
 	statuses *status.Manager,
+	slaManager *sla.Manager,
+	aiManager *ai.Manager,
 	webhook *webhook.Manager,
 	i18n *i18n.I18n,
 ) *integration.Manager {
@@ -1327,6 +1329,8 @@ func initIntegration(
 		Conversation:  convo,
 		Users:         users,
 		Statuses:      statuses,
+		SLA:           slaManager,
+		AI:            aiManager,
 		Webhook:       webhook,
 		QueueSize:     ko.Int("integration.queue_size"),
 		EncryptionKey: ko.MustString("app.encryption_key"),

@@ -12,6 +12,7 @@ import (
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/integration/models"
+	"github.com/abhinavxd/libredesk/internal/sla"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 )
 
@@ -38,14 +39,25 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 	}
 
 	if cfg.GitLabEnabled {
-		gl := newGitLabClient(cfg)
 		mapping, err := m.getGitLabIssue(conv.UUID)
-		if err != nil || mapping == nil || mapping.Project == cfg.GitLabProject {
-			m.syncTicketToGitLab(ctx, cfg, gl, conv)
-		}
-		if mapping, err := m.getGitLabIssue(conv.UUID); err == nil && mapping != nil &&
-			mapping.IssueIID > 0 && mapping.Project == cfg.GitLabProject {
-			m.syncSLAForConversation(ctx, cfg, gl, conv, *mapping)
+		if err != nil {
+			m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
+		} else {
+			project := ""
+			switch {
+			case mapping == nil:
+				project = cfg.GitLabProjects[0]
+			case slices.Contains(cfg.GitLabProjects, mapping.Project):
+				project = mapping.Project
+			}
+			if project != "" {
+				gl := newGitLabClient(cfg, project)
+				m.syncTicketToGitLab(ctx, cfg, gl, conv, project)
+				if mapping, err := m.getGitLabIssue(conv.UUID); err == nil && mapping != nil &&
+					mapping.IssueIID > 0 && mapping.Project == project {
+					m.syncSLAForConversation(ctx, cfg, gl, conv, *mapping)
+				}
+			}
 		}
 	}
 	if cfg.GitHubEnabled {
@@ -60,8 +72,13 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 // reconcileGitLab creates issues for tagged conversations, imports new notes,
 // mirrors closed issues and posts SLA reminders.
 func (m *Manager) reconcileGitLab(ctx context.Context, cfg Config) {
-	gl := newGitLabClient(cfg)
+	for _, project := range cfg.GitLabProjects {
+		m.reconcileGitLabProject(ctx, cfg, newGitLabClient(cfg, project), project)
+	}
+}
 
+// reconcileGitLabProject runs one reconcile pass for a single project.
+func (m *Manager) reconcileGitLabProject(ctx context.Context, cfg Config, gl *gitlabClient, project string) {
 	m.discoverGitLabMappings(ctx, cfg, gl)
 
 	// Create issues for conversations carrying the trigger tag.
@@ -77,7 +94,7 @@ func (m *Manager) reconcileGitLab(ctx context.Context, cfg Config) {
 				if err != nil {
 					continue
 				}
-				m.syncTicketToGitLab(ctx, cfg, gl, conv)
+				m.syncTicketToGitLab(ctx, cfg, gl, conv, project)
 			}
 			if len(uuids) < pageSize {
 				break
@@ -91,7 +108,7 @@ func (m *Manager) reconcileGitLab(ctx context.Context, cfg Config) {
 		return
 	}
 	for _, mapping := range mappings {
-		if mapping.IssueIID == 0 || mapping.Project != cfg.GitLabProject {
+		if mapping.IssueIID == 0 || mapping.Project != project {
 			continue
 		}
 		unlock := m.locks.lock(gitlabIssueLockKey(mapping.Project, mapping.IssueIID))
@@ -105,7 +122,7 @@ func (m *Manager) reconcileGitLab(ctx context.Context, cfg Config) {
 
 // syncTicketToGitLab creates a GitLab issue for a tagged conversation. It
 // registers a mapping instead when the issue already exists.
-func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlabClient, conv cmodels.Conversation) {
+func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlabClient, conv cmodels.Conversation, project string) {
 	attrs := conversationCustomAttributes(conv)
 	if isGitHubSourced(attrs) {
 		return
@@ -116,7 +133,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
 		return
 	}
-	if existing != nil && existing.Project != cfg.GitLabProject {
+	if existing != nil && existing.Project != project {
 		return
 	}
 	// A linked issue is the steady state. Adopting it again on every event would
@@ -132,7 +149,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	// previous external adapter created. A pending claim is recovered below
 	// instead, so its token keeps fencing the write.
 	if gitlabNeedsAttrAdoption(existing, issueURL) {
-		if !gitlabIssueBelongsTo(cfg, issueURL) {
+		if !gitlabIssueBelongsTo(cfg, project, issueURL) {
 			return
 		}
 		m.registerGitLabMappingFromAttr(ctx, cfg, gl, conv, issueURL)
@@ -149,7 +166,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	// crash between creating the issue and storing its IID is recoverable: the
 	// next pass takes the claim over and looks the issue up instead of creating
 	// a duplicate.
-	claim, owned, recovered, err := m.acquireGitLabClaim(conv.UUID, cfg.GitLabProject)
+	claim, owned, recovered, err := m.acquireGitLabClaim(conv.UUID, project)
 	if err != nil {
 		m.lo.Error("error claiming GitLab issue creation", "conversation_uuid", conv.UUID, "error", err)
 		return
@@ -213,7 +230,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	}
 
 	m.addGitLabIssueToAttrs(conv, issue.WebURL)
-	linked, err := m.insertGitLabIssue(conv.UUID, cfg.GitLabProject, issue.IID, issue.WebURL, issue.State, 0, claim.ClaimToken)
+	linked, err := m.insertGitLabIssue(conv.UUID, project, issue.IID, issue.WebURL, issue.State, 0, claim.ClaimToken)
 	if err != nil {
 		// The claim stays behind so the next pass can adopt the issue.
 		m.lo.Error("error storing GitLab issue mapping", "conversation_uuid", conv.UUID, "error", err)
@@ -299,7 +316,7 @@ func (m *Manager) adoptGitLabIssue(
 	}
 
 	m.addGitLabIssueToAttrs(conv, issue.WebURL)
-	linked, err := m.insertGitLabIssue(conv.UUID, cfg.GitLabProject, issue.IID, issue.WebURL, issue.State, lastNoteID, claimToken)
+	linked, err := m.insertGitLabIssue(conv.UUID, gl.project, issue.IID, issue.WebURL, issue.State, lastNoteID, claimToken)
 	if err != nil {
 		m.lo.Error("error storing recovered GitLab issue mapping", "conversation_uuid", conv.UUID, "issue_iid", issue.IID, "error", err)
 		return
@@ -317,11 +334,11 @@ func (m *Manager) adoptGitLabIssue(
 // registerGitLabMappingFromAttr adopts an issue URL stored by the previous
 // adapter. The note cursor starts at the latest note so history is not replayed.
 func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config, gl *gitlabClient, conv cmodels.Conversation, issueURL string) {
-	if !gitlabIssueBelongsTo(cfg, issueURL) {
+	if !gitlabIssueBelongsTo(cfg, gl.project, issueURL) {
 		m.lo.Warn("ignoring GitLab issue URL belonging to another instance",
 			"conversation_uuid", conv.UUID,
 			"url", issueURL,
-			"project", cfg.GitLabProject)
+			"project", gl.project)
 		return
 	}
 	iid := issueIIDFromURL(issueURL)
@@ -332,7 +349,7 @@ func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config,
 
 	// The issue may already belong to another conversation, e.g. when a
 	// conversation was merged. Never re-point it.
-	existing, err := m.findGitLabIssue(cfg.GitLabProject, iid)
+	existing, err := m.findGitLabIssue(gl.project, iid)
 	if err != nil {
 		m.lo.Error("error checking GitLab issue mapping", "conversation_uuid", conv.UUID, "issue_iid", iid, "error", err)
 		return
@@ -355,7 +372,7 @@ func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config,
 		lastNoteID = max(lastNoteID, note.ID)
 	}
 
-	linked, err := m.insertGitLabIssue(conv.UUID, cfg.GitLabProject, iid, issueURL, "opened", lastNoteID, "")
+	linked, err := m.insertGitLabIssue(conv.UUID, gl.project, iid, issueURL, "opened", lastNoteID, "")
 	if err != nil {
 		m.lo.Error("error adopting GitLab issue mapping", "conversation_uuid", conv.UUID, "error", err)
 		return
@@ -395,7 +412,7 @@ func (m *Manager) discoverGitLabMappings(ctx context.Context, cfg Config, gl *gi
 			if issueURL == "" {
 				continue
 			}
-			if !gitlabIssueBelongsTo(cfg, issueURL) {
+			if !gitlabIssueBelongsTo(cfg, gl.project, issueURL) {
 				continue
 			}
 			m.registerGitLabMappingFromAttr(ctx, cfg, gl, conv, issueURL)
@@ -407,8 +424,8 @@ func (m *Manager) discoverGitLabMappings(ctx context.Context, cfg Config, gl *gi
 }
 
 // gitlabIssueBelongsTo reports whether an issue URL was created by this
-// instance, i.e. it lives on the instance's base URL under its project.
-func gitlabIssueBelongsTo(cfg Config, rawURL string) bool {
+// instance, i.e. it lives on the instance's base URL under the given project.
+func gitlabIssueBelongsTo(cfg Config, project, rawURL string) bool {
 	issueURL, err := url.Parse(rawURL)
 	if err != nil {
 		return false
@@ -422,7 +439,7 @@ func gitlabIssueBelongsTo(cfg Config, rawURL string) bool {
 		return false
 	}
 
-	project := strings.Trim(cfg.GitLabProject, "/")
+	project = strings.Trim(project, "/")
 	if project == "" {
 		return false
 	}
@@ -510,13 +527,14 @@ func (m *Manager) syncSLAForConversation(ctx context.Context, cfg Config, gl *gi
 	}
 
 	deadlines := []struct {
-		metric string
-		due    time.Time
-		valid  bool
+		metric    string
+		slaMetric string
+		due       time.Time
+		valid     bool
 	}{
-		{"首次响应", conv.FirstResponseDueAt.Time, conv.FirstResponseDueAt.Valid},
-		{"下一次响应", conv.NextSLADeadlineAt.Time, conv.NextSLADeadlineAt.Valid},
-		{"解决", conv.ResolutionDueAt.Time, conv.ResolutionDueAt.Valid},
+		{"首次响应", sla.MetricFirstResponse, conv.FirstResponseDueAt.Time, conv.FirstResponseDueAt.Valid},
+		{"下一次响应", sla.MetricNextResponse, conv.NextSLADeadlineAt.Time, conv.NextSLADeadlineAt.Valid},
+		{"解决", sla.MetricResolution, conv.ResolutionDueAt.Time, conv.ResolutionDueAt.Valid},
 	}
 
 	now := time.Now()
@@ -525,11 +543,12 @@ func (m *Manager) syncSLAForConversation(ctx context.Context, cfg Config, gl *gi
 			continue
 		}
 
+		warnBefore := m.warnBefore(cfg, conv, deadline.slaMetric)
 		secondsLeft := deadline.due.Sub(now).Seconds()
 		noticeType := ""
 		var kind string
 		switch {
-		case secondsLeft > 0 && secondsLeft <= cfg.SLAWarnBefore.Seconds():
+		case secondsLeft > 0 && secondsLeft <= warnBefore.Seconds():
 			noticeType = "warning"
 			kind = fmt.Sprintf("提前 %d 分钟到期", int(secondsLeft/60))
 		case secondsLeft <= 0:
@@ -581,6 +600,50 @@ func (m *Manager) auditRedaction(actor umodels.User, conversationUUID string, fi
 	if _, err := m.convo.SendPrivateNote(nil, actor.ID, conversationUUID, note, nil); err != nil {
 		m.lo.Error("error writing redaction audit note", "conversation_uuid", conversationUUID, "error", err)
 	}
+}
+
+// warnBefore returns how long before an SLA deadline of the given metric the
+// warning is posted. In auto mode the lead time comes from the matching
+// warnings of the ticket's own SLA policy; the instance's fixed value is used
+// when there is no policy or no matching warning notification to read.
+func (m *Manager) warnBefore(cfg Config, conv cmodels.Conversation, metric string) time.Duration {
+	if cfg.SLAWarnMode != slaWarnModeAuto {
+		return cfg.SLAWarnBefore
+	}
+	if !conv.SLAPolicyID.Valid {
+		return cfg.SLAWarnBefore
+	}
+	policy, err := m.sla.Get(conv.SLAPolicyID.Int)
+	if err != nil {
+		m.lo.Warn("error reading SLA policy for the warning lead time", "conversation_uuid", conv.UUID, "error", err)
+		return cfg.SLAWarnBefore
+	}
+
+	warnBefore := time.Duration(0)
+	found := false
+	for _, notification := range policy.Notifications {
+		if notification.Type != "warning" {
+			continue
+		}
+		if notification.Metric != "" && notification.Metric != metric && notification.Metric != sla.MetricAll {
+			continue
+		}
+		delay, err := time.ParseDuration(notification.TimeDelay)
+		if err != nil {
+			continue
+		}
+		if notification.TimeDelayType != "before" && delay < 0 {
+			delay = -delay
+		}
+		if !found || delay < warnBefore {
+			warnBefore = delay
+			found = true
+		}
+	}
+	if !found {
+		return cfg.SLAWarnBefore
+	}
+	return warnBefore
 }
 
 // firstIncomingText returns the customer's first public message.

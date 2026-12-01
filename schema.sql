@@ -680,9 +680,8 @@ CREATE TABLE ai_providers (
 	CONSTRAINT constraint_ai_providers_on_name CHECK (length(name) <= 140),
 	CONSTRAINT constraint_ai_providers_on_type CHECK (type IN ('completion', 'embedding'))
 );
-CREATE UNIQUE INDEX index_unique_ai_providers_on_is_default_when_is_default_is_true ON ai_providers USING btree (is_default)
+CREATE UNIQUE INDEX index_unique_ai_providers_on_type_when_default ON ai_providers USING btree (type)
 WHERE (is_default = true);
-CREATE UNIQUE INDEX index_unique_ai_providers_on_type ON ai_providers(type);
 
 DROP TABLE IF EXISTS ai_prompts CASCADE;
 CREATE TABLE ai_prompts (
@@ -1110,7 +1109,7 @@ INSERT INTO ai_providers
 ("name", provider, type, config, is_default)
 VALUES
 ('openai', 'openai', 'completion', '{"api_key": ""}'::jsonb, true),
-('embedding', 'openai', 'embedding', '{"api_key": ""}'::jsonb, false);
+('embedding', 'openai', 'embedding', '{"api_key": ""}'::jsonb, true);
 
 -- Default AI prompts
 INSERT INTO ai_prompts ("key", "content", title)
@@ -1136,20 +1135,19 @@ CREATE TABLE integrations (
 	close_on_close BOOLEAN NOT NULL DEFAULT FALSE,
 	closed_status TEXT NOT NULL DEFAULT 'Closed',
 	sla_warn_before TEXT NOT NULL DEFAULT '30m',
+	sla_warn_mode TEXT NOT NULL DEFAULT 'fixed' CHECK (sla_warn_mode IN ('fixed', 'auto')),
 	redaction_enabled BOOLEAN NOT NULL DEFAULT TRUE,
 	redaction_terms TEXT[] NOT NULL DEFAULT '{}',
 	ai_redaction_enabled BOOLEAN NOT NULL DEFAULT FALSE,
 	ai_redaction_url TEXT NOT NULL DEFAULT '',
 	ai_redaction_key TEXT NOT NULL DEFAULT '',
 	ai_redaction_model TEXT NOT NULL DEFAULT '',
+	ai_redaction_provider_id INT NOT NULL DEFAULT 0,
 	api_token TEXT NOT NULL DEFAULT '',
 	webhook_secret TEXT NOT NULL DEFAULT '',
 	config JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 CREATE INDEX index_integrations_on_provider ON integrations (provider);
-CREATE UNIQUE INDEX index_integrations_on_provider_project
-	ON integrations (provider, (config->>'project'))
-	WHERE provider = 'gitlab' AND COALESCE(config->>'project', '') <> '';
 
 DROP TABLE IF EXISTS integration_gitlab_issues CASCADE;
 CREATE TABLE integration_gitlab_issues (

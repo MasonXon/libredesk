@@ -1,8 +1,10 @@
 package integration
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/integration/models"
@@ -15,6 +17,11 @@ const (
 	defaultSyncInterval  = time.Minute
 	defaultSLAWarnBefore = 30 * time.Minute
 	minSyncInterval      = 10 * time.Second
+
+	// slaWarnModeFixed uses the instance's own lead time, slaWarnModeAuto takes
+	// it from the ticket's SLA policy.
+	slaWarnModeFixed = "fixed"
+	slaWarnModeAuto  = "auto"
 )
 
 // Config is the runtime configuration of one integration instance.
@@ -32,11 +39,12 @@ type Config struct {
 	CloseOnClose  bool
 	ClosedStatus  string
 	SLAWarnBefore time.Duration
+	SLAWarnMode   string
 
 	GitLabEnabled       bool
 	GitLabBaseURL       string
 	GitLabToken         string
-	GitLabProject       string
+	GitLabProjects      []string
 	GitLabLabels        []string
 	GitLabTriggerTag    string
 	GitLabWebhookSecret string
@@ -54,15 +62,16 @@ type Config struct {
 	RedactionEnabled   bool
 	RedactionTerms     []string
 	AIRedactionEnabled bool
-	AIRedactionURL     string
-	AIRedactionKey     string
-	AIRedactionModel   string
+	AIProviderID       int
 }
 
 // gitlabConfig is the provider-specific part of a GitLab instance.
 type gitlabConfig struct {
-	BaseURL    string   `json:"base_url"`
-	Project    string   `json:"project"`
+	BaseURL  string   `json:"base_url"`
+	Projects []string `json:"projects"`
+	// Project is the pre-multi-project key, read once so an instance stored
+	// before the upgrade keeps working.
+	Project    string   `json:"project,omitempty"`
 	Labels     []string `json:"labels"`
 	TriggerTag string   `json:"trigger_tag"`
 }
@@ -133,13 +142,12 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		CloseOnClose:  row.CloseOnClose,
 		ClosedStatus:  row.ClosedStatus,
 		SLAWarnBefore: parseDurationOr(row.SLAWarnBefore, defaultSLAWarnBefore),
+		SLAWarnMode:   cmp.Or(row.SLAWarnMode, slaWarnModeFixed),
 
 		RedactionEnabled:   row.RedactionEnabled,
 		RedactionTerms:     nonNil([]string(row.RedactionTerms)),
 		AIRedactionEnabled: row.AIRedactionEnabled,
-		AIRedactionURL:     trimRightSlash(row.AIRedactionURL),
-		AIRedactionKey:     row.AIRedactionKey,
-		AIRedactionModel:   row.AIRedactionModel,
+		AIProviderID:       row.AIRedactionProviderID,
 	}
 
 	switch row.Provider {
@@ -151,7 +159,7 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.GitLabEnabled = row.Enabled
 		cfg.GitLabBaseURL = trimRightSlash(providerCfg.BaseURL)
 		cfg.GitLabToken = row.APIToken
-		cfg.GitLabProject = providerCfg.Project
+		cfg.GitLabProjects = gitLabProjects(providerCfg)
 		cfg.GitLabLabels = nonNil(providerCfg.Labels)
 		cfg.GitLabTriggerTag = providerCfg.TriggerTag
 		cfg.GitLabWebhookSecret = row.WebhookSecret
@@ -183,10 +191,22 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.GitLabBaseURL = "https://gitlab.com"
 	}
 
-	cfg.GitLabEnabled = cfg.GitLabEnabled && cfg.GitLabToken != "" && cfg.GitLabProject != ""
+	cfg.GitLabEnabled = cfg.GitLabEnabled && cfg.GitLabToken != "" && len(cfg.GitLabProjects) > 0
 	cfg.GitHubEnabled = cfg.GitHubEnabled && cfg.GitHubToken != "" && len(cfg.GitHubRepositories) > 0
 	cfg.Enabled = cfg.GitLabEnabled || cfg.GitHubEnabled
 	return cfg, nil
+}
+
+// gitLabProjects returns the instance's projects, falling back to the legacy
+// single project key for instances stored before the multi-project upgrade.
+func gitLabProjects(cfg gitlabConfig) []string {
+	if len(cfg.Projects) > 0 {
+		return nonNil(cfg.Projects)
+	}
+	if project := strings.TrimSpace(cfg.Project); project != "" {
+		return []string{project}
+	}
+	return []string{}
 }
 
 func parseDurationOr(value string, fallback time.Duration) time.Duration {

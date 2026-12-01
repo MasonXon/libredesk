@@ -4,10 +4,30 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/abhinavxd/libredesk/internal/integration/models"
 )
+
+// markdownImageRE matches a Markdown image: ![alt](url).
+var markdownImageRE = regexp.MustCompile(`!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)`)
+
+// markdownImagesToHTML rewrites Markdown images as HTML img tags so the
+// message bubble renders them. The input is expected to be HTML-escaped
+// already, so the alt text and the URL are safe to put into attributes.
+func markdownImagesToHTML(text string) string {
+	return markdownImageRE.ReplaceAllStringFunc(text, func(match string) string {
+		parts := markdownImageRE.FindStringSubmatch(match)
+		rawURL := parts[2]
+		parsed, err := url.Parse(rawURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return match
+		}
+		return fmt.Sprintf(`<img src="%s" alt="%s">`, rawURL, parts[1])
+	})
+}
 
 // importGitLabNote writes a GitLab note into the conversation, as a customer
 // reply when mailing the customer is enabled, otherwise as a private note.
@@ -29,8 +49,9 @@ func (m *Manager) importGitLabNote(ctx context.Context, cfg Config, mapping mode
 		author = "unknown"
 	}
 
+	body := strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(safe)), "\n", "<br/>")
 	content := fmt.Sprintf("%s 在 GitLab 评论（自动脱敏）：<br/><br/>%s",
-		html.EscapeString(author), strings.ReplaceAll(html.EscapeString(safe), "\n", "<br/>"))
+		html.EscapeString(author), body)
 	if url != "" {
 		content += fmt.Sprintf("<br/><br/>来源：%s", html.EscapeString(url))
 	}
@@ -68,11 +89,12 @@ func (m *Manager) importGitHubComment(ctx context.Context, cfg Config, mapping m
 		author = "unknown"
 	}
 
+	body := strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(safe)), "\n", "<br/>")
 	content := fmt.Sprintf("GitHub %s#%d 评论（自动脱敏）：%s<br/><br/>%s<br/><br/>来源：%s",
 		html.EscapeString(mapping.Repo),
 		mapping.IssueNumber,
 		html.EscapeString(author),
-		strings.ReplaceAll(html.EscapeString(safe), "\n", "<br/>"),
+		body,
 		html.EscapeString(url))
 	if _, err := m.convo.SendPrivateNote(nil, actor.ID, mapping.ConversationUUID, content, nil); err != nil {
 		return err

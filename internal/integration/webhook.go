@@ -100,7 +100,7 @@ func (m *Manager) HandleGitLabWebhook(ctx context.Context, cfg Config, body []by
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return fmt.Errorf("decoding GitLab webhook payload: %w", err)
 	}
-	if payload.Project.PathWithNamespace != cfg.GitLabProject {
+	if !slicesContains(cfg.GitLabProjects, payload.Project.PathWithNamespace) {
 		return nil
 	}
 

@@ -244,19 +244,18 @@ type integrationRequest struct {
 	CloseOnClose  bool   `json:"close_on_close"`
 	ClosedStatus  string `json:"closed_status"`
 	SLAWarnBefore string `json:"sla_warn_before"`
+	SLAWarnMode   string `json:"sla_warn_mode"`
 
-	RedactionEnabled   bool     `json:"redaction_enabled"`
-	RedactionTerms     []string `json:"redaction_terms"`
-	AIRedactionEnabled bool     `json:"ai_redaction_enabled"`
-	AIRedactionURL     string   `json:"ai_redaction_url"`
-	AIRedactionKey     string   `json:"ai_redaction_key"`
-	AIRedactionModel   string   `json:"ai_redaction_model"`
+	RedactionEnabled      bool     `json:"redaction_enabled"`
+	RedactionTerms        []string `json:"redaction_terms"`
+	AIRedactionEnabled    bool     `json:"ai_redaction_enabled"`
+	AIRedactionProviderID int      `json:"ai_redaction_provider_id"`
 
 	APIToken      string `json:"api_token"`
 	WebhookSecret string `json:"webhook_secret"`
 
 	BaseURL    string   `json:"base_url"`
-	Project    string   `json:"project"`
+	Projects   []string `json:"projects"`
 	Labels     []string `json:"labels"`
 	TriggerTag string   `json:"trigger_tag"`
 
@@ -274,7 +273,7 @@ func (req integrationRequest) toModel(provider string) (models.Integration, erro
 	switch provider {
 	case "gitlab":
 		providerConfig["base_url"] = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
-		providerConfig["project"] = strings.TrimSpace(req.Project)
+		providerConfig["projects"] = nonNilStrings(req.Projects)
 		providerConfig["labels"] = nonNilStrings(req.Labels)
 		providerConfig["trigger_tag"] = strings.TrimSpace(req.TriggerTag)
 	case "github":
@@ -290,24 +289,23 @@ func (req integrationRequest) toModel(provider string) (models.Integration, erro
 		return models.Integration{}, err
 	}
 	return models.Integration{
-		Provider:           provider,
-		Name:               strings.TrimSpace(req.Name),
-		Enabled:            req.Enabled,
-		SyncInterval:       strings.TrimSpace(req.SyncInterval),
-		InboxID:            req.InboxID,
-		MailCustomer:       req.MailCustomer,
-		CloseOnClose:       req.CloseOnClose,
-		ClosedStatus:       strings.TrimSpace(req.ClosedStatus),
-		SLAWarnBefore:      strings.TrimSpace(req.SLAWarnBefore),
-		RedactionEnabled:   req.RedactionEnabled,
-		RedactionTerms:     pq.StringArray(nonNilStrings(req.RedactionTerms)),
-		AIRedactionEnabled: req.AIRedactionEnabled,
-		AIRedactionURL:     strings.TrimSpace(req.AIRedactionURL),
-		AIRedactionKey:     req.AIRedactionKey,
-		AIRedactionModel:   strings.TrimSpace(req.AIRedactionModel),
-		APIToken:           req.APIToken,
-		WebhookSecret:      req.WebhookSecret,
-		Config:             raw,
+		Provider:              provider,
+		Name:                  strings.TrimSpace(req.Name),
+		Enabled:               req.Enabled,
+		SyncInterval:          strings.TrimSpace(req.SyncInterval),
+		InboxID:               req.InboxID,
+		MailCustomer:          req.MailCustomer,
+		CloseOnClose:          req.CloseOnClose,
+		ClosedStatus:          strings.TrimSpace(req.ClosedStatus),
+		SLAWarnBefore:         strings.TrimSpace(req.SLAWarnBefore),
+		SLAWarnMode:           strings.TrimSpace(req.SLAWarnMode),
+		RedactionEnabled:      req.RedactionEnabled,
+		RedactionTerms:        pq.StringArray(nonNilStrings(req.RedactionTerms)),
+		AIRedactionEnabled:    req.AIRedactionEnabled,
+		AIRedactionProviderID: req.AIRedactionProviderID,
+		APIToken:              req.APIToken,
+		WebhookSecret:         req.WebhookSecret,
+		Config:                raw,
 	}, nil
 }
 
@@ -339,22 +337,20 @@ type integrationDetail struct {
 	CloseOnClose  bool   `json:"close_on_close"`
 	ClosedStatus  string `json:"closed_status"`
 	SLAWarnBefore string `json:"sla_warn_before"`
+	SLAWarnMode   string `json:"sla_warn_mode"`
 
-	RedactionEnabled   bool     `json:"redaction_enabled"`
-	RedactionTerms     []string `json:"redaction_terms"`
-	AIRedactionEnabled bool     `json:"ai_redaction_enabled"`
-	AIRedactionURL     string   `json:"ai_redaction_url"`
-	AIRedactionKey     string   `json:"ai_redaction_key"`
-	AIRedactionModel   string   `json:"ai_redaction_model"`
+	RedactionEnabled      bool     `json:"redaction_enabled"`
+	RedactionTerms        []string `json:"redaction_terms"`
+	AIRedactionEnabled    bool     `json:"ai_redaction_enabled"`
+	AIRedactionProviderID int      `json:"ai_redaction_provider_id"`
 
 	APIToken      string `json:"api_token"`
 	WebhookSecret string `json:"webhook_secret"`
 	WebhookURL    string `json:"webhook_url"`
 	HasToken      bool   `json:"has_token"`
-	HasAIKey      bool   `json:"has_ai_redaction_key"`
 
 	BaseURL    string   `json:"base_url"`
-	Project    string   `json:"project"`
+	Projects   []string `json:"projects"`
 	Labels     []string `json:"labels"`
 	TriggerTag string   `json:"trigger_tag"`
 
@@ -371,7 +367,7 @@ type integrationDetail struct {
 func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	var cfg struct {
 		BaseURL            string   `json:"base_url"`
-		Project            string   `json:"project"`
+		Projects           []string `json:"projects"`
 		Labels             []string `json:"labels"`
 		TriggerTag         string   `json:"trigger_tag"`
 		Repositories       []string `json:"repositories"`
@@ -386,39 +382,37 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	}
 	root := strings.TrimRight(app.consts.Load().(*constants).AppBaseURL, "/")
 	return integrationDetail{
-		ID:                 row.ID,
-		CreatedAt:          row.CreatedAt,
-		UpdatedAt:          row.UpdatedAt,
-		Provider:           row.Provider,
-		Name:               row.Name,
-		Enabled:            row.Enabled,
-		SyncInterval:       row.SyncInterval,
-		InboxID:            row.InboxID,
-		MailCustomer:       row.MailCustomer,
-		CloseOnClose:       row.CloseOnClose,
-		ClosedStatus:       row.ClosedStatus,
-		SLAWarnBefore:      row.SLAWarnBefore,
-		RedactionEnabled:   row.RedactionEnabled,
-		RedactionTerms:     nonNilStrings([]string(row.RedactionTerms)),
-		AIRedactionEnabled: row.AIRedactionEnabled,
-		AIRedactionURL:     row.AIRedactionURL,
-		AIRedactionKey:     "",
-		AIRedactionModel:   row.AIRedactionModel,
-		APIToken:           "",
-		WebhookSecret:      row.WebhookSecret,
-		WebhookURL:         root + "/webhooks/integrations/" + row.Provider + "/" + strconv.Itoa(row.ID),
-		HasToken:           row.APIToken != "",
-		HasAIKey:           row.AIRedactionKey != "",
-		BaseURL:            cfg.BaseURL,
-		Project:            cfg.Project,
-		Labels:             nonNilStrings(cfg.Labels),
-		TriggerTag:         cfg.TriggerTag,
-		Repositories:       nonNilStrings(cfg.Repositories),
-		TLSInsecure:        cfg.TLSInsecure,
-		CACert:             cfg.CACert,
-		BaselineOnFirstRun: cfg.BaselineOnFirstRun,
-		SyncComments:       cfg.SyncComments,
-		Tags:               nonNilStrings(cfg.Tags),
+		ID:                    row.ID,
+		CreatedAt:             row.CreatedAt,
+		UpdatedAt:             row.UpdatedAt,
+		Provider:              row.Provider,
+		Name:                  row.Name,
+		Enabled:               row.Enabled,
+		SyncInterval:          row.SyncInterval,
+		InboxID:               row.InboxID,
+		MailCustomer:          row.MailCustomer,
+		CloseOnClose:          row.CloseOnClose,
+		ClosedStatus:          row.ClosedStatus,
+		SLAWarnBefore:         row.SLAWarnBefore,
+		SLAWarnMode:           row.SLAWarnMode,
+		RedactionEnabled:      row.RedactionEnabled,
+		RedactionTerms:        nonNilStrings([]string(row.RedactionTerms)),
+		AIRedactionEnabled:    row.AIRedactionEnabled,
+		AIRedactionProviderID: row.AIRedactionProviderID,
+		APIToken:              "",
+		WebhookSecret:         row.WebhookSecret,
+		WebhookURL:            root + "/webhooks/integrations/" + row.Provider + "/" + strconv.Itoa(row.ID),
+		HasToken:              row.APIToken != "",
+		BaseURL:               cfg.BaseURL,
+		Projects:              nonNilStrings(cfg.Projects),
+		Labels:                nonNilStrings(cfg.Labels),
+		TriggerTag:            cfg.TriggerTag,
+		Repositories:          nonNilStrings(cfg.Repositories),
+		TLSInsecure:           cfg.TLSInsecure,
+		CACert:                cfg.CACert,
+		BaselineOnFirstRun:    cfg.BaselineOnFirstRun,
+		SyncComments:          cfg.SyncComments,
+		Tags:                  nonNilStrings(cfg.Tags),
 	}
 }
 

@@ -17,24 +17,24 @@ describe('Integrations Form Schema', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
     const result = schema.safeParse({
       ...baseForm,
-      project: 'group/project',
+      projects: ['group/project'],
       api_token: 'token'
     })
     expect(result.success).toBe(true)
   })
 
-  test('requires GitLab project and token when enabled on create', () => {
+  test('requires GitLab projects and token when enabled on create', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
     const result = schema.safeParse(baseForm)
     expect(result.success).toBe(false)
-    expect(issuePaths(result)).toEqual(expect.arrayContaining(['project', 'api_token']))
+    expect(issuePaths(result)).toEqual(expect.arrayContaining(['projects', 'api_token']))
   })
 
   test('allows a blank token when editing an existing GitLab integration', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
     const result = schema.safeParse({
       ...baseForm,
-      project: 'group/project',
+      projects: ['group/project'],
       api_token: ''
     })
     expect(result.success).toBe(true)
@@ -52,7 +52,7 @@ describe('Integrations Form Schema', () => {
     expect(
       gitlabSchema.safeParse({
         ...baseForm,
-        project: 'group/project',
+        projects: ['group/project'],
         api_token: 'token'
       }).success
     ).toBe(true)
@@ -93,17 +93,31 @@ describe('Integrations Form Schema', () => {
     const emptyUrls = schema.safeParse({
       ...baseForm,
       enabled: false,
-      base_url: '',
-      ai_redaction_url: ''
+      base_url: ''
     })
     expect(emptyUrls.success).toBe(true)
 
     expect(
       schema.safeParse({ ...baseForm, enabled: false, base_url: 'gitlab.example.com' }).success
     ).toBe(false)
-    expect(
-      schema.safeParse({ ...baseForm, enabled: false, ai_redaction_url: 'not a url' }).success
-    ).toBe(false)
+  })
+
+  test('defaults the SLA warning mode to fixed and the AI redaction provider to none', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const parsed = schema.parse({ ...baseForm, enabled: false })
+    expect(parsed.sla_warn_mode).toBe('fixed')
+    expect(parsed.ai_redaction_provider_id).toBe(0)
+  })
+
+  test('requires an AI provider when AI redaction is enabled', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      ai_redaction_enabled: true,
+      ai_redaction_provider_id: 0
+    })
+    expect(issuePaths(result)).toContain('ai_redaction_provider_id')
   })
 
   test('builds a flat GitHub payload with only GitHub connection fields', () => {
@@ -113,7 +127,7 @@ describe('Integrations Form Schema', () => {
       api_token: 'token',
       repositories: ['owner/repo'],
       tags: ['GitHub'],
-      project: 'ignored',
+      projects: ['ignored'],
       base_url: 'https://gitlab.example.com'
     })
 
@@ -123,7 +137,7 @@ describe('Integrations Form Schema', () => {
     expect(payload.sync_interval).toBe('60s')
     expect(payload.repositories).toEqual(['owner/repo'])
     expect(payload.tags).toEqual(['GitHub'])
-    expect(payload).not.toHaveProperty('project')
+    expect(payload).not.toHaveProperty('projects')
     expect(payload).not.toHaveProperty('base_url')
   })
 
@@ -131,14 +145,14 @@ describe('Integrations Form Schema', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
     const parsed = schema.parse({
       ...baseForm,
-      project: 'group/project',
+      projects: ['group/project'],
       api_token: 'token',
       labels: ['support']
     })
 
     const payload = buildIntegrationPayload(parsed, 'gitlab')
     expect(payload.provider).toBe('gitlab')
-    expect(payload.project).toBe('group/project')
+    expect(payload.projects).toEqual(['group/project'])
     expect(payload.labels).toEqual(['support'])
     expect(payload).not.toHaveProperty('repositories')
     expect(payload).not.toHaveProperty('tags')

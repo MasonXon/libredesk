@@ -104,6 +104,13 @@ type ProviderConfigView struct {
 type queries struct {
 	GetProviderByType            *sqlx.Stmt `query:"get-provider-by-type"`
 	UpdateProviderConfig         *sqlx.Stmt `query:"update-provider-config"`
+	ListProvidersByType          *sqlx.Stmt `query:"list-providers-by-type"`
+	GetProviderByID              *sqlx.Stmt `query:"get-provider-by-id"`
+	InsertProvider               *sqlx.Stmt `query:"insert-provider"`
+	UpdateProvider               *sqlx.Stmt `query:"update-provider"`
+	ClearProviderDefault         *sqlx.Stmt `query:"clear-provider-default"`
+	MarkProviderDefault          *sqlx.Stmt `query:"mark-provider-default"`
+	DeleteProvider               *sqlx.Stmt `query:"delete-provider"`
 	GetPrompt                    *sqlx.Stmt `query:"get-prompt"`
 	GetPrompts                   *sqlx.Stmt `query:"get-prompts"`
 	GetPromptByID                *sqlx.Stmt `query:"get-prompt-by-id"`
@@ -345,26 +352,10 @@ func (m *Manager) UpdateProviderConfig(providerType string, in models.ProviderCo
 		return err
 	}
 
-	apiKey := ""
-	switch {
-	case strings.Contains(in.APIKey, stringutil.PasswordDummy):
-		apiKey = existing.APIKey
-	case in.APIKey == "":
-	case crypto.IsEncrypted(in.APIKey):
-		// crypto.Encrypt would store this user-supplied value as-is and Decrypt would then fail on every call.
-		return envelope.NewError(envelope.InputError, m.i18n.T("admin.ai.reservedSecretPrefix"), nil)
-	default:
-		enc, eerr := crypto.Encrypt(in.APIKey, m.encryptionKey)
-		if eerr != nil {
-			m.lo.Error("error encrypting API key", "error", eerr)
-			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
-		}
-		apiKey = enc
+	cfg, err := m.providerConfigForSave(in, existing.APIKey)
+	if err != nil {
+		return err
 	}
-
-	cfg := in
-	cfg.Provider = "openai"
-	cfg.APIKey = apiKey
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		m.lo.Error("error marshaling provider config", "error", err)
@@ -390,14 +381,24 @@ func (m *Manager) TestProviderConfig(providerType string, in models.ProviderConf
 		return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
-	cfg := in
-	cfg.Provider = "openai"
-	if strings.Contains(cfg.APIKey, stringutil.PasswordDummy) {
+	storedKey := ""
+	if strings.Contains(in.APIKey, stringutil.PasswordDummy) {
 		stored, err := m.getProviderConfig(providerType)
 		if err != nil {
 			return err
 		}
-		cfg.APIKey = stored.APIKey
+		storedKey = stored.APIKey
+	}
+	return m.testProviderConfig(providerType, in, storedKey)
+}
+
+// testProviderConfig makes one live provider request with the given config; a
+// masked api_key is replaced by the stored key.
+func (m *Manager) testProviderConfig(providerType string, in models.ProviderConfig, storedKey string) error {
+	cfg := in
+	cfg.Provider = "openai"
+	if strings.Contains(cfg.APIKey, stringutil.PasswordDummy) {
+		cfg.APIKey = storedKey
 	}
 	client := NewOpenAIClient(cfg, m.lo, m.providerHTTPClient, m.WorkspaceLocation())
 

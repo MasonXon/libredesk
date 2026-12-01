@@ -45,7 +45,7 @@ func TestConfigFromModelGitLab(t *testing.T) {
 	if !cfg.GitLabEnabled || cfg.GitHubEnabled || !cfg.Enabled {
 		t.Fatalf("enabled flags = gitlab=%v github=%v any=%v", cfg.GitLabEnabled, cfg.GitHubEnabled, cfg.Enabled)
 	}
-	if cfg.GitLabProject != "team/project" || cfg.GitLabTriggerTag != "go" {
+	if len(cfg.GitLabProjects) != 1 || cfg.GitLabProjects[0] != "team/project" || cfg.GitLabTriggerTag != "go" {
 		t.Fatalf("provider config = %+v", cfg)
 	}
 }

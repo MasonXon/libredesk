@@ -11,27 +11,29 @@ import (
 // Integration is one GitLab or GitHub connection. Provider-specific connection
 // fields live in Config; the columns shared by both providers are kept separate.
 type Integration struct {
-	ID                 int             `db:"id" json:"id"`
-	CreatedAt          time.Time       `db:"created_at" json:"created_at"`
-	UpdatedAt          time.Time       `db:"updated_at" json:"updated_at"`
-	Provider           string          `db:"provider" json:"provider"`
-	Name               string          `db:"name" json:"name"`
-	Enabled            bool            `db:"enabled" json:"enabled"`
-	SyncInterval       string          `db:"sync_interval" json:"sync_interval"`
-	InboxID            int             `db:"inbox_id" json:"inbox_id"`
-	MailCustomer       bool            `db:"mail_customer" json:"mail_customer"`
-	CloseOnClose       bool            `db:"close_on_close" json:"close_on_close"`
-	ClosedStatus       string          `db:"closed_status" json:"closed_status"`
-	SLAWarnBefore      string          `db:"sla_warn_before" json:"sla_warn_before"`
-	RedactionEnabled   bool            `db:"redaction_enabled" json:"redaction_enabled"`
-	RedactionTerms     pq.StringArray  `db:"redaction_terms" json:"redaction_terms"`
-	AIRedactionEnabled bool            `db:"ai_redaction_enabled" json:"ai_redaction_enabled"`
-	AIRedactionURL     string          `db:"ai_redaction_url" json:"ai_redaction_url"`
-	AIRedactionKey     string          `db:"ai_redaction_key" json:"ai_redaction_key"`
-	AIRedactionModel   string          `db:"ai_redaction_model" json:"ai_redaction_model"`
-	APIToken           string          `db:"api_token" json:"api_token"`
-	WebhookSecret      string          `db:"webhook_secret" json:"webhook_secret"`
-	Config             json.RawMessage `db:"config" json:"config"`
+	ID                    int             `db:"id" json:"id"`
+	CreatedAt             time.Time       `db:"created_at" json:"created_at"`
+	UpdatedAt             time.Time       `db:"updated_at" json:"updated_at"`
+	Provider              string          `db:"provider" json:"provider"`
+	Name                  string          `db:"name" json:"name"`
+	Enabled               bool            `db:"enabled" json:"enabled"`
+	SyncInterval          string          `db:"sync_interval" json:"sync_interval"`
+	InboxID               int             `db:"inbox_id" json:"inbox_id"`
+	MailCustomer          bool            `db:"mail_customer" json:"mail_customer"`
+	CloseOnClose          bool            `db:"close_on_close" json:"close_on_close"`
+	ClosedStatus          string          `db:"closed_status" json:"closed_status"`
+	SLAWarnBefore         string          `db:"sla_warn_before" json:"sla_warn_before"`
+	SLAWarnMode           string          `db:"sla_warn_mode" json:"sla_warn_mode"`
+	RedactionEnabled      bool            `db:"redaction_enabled" json:"redaction_enabled"`
+	RedactionTerms        pq.StringArray  `db:"redaction_terms" json:"redaction_terms"`
+	AIRedactionEnabled    bool            `db:"ai_redaction_enabled" json:"ai_redaction_enabled"`
+	AIRedactionURL        string          `db:"ai_redaction_url" json:"ai_redaction_url"`
+	AIRedactionKey        string          `db:"ai_redaction_key" json:"ai_redaction_key"`
+	AIRedactionModel      string          `db:"ai_redaction_model" json:"ai_redaction_model"`
+	AIRedactionProviderID int             `db:"ai_redaction_provider_id" json:"ai_redaction_provider_id"`
+	APIToken              string          `db:"api_token" json:"api_token"`
+	WebhookSecret         string          `db:"webhook_secret" json:"webhook_secret"`
+	Config                json.RawMessage `db:"config" json:"config"`
 }
 
 // IntegrationSummary is the secret-free row used by the API list. HasToken

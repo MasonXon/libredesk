@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"slices"
 	"strconv"
 	"strings"
@@ -324,11 +325,13 @@ func (m *Manager) completeGitHubImport(imp githubImport) error {
 	}
 
 	if len(messages) == 0 {
-		// The body is stored as text, not HTML: GitHub bodies are Markdown
-		// written by strangers, and rendering them as HTML would turn links and
-		// remote images into a phishing and tracking vector.
-		content := fmt.Sprintf("%s\n\n---\n来源：GitHub %s#%d\n链接：%s", imp.body, imp.repo, imp.issue.Number, imp.issue.HTMLURL)
-		if _, err := m.convo.CreateContactMessage(nil, imp.contactID, imp.uuid, content, cmodels.ContentTypeText, imp.isNew, "", imp.actor.ID); err != nil {
+		// The body is stored as HTML so the images it embeds are rendered. Only
+		// images are converted; the rest of the Markdown stays escaped text, so
+		// links written by strangers never become clickable HTML.
+		body := strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(imp.body)), "\n", "<br/>")
+		content := fmt.Sprintf("%s<br/><br/>---<br/>来源：GitHub %s#%d<br/>链接：%s",
+			body, html.EscapeString(imp.repo), imp.issue.Number, html.EscapeString(imp.issue.HTMLURL))
+		if _, err := m.convo.CreateContactMessage(nil, imp.contactID, imp.uuid, content, cmodels.ContentTypeHTML, imp.isNew, "", imp.actor.ID); err != nil {
 			return err
 		}
 	}

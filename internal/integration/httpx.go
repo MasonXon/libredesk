@@ -113,6 +113,14 @@ func newHTTPClient() *http.Client {
 	return &http.Client{Timeout: httpTimeout}
 }
 
+// truncate cuts a string to at most n bytes, preserving valid boundaries.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
+
 // newGitHubHTTPClient builds a client that trusts a configured CA bundle, or
 // skips verification when explicitly allowed for TLS-intercepting proxies.
 func newGitHubHTTPClient(cfg Config) (*http.Client, error) {

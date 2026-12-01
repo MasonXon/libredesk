@@ -1,12 +1,7 @@
 package integration
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
 	"regexp"
 	"strings"
 )
@@ -33,11 +28,6 @@ const (
 	redactedURLAuth = "[已脱敏]@"
 )
 
-// aiRedactionPrompt instructs the optional AI redaction pass.
-const aiRedactionPrompt = "你是工单回复脱敏器。删除或替换所有客户标识、其他客户名称、其他环境名称、" +
-	"IP/域名、账号、邮箱、手机号、密码、token、密钥、内网地址。保留技术问题的可操作描述。" +
-	"只输出脱敏后的文本，不要解释。"
-
 // redactText removes customer identifiers and secrets from text before it
 // leaves for an external tracker or the customer. It returns the sanitised
 // text and the labels of the rules that matched, for the audit note.
@@ -49,6 +39,29 @@ func (m *Manager) redactText(ctx context.Context, cfg Config, text string) (stri
 		return strings.TrimSpace(text), nil
 	}
 
+	out, findings := applyRedactionRules(cfg, text)
+
+	// The AI pass runs after the rules and the result is re-checked by them.
+	if cfg.AIRedactionEnabled && cfg.AIProviderID > 0 {
+		aiOut, err := m.ai.Redact(ctx, cfg.AIProviderID, out)
+		if err != nil {
+			m.lo.Warn("AI redaction unavailable, keeping rule-based result", "error", err)
+			findings = append(findings, "AI失败")
+		} else {
+			rechecked, recheckFindings := applyRedactionRules(cfg, aiOut)
+			out = rechecked
+			for _, finding := range recheckFindings {
+				findings = append(findings, finding+"(AI后复检)")
+			}
+		}
+	}
+
+	return strings.TrimSpace(out), findings
+}
+
+// applyRedactionRules runs every built-in rule and the configured terms over
+// text, returning the sanitised result and the labels that matched.
+func applyRedactionRules(cfg Config, text string) (string, []string) {
 	findings := []string{}
 	out := text
 
@@ -80,107 +93,5 @@ func (m *Manager) redactText(ctx context.Context, cfg Config, text string) (stri
 		}
 	}
 
-	// The AI pass runs after the rules and the result is re-checked by them.
-	if cfg.AIRedactionEnabled && cfg.AIRedactionURL != "" && cfg.AIRedactionKey != "" {
-		aiOut, err := m.aiRedact(ctx, cfg, out)
-		if err != nil {
-			m.lo.Warn("AI redaction unavailable, keeping rule-based result", "error", err)
-			findings = append(findings, "AI失败")
-		} else {
-			out = aiOut
-			recheck := []struct {
-				re    *regexp.Regexp
-				repl  string
-				label string
-			}{
-				{ipv4RE, redactedIP, "IP"},
-				{emailRE, redactedEmail, "邮箱"},
-				{phoneRE, redactedPhone, "电话"},
-				{secretRE, "${1}${2}" + redactedSecret, "凭据"},
-			}
-			for _, rc := range recheck {
-				replaced := rc.re.ReplaceAllString(out, rc.repl)
-				if replaced != out {
-					findings = append(findings, rc.label+"(AI后复检)")
-					out = replaced
-				}
-			}
-		}
-	}
-
-	return strings.TrimSpace(out), findings
-}
-
-type aiRedactRequest struct {
-	Model       string            `json:"model"`
-	Messages    []aiRedactMessage `json:"messages"`
-	Temperature int               `json:"temperature"`
-}
-
-type aiRedactMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
-
-type aiRedactResponse struct {
-	Choices []struct {
-		Message aiRedactMessage `json:"message"`
-	} `json:"choices"`
-}
-
-// aiRedact sends text through an OpenAI-compatible chat completion endpoint.
-func (m *Manager) aiRedact(ctx context.Context, cfg Config, text string) (string, error) {
-	body, err := json.Marshal(aiRedactRequest{
-		Model: cfg.AIRedactionModel,
-		Messages: []aiRedactMessage{
-			{Role: "system", Content: aiRedactionPrompt},
-			{Role: "user", Content: text},
-		},
-		Temperature: 0,
-	})
-	if err != nil {
-		return "", err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(cfg.AIRedactionURL, "/")+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+cfg.AIRedactionKey)
-
-	resp, err := m.aiClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode >= http.StatusBadRequest {
-		return "", fmt.Errorf("AI redaction HTTP %d: %s", resp.StatusCode, truncate(string(raw), 200))
-	}
-
-	var out aiRedactResponse
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", err
-	}
-	if len(out.Choices) == 0 {
-		return "", fmt.Errorf("AI redaction returned no choices")
-	}
-	content := strings.TrimSpace(out.Choices[0].Message.Content)
-	if content == "" {
-		return "", fmt.Errorf("AI redaction returned empty content")
-	}
-	return content, nil
-}
-
-// truncate cuts a string to at most n bytes, preserving valid boundaries.
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
+	return out, findings
 }

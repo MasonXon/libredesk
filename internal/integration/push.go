@@ -59,10 +59,10 @@ func (m *Manager) pushGitLabLabels(ctx context.Context, cfg Config, conversation
 		return
 	}
 
-	if mapping.Project != cfg.GitLabProject {
+	if !slices.Contains(cfg.GitLabProjects, mapping.Project) {
 		return
 	}
-	if err := newGitLabClient(cfg).addIssueLabels(ctx, mapping.IssueIID, labels); err != nil {
+	if err := newGitLabClient(cfg, mapping.Project).addIssueLabels(ctx, mapping.IssueIID, labels); err != nil {
 		m.lo.Error("error pushing labels to GitLab issue",
 			"conversation_uuid", conversationUUID,
 			"project", mapping.Project,

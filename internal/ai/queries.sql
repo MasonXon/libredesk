@@ -1,8 +1,43 @@
 -- name: get-provider-by-type
-SELECT id, created_at, updated_at, name, provider, type, config, is_default FROM ai_providers WHERE type = $1;
+-- The default provider of the type, falling back to the first one so a type
+-- without a default still works.
+SELECT id, created_at, updated_at, name, provider, type, config, is_default FROM ai_providers
+WHERE type = $1 ORDER BY is_default DESC, id LIMIT 1;
 
 -- name: update-provider-config
-UPDATE ai_providers SET config = $2, updated_at = now() WHERE type = $1;
+UPDATE ai_providers SET config = $2, updated_at = now()
+WHERE id = (SELECT id FROM ai_providers WHERE type = $1 ORDER BY is_default DESC, id LIMIT 1)
+RETURNING id, created_at, updated_at, name, provider, type, config, is_default;
+
+-- name: list-providers-by-type
+SELECT id, created_at, updated_at, name, provider, type, config, is_default FROM ai_providers
+WHERE type = $1 ORDER BY is_default DESC, id;
+
+-- name: get-provider-by-id
+SELECT id, created_at, updated_at, name, provider, type, config, is_default FROM ai_providers WHERE id = $1;
+
+-- name: insert-provider
+INSERT INTO ai_providers (name, provider, type, config, is_default)
+VALUES ($1, $2, $3, $4::jsonb, $5)
+RETURNING id, created_at, updated_at, name, provider, type, config, is_default;
+
+-- name: update-provider
+UPDATE ai_providers SET name = $2, config = $3::jsonb, updated_at = now()
+WHERE id = $1
+RETURNING id, created_at, updated_at, name, provider, type, config, is_default;
+
+-- name: clear-provider-default
+-- Drops the default flag of one provider, so another one of the same type can
+-- take its place.
+UPDATE ai_providers SET is_default = FALSE, updated_at = now() WHERE id = $1;
+
+-- name: mark-provider-default
+UPDATE ai_providers SET is_default = TRUE, updated_at = now()
+WHERE id = $1
+RETURNING id, created_at, updated_at, name, provider, type, config, is_default;
+
+-- name: delete-provider
+DELETE FROM ai_providers WHERE id = $1;
 
 -- name: get-prompt
 SELECT id, created_at, updated_at, key, title, content FROM ai_prompts WHERE key = $1;

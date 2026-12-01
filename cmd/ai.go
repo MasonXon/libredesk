@@ -68,6 +68,13 @@ type aiToolReq struct {
 	RequiresAgentApproval *bool `json:"requires_agent_approval"`
 }
 
+type aiProviderReq struct {
+	Name      string                  `json:"name"`
+	Type      string                  `json:"type"`
+	Config    aimodels.ProviderConfig `json:"config"`
+	IsDefault bool                    `json:"is_default"`
+}
+
 // handleAICompletion runs a stored prompt over the supplied content (reply-box actions).
 func handleAICompletion(r *fastglue.Request) error {
 	var (
@@ -191,6 +198,114 @@ func handleTestAIConfig(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
 	if err := app.ai.TestProviderConfig(providerType, req); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(true)
+}
+
+// handleGetAIProviders lists the providers of a type.
+func handleGetAIProviders(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	providerType := string(r.RequestCtx.QueryArgs().Peek("type"))
+	providers, err := app.ai.ListProviders(providerType)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(providers)
+}
+
+// handleGetAIProvider returns one provider.
+func handleGetAIProvider(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	provider, err := app.ai.GetProviderByID(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(provider)
+}
+
+// handleCreateAIProvider stores a new provider of a type.
+func handleCreateAIProvider(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		req = aiProviderReq{}
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	provider, err := app.ai.CreateProvider(req.Name, req.Type, req.Config, req.IsDefault)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(provider)
+}
+
+// handleUpdateAIProvider replaces a provider's name and config.
+func handleUpdateAIProvider(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		req = aiProviderReq{}
+	)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	provider, err := app.ai.UpdateProvider(id, req.Name, req.Config, req.IsDefault)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(provider)
+}
+
+// handleDeleteAIProvider removes a provider.
+func handleDeleteAIProvider(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	if err := app.ai.DeleteProvider(id); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(true)
+}
+
+// handleSetDefaultAIProvider makes a provider the default of its type.
+func handleSetDefaultAIProvider(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	provider, err := app.ai.SetDefaultProvider(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(provider)
+}
+
+// handleTestAIProvider makes one live provider request with the submitted
+// config of one provider.
+func handleTestAIProvider(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		req = aimodels.ProviderConfig{}
+	)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	if err := app.ai.TestProviderByID(id, req); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(true)

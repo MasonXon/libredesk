@@ -49,14 +49,15 @@ type gitlabClient struct {
 	project string
 }
 
-func newGitLabClient(cfg Config) *gitlabClient {
+// newGitLabClient returns a client scoped to one project of the instance.
+func newGitLabClient(cfg Config, project string) *gitlabClient {
 	return &gitlabClient{
 		c: &jsonClient{
 			client:  newHTTPClient(),
 			baseURL: cfg.GitLabBaseURL,
 			headers: map[string]string{"PRIVATE-TOKEN": cfg.GitLabToken},
 		},
-		project: cfg.GitLabProject,
+		project: project,
 	}
 }
 

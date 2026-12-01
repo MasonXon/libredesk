@@ -280,6 +280,15 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.PUT("/api/v1/ai/config/{type}", perm(handleUpdateAIConfig, "ai:manage"))
 	g.POST("/api/v1/ai/config/{type}/test", perm(handleTestAIConfig, "ai:manage"))
 
+	// AI providers.
+	g.GET("/api/v1/ai/providers", perm(handleGetAIProviders, "ai:manage"))
+	g.POST("/api/v1/ai/providers", perm(handleCreateAIProvider, "ai:manage"))
+	g.GET("/api/v1/ai/providers/{id}", perm(handleGetAIProvider, "ai:manage"))
+	g.PUT("/api/v1/ai/providers/{id}", perm(handleUpdateAIProvider, "ai:manage"))
+	g.PUT("/api/v1/ai/providers/{id}/default", perm(handleSetDefaultAIProvider, "ai:manage"))
+	g.DELETE("/api/v1/ai/providers/{id}", perm(handleDeleteAIProvider, "ai:manage"))
+	g.POST("/api/v1/ai/providers/{id}/test", perm(handleTestAIProvider, "ai:manage"))
+
 	// AI custom tools.
 	g.GET("/api/v1/ai/tools", perm(handleGetAITools, "ai:manage"))
 	g.GET("/api/v1/ai/tools/{id}", perm(handleGetAITool, "ai:manage"))

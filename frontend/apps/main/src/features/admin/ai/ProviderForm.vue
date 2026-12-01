@@ -1,145 +1,154 @@
 <template>
-  <Card>
-    <CardHeader>
-      <CardTitle>{{ title }}</CardTitle>
-      <CardDescription>{{ description }}</CardDescription>
-    </CardHeader>
-    <CardContent>
-      <form @submit="onSubmit" novalidate class="provider-form space-y-6 w-full">
-        <div class="space-y-2">
-          <p class="text-sm font-medium leading-none">{{ t('admin.ai.preset') }}</p>
-          <Select v-model="selectedPreset" @update:modelValue="applyPreset">
-            <SelectTrigger>
-              <SelectValue :placeholder="t('globals.terms.custom')" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="p in presets" :key="p.value" :value="p.value">
-                {{ p.label }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <p class="ui-description">{{ t('admin.ai.presetHint') }}</p>
-        </div>
+  <form @submit="onSubmit" novalidate class="provider-form space-y-6 w-full">
+    <FormField v-slot="{ componentField }" name="name">
+      <FormItem>
+        <FormLabel>{{ t('globals.terms.name') }}</FormLabel>
+        <FormControl>
+          <Input
+            type="text"
+            :placeholder="t('admin.ai.providerNamePlaceholder')"
+            v-bind="componentField"
+          />
+        </FormControl>
+        <FormMessage />
+      </FormItem>
+    </FormField>
 
-        <FormGrid class="provider-grid"
-          ><FormField v-slot="{ componentField }" name="model">
-            <FormItem>
-              <FormLabel>{{ t('globals.terms.model') }}</FormLabel>
-              <FormControl>
-                <Input
-                  type="text"
-                  :placeholder="showEmbeddingFields ? 'text-embedding-3-small' : 'gpt-5.4-mini'"
-                  v-bind="componentField"
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          </FormField>
-          <FormField v-slot="{ componentField }" name="base_url">
-            <FormItem>
-              <FormLabel>{{ t('admin.ai.baseUrl') }}</FormLabel>
-              <FormControl>
-                <Input
-                  type="text"
-                  placeholder="https://api.openai.com/v1"
-                  v-bind="componentField"
-                />
-              </FormControl>
-              <FormDescription>{{ t('admin.ai.baseUrlHint') }}</FormDescription>
-              <FormMessage />
-            </FormItem> </FormField
-        ></FormGrid>
-        <FormGrid class="provider-grid">
-          <FormField v-slot="{ componentField }" name="api_key">
-            <FormItem>
-              <FormLabel>{{ t('globals.terms.apiKey') }}</FormLabel>
-              <FormControl>
-                <Input
-                  type="password"
-                  autocomplete="new-password"
-                  :placeholder="hasApiKey ? t('admin.ai.apiKeyPlaceholder') : ''"
-                  v-bind="componentField"
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          </FormField>
-          <FormField
-            v-if="showCompletionFields"
-            v-slot="{ componentField }"
-            name="reasoning_effort"
-          >
-            <FormItem>
-              <FormLabel>{{ t('admin.ai.reasoningEffort') }}</FormLabel>
-              <FormControl>
-                <Input type="text" placeholder="none" v-bind="componentField" />
-              </FormControl>
-              <FormDescription>{{ t('admin.ai.reasoningEffortHint') }}</FormDescription>
-              <FormMessage />
-            </FormItem>
-          </FormField>
-          <FormField v-if="showEmbeddingFields" v-slot="{ componentField }" name="dimensions">
-            <FormItem>
-              <FormLabel>{{ t('admin.ai.dimensions') }}</FormLabel>
-              <FormControl>
-                <Input type="number" min="1" step="1" placeholder="1536" v-bind="componentField" />
-              </FormControl>
-              <FormDescription>{{ t('admin.ai.dimensionsHint') }}</FormDescription>
-              <FormMessage />
-            </FormItem>
-          </FormField>
-        </FormGrid>
-        <template v-if="showCompletionFields"
-          ><FormGrid class="provider-grid"
-            ><FormField v-slot="{ componentField }" name="temperature">
-              <FormItem>
-                <FormLabel>{{ t('admin.ai.temperature') }}</FormLabel>
-                <FormControl>
-                  <Input type="number" step="0.1" min="0" max="2" v-bind="componentField" />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            </FormField>
-            <FormField v-slot="{ componentField }" name="max_tokens">
-              <FormItem>
-                <FormLabel>{{ t('admin.ai.maxTokens') }}</FormLabel>
-                <FormControl>
-                  <Input type="number" min="1" step="1" v-bind="componentField" />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            </FormField>
-          </FormGrid>
-          <FormField v-slot="{ componentField }" name="instructions">
-            <FormItem class="col-span-full">
-              <FormLabel>{{ t('admin.ai.instructions') }}</FormLabel>
-              <FormControl>
-                <Textarea rows="4" v-bind="componentField" />
-              </FormControl>
-              <FormDescription>{{ t('admin.ai.instructionsHint') }}</FormDescription>
-              <FormMessage />
-            </FormItem>
-          </FormField>
-          <FormField v-slot="{ componentField, handleChange }" name="vision">
-            <FormItem class="col-span-full">
-              <SwitchField
-                :title="t('admin.ai.vision')"
-                :description="t('admin.ai.visionHint')"
-                :checked="componentField.modelValue"
-                @update:checked="handleChange"
-              />
-            </FormItem> </FormField
-        ></template>
+    <div class="space-y-2">
+      <p class="text-sm font-medium leading-none">{{ t('admin.ai.preset') }}</p>
+      <Select v-model="selectedPreset" @update:modelValue="applyPreset">
+        <SelectTrigger>
+          <SelectValue :placeholder="t('globals.terms.custom')" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem v-for="p in presets" :key="p.value" :value="p.value">
+            {{ p.label }}
+          </SelectItem>
+        </SelectContent>
+      </Select>
+      <p class="ui-description">{{ t('admin.ai.presetHint') }}</p>
+    </div>
 
-        <div class="flex gap-2">
-          <Button type="submit" :isLoading="formLoading">{{ t('globals.messages.save') }}</Button>
-          <Button type="button" variant="secondary" :isLoading="testLoading" @click="onTest">
-            {{ t('admin.ai.testConnection') }}
-          </Button>
-        </div>
-      </form>
-    </CardContent>
-  </Card>
+    <FormGrid class="provider-grid"
+      ><FormField v-slot="{ componentField }" name="model">
+        <FormItem>
+          <FormLabel>{{ t('globals.terms.model') }}</FormLabel>
+          <FormControl>
+            <Input
+              type="text"
+              :placeholder="isEmbedding ? 'text-embedding-3-small' : 'gpt-5.4-mini'"
+              v-bind="componentField"
+            />
+          </FormControl>
+          <FormMessage />
+        </FormItem>
+      </FormField>
+      <FormField v-slot="{ componentField }" name="base_url">
+        <FormItem>
+          <FormLabel>{{ t('admin.ai.baseUrl') }}</FormLabel>
+          <FormControl>
+            <Input type="text" placeholder="https://api.openai.com/v1" v-bind="componentField" />
+          </FormControl>
+          <FormDescription>{{ t('admin.ai.baseUrlHint') }}</FormDescription>
+          <FormMessage />
+        </FormItem> </FormField
+    ></FormGrid>
+    <FormGrid class="provider-grid">
+      <FormField v-slot="{ componentField }" name="api_key">
+        <FormItem>
+          <FormLabel>{{ t('globals.terms.apiKey') }}</FormLabel>
+          <FormControl>
+            <Input
+              type="password"
+              autocomplete="new-password"
+              :placeholder="hasApiKey ? t('admin.ai.apiKeyPlaceholder') : ''"
+              v-bind="componentField"
+            />
+          </FormControl>
+          <FormMessage />
+        </FormItem>
+      </FormField>
+      <FormField v-if="isCompletion" v-slot="{ componentField }" name="reasoning_effort">
+        <FormItem>
+          <FormLabel>{{ t('admin.ai.reasoningEffort') }}</FormLabel>
+          <FormControl>
+            <Input type="text" placeholder="none" v-bind="componentField" />
+          </FormControl>
+          <FormDescription>{{ t('admin.ai.reasoningEffortHint') }}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      </FormField>
+      <FormField v-if="isEmbedding" v-slot="{ componentField }" name="dimensions">
+        <FormItem>
+          <FormLabel>{{ t('admin.ai.dimensions') }}</FormLabel>
+          <FormControl>
+            <Input type="number" min="1" step="1" placeholder="1536" v-bind="componentField" />
+          </FormControl>
+          <FormDescription>{{ t('admin.ai.dimensionsHint') }}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      </FormField>
+    </FormGrid>
+    <template v-if="isCompletion"
+      ><FormGrid class="provider-grid"
+        ><FormField v-slot="{ componentField }" name="temperature">
+          <FormItem>
+            <FormLabel>{{ t('admin.ai.temperature') }}</FormLabel>
+            <FormControl>
+              <Input type="number" step="0.1" min="0" max="2" v-bind="componentField" />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+        <FormField v-slot="{ componentField }" name="max_tokens">
+          <FormItem>
+            <FormLabel>{{ t('admin.ai.maxTokens') }}</FormLabel>
+            <FormControl>
+              <Input type="number" min="1" step="1" v-bind="componentField" />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+      </FormGrid>
+      <FormField v-slot="{ componentField }" name="instructions">
+        <FormItem class="col-span-full">
+          <FormLabel>{{ t('admin.ai.instructions') }}</FormLabel>
+          <FormControl>
+            <Textarea rows="4" v-bind="componentField" />
+          </FormControl>
+          <FormDescription>{{ t('admin.ai.instructionsHint') }}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      </FormField>
+      <FormField v-slot="{ componentField, handleChange }" name="vision">
+        <FormItem class="col-span-full">
+          <SwitchField
+            :title="t('admin.ai.vision')"
+            :description="t('admin.ai.visionHint')"
+            :checked="componentField.modelValue"
+            @update:checked="handleChange"
+          />
+        </FormItem> </FormField
+    ></template>
+
+    <FormField v-if="isNew" v-slot="{ componentField, handleChange }" name="is_default">
+      <FormItem>
+        <SwitchField
+          :title="t('admin.ai.makeDefault')"
+          :description="t('admin.ai.makeDefaultHint')"
+          :checked="componentField.modelValue"
+          @update:checked="handleChange"
+        />
+      </FormItem>
+    </FormField>
+
+    <div class="flex gap-2">
+      <Button type="submit" :isLoading="formLoading">{{ t('globals.messages.save') }}</Button>
+      <Button type="button" variant="secondary" :isLoading="testLoading" @click="onTest">
+        {{ t('admin.ai.testConnection') }}
+      </Button>
+    </div>
+  </form>
 </template>
 
 <script setup>
@@ -160,13 +169,6 @@ import {
   SelectValue
 } from '@shared-ui/components/ui/select/index.js'
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle
-} from '@shared-ui/components/ui/card/index.js'
-import {
   FormControl,
   FormDescription,
   FormField,
@@ -182,11 +184,11 @@ import api from '@/api'
 
 const props = defineProps({
   type: { type: String, required: true },
-  title: { type: String, default: '' },
-  description: { type: String, default: '' },
-  showCompletionFields: { type: Boolean, default: false },
-  showEmbeddingFields: { type: Boolean, default: false }
+  // 0 creates a new provider; anything else edits that provider.
+  providerId: { type: Number, default: 0 }
 })
+
+const emit = defineEmits(['saved'])
 
 const { t } = useI18n()
 const emitter = useEmitter()
@@ -195,13 +197,17 @@ const testLoading = ref(false)
 const hasApiKey = ref(false)
 const selectedPreset = ref('')
 
+const isNew = computed(() => props.providerId === 0)
+const isCompletion = computed(() => props.type === 'completion')
+const isEmbedding = computed(() => props.type === 'embedding')
+
 // Sensible starting values shown when a provider has none saved yet.
 // Temperature stays blank: some models reject non-default values, so the provider default is the safe start.
-const fieldDefaults = {
+const fieldDefaults = computed(() => ({
   temperature: '',
-  maxTokens: props.showCompletionFields ? '1024' : '',
-  dimensions: props.showEmbeddingFields ? '1536' : ''
-}
+  maxTokens: isCompletion.value ? '1024' : '',
+  dimensions: isEmbedding.value ? '1536' : ''
+}))
 
 // OpenAI-compatible provider presets: pre-fill base URL + model (+ dims for embedding).
 const completionPresets = [
@@ -266,14 +272,14 @@ const embeddingPresets = [
   }
 ]
 
-const presets = computed(() => (props.showEmbeddingFields ? embeddingPresets : completionPresets))
+const presets = computed(() => (isEmbedding.value ? embeddingPresets : completionPresets))
 
 const applyPreset = (value) => {
   const preset = presets.value.find((p) => p.value === value)
   if (!preset) return
   form.setFieldValue('base_url', preset.base_url)
   form.setFieldValue('model', preset.model)
-  if (props.showEmbeddingFields && preset.dimensions != null) {
+  if (isEmbedding.value && preset.dimensions != null) {
     form.setFieldValue('dimensions', preset.dimensions)
   }
 }
@@ -293,6 +299,12 @@ const isPositiveInt = (v) => {
 const form = useForm({
   validationSchema: toTypedSchema(
     z.object({
+      name: z
+        .string({ required_error: t('globals.messages.required') })
+        .trim()
+        .min(1, {
+          message: t('globals.messages.required')
+        }),
       model: z.string({ required_error: t('globals.messages.required') }).min(1, {
         message: t('globals.messages.required')
       }),
@@ -309,45 +321,61 @@ const form = useForm({
       dimensions: numberField().refine((v) => isBlank(v) || isPositiveInt(v), {
         message: t('admin.ai.positiveNumber')
       }),
-      vision: z.boolean().optional()
+      vision: z.boolean().optional(),
+      is_default: z.boolean().optional()
     })
   ),
   initialValues: {
+    name: '',
     model: '',
     base_url: '',
     api_key: '',
     instructions: '',
     reasoning_effort: '',
-    temperature: fieldDefaults.temperature,
-    max_tokens: fieldDefaults.maxTokens,
-    dimensions: fieldDefaults.dimensions,
-    vision: false
+    temperature: fieldDefaults.value.temperature,
+    max_tokens: fieldDefaults.value.maxTokens,
+    dimensions: fieldDefaults.value.dimensions,
+    vision: false,
+    is_default: false
   }
 })
 
+const fillForm = (provider) => {
+  const cfg = provider.config || {}
+  const configured = !!(cfg.model || cfg.base_url || provider.has_api_key)
+  const seed = configured ? { temperature: '', maxTokens: '', dimensions: '' } : fieldDefaults.value
+  // Pass false so loading an unconfigured provider doesn't flash "Required" before the admin has typed anything.
+  form.setValues(
+    {
+      name: provider.name || '',
+      model: cfg.model || '',
+      base_url: cfg.base_url || '',
+      api_key: cfg.api_key || '',
+      instructions: cfg.instructions || '',
+      reasoning_effort: cfg.reasoning_effort || '',
+      temperature: cfg.temperature != null ? String(cfg.temperature) : seed.temperature,
+      max_tokens: cfg.max_tokens ? String(cfg.max_tokens) : seed.maxTokens,
+      dimensions: cfg.dimensions ? String(cfg.dimensions) : seed.dimensions,
+      vision: !!cfg.vision,
+      is_default: !!provider.is_default
+    },
+    false
+  )
+  hasApiKey.value = !!provider.has_api_key
+}
+
 onMounted(async () => {
   try {
-    const resp = await api.getAIConfig(props.type)
-    const data = resp.data.data || {}
-    hasApiKey.value = !!data.has_api_key
-    // Defaults only seed a provider with nothing saved; on a saved one an absent value was cleared on purpose.
-    const configured = !!(data.model || data.base_url || data.has_api_key)
-    const seed = configured ? { temperature: '', maxTokens: '', dimensions: '' } : fieldDefaults
-    // Pass false so loading an unconfigured provider doesn't flash a "Required" error before the admin has typed anything.
-    form.setValues(
-      {
-        model: data.model || '',
-        base_url: data.base_url || '',
-        api_key: data.api_key || '',
-        instructions: data.instructions || '',
-        reasoning_effort: data.reasoning_effort || '',
-        temperature: data.temperature != null ? String(data.temperature) : seed.temperature,
-        max_tokens: data.max_tokens ? String(data.max_tokens) : seed.maxTokens,
-        dimensions: data.dimensions ? String(data.dimensions) : seed.dimensions,
-        vision: !!data.vision
-      },
-      false
-    )
+    if (isNew.value) {
+      // A type with no provider yet gets this one as its default; otherwise the
+      // admin has to opt in, so creating a provider never silently changes the
+      // one in use.
+      const resp = await api.getAIProviders(props.type)
+      form.setFieldValue('is_default', (resp.data.data || []).length === 0)
+      return
+    }
+    const resp = await api.getAIProvider(props.providerId)
+    fillForm(resp.data.data || {})
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
@@ -362,7 +390,7 @@ const buildPayload = (values) => {
     base_url: values.base_url || ''
   }
   payload.api_key = values.api_key || ''
-  if (props.showCompletionFields) {
+  if (isCompletion.value) {
     payload.instructions = values.instructions || ''
     payload.vision = !!values.vision
     payload.reasoning_effort = (values.reasoning_effort || '').trim()
@@ -371,7 +399,7 @@ const buildPayload = (values) => {
     if (values.max_tokens !== '' && values.max_tokens != null)
       payload.max_tokens = Number(values.max_tokens)
   }
-  if (props.showEmbeddingFields) {
+  if (isEmbedding.value) {
     if (values.dimensions !== '' && values.dimensions != null)
       payload.dimensions = Number(values.dimensions)
   }
@@ -383,7 +411,12 @@ const onTest = async () => {
   if (!valid) return
   try {
     testLoading.value = true
-    await api.testAIConfig(props.type, buildPayload(form.values))
+    const payload = buildPayload(form.values)
+    if (isNew.value) {
+      await api.testAIConfig(props.type, payload)
+    } else {
+      await api.testAIProvider(props.providerId, payload)
+    }
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('admin.ai.testSuccess')
     })
@@ -400,12 +433,21 @@ const onTest = async () => {
 const onSubmit = form.handleSubmit(async (values) => {
   try {
     formLoading.value = true
-    await api.updateAIConfig(props.type, buildPayload(values))
-    hasApiKey.value = !!values.api_key
-    form.setFieldValue('api_key', hasApiKey.value ? '•'.repeat(10) : '')
+    const body = {
+      name: values.name,
+      type: props.type,
+      config: buildPayload(values),
+      is_default: !!values.is_default
+    }
+    if (isNew.value) {
+      await api.createAIProvider(body)
+    } else {
+      await api.updateAIProvider(props.providerId, body)
+    }
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('globals.messages.savedSuccessfully')
     })
+    emit('saved')
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',

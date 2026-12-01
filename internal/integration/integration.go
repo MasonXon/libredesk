@@ -8,7 +8,6 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,6 +23,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 	"github.com/abhinavxd/libredesk/internal/setting"
+	slamodels "github.com/abhinavxd/libredesk/internal/sla/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/abhinavxd/libredesk/internal/webhook"
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
@@ -79,6 +79,18 @@ type StatusStore interface {
 	GetAll() ([]smodels.Status, error)
 }
 
+// SLAPolicyStore resolves the SLA policy of a conversation, so the warning
+// lead time can follow the ticket's own policy.
+type SLAPolicyStore interface {
+	Get(id int) (slamodels.SLAPolicy, error)
+}
+
+// AIProviderResolver runs the AI redaction pass through a configured AI
+// provider.
+type AIProviderResolver interface {
+	Redact(ctx context.Context, providerID int, text string) (string, error)
+}
+
 // Manager runs the external issue tracker sync.
 type Manager struct {
 	q        queries
@@ -88,7 +100,8 @@ type Manager struct {
 	convo    ConversationStore
 	users    ContactStore
 	statuses StatusStore
-	aiClient *http.Client
+	sla      SLAPolicyStore
+	ai       AIProviderResolver
 
 	jobs   chan string
 	seen   map[string]time.Time
@@ -153,6 +166,8 @@ type Opts struct {
 	Conversation  ConversationStore
 	Users         ContactStore
 	Statuses      StatusStore
+	SLA           SLAPolicyStore
+	AI            AIProviderResolver
 	Webhook       *webhook.Manager
 	QueueSize     int
 	EncryptionKey string
@@ -179,7 +194,8 @@ func New(opts Opts) (*Manager, error) {
 		convo:         opts.Conversation,
 		users:         opts.Users,
 		statuses:      opts.Statuses,
-		aiClient:      &http.Client{Timeout: 25 * time.Second},
+		sla:           opts.SLA,
+		ai:            opts.AI,
 		jobs:          make(chan string, queueSize),
 		seen:          map[string]time.Time{},
 		encryptionKey: opts.EncryptionKey,

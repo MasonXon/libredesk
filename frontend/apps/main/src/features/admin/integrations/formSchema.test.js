@@ -62,7 +62,8 @@ describe('Integrations Form Schema', () => {
       githubSchema.safeParse({
         ...baseForm,
         repositories: ['owner/repo'],
-        api_token: 'token'
+        api_token: 'token',
+        inbox_id: 1
       }).success
     ).toBe(true)
   })
@@ -70,7 +71,7 @@ describe('Integrations Form Schema', () => {
   test('does not require connection fields when the integration is disabled', () => {
     for (const provider of ['gitlab', 'github']) {
       const schema = createFormSchema(mockT, { provider, isNew: true })
-      expect(schema.safeParse({ ...baseForm, enabled: false }).success).toBe(true)
+      expect(schema.safeParse({ ...baseForm, enabled: false, inbox_id: 1 }).success).toBe(true)
     }
   })
 
@@ -107,6 +108,45 @@ describe('Integrations Form Schema', () => {
     const parsed = schema.parse({ ...baseForm, enabled: false })
     expect(parsed.sla_warn_mode).toBe('fixed')
     expect(parsed.ai_redaction_provider_id).toBe(0)
+    expect(parsed.baseline_on_first_run).toBe(true)
+    expect(parsed.sync_comments).toBe(true)
+    expect(parsed.inbound_enabled).toBe(false)
+    expect(parsed.outbound_enabled).toBe(true)
+  })
+
+  test('defaults GitHub to inbound and GitLab to outbound', () => {
+    const gitlab = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const parsedGitLab = gitlab.parse({ ...baseForm, enabled: false })
+    expect(parsedGitLab.inbound_enabled).toBe(false)
+    expect(parsedGitLab.outbound_enabled).toBe(true)
+
+    const github = createFormSchema(mockT, { provider: 'github', isNew: false })
+    const parsedGitHub = github.parse({ ...baseForm, enabled: false, inbox_id: 1 })
+    expect(parsedGitHub.inbound_enabled).toBe(true)
+    expect(parsedGitHub.outbound_enabled).toBe(false)
+  })
+
+  test('requires an inbox when inbound sync is enabled', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: true,
+      inbound_enabled: true,
+      inbox_id: 0
+    })
+    expect(result.success).toBe(false)
+    expect(issuePaths(result)).toContain('inbox_id')
+  })
+
+  test('allows a disabled draft with inbound enabled and no inbox', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      inbound_enabled: true,
+      inbox_id: 0
+    })
+    expect(result.success).toBe(true)
   })
 
   test('requires an AI provider when AI redaction is enabled', () => {
@@ -127,6 +167,7 @@ describe('Integrations Form Schema', () => {
       api_token: 'token',
       repositories: ['owner/repo'],
       tags: ['GitHub'],
+      inbox_id: 5,
       projects: ['ignored'],
       base_url: 'https://gitlab.example.com'
     })
@@ -137,6 +178,11 @@ describe('Integrations Form Schema', () => {
     expect(payload.sync_interval).toBe('60s')
     expect(payload.repositories).toEqual(['owner/repo'])
     expect(payload.tags).toEqual(['GitHub'])
+    expect(payload.inbound_enabled).toBe(true)
+    expect(payload.outbound_enabled).toBe(false)
+    expect(payload.baseline_on_first_run).toBe(true)
+    expect(payload.sync_comments).toBe(true)
+    expect(payload.labels).toEqual([])
     expect(payload).not.toHaveProperty('projects')
     expect(payload).not.toHaveProperty('base_url')
   })
@@ -154,7 +200,9 @@ describe('Integrations Form Schema', () => {
     expect(payload.provider).toBe('gitlab')
     expect(payload.projects).toEqual(['group/project'])
     expect(payload.labels).toEqual(['support'])
+    expect(payload.inbound_enabled).toBe(false)
+    expect(payload.outbound_enabled).toBe(true)
+    expect(payload.tags).toEqual([])
     expect(payload).not.toHaveProperty('repositories')
-    expect(payload).not.toHaveProperty('tags')
   })
 })

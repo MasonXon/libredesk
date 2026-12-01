@@ -17,11 +17,6 @@ const SHARED_FIELDS = [
   'enabled',
   'sync_interval',
   'inbox_id',
-  'mail_customer',
-  'close_on_close',
-  'closed_status',
-  'sla_warn_before',
-  'sla_warn_mode',
   'redaction_enabled',
   'redaction_terms',
   'ai_redaction_enabled',
@@ -30,22 +25,35 @@ const SHARED_FIELDS = [
   'webhook_secret'
 ]
 
+const DIRECTION_FIELDS = [
+  'inbound_enabled',
+  'outbound_enabled',
+  'mail_customer',
+  'close_on_close',
+  'closed_status',
+  'baseline_on_first_run',
+  'sync_comments',
+  'tags',
+  'trigger_tag',
+  'labels',
+  'sla_warn_mode',
+  'sla_warn_before'
+]
+
 const PROVIDER_FIELDS = {
-  gitlab: ['base_url', 'projects', 'labels', 'trigger_tag'],
-  github: [
-    'repositories',
-    'tls_insecure',
-    'ca_cert',
-    'baseline_on_first_run',
-    'sync_comments',
-    'tags'
-  ]
+  gitlab: ['base_url', 'projects'],
+  github: ['repositories', 'tls_insecure', 'ca_cert']
 }
 
 const ARRAY_FIELDS = new Set(['redaction_terms', 'labels', 'projects', 'repositories', 'tags'])
 
-export const createFormSchema = (t, { provider = 'gitlab', isNew = true } = {}) =>
-  z
+export const createFormSchema = (t, { provider = 'gitlab', isNew = true } = {}) => {
+  const directionDefaults =
+    provider === 'github'
+      ? { inbound: true, outbound: false }
+      : { inbound: false, outbound: true }
+
+  return z
     .object({
       name: z
         .string()
@@ -83,9 +91,11 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true } = {}) 
       repositories: z.array(z.string()).default([]),
       tls_insecure: z.boolean().default(false),
       ca_cert: z.string().default(''),
-      baseline_on_first_run: z.boolean().default(false),
-      sync_comments: z.boolean().default(false),
-      tags: z.array(z.string()).default([])
+      baseline_on_first_run: z.boolean().default(true),
+      sync_comments: z.boolean().default(true),
+      tags: z.array(z.string()).default([]),
+      inbound_enabled: z.boolean().default(directionDefaults.inbound),
+      outbound_enabled: z.boolean().default(directionDefaults.outbound)
     })
     .superRefine((values, ctx) => {
       if (values.ai_redaction_enabled && values.ai_redaction_provider_id <= 0) {
@@ -93,6 +103,14 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true } = {}) 
           code: z.ZodIssueCode.custom,
           path: ['ai_redaction_provider_id'],
           message: requiredMessage(t, 'admin.integrations.aiRedaction.provider')
+        })
+      }
+
+      if (values.enabled && values.inbound_enabled && values.inbox_id <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['inbox_id'],
+          message: requiredMessage(t, 'admin.integrations.inboxId')
         })
       }
 
@@ -130,10 +148,11 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true } = {}) 
         })
       }
     })
+}
 
 export const buildIntegrationPayload = (values, provider) => {
   const payload = { provider }
-  for (const field of [...SHARED_FIELDS, ...PROVIDER_FIELDS[provider]]) {
+  for (const field of [...SHARED_FIELDS, ...DIRECTION_FIELDS, ...PROVIDER_FIELDS[provider]]) {
     payload[field] = values[field] ?? (ARRAY_FIELDS.has(field) ? [] : null)
   }
   return payload

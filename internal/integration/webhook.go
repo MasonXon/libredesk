@@ -119,6 +119,9 @@ func (m *Manager) HandleGitLabWebhook(ctx context.Context, cfg Config, body []by
 
 // handleGitLabNoteEvent imports a new note on a tracked issue.
 func (m *Manager) handleGitLabNoteEvent(ctx context.Context, cfg Config, payload gitlabWebhookPayload) error {
+	if !cfg.GitLabSyncComments {
+		return nil
+	}
 	iid := payload.ObjectAttributes.Issue.IID
 	if iid == 0 {
 		return nil
@@ -241,6 +244,9 @@ func (m *Manager) handleGitHubCommentEvent(ctx context.Context, cfg Config, payl
 func (m *Manager) handleGitHubIssueEvent(ctx context.Context, cfg Config, payload githubWebhookPayload, repo string) error {
 	switch payload.Action {
 	case "opened":
+		if !cfg.GitHubInboundEnabled {
+			return nil
+		}
 		if payload.Issue.PullRequest != nil {
 			return nil
 		}

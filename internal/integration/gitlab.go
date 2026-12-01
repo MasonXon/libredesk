@@ -6,17 +6,28 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
-const gitlabPageSize = 100
+const (
+	gitlabPageSize = 100
+	// gitlabMaxIssuePages bounds issue listing; hitting it is logged by the
+	// caller so a very busy project does not truncate silently.
+	gitlabMaxIssuePages = 50
+)
 
 // gitlabIssue is the subset of the GitLab issue payload the sync uses.
 type gitlabIssue struct {
-	IID         int    `json:"iid"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	WebURL      string `json:"web_url"`
-	State       string `json:"state"`
+	IID         int       `json:"iid"`
+	Title       string    `json:"title"`
+	Description string    `json:"description"`
+	WebURL      string    `json:"web_url"`
+	State       string    `json:"state"`
+	CreatedAt   time.Time `json:"created_at"`
+	Author      struct {
+		Username string `json:"username"`
+		Name     string `json:"name"`
+	} `json:"author"`
 }
 
 // gitlabConversationMarker is written into the issue description at creation.
@@ -63,6 +74,31 @@ func newGitLabClient(cfg Config, project string) *gitlabClient {
 
 func (g *gitlabClient) issuesPath() string {
 	return "/api/v4/projects/" + url.PathEscape(g.project) + "/issues"
+}
+
+// listIssues returns the project's opened issues, newest first.
+func (g *gitlabClient) listIssues(ctx context.Context, project string) ([]gitlabIssue, error) {
+	issues := []gitlabIssue{}
+	path := "/api/v4/projects/" + url.PathEscape(project) + "/issues"
+	for page := 1; page <= gitlabMaxIssuePages; page++ {
+		q := url.Values{}
+		q.Set("state", "opened")
+		q.Set("scope", "all")
+		q.Set("order_by", "created_at")
+		q.Set("sort", "desc")
+		q.Set("per_page", strconv.Itoa(gitlabPageSize))
+		q.Set("page", strconv.Itoa(page))
+
+		batch := []gitlabIssue{}
+		if _, err := g.c.do(ctx, "GET", path, q, nil, &batch); err != nil {
+			return nil, err
+		}
+		issues = append(issues, batch...)
+		if len(batch) < gitlabPageSize {
+			break
+		}
+	}
+	return issues, nil
 }
 
 // createIssue opens an issue and returns its IID, URL and state.

@@ -131,6 +131,18 @@ func (g *githubClient) getIssue(ctx context.Context, repo string, number int) (g
 	return issue, err
 }
 
+// createIssue opens an issue in the repository.
+func (g *githubClient) createIssue(ctx context.Context, repo, title, body string, labels []string) (githubIssue, error) {
+	var issue githubIssue
+	payload := map[string]any{
+		"title":  title,
+		"body":   body,
+		"labels": labels,
+	}
+	_, err := g.c.do(ctx, "POST", repoPath(repo)+"/issues", nil, payload, &issue)
+	return issue, err
+}
+
 // setIssueLabels replaces the labels of an issue.
 func (g *githubClient) setIssueLabels(ctx context.Context, repo string, number int, labels []string) error {
 	_, err := g.c.do(ctx, "PATCH", repoPath(repo)+"/issues/"+strconv.Itoa(number), nil, map[string]any{"labels": labels}, nil)

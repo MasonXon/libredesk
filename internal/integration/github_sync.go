@@ -27,7 +27,8 @@ func githubContactEmail(login string) string {
 	return login + "@users.noreply.github.com"
 }
 
-// reconcileGitHub imports new issues, pushes replies and imports comments.
+// reconcileGitHub imports issues when inbound is on and creates issues when
+// outbound is on. Mapped issues always mirror replies and comments.
 func (m *Manager) reconcileGitHub(ctx context.Context, cfg Config) {
 	gh, err := newGitHubClient(cfg)
 	if err != nil {
@@ -36,9 +37,13 @@ func (m *Manager) reconcileGitHub(ctx context.Context, cfg Config) {
 	}
 
 	m.discoverGitHubMappings(ctx, cfg, gh)
-
-	for _, repo := range cfg.GitHubRepositories {
-		m.reconcileGitHubRepo(ctx, cfg, gh, repo)
+	if cfg.GitHubInboundEnabled {
+		for _, repo := range cfg.GitHubRepositories {
+			m.reconcileGitHubRepo(ctx, cfg, gh, repo)
+		}
+	}
+	if cfg.GitHubOutboundEnabled {
+		m.reconcileGitHubOutbound(ctx, cfg, gh)
 	}
 
 	mappings, err := m.listGitHubIssues()
@@ -75,11 +80,18 @@ func (m *Manager) syncGitHubConversation(ctx context.Context, cfg Config, gh *gi
 		m.syncGitHubOutbound(ctx, cfg, gh, mapping)
 		unlock()
 	}
+
+	if cfg.GitHubOutboundEnabled {
+		m.syncGitHubOutboundIssue(ctx, cfg, gh, conv)
+	}
 }
 
 // reconcileGitHubRepo imports issues that have no mapping yet. On the first
 // run the existing issues are baselined when that option is enabled.
 func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githubClient, repo string) {
+	if !cfg.GitHubInboundEnabled {
+		return
+	}
 	if !slices.Contains(cfg.GitHubRepositories, repo) {
 		return
 	}
@@ -156,6 +168,12 @@ func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githu
 // over instead of leaving the issue stuck. Everything this attempt creates is
 // removed again if the import fails.
 func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *githubClient, repo string, issue githubIssue) {
+	if !cfg.GitHubInboundEnabled {
+		return
+	}
+	if hasAnyConversationMarker(issue.Body) {
+		return
+	}
 	if cfg.InboxID <= 0 {
 		m.lo.Error("integration inbox is not configured, cannot import GitHub issues")
 		return
@@ -439,6 +457,9 @@ func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) (
 
 // syncGitHubComments imports new issue comments as private notes.
 func (m *Manager) syncGitHubComments(ctx context.Context, cfg Config, gh *githubClient, mapping models.GitHubIssue) {
+	if !cfg.GitHubSyncComments {
+		return
+	}
 	comments, err := gh.listComments(ctx, mapping.Repo, mapping.IssueNumber)
 	if err != nil {
 		m.lo.Error("error listing GitHub comments", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)

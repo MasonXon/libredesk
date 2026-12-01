@@ -162,7 +162,7 @@ func handleCreateIntegration(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
 
-	row, err := req.toModel(provider)
+	row, err := req.toModel(provider, nil)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -191,7 +191,7 @@ func handleUpdateIntegration(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	row, err := req.toModel(existing.Provider)
+	row, err := req.toModel(existing.Provider, existing.Config)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -259,33 +259,84 @@ type integrationRequest struct {
 	BaseURL    string   `json:"base_url"`
 	Projects   []string `json:"projects"`
 	Labels     []string `json:"labels"`
-	TriggerTag string   `json:"trigger_tag"`
+	TriggerTag *string  `json:"trigger_tag"`
 
 	Repositories       []string `json:"repositories"`
 	TLSInsecure        bool     `json:"tls_insecure"`
 	CACert             string   `json:"ca_cert"`
-	BaselineOnFirstRun bool     `json:"baseline_on_first_run"`
-	SyncComments       bool     `json:"sync_comments"`
+	BaselineOnFirstRun *bool    `json:"baseline_on_first_run"`
+	SyncComments       *bool    `json:"sync_comments"`
 	Tags               []string `json:"tags"`
+
+	InboundEnabled  *bool `json:"inbound_enabled"`
+	OutboundEnabled *bool `json:"outbound_enabled"`
 }
 
 // toModel splits the flat body into shared columns and provider config.
-func (req integrationRequest) toModel(provider string) (models.Integration, error) {
+func (req integrationRequest) toModel(provider string, existingConfig json.RawMessage) (models.Integration, error) {
 	providerConfig := map[string]any{}
+	if len(existingConfig) > 0 {
+		if err := json.Unmarshal(existingConfig, &providerConfig); err != nil {
+			return models.Integration{}, err
+		}
+	}
+
+	inboundDefault, outboundDefault := providerDirectionDefaults(provider)
+	existingInbound, hasInbound := providerConfig["inbound_enabled"].(bool)
+	if !hasInbound {
+		existingInbound = inboundDefault
+	}
+
 	switch provider {
 	case "gitlab":
 		providerConfig["base_url"] = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
 		providerConfig["projects"] = nonNilStrings(req.Projects)
-		providerConfig["labels"] = nonNilStrings(req.Labels)
-		providerConfig["trigger_tag"] = strings.TrimSpace(req.TriggerTag)
 	case "github":
 		providerConfig["repositories"] = nonNilStrings(req.Repositories)
 		providerConfig["tls_insecure"] = req.TLSInsecure
 		providerConfig["ca_cert"] = strings.TrimSpace(req.CACert)
-		providerConfig["baseline_on_first_run"] = req.BaselineOnFirstRun
-		providerConfig["sync_comments"] = req.SyncComments
+	}
+	if req.TriggerTag != nil {
+		providerConfig["trigger_tag"] = strings.TrimSpace(*req.TriggerTag)
+	}
+	if req.Labels != nil {
+		providerConfig["labels"] = nonNilStrings(req.Labels)
+	}
+	if req.Tags != nil {
 		providerConfig["tags"] = nonNilStrings(req.Tags)
 	}
+	if req.BaselineOnFirstRun != nil {
+		providerConfig["baseline_on_first_run"] = *req.BaselineOnFirstRun
+	}
+	if req.SyncComments != nil {
+		providerConfig["sync_comments"] = *req.SyncComments
+	}
+	if _, ok := providerConfig["inbound_enabled"]; !ok {
+		providerConfig["inbound_enabled"] = inboundDefault
+	}
+	if _, ok := providerConfig["outbound_enabled"]; !ok {
+		providerConfig["outbound_enabled"] = outboundDefault
+	}
+	inbound := existingInbound
+	if req.InboundEnabled != nil {
+		providerConfig["inbound_enabled"] = *req.InboundEnabled
+		inbound = *req.InboundEnabled
+	}
+	if req.OutboundEnabled != nil {
+		providerConfig["outbound_enabled"] = *req.OutboundEnabled
+	}
+
+	if provider == "gitlab" {
+		baseline, ok := providerConfig["baseline_on_first_run"].(bool)
+		if !ok {
+			baseline = true
+		}
+		turnedOn := !existingInbound && inbound
+		if inbound && baseline && (turnedOn || inboundSinceIsZero(providerConfig["inbound_since"])) {
+			providerConfig["inbound_since"] = time.Now().UTC()
+		}
+	}
+
 	raw, err := json.Marshal(providerConfig)
 	if err != nil {
 		return models.Integration{}, err
@@ -364,25 +415,47 @@ type integrationDetail struct {
 	BaselineOnFirstRun bool     `json:"baseline_on_first_run"`
 	SyncComments       bool     `json:"sync_comments"`
 	Tags               []string `json:"tags"`
+
+	InboundEnabled  bool      `json:"inbound_enabled"`
+	OutboundEnabled bool      `json:"outbound_enabled"`
+	InboundSince    time.Time `json:"inbound_since"`
 }
 
 // integrationDetailFrom flattens a stored row and hides the stored token while
 // keeping the webhook secret visible for pasting into the tracker.
 func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	var cfg struct {
-		BaseURL            string   `json:"base_url"`
-		Projects           []string `json:"projects"`
-		Labels             []string `json:"labels"`
-		TriggerTag         string   `json:"trigger_tag"`
-		Repositories       []string `json:"repositories"`
-		TLSInsecure        bool     `json:"tls_insecure"`
-		CACert             string   `json:"ca_cert"`
-		BaselineOnFirstRun bool     `json:"baseline_on_first_run"`
-		SyncComments       bool     `json:"sync_comments"`
-		Tags               []string `json:"tags"`
+		BaseURL            string    `json:"base_url"`
+		Projects           []string  `json:"projects"`
+		Labels             []string  `json:"labels"`
+		TriggerTag         string    `json:"trigger_tag"`
+		Repositories       []string  `json:"repositories"`
+		TLSInsecure        bool      `json:"tls_insecure"`
+		CACert             string    `json:"ca_cert"`
+		BaselineOnFirstRun *bool     `json:"baseline_on_first_run"`
+		SyncComments       *bool     `json:"sync_comments"`
+		Tags               []string  `json:"tags"`
+		InboundEnabled     *bool     `json:"inbound_enabled"`
+		OutboundEnabled    *bool     `json:"outbound_enabled"`
+		InboundSince       time.Time `json:"inbound_since"`
 	}
 	if err := json.Unmarshal(row.Config, &cfg); err != nil {
 		app.lo.Warn("error decoding integration config", "id", row.ID, "provider", row.Provider, "error", err)
+	}
+	inbound, outbound := providerDirectionDefaults(row.Provider)
+	if cfg.InboundEnabled != nil {
+		inbound = *cfg.InboundEnabled
+	}
+	if cfg.OutboundEnabled != nil {
+		outbound = *cfg.OutboundEnabled
+	}
+	baseline := true
+	if cfg.BaselineOnFirstRun != nil {
+		baseline = *cfg.BaselineOnFirstRun
+	}
+	syncComments := true
+	if cfg.SyncComments != nil {
+		syncComments = *cfg.SyncComments
 	}
 	root := strings.TrimRight(app.consts.Load().(*constants).AppBaseURL, "/")
 	return integrationDetail{
@@ -414,9 +487,12 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		Repositories:          nonNilStrings(cfg.Repositories),
 		TLSInsecure:           cfg.TLSInsecure,
 		CACert:                cfg.CACert,
-		BaselineOnFirstRun:    cfg.BaselineOnFirstRun,
-		SyncComments:          cfg.SyncComments,
+		BaselineOnFirstRun:    baseline,
+		SyncComments:          syncComments,
 		Tags:                  nonNilStrings(cfg.Tags),
+		InboundEnabled:        inbound,
+		OutboundEnabled:       outbound,
+		InboundSince:          cfg.InboundSince,
 	}
 }
 
@@ -429,4 +505,20 @@ func nonNilStrings(in []string) []string {
 		return []string{}
 	}
 	return in
+}
+
+func providerDirectionDefaults(provider string) (inbound, outbound bool) {
+	if provider == "gitlab" {
+		return false, true
+	}
+	return true, false
+}
+
+func inboundSinceIsZero(value any) bool {
+	text, _ := value.(string)
+	if text == "" {
+		return true
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, text)
+	return err != nil || parsed.IsZero()
 }

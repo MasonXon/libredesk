@@ -88,31 +88,6 @@
               </FormItem>
             </FormField>
 
-            <FormField v-slot="{ componentField, handleChange }" name="labels">
-              <FormItem>
-                <FormLabel>{{ $t('globals.terms.label', 2) }}</FormLabel>
-                <FormControl>
-                  <TagsInput
-                    :modelValue="componentField.modelValue || []"
-                    @update:modelValue="handleChange"
-                  >
-                    <TagsInputItem
-                      v-for="item in componentField.modelValue || []"
-                      :key="item"
-                      :value="item"
-                    >
-                      <TagsInputItemText />
-                      <TagsInputItemDelete />
-                    </TagsInputItem>
-                    <TagsInputInput placeholder="support" />
-                  </TagsInput>
-                </FormControl>
-                <FormDescription>
-                  {{ $t('admin.integrations.gitlab.labels.description') }}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            </FormField>
           </template>
 
           <template v-else>
@@ -195,7 +170,7 @@
       <div class="border-b border-border bg-muted/30 px-5 py-3">
         <h4 class="ui-subheading">{{ $t('admin.integrations.sync') }}</h4>
       </div>
-      <div class="p-5">
+      <div class="space-y-5 p-5">
         <FormGrid class="integration-grid">
           <FormField v-slot="{ componentField }" name="sync_interval">
             <FormItem>
@@ -209,168 +184,255 @@
               <FormMessage />
             </FormItem>
           </FormField>
-
-          <template v-if="provider === 'gitlab'">
-            <FormField v-slot="{ componentField }" name="trigger_tag">
-              <FormItem>
-                <FormLabel>{{ $t('admin.integrations.gitlab.triggerTag') }}</FormLabel>
-                <FormControl>
-                  <Input type="text" v-bind="componentField" />
-                </FormControl>
-                <FormDescription>
-                  {{ $t('admin.integrations.gitlab.triggerTag.description') }}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            </FormField>
-
-            <FormField v-slot="{ componentField, handleChange }" name="mail_customer">
-              <FormItem>
-                <SwitchField
-                  :title="$t('admin.integrations.mailCustomer')"
-                  :description="$t('admin.integrations.mailCustomer.description')"
-                  :checked="componentField.modelValue"
-                  @update:checked="handleChange"
-                />
-                <FormMessage />
-              </FormItem>
-            </FormField>
-
-            <FormField v-slot="{ componentField, handleChange }" name="close_on_close">
-              <FormItem>
-                <SwitchField
-                  :title="$t('admin.integrations.closeOnClose')"
-                  :description="$t('admin.integrations.closeOnClose.description')"
-                  :checked="componentField.modelValue"
-                  @update:checked="handleChange"
-                />
-                <FormMessage />
-              </FormItem>
-            </FormField>
-
-            <FormField v-slot="{ componentField }" name="closed_status">
-              <FormItem>
-                <FormLabel>{{ $t('admin.integrations.closedStatus') }}</FormLabel>
-                <FormControl>
-                  <Input type="text" placeholder="Closed" v-bind="componentField" />
-                </FormControl>
-                <FormDescription>
-                  {{ $t('admin.integrations.closedStatus.description') }}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            </FormField>
-
-            <FormField v-slot="{ componentField }" name="sla_warn_mode">
-              <FormItem>
-                <FormLabel>{{ $t('admin.integrations.slaWarnMode') }}</FormLabel>
-                <FormControl>
-                  <Select v-bind="componentField">
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectItem value="fixed">
-                          {{ $t('admin.integrations.slaWarnMode.fixed') }}
-                        </SelectItem>
-                        <SelectItem value="auto">
-                          {{ $t('admin.integrations.slaWarnMode.auto') }}
-                        </SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </FormControl>
-                <FormDescription>
-                  {{ $t('admin.integrations.slaWarnMode.description') }}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            </FormField>
-
-            <FormField
-              v-if="slaWarnMode === 'fixed'"
-              v-slot="{ componentField }"
-              name="sla_warn_before"
-            >
-              <FormItem>
-                <FormLabel>{{ $t('admin.integrations.slaWarnBefore') }}</FormLabel>
-                <FormControl>
-                  <Input type="text" placeholder="30m" v-bind="componentField" />
-                </FormControl>
-                <FormDescription>
-                  {{ $t('admin.integrations.slaWarnBefore.description') }}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            </FormField>
-          </template>
-
-          <template v-else>
-            <FormField v-slot="{ componentField }" name="inbox_id">
-              <FormItem>
-                <FormLabel>{{ $t('admin.integrations.inboxId') }}</FormLabel>
-                <FormControl>
-                  <Input type="number" min="0" v-bind="componentField" />
-                </FormControl>
-                <FormDescription>
-                  {{ $t('admin.integrations.inboxId.description') }}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            </FormField>
-
-            <FormField v-slot="{ componentField, handleChange }" name="baseline_on_first_run">
-              <FormItem>
-                <SwitchField
-                  :title="$t('admin.integrations.github.baselineOnFirstRun')"
-                  :description="$t('admin.integrations.github.baselineOnFirstRun.description')"
-                  :checked="componentField.modelValue"
-                  @update:checked="handleChange"
-                />
-                <FormMessage />
-              </FormItem>
-            </FormField>
-
-            <FormField v-slot="{ componentField, handleChange }" name="sync_comments">
-              <FormItem>
-                <SwitchField
-                  :title="$t('admin.integrations.github.syncComments')"
-                  :description="$t('admin.integrations.github.syncComments.description')"
-                  :checked="componentField.modelValue"
-                  @update:checked="handleChange"
-                />
-                <FormMessage />
-              </FormItem>
-            </FormField>
-
-            <FormField v-slot="{ componentField, handleChange }" name="tags">
-              <FormItem>
-                <FormLabel>{{ $t('admin.integrations.github.tags') }}</FormLabel>
-                <FormControl>
-                  <TagsInput
-                    :modelValue="componentField.modelValue || []"
-                    @update:modelValue="handleChange"
-                  >
-                    <TagsInputItem
-                      v-for="item in componentField.modelValue || []"
-                      :key="item"
-                      :value="item"
-                    >
-                      <TagsInputItemText />
-                      <TagsInputItemDelete />
-                    </TagsInputItem>
-                    <TagsInputInput placeholder="GitHub" />
-                  </TagsInput>
-                </FormControl>
-                <FormDescription>
-                  {{ $t('admin.integrations.github.tags.description') }}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            </FormField>
-          </template>
         </FormGrid>
+
+        <div class="grid gap-5 lg:grid-cols-2">
+          <div class="rounded-md border border-border">
+            <div class="border-b border-border bg-muted/30 px-4 py-3">
+              <h5 class="ui-subheading">
+                {{ $t('admin.integrations.direction.inbound') }}
+              </h5>
+              <p class="mt-1 text-sm text-muted-foreground">
+                {{ $t('admin.integrations.direction.inbound.description') }}
+              </p>
+            </div>
+            <div class="p-4">
+              <FormField v-slot="{ componentField, handleChange }" name="inbound_enabled">
+                <FormItem>
+                  <SwitchField
+                    :title="$t('globals.terms.enabled')"
+                    :checked="componentField.modelValue"
+                    @update:checked="handleChange"
+                  />
+                  <FormMessage />
+                </FormItem>
+              </FormField>
+
+              <FormGrid v-if="form.values.inbound_enabled" class="integration-grid mt-4">
+                <FormField v-slot="{ componentField }" name="inbox_id">
+                  <FormItem>
+                    <FormLabel>{{ $t('admin.integrations.inboxId') }}</FormLabel>
+                    <FormControl>
+                      <Input type="number" min="0" v-bind="componentField" />
+                    </FormControl>
+                    <FormDescription>
+                      {{ $t('admin.integrations.inboxId.description') }}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField v-slot="{ componentField, handleChange }" name="close_on_close">
+                  <FormItem>
+                    <SwitchField
+                      :title="$t('admin.integrations.closeOnClose')"
+                      :description="$t('admin.integrations.closeOnClose.description')"
+                      :checked="componentField.modelValue"
+                      @update:checked="handleChange"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField
+                  v-if="form.values.close_on_close"
+                  v-slot="{ componentField }"
+                  name="closed_status"
+                >
+                  <FormItem>
+                    <FormLabel>{{ $t('admin.integrations.closedStatus') }}</FormLabel>
+                    <FormControl>
+                      <Input type="text" placeholder="Closed" v-bind="componentField" />
+                    </FormControl>
+                    <FormDescription>
+                      {{ $t('admin.integrations.closedStatus.description') }}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField
+                  v-slot="{ componentField, handleChange }"
+                  name="baseline_on_first_run"
+                >
+                  <FormItem>
+                    <SwitchField
+                      :title="$t('admin.integrations.github.baselineOnFirstRun')"
+                      :description="$t('admin.integrations.github.baselineOnFirstRun.description')"
+                      :checked="componentField.modelValue"
+                      @update:checked="handleChange"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField v-slot="{ componentField, handleChange }" name="sync_comments">
+                  <FormItem>
+                    <SwitchField
+                      :title="$t('admin.integrations.github.syncComments')"
+                      :description="$t('admin.integrations.github.syncComments.description')"
+                      :checked="componentField.modelValue"
+                      @update:checked="handleChange"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField v-slot="{ componentField, handleChange }" name="tags">
+                  <FormItem>
+                    <FormLabel>{{ $t('admin.integrations.github.tags') }}</FormLabel>
+                    <FormControl>
+                      <TagsInput
+                        :modelValue="componentField.modelValue || []"
+                        @update:modelValue="handleChange"
+                      >
+                        <TagsInputItem
+                          v-for="item in componentField.modelValue || []"
+                          :key="item"
+                          :value="item"
+                        >
+                          <TagsInputItemText />
+                          <TagsInputItemDelete />
+                        </TagsInputItem>
+                        <TagsInputInput placeholder="support" />
+                      </TagsInput>
+                    </FormControl>
+                    <FormDescription>
+                      {{ $t('admin.integrations.github.tags.description') }}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField
+                  v-if="provider === 'gitlab'"
+                  v-slot="{ componentField, handleChange }"
+                  name="mail_customer"
+                >
+                  <FormItem>
+                    <SwitchField
+                      :title="$t('admin.integrations.mailCustomer')"
+                      :description="$t('admin.integrations.mailCustomer.description')"
+                      :checked="componentField.modelValue"
+                      @update:checked="handleChange"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+              </FormGrid>
+            </div>
+          </div>
+
+          <div class="rounded-md border border-border">
+            <div class="border-b border-border bg-muted/30 px-4 py-3">
+              <h5 class="ui-subheading">
+                {{ $t('admin.integrations.direction.outbound') }}
+              </h5>
+              <p class="mt-1 text-sm text-muted-foreground">
+                {{ $t('admin.integrations.direction.outbound.description') }}
+              </p>
+            </div>
+            <div class="p-4">
+              <FormField v-slot="{ componentField, handleChange }" name="outbound_enabled">
+                <FormItem>
+                  <SwitchField
+                    :title="$t('globals.terms.enabled')"
+                    :checked="componentField.modelValue"
+                    @update:checked="handleChange"
+                  />
+                  <FormMessage />
+                </FormItem>
+              </FormField>
+
+              <FormGrid v-if="form.values.outbound_enabled" class="integration-grid mt-4">
+                <FormField v-slot="{ componentField }" name="trigger_tag">
+                  <FormItem>
+                    <FormLabel>{{ $t('admin.integrations.outbound.triggerTag') }}</FormLabel>
+                    <FormControl>
+                      <Input type="text" v-bind="componentField" />
+                    </FormControl>
+                    <FormDescription>
+                      {{ $t('admin.integrations.outbound.triggerTag.description') }}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField v-slot="{ componentField, handleChange }" name="labels">
+                  <FormItem>
+                    <FormLabel>{{ $t('admin.integrations.outbound.labels') }}</FormLabel>
+                    <FormControl>
+                      <TagsInput
+                        :modelValue="componentField.modelValue || []"
+                        @update:modelValue="handleChange"
+                      >
+                        <TagsInputItem
+                          v-for="item in componentField.modelValue || []"
+                          :key="item"
+                          :value="item"
+                        >
+                          <TagsInputItemText />
+                          <TagsInputItemDelete />
+                        </TagsInputItem>
+                        <TagsInputInput placeholder="support" />
+                      </TagsInput>
+                    </FormControl>
+                    <FormDescription>
+                      {{ $t('admin.integrations.outbound.labels.description') }}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <template v-if="provider === 'gitlab'">
+                  <FormField v-slot="{ componentField }" name="sla_warn_mode">
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.slaWarnMode') }}</FormLabel>
+                      <FormControl>
+                        <Select v-bind="componentField">
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              <SelectItem value="fixed">
+                                {{ $t('admin.integrations.slaWarnMode.fixed') }}
+                              </SelectItem>
+                              <SelectItem value="auto">
+                                {{ $t('admin.integrations.slaWarnMode.auto') }}
+                              </SelectItem>
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </FormControl>
+                      <FormDescription>
+                        {{ $t('admin.integrations.slaWarnMode.description') }}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+
+                  <FormField
+                    v-if="slaWarnMode === 'fixed'"
+                    v-slot="{ componentField }"
+                    name="sla_warn_before"
+                  >
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.slaWarnBefore') }}</FormLabel>
+                      <FormControl>
+                        <Input type="text" placeholder="30m" v-bind="componentField" />
+                      </FormControl>
+                      <FormDescription>
+                        {{ $t('admin.integrations.slaWarnBefore.description') }}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+                </template>
+              </FormGrid>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 

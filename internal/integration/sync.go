@@ -38,7 +38,7 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 		return
 	}
 
-	if cfg.GitLabEnabled {
+	if cfg.GitLabEnabled && cfg.GitLabOutboundEnabled {
 		mapping, err := m.getGitLabIssue(conv.UUID)
 		if err != nil {
 			m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
@@ -69,8 +69,8 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 	}
 }
 
-// reconcileGitLab creates issues for tagged conversations, imports new notes,
-// mirrors closed issues and posts SLA reminders.
+// reconcileGitLab imports issues when inbound is on and creates issues plus SLA
+// reminders when outbound is on. Mapped issues always mirror notes.
 func (m *Manager) reconcileGitLab(ctx context.Context, cfg Config) {
 	for _, project := range cfg.GitLabProjects {
 		m.reconcileGitLabProject(ctx, cfg, newGitLabClient(cfg, project), project)
@@ -81,8 +81,10 @@ func (m *Manager) reconcileGitLab(ctx context.Context, cfg Config) {
 func (m *Manager) reconcileGitLabProject(ctx context.Context, cfg Config, gl *gitlabClient, project string) {
 	m.discoverGitLabMappings(ctx, cfg, gl)
 
+	m.importGitLabIssues(ctx, cfg, gl, project)
+
 	// Create issues for conversations carrying the trigger tag.
-	if cfg.GitLabTriggerTag != "" {
+	if cfg.GitLabOutboundEnabled && cfg.GitLabTriggerTag != "" {
 		for page := 1; page <= 100; page++ {
 			uuids, err := m.listConversationsByTag(cfg.GitLabTriggerTag, page, pageSize)
 			if err != nil {
@@ -113,8 +115,10 @@ func (m *Manager) reconcileGitLabProject(ctx context.Context, cfg Config, gl *gi
 		}
 		unlock := m.locks.lock(gitlabIssueLockKey(mapping.Project, mapping.IssueIID))
 		m.syncGitLabNotes(ctx, cfg, gl, mapping)
-		if conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, ""); err == nil {
-			m.syncSLAForConversation(ctx, cfg, gl, conv, mapping)
+		if cfg.GitLabOutboundEnabled {
+			if conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, ""); err == nil {
+				m.syncSLAForConversation(ctx, cfg, gl, conv, mapping)
+			}
 		}
 		unlock()
 	}
@@ -123,8 +127,11 @@ func (m *Manager) reconcileGitLabProject(ctx context.Context, cfg Config, gl *gi
 // syncTicketToGitLab creates a GitLab issue for a tagged conversation. It
 // registers a mapping instead when the issue already exists.
 func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlabClient, conv cmodels.Conversation, project string) {
+	if !cfg.GitLabOutboundEnabled {
+		return
+	}
 	attrs := conversationCustomAttributes(conv)
-	if isGitHubSourced(attrs) {
+	if isGitHubSourced(attrs) || isGitLabSourced(attrs) {
 		return
 	}
 
@@ -362,14 +369,10 @@ func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config,
 		return
 	}
 
-	notes, err := gl.listNotes(ctx, iid)
+	lastNoteID, err := latestGitLabNoteID(ctx, gl, iid)
 	if err != nil {
 		m.lo.Error("error initialising GitLab note cursor", "issue_iid", iid, "error", err)
 		return
-	}
-	var lastNoteID int64
-	for _, note := range notes {
-		lastNoteID = max(lastNoteID, note.ID)
 	}
 
 	linked, err := m.insertGitLabIssue(conv.UUID, gl.project, iid, issueURL, "opened", lastNoteID, "")
@@ -462,16 +465,15 @@ func (m *Manager) syncGitLabNotes(ctx context.Context, cfg Config, gl *gitlabCli
 		m.lo.Debug("integration skipping unavailable conversation", "conversation_uuid", mapping.ConversationUUID, "error", err)
 		return
 	}
-	notes, err := gl.listNotes(ctx, mapping.IssueIID)
-	if err != nil {
-		m.lo.Error("error listing GitLab notes", "issue_iid", mapping.IssueIID, "error", err)
-		return
-	}
-
 	// The cursor only advances past a note that was imported or explicitly
 	// ignored. A failed import stops the pass so the note is retried on the
 	// next cycle instead of being skipped forever.
 	lastNoteID := mapping.LastNoteID
+	notes, err := gitlabNotesForImport(ctx, cfg, gl, mapping.IssueIID)
+	if err != nil {
+		m.lo.Error("error listing GitLab notes", "issue_iid", mapping.IssueIID, "error", err)
+		return
+	}
 	for _, note := range notes {
 		if note.ID <= lastNoteID {
 			continue
@@ -508,6 +510,15 @@ func (m *Manager) syncGitLabNotes(ctx context.Context, cfg Config, gl *gitlabCli
 	}
 }
 
+// gitlabNotesForImport leaves notes untouched when comment sync is off; the
+// pass then only refreshes the issue state and keeps the existing cursor.
+func gitlabNotesForImport(ctx context.Context, cfg Config, gl *gitlabClient, iid int) ([]gitlabNote, error) {
+	if !cfg.GitLabSyncComments {
+		return nil, nil
+	}
+	return gl.listNotes(ctx, iid)
+}
+
 // closeConversation moves a conversation to the configured closed status.
 func (m *Manager) closeConversation(cfg Config, uuid string, actor umodels.User) {
 	statusID := m.closedStatusID(cfg.ClosedStatus)
@@ -522,6 +533,9 @@ func (m *Manager) closeConversation(cfg Config, uuid string, actor umodels.User)
 
 // syncSLAForConversation mirrors SLA warnings and breaches into the GitLab issue.
 func (m *Manager) syncSLAForConversation(ctx context.Context, cfg Config, gl *gitlabClient, conv cmodels.Conversation, mapping models.GitLabIssue) {
+	if !cfg.GitLabOutboundEnabled {
+		return
+	}
 	if conv.ResolvedAt.Valid || conv.ClosedAt.Valid {
 		return
 	}

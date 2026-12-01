@@ -18,6 +18,9 @@ const (
 	defaultSLAWarnBefore = 30 * time.Minute
 	minSyncInterval      = 10 * time.Second
 
+	defaultBaselineOnFirstRun = true
+	defaultSyncComments       = true
+
 	// slaWarnModeFixed uses the instance's own lead time, slaWarnModeAuto takes
 	// it from the ticket's SLA policy.
 	slaWarnModeFixed = "fixed"
@@ -41,13 +44,19 @@ type Config struct {
 	SLAWarnBefore time.Duration
 	SLAWarnMode   string
 
-	GitLabEnabled       bool
-	GitLabBaseURL       string
-	GitLabToken         string
-	GitLabProjects      []string
-	GitLabLabels        []string
-	GitLabTriggerTag    string
-	GitLabWebhookSecret string
+	GitLabEnabled            bool
+	GitLabBaseURL            string
+	GitLabToken              string
+	GitLabProjects           []string
+	GitLabLabels             []string
+	GitLabTriggerTag         string
+	GitLabWebhookSecret      string
+	GitLabInboundEnabled     bool
+	GitLabOutboundEnabled    bool
+	GitLabBaselineOnFirstRun bool
+	GitLabSyncComments       bool
+	GitLabTags               []string
+	GitLabInboundSince       time.Time
 
 	GitHubEnabled            bool
 	GitHubToken              string
@@ -58,6 +67,10 @@ type Config struct {
 	GitHubSyncComments       bool
 	GitHubTags               []string
 	GitHubWebhookSecret      string
+	GitHubInboundEnabled     bool
+	GitHubOutboundEnabled    bool
+	GitHubTriggerTag         string
+	GitHubLabels             []string
 
 	RedactionEnabled   bool
 	RedactionTerms     []string
@@ -74,6 +87,13 @@ type gitlabConfig struct {
 	Project    string   `json:"project,omitempty"`
 	Labels     []string `json:"labels"`
 	TriggerTag string   `json:"trigger_tag"`
+
+	InboundEnabled     *bool     `json:"inbound_enabled,omitempty"`
+	OutboundEnabled    *bool     `json:"outbound_enabled,omitempty"`
+	BaselineOnFirstRun *bool     `json:"baseline_on_first_run,omitempty"`
+	SyncComments       *bool     `json:"sync_comments,omitempty"`
+	Tags               []string  `json:"tags,omitempty"`
+	InboundSince       time.Time `json:"inbound_since"`
 }
 
 // githubConfig is the provider-specific part of a GitHub instance.
@@ -81,9 +101,14 @@ type githubConfig struct {
 	Repositories       []string `json:"repositories"`
 	TLSInsecure        bool     `json:"tls_insecure"`
 	CACert             string   `json:"ca_cert"`
-	BaselineOnFirstRun bool     `json:"baseline_on_first_run"`
-	SyncComments       bool     `json:"sync_comments"`
-	Tags               []string `json:"tags"`
+	BaselineOnFirstRun *bool    `json:"baseline_on_first_run,omitempty"`
+	SyncComments       *bool    `json:"sync_comments,omitempty"`
+	Tags               []string `json:"tags,omitempty"`
+
+	InboundEnabled  *bool    `json:"inbound_enabled,omitempty"`
+	OutboundEnabled *bool    `json:"outbound_enabled,omitempty"`
+	TriggerTag      string   `json:"trigger_tag,omitempty"`
+	Labels          []string `json:"labels,omitempty"`
 }
 
 // loadIntegrations reads every instance and turns it into a runtime config.
@@ -163,6 +188,12 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.GitLabLabels = nonNil(providerCfg.Labels)
 		cfg.GitLabTriggerTag = providerCfg.TriggerTag
 		cfg.GitLabWebhookSecret = row.WebhookSecret
+		cfg.GitLabInboundEnabled = boolValue(providerCfg.InboundEnabled, false)
+		cfg.GitLabOutboundEnabled = boolValue(providerCfg.OutboundEnabled, true)
+		cfg.GitLabBaselineOnFirstRun = boolValue(providerCfg.BaselineOnFirstRun, defaultBaselineOnFirstRun)
+		cfg.GitLabSyncComments = boolValue(providerCfg.SyncComments, defaultSyncComments)
+		cfg.GitLabTags = nonNil(providerCfg.Tags)
+		cfg.GitLabInboundSince = providerCfg.InboundSince
 	case providerGitHub:
 		var providerCfg githubConfig
 		if err := json.Unmarshal(row.Config, &providerCfg); err != nil {
@@ -173,10 +204,14 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.GitHubRepositories = nonNil(providerCfg.Repositories)
 		cfg.GitHubTLSInsecure = providerCfg.TLSInsecure
 		cfg.GitHubCACert = providerCfg.CACert
-		cfg.GitHubBaselineOnFirstRun = providerCfg.BaselineOnFirstRun
-		cfg.GitHubSyncComments = providerCfg.SyncComments
+		cfg.GitHubBaselineOnFirstRun = boolValue(providerCfg.BaselineOnFirstRun, defaultBaselineOnFirstRun)
+		cfg.GitHubSyncComments = boolValue(providerCfg.SyncComments, defaultSyncComments)
 		cfg.GitHubTags = nonNil(providerCfg.Tags)
 		cfg.GitHubWebhookSecret = row.WebhookSecret
+		cfg.GitHubInboundEnabled = boolValue(providerCfg.InboundEnabled, true)
+		cfg.GitHubOutboundEnabled = boolValue(providerCfg.OutboundEnabled, false)
+		cfg.GitHubTriggerTag = providerCfg.TriggerTag
+		cfg.GitHubLabels = nonNil(providerCfg.Labels)
 	default:
 		return Config{}, fmt.Errorf("invalid integration provider: %s", row.Provider)
 	}
@@ -222,4 +257,11 @@ func nonNil(in []string) []string {
 		return []string{}
 	}
 	return in
+}
+
+func boolValue(value *bool, fallback bool) bool {
+	if value == nil {
+		return fallback
+	}
+	return *value
 }

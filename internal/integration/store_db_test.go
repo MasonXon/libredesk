@@ -3,6 +3,7 @@ package integration
 import (
 	"testing"
 
+	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/jmoiron/sqlx"
 	"github.com/zerodha/logf"
@@ -177,5 +178,78 @@ func TestGitHubRollbackReleasesOnlyOwnedClaim(t *testing.T) {
 	retry, err := m.claimGitHubIssue(repo, 9, url, "open")
 	if err != nil || retry == nil {
 		t.Fatalf("retry after release: issue=%+v err=%v", retry, err)
+	}
+}
+
+// TestGitLabInboundMappingConflictRejectsSecondConversation covers an inbound
+// import racing an existing mapping: the (project, iid) unique key wins and the
+// freshly created conversation can be removed without touching the mapping.
+func TestGitLabInboundMappingConflictRejectsSecondConversation(t *testing.T) {
+	m, db, firstConversationUUID := newStoreFixture(t, "gitlab_inbound_conflict")
+	const project = "team/project"
+	const issueURL = "https://gitlab.example.com/team/project/-/issues/7"
+
+	var secondConversationUUID string
+	if err := db.Get(&secondConversationUUID, `INSERT INTO conversations (contact_id, inbox_id, status_id)
+		SELECT contact_id, inbox_id, status_id FROM conversations WHERE uuid = $1
+		RETURNING uuid`, firstConversationUUID); err != nil {
+		t.Fatalf("creating second conversation: %v", err)
+	}
+
+	if _, err := m.insertGitLabIssue(firstConversationUUID, project, 7, issueURL, "opened", 0, ""); err != nil {
+		t.Fatalf("first mapping: %v", err)
+	}
+	_, err := m.insertGitLabIssue(secondConversationUUID, project, 7, issueURL, "opened", 0, "")
+	if !dbutil.IsUniqueViolationError(err) {
+		t.Fatalf("conflicting mapping error = %v, want a unique violation", err)
+	}
+
+	db.MustExec(`DELETE FROM conversations WHERE uuid = $1`, secondConversationUUID)
+	var conversations int
+	if err := db.Get(&conversations, `SELECT count(*) FROM conversations WHERE uuid = $1`, secondConversationUUID); err != nil {
+		t.Fatalf("counting conversations: %v", err)
+	}
+	if conversations != 0 {
+		t.Fatalf("second conversation still exists")
+	}
+	mapping, err := m.findGitLabIssue(project, 7)
+	if err != nil || mapping == nil || mapping.ConversationUUID != firstConversationUUID {
+		t.Fatalf("first mapping changed: mapping=%+v err=%v", mapping, err)
+	}
+}
+
+// TestGitHubOutboundMappingStoresCursorBaseline covers the cursor stored with a
+// freshly created outbound issue: replies written before the issue existed must
+// not be pushed to it later.
+func TestGitHubOutboundMappingStoresCursorBaseline(t *testing.T) {
+	m, db, conversationUUID := newStoreFixture(t, "github_outbound_cursor")
+	const (
+		repo = "acme/widgets"
+		url  = "https://github.com/acme/widgets/issues/42"
+	)
+
+	var messageID int64
+	if err := db.Get(&messageID, `INSERT INTO conversation_messages
+		(type, status, private, conversation_id, content_type, content, text_content, sender_id, sender_type)
+		SELECT 'outgoing', 'sent', FALSE, c.id, 'text', 'reply', 'reply', c.contact_id, 'agent'
+		FROM conversations c WHERE c.uuid = $1
+		RETURNING id`, conversationUUID); err != nil {
+		t.Fatalf("creating outgoing message: %v", err)
+	}
+
+	cursor, err := m.maxOutgoingMessageID(conversationUUID)
+	if err != nil || cursor != messageID {
+		t.Fatalf("outgoing cursor = %d, want %d (err=%v)", cursor, messageID, err)
+	}
+	if err := m.insertGitHubIssue(repo, 42, conversationUUID, url, "open", 0, cursor); err != nil {
+		t.Fatalf("storing outbound mapping: %v", err)
+	}
+
+	mapping, err := m.getGitHubIssue(repo, 42)
+	if err != nil || mapping == nil {
+		t.Fatalf("reading outbound mapping: mapping=%+v err=%v", mapping, err)
+	}
+	if mapping.ConversationUUID != conversationUUID || mapping.LastOutgoingMessageID != messageID {
+		t.Fatalf("mapping = %+v", mapping)
 	}
 }

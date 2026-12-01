@@ -94,9 +94,11 @@ const initialValues = {
   repositories: [],
   tls_insecure: false,
   ca_cert: '',
-  baseline_on_first_run: provider.value === 'github',
-  sync_comments: provider.value === 'github',
-  tags: provider.value === 'github' ? ['GitHub'] : []
+  baseline_on_first_run: true,
+  sync_comments: true,
+  tags: provider.value === 'github' ? ['GitHub'] : [],
+  inbound_enabled: provider.value === 'github',
+  outbound_enabled: provider.value === 'gitlab'
 }
 
 const form = useForm({

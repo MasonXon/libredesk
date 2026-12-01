@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -48,6 +49,12 @@ func TestConfigFromModelGitLab(t *testing.T) {
 	if len(cfg.GitLabProjects) != 1 || cfg.GitLabProjects[0] != "team/project" || cfg.GitLabTriggerTag != "go" {
 		t.Fatalf("provider config = %+v", cfg)
 	}
+	if cfg.GitLabInboundEnabled || !cfg.GitLabOutboundEnabled {
+		t.Fatalf("direction defaults = inbound=%v outbound=%v", cfg.GitLabInboundEnabled, cfg.GitLabOutboundEnabled)
+	}
+	if !cfg.GitLabBaselineOnFirstRun || !cfg.GitLabSyncComments {
+		t.Fatalf("sync defaults = baseline=%v comments=%v", cfg.GitLabBaselineOnFirstRun, cfg.GitLabSyncComments)
+	}
 }
 
 func TestConfigFromModelGitHub(t *testing.T) {
@@ -71,6 +78,108 @@ func TestConfigFromModelGitHub(t *testing.T) {
 	}
 	if !cfg.GitHubSyncComments || len(cfg.GitHubRepositories) != 1 {
 		t.Fatalf("GitHub config = %+v", cfg)
+	}
+	if !cfg.GitHubInboundEnabled || cfg.GitHubOutboundEnabled {
+		t.Fatalf("direction defaults = inbound=%v outbound=%v", cfg.GitHubInboundEnabled, cfg.GitHubOutboundEnabled)
+	}
+	if !cfg.GitHubBaselineOnFirstRun {
+		t.Fatalf("baseline default = %v, want true", cfg.GitHubBaselineOnFirstRun)
+	}
+}
+
+func TestConfigFromModelKeepsExplicitFalseDirections(t *testing.T) {
+	m := &Manager{}
+	gitlab, err := m.configFromModel(models.Integration{
+		Provider: providerGitLab,
+		Enabled:  true,
+		APIToken: "token",
+		Config: json.RawMessage(`{
+			"projects":["team/project"],
+			"inbound_enabled":false,
+			"outbound_enabled":false,
+			"baseline_on_first_run":false,
+			"sync_comments":false
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("GitLab configFromModel: %v", err)
+	}
+	if gitlab.GitLabInboundEnabled || gitlab.GitLabOutboundEnabled ||
+		gitlab.GitLabBaselineOnFirstRun || gitlab.GitLabSyncComments {
+		t.Fatalf("explicit false values were not kept: %+v", gitlab)
+	}
+
+	github, err := m.configFromModel(models.Integration{
+		Provider: providerGitHub,
+		Enabled:  true,
+		APIToken: "token",
+		Config: json.RawMessage(`{
+			"repositories":["acme/widgets"],
+			"inbound_enabled":false,
+			"outbound_enabled":true
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("GitHub configFromModel: %v", err)
+	}
+	if github.GitHubInboundEnabled || !github.GitHubOutboundEnabled {
+		t.Fatalf("GitHub directions = inbound=%v outbound=%v", github.GitHubInboundEnabled, github.GitHubOutboundEnabled)
+	}
+}
+
+func TestConfigFromModelDirectionCombinations(t *testing.T) {
+	m := &Manager{}
+	for _, provider := range []string{providerGitLab, providerGitHub} {
+		for _, inbound := range []bool{false, true} {
+			for _, outbound := range []bool{false, true} {
+				name := fmt.Sprintf("%s inbound=%v outbound=%v", provider, inbound, outbound)
+				t.Run(name, func(t *testing.T) {
+					config := fmt.Sprintf(
+						`{"inbound_enabled":%v,"outbound_enabled":%v,"projects":["team/project"],"repositories":["acme/widgets"]}`,
+						inbound,
+						outbound,
+					)
+					cfg, err := m.configFromModel(models.Integration{
+						Provider: provider,
+						Enabled:  true,
+						APIToken: "token",
+						Config:   json.RawMessage(config),
+					})
+					if err != nil {
+						t.Fatalf("configFromModel: %v", err)
+					}
+					if provider == providerGitLab {
+						if cfg.GitLabInboundEnabled != inbound || cfg.GitLabOutboundEnabled != outbound {
+							t.Fatalf("GitLab directions = inbound=%v outbound=%v", cfg.GitLabInboundEnabled, cfg.GitLabOutboundEnabled)
+						}
+						return
+					}
+					if cfg.GitHubInboundEnabled != inbound || cfg.GitHubOutboundEnabled != outbound {
+						t.Fatalf("GitHub directions = inbound=%v outbound=%v", cfg.GitHubInboundEnabled, cfg.GitHubOutboundEnabled)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestConfigFromModelGitLabInboundFields(t *testing.T) {
+	m := &Manager{}
+	since := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	cfg, err := m.configFromModel(models.Integration{
+		Provider: providerGitLab,
+		Enabled:  true,
+		APIToken: "token",
+		Config: json.RawMessage(fmt.Sprintf(
+			`{"projects":["team/project"],"inbound_enabled":true,"tags":["GitLab"],"inbound_since":%q}`,
+			since.Format(time.RFC3339),
+		)),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel: %v", err)
+	}
+	if !cfg.GitLabInboundEnabled || len(cfg.GitLabTags) != 1 || !cfg.GitLabInboundSince.Equal(since) {
+		t.Fatalf("GitLab inbound config = %+v", cfg)
 	}
 }
 
@@ -100,5 +209,37 @@ func TestConfigFromModelDisablesIncompleteInstance(t *testing.T) {
 	}
 	if github.GitHubEnabled || github.Enabled {
 		t.Fatalf("GitHub without repositories was enabled: %+v", github)
+	}
+}
+
+func TestConfigFromModelLegacyDirectionDefaults(t *testing.T) {
+	m := &Manager{}
+
+	gitlab, err := m.configFromModel(models.Integration{
+		Provider: providerGitLab,
+		Enabled:  true,
+		APIToken: "token",
+		Config:   json.RawMessage(`{"projects":["team/project"]}`),
+	})
+	if err != nil {
+		t.Fatalf("GitLab configFromModel: %v", err)
+	}
+	if gitlab.GitLabInboundEnabled || !gitlab.GitLabOutboundEnabled {
+		t.Fatalf("legacy GitLab directions = inbound=%v outbound=%v, want false/true",
+			gitlab.GitLabInboundEnabled, gitlab.GitLabOutboundEnabled)
+	}
+
+	github, err := m.configFromModel(models.Integration{
+		Provider: providerGitHub,
+		Enabled:  true,
+		APIToken: "token",
+		Config:   json.RawMessage(`{"repositories":["acme/widgets"]}`),
+	})
+	if err != nil {
+		t.Fatalf("GitHub configFromModel: %v", err)
+	}
+	if !github.GitHubInboundEnabled || github.GitHubOutboundEnabled {
+		t.Fatalf("legacy GitHub directions = inbound=%v outbound=%v, want true/false",
+			github.GitHubInboundEnabled, github.GitHubOutboundEnabled)
 	}
 }

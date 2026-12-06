@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	smodels "github.com/abhinavxd/libredesk/internal/conversation/status/models"
 	"github.com/abhinavxd/libredesk/internal/crypto"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/integration/models"
@@ -78,6 +79,118 @@ func requireErrorType(t *testing.T, err error, want string) {
 	if e.ErrorType != want {
 		t.Fatalf("error type = %q, want %q", e.ErrorType, want)
 	}
+}
+
+func integrationRowWithConfig(provider, name, token string, cfg any) models.Integration {
+	raw, _ := json.Marshal(cfg)
+	return models.Integration{
+		Provider:       provider,
+		Name:           name,
+		Enabled:        token != "",
+		SyncInterval:   "60s",
+		APIToken:       token,
+		RedactionTerms: pq.StringArray{},
+		Config:         raw,
+	}
+}
+
+func TestIntegrationValidationRejectsUnknownStatuses(t *testing.T) {
+	m, _ := newIntegrationFixture(t, "integration_validation_statuses")
+	m.statuses = fakeWebhookStatusStore{statuses: []smodels.Status{
+		{ID: 1, Name: "Open"},
+		{ID: 2, Name: "Closed"},
+	}}
+
+	cases := []struct {
+		name   string
+		config gitlabConfig
+	}{
+		{
+			name: "unknown opened status",
+			config: gitlabConfig{
+				Projects:       []string{"team/status-open"},
+				InboundEnabled: boolPtr(true),
+				OpenedStatus:   "Missing",
+			},
+		},
+		{
+			name: "unknown status map status",
+			config: gitlabConfig{
+				Projects:       []string{"team/status-map"},
+				InboundEnabled: boolPtr(true),
+				StatusMap:      []statusRule{{State: "open", Status: "Missing"}},
+			},
+		},
+		{
+			name: "invalid status map state",
+			config: gitlabConfig{
+				Projects:       []string{"team/status-state"},
+				InboundEnabled: boolPtr(true),
+				StatusMap:      []statusRule{{State: "opened", Status: "Open"}},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := integrationRowWithConfig(providerGitLab, tc.name, "token", tc.config)
+			row.InboxID = 1
+			_, err := m.CreateIntegration(row)
+			requireErrorType(t, err, envelope.InputError)
+		})
+	}
+}
+
+func TestIntegrationValidationRejectsIncompleteDirections(t *testing.T) {
+	m, _ := newIntegrationFixture(t, "integration_validation_directions")
+
+	noInbox := integrationRowWithConfig(providerGitLab, "no inbox", "token", gitlabConfig{
+		Projects:       []string{"team/no-inbox"},
+		InboundEnabled: boolPtr(true),
+	})
+	if _, err := m.CreateIntegration(noInbox); err == nil {
+		t.Fatal("inbound instance without an inbox was accepted")
+	} else {
+		requireErrorType(t, err, envelope.InputError)
+	}
+
+	emptyTrigger := integrationRowWithConfig(providerGitLab, "empty trigger", "token", gitlabConfig{
+		Projects:        []string{"team/empty-trigger"},
+		OutboundEnabled: boolPtr(true),
+		OutboundProject: "team/empty-trigger",
+	})
+	if _, err := m.CreateIntegration(emptyTrigger); err == nil {
+		t.Fatal("outbound instance without a trigger was accepted")
+	} else {
+		requireErrorType(t, err, envelope.InputError)
+	}
+
+	outsideScope := integrationRowWithConfig(providerGitLab, "outside scope", "token", gitlabConfig{
+		Projects:        []string{"team/scope"},
+		OutboundEnabled: boolPtr(true),
+		OutboundProject: "team/other",
+		Trigger:         &triggerConfig{Tags: []string{"support"}},
+	})
+	if _, err := m.CreateIntegration(outsideScope); err == nil {
+		t.Fatal("outbound target outside the scope was accepted")
+	} else {
+		requireErrorType(t, err, envelope.InputError)
+	}
+}
+
+func TestIntegrationValidationRejectsInvalidGitHubBaseURL(t *testing.T) {
+	m, _ := newIntegrationFixture(t, "integration_validation_github_base")
+	row := integrationRowWithConfig(providerGitHub, "bad base", "token", githubConfig{
+		BaseURL:        "ghe.example.com/api/v3",
+		Repositories:   []string{"acme/widgets"},
+		InboundEnabled: boolPtr(true),
+	})
+	row.InboxID = 1
+
+	_, err := m.CreateIntegration(row)
+	if err == nil {
+		t.Fatal("invalid GitHub base URL was accepted")
+	}
+	requireErrorType(t, err, envelope.InputError)
 }
 
 func TestIntegrationCRUDAndEncryption(t *testing.T) {

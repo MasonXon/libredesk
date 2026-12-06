@@ -7,8 +7,14 @@ const mockT = (key) => key
 const baseForm = {
   name: 'Production',
   enabled: true,
-  sync_interval: '60s'
+  sync_interval: '60s',
+  sync_direction: 'outbound'
 }
+
+const statuses = [
+  { id: 1, name: 'Open', category: 'open' },
+  { id: 2, name: 'Pending', category: 'waiting' }
+]
 
 const issuePaths = (result) => result.error.issues.map((issue) => issue.path[0])
 
@@ -18,7 +24,9 @@ describe('Integrations Form Schema', () => {
     const result = schema.safeParse({
       ...baseForm,
       projects: ['group/project'],
-      api_token: 'token'
+      api_token: 'token',
+      trigger: { tags: ['support'], statuses: [], priorities: [] },
+      outbound_project: 'group/project'
     })
     expect(result.success).toBe(true)
   })
@@ -35,14 +43,16 @@ describe('Integrations Form Schema', () => {
     const result = schema.safeParse({
       ...baseForm,
       projects: ['group/project'],
-      api_token: ''
+      api_token: '',
+      trigger: { tags: ['support'], statuses: [], priorities: [] },
+      outbound_project: 'group/project'
     })
     expect(result.success).toBe(true)
   })
 
   test('requires GitHub repositories and token when enabled on create', () => {
     const schema = createFormSchema(mockT, { provider: 'github', isNew: true })
-    const result = schema.safeParse(baseForm)
+    const result = schema.safeParse({ ...baseForm, sync_direction: 'inbound', inbox_id: 1 })
     expect(result.success).toBe(false)
     expect(issuePaths(result)).toEqual(expect.arrayContaining(['repositories', 'api_token']))
   })
@@ -53,7 +63,9 @@ describe('Integrations Form Schema', () => {
       gitlabSchema.safeParse({
         ...baseForm,
         projects: ['group/project'],
-        api_token: 'token'
+        api_token: 'token',
+        trigger: { tags: ['support'], statuses: [], priorities: [] },
+        outbound_project: 'group/project'
       }).success
     ).toBe(true)
 
@@ -61,6 +73,7 @@ describe('Integrations Form Schema', () => {
     expect(
       githubSchema.safeParse({
         ...baseForm,
+        sync_direction: 'inbound',
         repositories: ['owner/repo'],
         api_token: 'token',
         inbox_id: 1
@@ -73,6 +86,17 @@ describe('Integrations Form Schema', () => {
       const schema = createFormSchema(mockT, { provider, isNew: true })
       expect(schema.safeParse({ ...baseForm, enabled: false, inbox_id: 1 }).success).toBe(true)
     }
+  })
+
+  test('requires a sync direction', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      sync_direction: undefined
+    })
+    expect(result.success).toBe(false)
+    expect(issuePaths(result)).toContain('sync_direction')
   })
 
   test('accepts h/m/s durations of at least 10s and rejects invalid sync intervals', () => {
@@ -107,102 +131,230 @@ describe('Integrations Form Schema', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
     const parsed = schema.parse({ ...baseForm, enabled: false })
     expect(parsed.sla_warn_mode).toBe('fixed')
+    expect(parsed.redaction_mode).toBe('terms')
     expect(parsed.ai_redaction_provider_id).toBe(0)
     expect(parsed.baseline_on_first_run).toBe(true)
     expect(parsed.sync_comments).toBe(true)
-    expect(parsed.inbound_enabled).toBe(false)
-    expect(parsed.outbound_enabled).toBe(true)
+    expect(parsed.inbound_labels).toEqual([])
+    expect(parsed.opened_status).toBe('')
   })
 
-  test('defaults GitHub to inbound and GitLab to outbound', () => {
-    const gitlab = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
-    const parsedGitLab = gitlab.parse({ ...baseForm, enabled: false })
-    expect(parsedGitLab.inbound_enabled).toBe(false)
-    expect(parsedGitLab.outbound_enabled).toBe(true)
-
-    const github = createFormSchema(mockT, { provider: 'github', isNew: false })
-    const parsedGitHub = github.parse({ ...baseForm, enabled: false, inbox_id: 1 })
-    expect(parsedGitHub.inbound_enabled).toBe(true)
-    expect(parsedGitHub.outbound_enabled).toBe(false)
-  })
-
-  test('requires an inbox when inbound sync is enabled', () => {
+  test('requires an inbox when the inbound direction is selected', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
     const result = schema.safeParse({
       ...baseForm,
       enabled: true,
-      inbound_enabled: true,
+      sync_direction: 'inbound',
       inbox_id: 0
     })
     expect(result.success).toBe(false)
     expect(issuePaths(result)).toContain('inbox_id')
   })
 
-  test('allows a disabled draft with inbound enabled and no inbox', () => {
+  test('does not require an inbox for the outbound direction', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: true,
+      sync_direction: 'outbound',
+      inbox_id: 0,
+      projects: ['group/project'],
+      api_token: 'token',
+      trigger: { tags: ['support'], statuses: [], priorities: [] },
+      outbound_project: 'group/project'
+    })
+    expect(result.success).toBe(true)
+  })
+
+  test('allows a disabled draft with the inbound direction and no inbox', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
     const result = schema.safeParse({
       ...baseForm,
       enabled: false,
-      inbound_enabled: true,
+      sync_direction: 'inbound',
       inbox_id: 0
     })
     expect(result.success).toBe(true)
   })
 
-  test('requires an AI provider when AI redaction is enabled', () => {
+  test('requires an AI provider when the AI redaction mode is selected', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
     const result = schema.safeParse({
       ...baseForm,
       enabled: false,
-      ai_redaction_enabled: true,
+      redaction_enabled: true,
+      redaction_mode: 'ai',
       ai_redaction_provider_id: 0
     })
+    expect(result.success).toBe(false)
     expect(issuePaths(result)).toContain('ai_redaction_provider_id')
   })
 
-  test('builds a flat GitHub payload with only GitHub connection fields', () => {
+  test('accepts an opened status from the status list', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false, statuses })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      sync_direction: 'inbound',
+      opened_status: 'pending'
+    })
+    expect(result.success).toBe(true)
+  })
+
+  test('rejects an opened status that is not in the status list', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false, statuses })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      sync_direction: 'inbound',
+      opened_status: 'Missing'
+    })
+    expect(result.success).toBe(false)
+    expect(issuePaths(result)).toContain('opened_status')
+  })
+
+  test('ignores the opened status when the outbound direction is selected', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false, statuses })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      sync_direction: 'outbound',
+      opened_status: 'Missing'
+    })
+    expect(result.success).toBe(true)
+  })
+
+  test('builds a flat GitHub payload with a single direction and the new fields', () => {
     const schema = createFormSchema(mockT, { provider: 'github', isNew: true })
     const parsed = schema.parse({
       ...baseForm,
+      sync_direction: 'inbound',
       api_token: 'token',
       repositories: ['owner/repo'],
       tags: ['GitHub'],
       inbox_id: 5,
+      inbound_labels: ['bug'],
+      opened_status: 'Open',
+      redaction_enabled: true,
+      redaction_mode: 'ai',
+      ai_redaction_provider_id: 3,
+      redaction_prompt: 'be careful',
       projects: ['ignored'],
       base_url: 'https://gitlab.example.com'
     })
 
     const payload = buildIntegrationPayload(parsed, 'github')
     expect(payload.provider).toBe('github')
-    expect(payload.name).toBe('Production')
-    expect(payload.sync_interval).toBe('60s')
-    expect(payload.repositories).toEqual(['owner/repo'])
-    expect(payload.tags).toEqual(['GitHub'])
+    expect(payload.sync_direction).toBe('inbound')
     expect(payload.inbound_enabled).toBe(true)
     expect(payload.outbound_enabled).toBe(false)
-    expect(payload.baseline_on_first_run).toBe(true)
-    expect(payload.sync_comments).toBe(true)
-    expect(payload.labels).toEqual([])
+    expect(payload.inbound_labels).toEqual(['bug'])
+    expect(payload.opened_status).toBe('Open')
+    expect(payload.redaction_mode).toBe('ai')
+    expect(payload.redaction_prompt).toBe('be careful')
+    expect(payload.repositories).toEqual(['owner/repo'])
     expect(payload).not.toHaveProperty('projects')
-    expect(payload).not.toHaveProperty('base_url')
+    expect(payload.base_url).toBe('https://gitlab.example.com')
   })
 
-  test('builds a flat GitLab payload with only GitLab connection fields', () => {
+  test('builds a flat GitLab payload that only enables the outbound direction', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
     const parsed = schema.parse({
       ...baseForm,
       projects: ['group/project'],
       api_token: 'token',
-      labels: ['support']
+      labels: ['support'],
+      trigger: { tags: ['support'], statuses: ['Open'], priorities: ['High'] },
+      outbound_project: 'group/project',
+      status_map: [{ state: 'closed', label: 'Done', status: 'Open' }]
     })
 
     const payload = buildIntegrationPayload(parsed, 'gitlab')
     expect(payload.provider).toBe('gitlab')
     expect(payload.projects).toEqual(['group/project'])
     expect(payload.labels).toEqual(['support'])
+    expect(payload.sync_direction).toBe('outbound')
     expect(payload.inbound_enabled).toBe(false)
     expect(payload.outbound_enabled).toBe(true)
-    expect(payload.tags).toEqual([])
+    expect(payload.trigger).toEqual({
+      tags: ['support'],
+      statuses: ['Open'],
+      priorities: ['High']
+    })
+    expect(payload.outbound_project).toBe('group/project')
+    expect(payload.status_map).toEqual([{ state: 'closed', label: 'Done', status: 'Open' }])
     expect(payload).not.toHaveProperty('repositories')
+  })
+})
+
+describe('Integrations Form Schema gap fill', () => {
+  test('rejects a zero SLA warning lead time but accepts an empty one', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    expect(
+      schema.safeParse({ ...baseForm, enabled: false, sla_warn_before: '0s' }).success
+    ).toBe(false)
+    expect(
+      schema.safeParse({ ...baseForm, enabled: false, sla_warn_before: '' }).success
+    ).toBe(true)
+  })
+
+  test('requires at least one outbound trigger dimension', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: true,
+      sync_direction: 'outbound',
+      projects: ['group/project'],
+      api_token: 'token',
+      outbound_project: 'group/project',
+      trigger: { tags: [], statuses: [], priorities: [] }
+    })
+    expect(result.success).toBe(false)
+    expect(issuePaths(result)).toContain('trigger')
+  })
+
+  test('requires the outbound target to belong to the scope', () => {
+    const schema = createFormSchema(mockT, { provider: 'github', isNew: false })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: true,
+      sync_direction: 'outbound',
+      repositories: ['acme/widgets'],
+      api_token: 'token',
+      outbound_repository: 'acme/other',
+      trigger: { tags: ['support'], statuses: [], priorities: [] }
+    })
+    expect(result.success).toBe(false)
+    expect(issuePaths(result)).toContain('outbound_repository')
+  })
+
+  test('validates the status of every status mapping row', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false, statuses })
+    const missing = schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      status_map: [{ state: 'open', label: '', status: '' }]
+    })
+    expect(missing.success).toBe(false)
+    expect(missing.error.issues[0].path).toEqual(['status_map', 0, 'status'])
+
+    const unknown = schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      status_map: [{ state: 'closed', label: 'Done', status: 'Missing' }]
+    })
+    expect(unknown.success).toBe(false)
+    expect(unknown.error.issues[0].path).toEqual(['status_map', 0, 'status'])
+  })
+
+  test('rejects an issue state outside open and closed', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false, statuses })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      status_map: [{ state: 'opened', label: '', status: 'Open' }]
+    })
+    expect(result.success).toBe(false)
+    expect(result.error.issues[0].path).toEqual(['status_map', 0, 'state'])
   })
 })

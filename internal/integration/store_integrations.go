@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -369,8 +370,31 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		cfg.Project = ""
 		cfg.Labels = nonNil(cfg.Labels)
 		cfg.TriggerTag = strings.TrimSpace(cfg.TriggerTag)
-		if row.Enabled && (row.APIToken == "" || len(cfg.Projects) == 0) {
-			return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`api_token` or `projects`"), nil)
+		cfg.OutboundProject = strings.TrimSpace(cfg.OutboundProject)
+		cfg.OpenedStatus = strings.TrimSpace(cfg.OpenedStatus)
+		normalizeTrigger(cfg.Trigger)
+		if err := m.normalizeStatusMap(cfg.StatusMap, cfg.OpenedStatus); err != nil {
+			return err
+		}
+		if row.Enabled && row.APIToken == "" {
+			return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`api_token`"), nil)
+		}
+		if row.Enabled && len(cfg.Projects) == 0 {
+			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.sync.projects.required"), nil)
+		}
+		if row.Enabled && cfg.InboundEnabled != nil && *cfg.InboundEnabled && row.InboxID <= 0 {
+			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.inbound.inboxRequired"), nil)
+		}
+		if row.Enabled && cfg.OutboundEnabled != nil && *cfg.OutboundEnabled {
+			if triggerEmpty(triggerFromConfig(cfg.Trigger, cfg.TriggerTag)) {
+				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.trigger.required"), nil)
+			}
+			if cfg.OutboundProject == "" {
+				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.required"), nil)
+			}
+			if !slices.Contains(cfg.Projects, cfg.OutboundProject) {
+				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.invalid"), nil)
+			}
 		}
 		raw, err := json.Marshal(cfg)
 		if err != nil {
@@ -387,8 +411,35 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		cfg.Repositories = nonNil(cfg.Repositories)
 		cfg.CACert = strings.TrimSpace(cfg.CACert)
 		cfg.Tags = nonNil(cfg.Tags)
-		if row.Enabled && (row.APIToken == "" || len(cfg.Repositories) == 0) {
-			return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`api_token` or `repositories`"), nil)
+		cfg.BaseURL = trimRightSlash(cfg.BaseURL)
+		cfg.OutboundRepository = strings.TrimSpace(cfg.OutboundRepository)
+		cfg.OpenedStatus = strings.TrimSpace(cfg.OpenedStatus)
+		if cfg.BaseURL != "" && !httputil.IsValidHTTPURL(cfg.BaseURL) {
+			return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidUrl"), nil)
+		}
+		normalizeTrigger(cfg.Trigger)
+		if err := m.normalizeStatusMap(cfg.StatusMap, cfg.OpenedStatus); err != nil {
+			return err
+		}
+		if row.Enabled && row.APIToken == "" {
+			return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`api_token`"), nil)
+		}
+		if row.Enabled && len(cfg.Repositories) == 0 {
+			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.sync.repositories.required"), nil)
+		}
+		if row.Enabled && cfg.InboundEnabled != nil && *cfg.InboundEnabled && row.InboxID <= 0 {
+			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.inbound.inboxRequired"), nil)
+		}
+		if row.Enabled && cfg.OutboundEnabled != nil && *cfg.OutboundEnabled {
+			if triggerEmpty(triggerFromConfig(cfg.Trigger, cfg.TriggerTag)) {
+				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.trigger.required"), nil)
+			}
+			if cfg.OutboundRepository == "" {
+				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.required"), nil)
+			}
+			if !slices.Contains(cfg.Repositories, cfg.OutboundRepository) {
+				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.invalid"), nil)
+			}
 		}
 		raw, err := json.Marshal(cfg)
 		if err != nil {
@@ -397,6 +448,51 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		row.Config = raw
 	default:
 		return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+// normalizeTrigger trims and de-duplicates the values of every dimension.
+func normalizeTrigger(trigger *triggerConfig) {
+	if trigger == nil {
+		return
+	}
+	trigger.Tags = trimProjects(trigger.Tags)
+	trigger.Statuses = trimProjects(trigger.Statuses)
+	trigger.Priorities = trimProjects(trigger.Priorities)
+}
+
+// normalizeStatusMap validates the mapping rules and the fallback opened
+// status. A nil status store is skipped so unit fixtures without one still
+// exercise the rest of the validation.
+func (m *Manager) normalizeStatusMap(rules []statusRule, openedStatus string) error {
+	if m.statuses == nil {
+		return nil
+	}
+	statuses, err := m.statuses.GetAll()
+	if err != nil {
+		m.lo.Error("error loading statuses for integration validation", "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	known := make(map[string]bool, len(statuses))
+	for _, status := range statuses {
+		known[strings.ToLower(strings.TrimSpace(status.Name))] = true
+	}
+
+	if openedStatus != "" && !known[strings.ToLower(openedStatus)] {
+		return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.inbound.openedStatus.invalid"), nil)
+	}
+	for _, rule := range rules {
+		state := strings.ToLower(strings.TrimSpace(rule.State))
+		if state != "" && state != "open" && state != "closed" {
+			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.statusMap.stateInvalid"), nil)
+		}
+		if strings.TrimSpace(rule.Status) == "" {
+			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.statusMap.statusRequired"), nil)
+		}
+		if !known[strings.ToLower(strings.TrimSpace(rule.Status))] {
+			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.statusMap.statusInvalid"), nil)
+		}
 	}
 	return nil
 }

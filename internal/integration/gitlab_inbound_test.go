@@ -104,22 +104,27 @@ func TestGitLabIssueNeedsImport(t *testing.T) {
 	}{
 		{
 			name:  "normal issue",
-			issue: gitlabIssue{IID: 1, Title: "Help", CreatedAt: since},
+			issue: gitlabIssue{IID: 1, Title: "Help", State: "opened", CreatedAt: since},
 			want:  true,
 		},
 		{
 			name:  "outbound issue",
-			issue: gitlabIssue{IID: 2, Description: gitlabConversationMarker("uuid"), CreatedAt: since},
+			issue: gitlabIssue{IID: 2, Description: gitlabConversationMarker("uuid"), State: "opened", CreatedAt: since},
 			want:  false,
 		},
 		{
 			name:  "issue before the first-run baseline",
-			issue: gitlabIssue{IID: 3, CreatedAt: since.Add(-time.Minute)},
+			issue: gitlabIssue{IID: 3, State: "opened", CreatedAt: since.Add(-time.Minute)},
 			want:  false,
 		},
 		{
 			name:  "issue without an iid",
-			issue: gitlabIssue{CreatedAt: since},
+			issue: gitlabIssue{State: "opened", CreatedAt: since},
+			want:  false,
+		},
+		{
+			name:  "closed issue",
+			issue: gitlabIssue{IID: 4, State: "closed", CreatedAt: since},
 			want:  false,
 		},
 	}
@@ -194,6 +199,33 @@ func TestImportGitLabIssuesSkipsListingBeforeInboundStarts(t *testing.T) {
 			(&Manager{}).importGitLabIssues(context.Background(), tc.cfg, client, "team/project")
 			if requests != 0 {
 				t.Fatalf("issue list requests = %d, want 0", requests)
+			}
+		})
+	}
+}
+
+func TestGitLabIssueNeedsImportFiltersLabels(t *testing.T) {
+	since := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name   string
+		filter []string
+		labels []string
+		want   bool
+	}{
+		{name: "no filter imports everything", filter: nil, labels: nil, want: true},
+		{name: "matching label is imported", filter: []string{"bug"}, labels: []string{"docs", "Bug"}, want: true},
+		{name: "one of several labels is enough", filter: []string{"bug", "urgent"}, labels: []string{"urgent"}, want: true},
+		{name: "other labels are skipped", filter: []string{"bug"}, labels: []string{"docs"}, want: false},
+		{name: "issue without labels is skipped", filter: []string{"bug"}, labels: nil, want: false},
+	}
+
+	cfg := Config{GitLabBaselineOnFirstRun: true, GitLabInboundSince: since}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg.GitLabInboundLabels = tc.filter
+			issue := gitlabIssue{IID: 1, Title: "Help", State: "opened", CreatedAt: since, Labels: tc.labels}
+			if got := gitlabIssueNeedsImport(cfg, issue); got != tc.want {
+				t.Fatalf("gitlabIssueNeedsImport() = %v, want %v", got, tc.want)
 			}
 		})
 	}

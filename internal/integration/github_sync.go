@@ -37,9 +37,28 @@ func (m *Manager) reconcileGitHub(ctx context.Context, cfg Config) {
 	}
 
 	m.discoverGitHubMappings(ctx, cfg, gh)
+	issuesByRepo := make(map[string][]githubIssue, len(cfg.GitHubRepositories))
+	issueIndex := make(map[string]map[int]githubIssue, len(cfg.GitHubRepositories))
+	for _, repo := range cfg.GitHubRepositories {
+		issues, err := gh.listIssues(ctx, repo)
+		if err != nil {
+			m.lo.Error("error listing GitHub issues", "repo", repo, "error", err)
+			continue
+		}
+		index := make(map[int]githubIssue, len(issues))
+		for _, issue := range issues {
+			index[issue.Number] = issue
+		}
+		issuesByRepo[repo] = issues
+		issueIndex[repo] = index
+	}
 	if cfg.GitHubInboundEnabled {
 		for _, repo := range cfg.GitHubRepositories {
-			m.reconcileGitHubRepo(ctx, cfg, gh, repo)
+			issues, ok := issuesByRepo[repo]
+			if !ok {
+				continue
+			}
+			m.reconcileGitHubRepo(ctx, cfg, gh, repo, issues)
 		}
 	}
 	if cfg.GitHubOutboundEnabled {
@@ -56,9 +75,19 @@ func (m *Manager) reconcileGitHub(ctx context.Context, cfg Config) {
 			continue
 		}
 		unlock := m.locks.lock(githubIssueLockKey(mapping.Repo, mapping.IssueNumber))
+		if issue, ok := issueIndex[mapping.Repo][mapping.IssueNumber]; ok {
+			if _, err := m.applyGitHubStatusMapping(cfg, mapping, issue.State, githubLabelNames(issue.Labels)); err != nil {
+				m.lo.Error("error applying GitHub status mapping", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)
+			}
+		}
 		m.syncGitHubOutbound(ctx, cfg, gh, mapping)
 		if cfg.GitHubSyncComments {
 			m.syncGitHubComments(ctx, cfg, gh, mapping)
+		}
+		if cfg.GitHubOutboundEnabled {
+			if conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, ""); err == nil {
+				m.syncSLAForGitHubConversation(ctx, cfg, gh, conv, mapping)
+			}
 		}
 		unlock()
 	}
@@ -78,6 +107,11 @@ func (m *Manager) syncGitHubConversation(ctx context.Context, cfg Config, gh *gi
 		}
 		unlock := m.locks.lock(githubIssueLockKey(mapping.Repo, mapping.IssueNumber))
 		m.syncGitHubOutbound(ctx, cfg, gh, mapping)
+		if cfg.GitHubOutboundEnabled {
+			if conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, ""); err == nil {
+				m.syncSLAForGitHubConversation(ctx, cfg, gh, conv, mapping)
+			}
+		}
 		unlock()
 	}
 
@@ -86,18 +120,23 @@ func (m *Manager) syncGitHubConversation(ctx context.Context, cfg Config, gh *gi
 	}
 }
 
+// syncSLAForGitHubConversation mirrors SLA warnings and breaches into the
+// GitHub issue, with the same semantics as the GitLab note.
+func (m *Manager) syncSLAForGitHubConversation(ctx context.Context, cfg Config, gh *githubClient, conv cmodels.Conversation, mapping models.GitHubIssue) {
+	for _, notice := range m.pendingSLANotices(cfg, conv) {
+		m.publishSLANotice(ctx, cfg, conv, notice, func(body string) error {
+			return gh.createComment(ctx, mapping.Repo, mapping.IssueNumber, autoMarker+"\n"+body)
+		}, fmt.Sprintf("GitHub %s#%d", mapping.Repo, mapping.IssueNumber))
+	}
+}
+
 // reconcileGitHubRepo imports issues that have no mapping yet. On the first
 // run the existing issues are baselined when that option is enabled.
-func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githubClient, repo string) {
+func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githubClient, repo string, issues []githubIssue) {
 	if !cfg.GitHubInboundEnabled {
 		return
 	}
 	if !slices.Contains(cfg.GitHubRepositories, repo) {
-		return
-	}
-	issues, err := gh.listIssues(ctx, repo)
-	if err != nil {
-		m.lo.Error("error listing GitHub issues", "repo", repo, "error", err)
 		return
 	}
 	if len(issues) >= gitHubMaxIssuePages*gitHubIssuesPage {
@@ -152,6 +191,31 @@ func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githu
 			continue
 		}
 		if existing.IssueState != issue.State || existing.IssueURL != issue.HTMLURL {
+			if existing.ConversationUUID != "" && issue.State == "closed" && existing.IssueState != "closed" {
+				closedByRule, err := m.applyGitHubStatusMapping(cfg, *existing, issue.State, githubLabelNames(issue.Labels))
+				if err != nil {
+					m.lo.Error("error applying GitHub status mapping on close", "repo", repo, "number", issue.Number, "error", err)
+					continue
+				}
+				applied := closedByRule && existing.MappedStatus != ""
+				if cfg.CloseOnClose && !applied {
+					actor, err := m.systemUser()
+					if err != nil {
+						m.lo.Error("error fetching system user for GitHub close", "repo", repo, "number", issue.Number, "error", err)
+						continue
+					}
+					if err := m.closeConversation(cfg, existing.ConversationUUID, actor); err != nil {
+						m.lo.Error("error closing the conversation of a closed GitHub issue", "repo", repo, "number", issue.Number, "error", err)
+						continue
+					}
+					if !closedByRule {
+						if err := m.updateGitHubMappedStatus(repo, issue.Number, cfg.ClosedStatus); err != nil {
+							m.lo.Error("error recording the GitHub closed status", "repo", repo, "number", issue.Number, "error", err)
+							continue
+						}
+					}
+				}
+			}
 			if err := m.updateGitHubIssueState(repo, issue.Number, issue.State, issue.HTMLURL); err != nil {
 				m.lo.Error("error updating GitHub issue state", "repo", repo, "number", issue.Number, "error", err)
 			}
@@ -172,6 +236,13 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 		return
 	}
 	if hasAnyConversationMarker(issue.Body) {
+		return
+	}
+	// Only open issues are imported: a closed issue is not a new request.
+	if issue.State != "open" {
+		return
+	}
+	if !githubIssueMatchesLabels(cfg.GitHubInboundLabels, issue.Labels) {
 		return
 	}
 	if cfg.InboxID <= 0 {
@@ -365,9 +436,36 @@ func (m *Manager) completeGitHubImport(imp githubImport) error {
 	if conv, err := m.convo.GetConversation(0, imp.uuid, ""); err == nil {
 		m.addTags(conv, imp.actor, imp.cfg.GitHubTags)
 	}
+	if imp.isNew {
+		target, _ := statusMappingTarget(imp.cfg, imp.issue.State, githubLabelNames(imp.issue.Labels))
+		if target != "" {
+			if err := m.setConversationStatus(imp.uuid, target, imp.actor); err != nil {
+				m.lo.Error("error applying GitHub mapped status", "repo", imp.repo, "number", imp.issue.Number, "error", err)
+			} else if err := m.updateGitHubMappedStatus(imp.repo, imp.issue.Number, target); err != nil {
+				m.lo.Error("error recording GitHub mapped status", "repo", imp.repo, "number", imp.issue.Number, "error", err)
+			}
+		}
+	}
 	m.auditRedaction(imp.actor, imp.uuid, imp.findings, fmt.Sprintf("GitHub %s#%d", imp.repo, imp.issue.Number))
 	m.lo.Info("imported GitHub issue", "repo", imp.repo, "number", imp.issue.Number, "conversation_uuid", imp.uuid)
 	return nil
+}
+
+// githubIssueMatchesLabels reports whether an issue passes the label filter.
+// The filter is an OR: an issue passes when it carries any of the listed
+// labels. An empty filter passes every issue.
+func githubIssueMatchesLabels(filter []string, labels []githubLabel) bool {
+	if len(filter) == 0 {
+		return true
+	}
+	for _, want := range filter {
+		for _, label := range labels {
+			if strings.EqualFold(strings.TrimSpace(label.Name), strings.TrimSpace(want)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // syncGitHubOutbound pushes new public agent replies as issue comments.

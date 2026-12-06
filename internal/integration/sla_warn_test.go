@@ -1,11 +1,16 @@
 package integration
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/integration/models"
 	slamodels "github.com/abhinavxd/libredesk/internal/sla/models"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
@@ -187,5 +192,51 @@ func TestWarnBeforeFallsBackWhenTheStoreFails(t *testing.T) {
 	)
 	if got != fixed {
 		t.Fatalf("warnBefore() = %v, want the fixed fallback %v", got, fixed)
+	}
+}
+
+// TestSyncSLAForGitHubConversationPostsAComment covers the GitHub SLA path:
+// the same notice dedup and lead time as GitLab, posted as an issue comment.
+func TestSyncSLAForGitHubConversationPostsAComment(t *testing.T) {
+	m, _, conversationUUID := newStoreFixture(t, "github_sla")
+
+	comments := []string{}
+	gh := &githubClient{c: &jsonClient{
+		client: integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != "/repos/acme/widgets/issues/5/comments" {
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			}
+			var payload struct {
+				Body string `json:"body"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("decoding comment: %v", err)
+			}
+			comments = append(comments, payload.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":1}`))
+		})),
+		baseURL: gitHubAPIBaseURL,
+	}}
+
+	cfg := Config{
+		GitHubOutboundEnabled: true,
+		SLAWarnMode:           slaWarnModeFixed,
+		SLAWarnBefore:         30 * time.Minute,
+	}
+	conv := cmodels.Conversation{
+		UUID:               conversationUUID,
+		FirstResponseDueAt: null.TimeFrom(time.Now().Add(10 * time.Minute)),
+	}
+	mapping := models.GitHubIssue{Repo: "acme/widgets", IssueNumber: 5}
+
+	m.syncSLAForGitHubConversation(context.Background(), cfg, gh, conv, mapping)
+	m.syncSLAForGitHubConversation(context.Background(), cfg, gh, conv, mapping)
+
+	if len(comments) != 1 {
+		t.Fatalf("comments = %d, want one deduplicated warning", len(comments))
+	}
+	if !strings.Contains(comments[0], "SLA 提醒") || !strings.Contains(comments[0], "首次响应") {
+		t.Fatalf("comment body = %q", comments[0])
 	}
 }

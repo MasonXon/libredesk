@@ -24,6 +24,7 @@ type gitlabIssue struct {
 	WebURL      string    `json:"web_url"`
 	State       string    `json:"state"`
 	CreatedAt   time.Time `json:"created_at"`
+	Labels      []string  `json:"labels"`
 	Author      struct {
 		Username string `json:"username"`
 		Name     string `json:"name"`

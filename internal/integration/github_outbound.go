@@ -9,22 +9,22 @@ import (
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 )
 
-// reconcileGitHubOutbound creates issues for tagged conversations and recovers
-// creations interrupted before their mapping was stored.
+// reconcileGitHubOutbound creates issues for conversations matching the trigger
+// and recovers creations interrupted before their mapping was stored.
 func (m *Manager) reconcileGitHubOutbound(ctx context.Context, cfg Config, gh *githubClient) {
 	if !cfg.GitHubOutboundEnabled {
 		return
 	}
 
 	m.recoverPendingGitHubOutbound(ctx, cfg, gh)
-	if cfg.GitHubTriggerTag == "" {
+	if triggerEmpty(cfg.Trigger) {
 		return
 	}
 
 	for page := 1; page <= 100; page++ {
-		uuids, err := m.listConversationsByTag(cfg.GitHubTriggerTag, page, pageSize)
+		uuids, err := m.listConversationsForOutbound(cfg.Trigger, page, pageSize)
 		if err != nil {
-			m.lo.Error("error listing conversations by GitHub trigger tag", "error", err)
+			m.lo.Error("error listing conversations for the GitHub outbound trigger", "error", err)
 			return
 		}
 		for _, uuid := range uuids {
@@ -66,7 +66,8 @@ func (m *Manager) recoverPendingGitHubOutbound(ctx context.Context, cfg Config, 
 	}
 }
 
-// syncGitHubOutboundIssue creates a GitHub issue for a tagged conversation.
+// syncGitHubOutboundIssue creates a GitHub issue for a conversation matching the
+// outbound trigger.
 func (m *Manager) syncGitHubOutboundIssue(ctx context.Context, cfg Config, gh *githubClient, conv cmodels.Conversation) {
 	if !cfg.GitHubOutboundEnabled {
 		return
@@ -106,17 +107,17 @@ func (m *Manager) syncGitHubOutboundIssue(ctx context.Context, cfg Config, gh *g
 		}
 	}
 
-	if len(cfg.GitHubRepositories) == 0 {
+	repo := cfg.gitHubOutboundRepository()
+	if repo == "" {
 		return
 	}
-	if cfg.GitHubTriggerTag == "" && pending == "" {
+	if triggerEmpty(cfg.Trigger) && pending == "" {
 		return
 	}
-	if pending == "" && !slices.Contains(conversationTags(conv), cfg.GitHubTriggerTag) {
+	if pending == "" && !triggerMatches(cfg.Trigger, conv) {
 		return
 	}
 
-	repo := cfg.GitHubRepositories[0]
 	subject := strings.TrimSpace(conv.Subject.String)
 	if subject == "" {
 		subject = "(无标题)"

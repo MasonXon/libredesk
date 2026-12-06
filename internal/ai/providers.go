@@ -16,8 +16,8 @@ import (
 	"github.com/jmoiron/sqlx/types"
 )
 
-// aiRedactionPrompt instructs the AI redaction pass.
-const aiRedactionPrompt = "你是工单回复脱敏器。删除或替换所有客户标识、其他客户名称、其他环境名称、" +
+// DefaultRedactionPrompt instructs the AI redaction pass.
+const DefaultRedactionPrompt = "你是工单回复脱敏器。删除或替换所有客户标识、其他客户名称、其他环境名称、" +
 	"IP/域名、账号、邮箱、手机号、密码、token、密钥、内网地址。保留技术问题的可操作描述。" +
 	"只输出脱敏后的文本，不要解释。"
 
@@ -211,11 +211,17 @@ func (m *Manager) DeleteProvider(id int) error {
 
 // Redact runs the redaction prompt through the given completion provider.
 func (m *Manager) Redact(ctx context.Context, providerID int, text string) (string, error) {
+	return m.RedactWithPrompt(ctx, providerID, DefaultRedactionPrompt, text)
+}
+
+// RedactWithPrompt runs a custom redaction prompt through the given completion
+// provider.
+func (m *Manager) RedactWithPrompt(ctx context.Context, providerID int, systemPrompt, text string) (string, error) {
 	client, err := m.getProviderClientByID(providerID)
 	if err != nil {
 		return "", err
 	}
-	response, err := client.SendPrompt(ctx, models.PromptPayload{SystemPrompt: aiRedactionPrompt, UserPrompt: text})
+	response, err := client.SendPrompt(ctx, models.PromptPayload{SystemPrompt: systemPrompt, UserPrompt: text})
 	if err != nil {
 		return "", m.providerError(err)
 	}

@@ -183,6 +183,52 @@ func TestConfigFromModelGitLabInboundFields(t *testing.T) {
 	}
 }
 
+func TestConfigFromModelReadsInboundImportSettings(t *testing.T) {
+	m := &Manager{}
+	gitlab, err := m.configFromModel(models.Integration{
+		Provider: providerGitLab,
+		Enabled:  true,
+		APIToken: "token",
+		Config: json.RawMessage(`{
+			"projects":["team/project"],
+			"inbound_enabled":true,
+			"inbound_labels":["Bug","urgent"],
+			"opened_status":"Open",
+			"redaction_prompt":"custom prompt"
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("GitLab configFromModel: %v", err)
+	}
+	if len(gitlab.GitLabInboundLabels) != 2 || gitlab.GitLabInboundLabels[0] != "Bug" {
+		t.Fatalf("GitLab inbound labels = %v", gitlab.GitLabInboundLabels)
+	}
+	if gitlab.OpenedStatus != "Open" || gitlab.RedactionPrompt != "custom prompt" {
+		t.Fatalf("GitLab import settings = opened=%q prompt=%q", gitlab.OpenedStatus, gitlab.RedactionPrompt)
+	}
+
+	github, err := m.configFromModel(models.Integration{
+		Provider: providerGitHub,
+		Enabled:  true,
+		APIToken: "token",
+		Config: json.RawMessage(`{
+			"repositories":["acme/widgets"],
+			"inbound_labels":["bug"],
+			"opened_status":"Pending",
+			"redaction_prompt":"custom prompt"
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("GitHub configFromModel: %v", err)
+	}
+	if len(github.GitHubInboundLabels) != 1 || github.GitHubInboundLabels[0] != "bug" {
+		t.Fatalf("GitHub inbound labels = %v", github.GitHubInboundLabels)
+	}
+	if github.OpenedStatus != "Pending" || github.RedactionPrompt != "custom prompt" {
+		t.Fatalf("GitHub import settings = opened=%q prompt=%q", github.OpenedStatus, github.RedactionPrompt)
+	}
+}
+
 func TestConfigFromModelDisablesIncompleteInstance(t *testing.T) {
 	m := &Manager{}
 
@@ -209,6 +255,55 @@ func TestConfigFromModelDisablesIncompleteInstance(t *testing.T) {
 	}
 	if github.GitHubEnabled || github.Enabled {
 		t.Fatalf("GitHub without repositories was enabled: %+v", github)
+	}
+}
+
+func TestConfigFromModelReadsGapFillSettings(t *testing.T) {
+	m := &Manager{}
+	cfg, err := m.configFromModel(models.Integration{
+		Provider: providerGitHub,
+		Enabled:  true,
+		APIToken: "token",
+		Config: json.RawMessage(`{
+			"repositories":["acme/widgets","acme/other"],
+			"base_url":"https://ghe.example.com/api/v3/",
+			"outbound_repository":"acme/other",
+			"opened_status":"Open",
+			"trigger":{"tags":["support"],"statuses":["Open"],"priorities":["High"]},
+			"status_map":[{"state":"open","label":"in progress","status":"Open"}]
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel: %v", err)
+	}
+	if cfg.GitHubBaseURL != "https://ghe.example.com/api/v3" {
+		t.Fatalf("GitHub base URL = %q", cfg.GitHubBaseURL)
+	}
+	if cfg.GitHubOutboundRepository != "acme/other" {
+		t.Fatalf("outbound repository = %q", cfg.GitHubOutboundRepository)
+	}
+	if len(cfg.Trigger.Tags) != 1 || cfg.Trigger.Tags[0] != "support" ||
+		len(cfg.Trigger.Statuses) != 1 || len(cfg.Trigger.Priorities) != 1 {
+		t.Fatalf("trigger = %+v", cfg.Trigger)
+	}
+	if len(cfg.StatusMap) != 1 || cfg.StatusMap[0].Label != "in progress" || cfg.StatusMap[0].Status != "Open" {
+		t.Fatalf("status map = %+v", cfg.StatusMap)
+	}
+}
+
+func TestConfigFromModelLegacyTriggerTag(t *testing.T) {
+	m := &Manager{}
+	cfg, err := m.configFromModel(models.Integration{
+		Provider: providerGitLab,
+		Enabled:  true,
+		APIToken: "token",
+		Config:   json.RawMessage(`{"projects":["team/project"],"trigger_tag":"support"}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel: %v", err)
+	}
+	if len(cfg.Trigger.Tags) != 1 || cfg.Trigger.Tags[0] != "support" {
+		t.Fatalf("legacy trigger = %+v, want the old trigger_tag", cfg.Trigger)
 	}
 }
 

@@ -92,6 +92,58 @@ func TestGitLabClaimRecoveryKeepsBaseline(t *testing.T) {
 	}
 }
 
+func TestListConversationsForOutboundDimensions(t *testing.T) {
+	m, db, _ := newStoreFixture(t, "outbound_trigger_dimensions")
+
+	insert := func(name, status, priority string, tags []string) string {
+		t.Helper()
+		var uuid string
+		if err := db.Get(&uuid, `
+			INSERT INTO conversations (contact_id, inbox_id, status_id, priority_id, subject)
+			SELECT (SELECT id FROM users WHERE type = 'contact' LIMIT 1),
+			       (SELECT id FROM inboxes LIMIT 1),
+			       (SELECT id FROM conversation_statuses WHERE name = $1),
+			       (SELECT id FROM conversation_priorities WHERE name = $2),
+			       $3
+			RETURNING uuid`, status, priority, name); err != nil {
+			t.Fatalf("creating conversation %s: %v", name, err)
+		}
+		for _, tag := range tags {
+			db.MustExec(`INSERT INTO tags (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, tag)
+			db.MustExec(`
+				INSERT INTO conversation_tags (conversation_id, tag_id)
+				SELECT c.id, t.id FROM conversations c, tags t
+				WHERE c.uuid = $1 AND t.name = $2
+				ON CONFLICT DO NOTHING`, uuid, tag)
+		}
+		return uuid
+	}
+
+	supportOpenHigh := insert("support open high", "Open", "High", []string{"support"})
+	insert("support closed high", "Closed", "High", []string{"support"})
+	insert("docs open low", "Open", "Low", []string{"docs"})
+
+	got, err := m.listConversationsForOutbound(triggerConfig{
+		Tags:       []string{"Support"},
+		Statuses:   []string{"open"},
+		Priorities: []string{"high"},
+	}, 1, 100)
+	if err != nil {
+		t.Fatalf("listConversationsForOutbound: %v", err)
+	}
+	if len(got) != 1 || got[0] != supportOpenHigh {
+		t.Fatalf("matches = %v, want only the support/open/high conversation", got)
+	}
+
+	got, err = m.listConversationsForOutbound(triggerConfig{Tags: []string{"support", "docs"}}, 1, 100)
+	if err != nil {
+		t.Fatalf("listConversationsForOutbound tags: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("tag matches = %v, want every conversation in the tag dimension", got)
+	}
+}
+
 // TestGitHubClaimFencing covers the GitHub crash window: a stale attempt can
 // neither link nor delete a claim taken over by another worker, and a linked
 // mapping is never released by a rollback.

@@ -46,7 +46,7 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 			project := ""
 			switch {
 			case mapping == nil:
-				project = cfg.GitLabProjects[0]
+				project = cfg.gitLabOutboundProject()
 			case slices.Contains(cfg.GitLabProjects, mapping.Project):
 				project = mapping.Project
 			}
@@ -83,12 +83,12 @@ func (m *Manager) reconcileGitLabProject(ctx context.Context, cfg Config, gl *gi
 
 	m.importGitLabIssues(ctx, cfg, gl, project)
 
-	// Create issues for conversations carrying the trigger tag.
-	if cfg.GitLabOutboundEnabled && cfg.GitLabTriggerTag != "" {
+	// Create issues for conversations matching the outbound trigger.
+	if cfg.GitLabOutboundEnabled && project == cfg.gitLabOutboundProject() && !triggerEmpty(cfg.Trigger) {
 		for page := 1; page <= 100; page++ {
-			uuids, err := m.listConversationsByTag(cfg.GitLabTriggerTag, page, pageSize)
+			uuids, err := m.listConversationsForOutbound(cfg.Trigger, page, pageSize)
 			if err != nil {
-				m.lo.Error("error listing conversations by trigger tag", "error", err)
+				m.lo.Error("error listing conversations for the GitLab outbound trigger", "error", err)
 				break
 			}
 			for _, uuid := range uuids {
@@ -124,8 +124,8 @@ func (m *Manager) reconcileGitLabProject(ctx context.Context, cfg Config, gl *gi
 	}
 }
 
-// syncTicketToGitLab creates a GitLab issue for a tagged conversation. It
-// registers a mapping instead when the issue already exists.
+// syncTicketToGitLab creates a GitLab issue for a conversation that matches the
+// outbound trigger. It registers a mapping instead when the issue already exists.
 func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlabClient, conv cmodels.Conversation, project string) {
 	if !cfg.GitLabOutboundEnabled {
 		return
@@ -163,9 +163,9 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		return
 	}
 
-	// Most events are for conversations that never carried the trigger tag;
-	// check it before touching the mapping table.
-	if cfg.GitLabTriggerTag == "" || !slices.Contains(conversationTags(conv), cfg.GitLabTriggerTag) {
+	// Most events are for conversations outside the trigger; check it before
+	// touching the mapping table.
+	if !triggerMatches(cfg.Trigger, conv) {
 		return
 	}
 
@@ -493,19 +493,37 @@ func (m *Manager) syncGitLabNotes(ctx context.Context, cfg Config, gl *gitlabCli
 	}
 
 	issueState := mapping.IssueState
+	cursorState := issueState
+	issueLabels := []string{}
+	issueFetched := false
 	issue, err := gl.getIssue(ctx, mapping.IssueIID)
 	if err != nil {
 		m.lo.Error("error fetching GitLab issue state", "issue_iid", mapping.IssueIID, "error", err)
 	} else {
+		issueFetched = true
 		issueState = issue.State
+		cursorState = issueState
+		issueLabels = issue.Labels
 		if issue.State == "closed" && mapping.IssueState != "closed" {
-			if err := m.notifyIssueClosed(cfg, mapping, issue.WebURL); err != nil {
-				m.lo.Error("error writing GitLab close note", "conversation_uuid", conv.UUID, "error", err)
+			_, closesByRule := statusMappingTarget(cfg, issue.State, issue.Labels)
+			ruleApplied := closesByRule && mapping.MappedStatus != ""
+			closeErr := m.notifyIssueClosed(cfg, mapping, issue.WebURL, !ruleApplied)
+			if closeErr != nil {
+				m.lo.Error("error writing GitLab close note", "conversation_uuid", conv.UUID, "error", closeErr)
+			} else if !ruleApplied && !closesByRule && cfg.CloseOnClose {
+				if err := m.updateGitLabMappedStatus(mapping.ID, cfg.ClosedStatus); err != nil {
+					m.lo.Error("error recording the GitLab closed status", "issue_iid", mapping.IssueIID, "error", err)
+				}
 			}
 		}
 	}
 
-	if err := m.updateGitLabCursor(mapping.ID, lastNoteID, issueState); err != nil {
+	if issueFetched {
+		if _, err := m.applyGitLabStatusMapping(cfg, mapping, issueState, issueLabels); err != nil {
+			m.lo.Error("error applying GitLab status mapping", "issue_iid", mapping.IssueIID, "error", err)
+		}
+	}
+	if err := m.updateGitLabCursor(mapping.ID, lastNoteID, cursorState); err != nil {
 		m.lo.Error("error updating GitLab issue cursor", "issue_iid", mapping.IssueIID, "error", err)
 	}
 }
@@ -520,15 +538,27 @@ func gitlabNotesForImport(ctx context.Context, cfg Config, gl *gitlabClient, iid
 }
 
 // closeConversation moves a conversation to the configured closed status.
-func (m *Manager) closeConversation(cfg Config, uuid string, actor umodels.User) {
-	statusID := m.closedStatusID(cfg.ClosedStatus)
+func (m *Manager) closeConversation(cfg Config, uuid string, actor umodels.User) error {
+	return m.setConversationStatus(uuid, cfg.ClosedStatus, actor)
+}
+
+// setConversationStatus moves a conversation to the status with the given name.
+// An empty name leaves the status alone; an unknown name is reported so the
+// caller can retry instead of losing the transition to a typo.
+func (m *Manager) setConversationStatus(uuid, name string, actor umodels.User) error {
+	if name == "" {
+		return nil
+	}
+	statusID := m.closedStatusID(name)
 	if statusID == 0 {
-		m.lo.Warn("configured closed status not found", "status", cfg.ClosedStatus)
-		return
+		m.lo.Warn("configured conversation status not found", "status", name)
+		return fmt.Errorf("conversation status %q not found", name)
 	}
 	if err := m.convo.UpdateConversationStatus(uuid, statusID, "", "", actor); err != nil {
-		m.lo.Error("error closing conversation from GitLab", "conversation_uuid", uuid, "error", err)
+		m.lo.Error("error updating the conversation status from the tracker", "conversation_uuid", uuid, "status", name, "error", err)
+		return err
 	}
+	return nil
 }
 
 // syncSLAForConversation mirrors SLA warnings and breaches into the GitLab issue.
@@ -536,8 +566,26 @@ func (m *Manager) syncSLAForConversation(ctx context.Context, cfg Config, gl *gi
 	if !cfg.GitLabOutboundEnabled {
 		return
 	}
+	for _, notice := range m.pendingSLANotices(cfg, conv) {
+		m.publishSLANotice(ctx, cfg, conv, notice, func(body string) error {
+			return gl.createNote(ctx, mapping.IssueIID, autoMarker+"\n"+body)
+		}, fmt.Sprintf("GitLab issue #%d", mapping.IssueIID))
+	}
+}
+
+// slaNotice is one SLA warning or breach due on a conversation.
+type slaNotice struct {
+	metric     string
+	kind       string
+	due        time.Time
+	noticeType string
+}
+
+// pendingSLANotices returns the SLA warnings and breaches due for a
+// conversation, without recording them.
+func (m *Manager) pendingSLANotices(cfg Config, conv cmodels.Conversation) []slaNotice {
 	if conv.ResolvedAt.Valid || conv.ClosedAt.Valid {
-		return
+		return nil
 	}
 
 	deadlines := []struct {
@@ -552,6 +600,7 @@ func (m *Manager) syncSLAForConversation(ctx context.Context, cfg Config, gl *gi
 	}
 
 	now := time.Now()
+	notices := []slaNotice{}
 	for _, deadline := range deadlines {
 		if !deadline.valid {
 			continue
@@ -572,28 +621,39 @@ func (m *Manager) syncSLAForConversation(ctx context.Context, cfg Config, gl *gi
 		if noticeType == "" {
 			continue
 		}
-
-		inserted, err := m.insertSLANotice(conv.UUID, deadline.metric, deadline.due, noticeType)
-		if err != nil {
-			m.lo.Error("error recording SLA notice", "conversation_uuid", conv.UUID, "error", err)
-			continue
-		}
-		if !inserted {
-			continue
-		}
-
-		body, _ := m.redactText(ctx, cfg, fmt.Sprintf(
-			"SLA 提醒：工单 %s 的【%s】%s。请及时处理，提醒已同步到工单系统接单人。",
-			reference(conv), deadline.metric, kind))
-		if err := gl.createNote(ctx, mapping.IssueIID, autoMarker+"\n"+body); err != nil {
-			m.lo.Error("error posting SLA notice to GitLab", "issue_iid", mapping.IssueIID, "error", err)
-			if err := m.deleteSLANotice(conv.UUID, deadline.metric, deadline.due, noticeType); err != nil {
-				m.lo.Error("error rolling back SLA notice", "conversation_uuid", conv.UUID, "error", err)
-			}
-			continue
-		}
-		m.lo.Info("posted SLA notice to GitLab", "conversation_uuid", conv.UUID, "metric", deadline.metric, "kind", noticeType)
+		notices = append(notices, slaNotice{
+			metric:     deadline.metric,
+			kind:       kind,
+			due:        deadline.due,
+			noticeType: noticeType,
+		})
 	}
+	return notices
+}
+
+// publishSLANotice records the notice and posts it to the tracker. A failed
+// post removes the record again, so the next pass can retry it.
+func (m *Manager) publishSLANotice(ctx context.Context, cfg Config, conv cmodels.Conversation, notice slaNotice, post func(string) error, source string) {
+	inserted, err := m.insertSLANotice(conv.UUID, notice.metric, notice.due, notice.noticeType)
+	if err != nil {
+		m.lo.Error("error recording SLA notice", "conversation_uuid", conv.UUID, "error", err)
+		return
+	}
+	if !inserted {
+		return
+	}
+
+	body, _ := m.redactText(ctx, cfg, fmt.Sprintf(
+		"SLA 提醒：工单 %s 的【%s】%s。请及时处理，提醒已同步到工单系统接单人。",
+		reference(conv), notice.metric, notice.kind))
+	if err := post(body); err != nil {
+		m.lo.Error("error posting SLA notice", "source", source, "conversation_uuid", conv.UUID, "error", err)
+		if err := m.deleteSLANotice(conv.UUID, notice.metric, notice.due, notice.noticeType); err != nil {
+			m.lo.Error("error rolling back SLA notice", "conversation_uuid", conv.UUID, "error", err)
+		}
+		return
+	}
+	m.lo.Info("posted SLA notice", "source", source, "conversation_uuid", conv.UUID, "metric", notice.metric, "kind", notice.kind)
 }
 
 // auditRedaction tags the conversation and leaves a private note describing

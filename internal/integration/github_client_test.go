@@ -52,3 +52,21 @@ func TestGitHubCreateIssueSendsTitleBodyAndLabels(t *testing.T) {
 		t.Fatalf("issue = %+v", issue)
 	}
 }
+
+func TestNewGitHubClientUsesConfiguredBaseURL(t *testing.T) {
+	client, err := newGitHubClient(Config{GitHubToken: "token", GitHubBaseURL: "https://ghe.example.com/api/v3"})
+	if err != nil {
+		t.Fatalf("newGitHubClient: %v", err)
+	}
+	if client.c.baseURL != "https://ghe.example.com/api/v3" {
+		t.Fatalf("baseURL = %q, want the configured GitHub Enterprise API root", client.c.baseURL)
+	}
+
+	client, err = newGitHubClient(Config{GitHubToken: "token"})
+	if err != nil {
+		t.Fatalf("newGitHubClient default: %v", err)
+	}
+	if client.c.baseURL != gitHubAPIBaseURL {
+		t.Fatalf("baseURL = %q, want %q", client.c.baseURL, gitHubAPIBaseURL)
+	}
+}

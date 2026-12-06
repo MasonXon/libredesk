@@ -20,6 +20,25 @@ import (
 // the shared secret.
 const maxIntegrationWebhookBody = 2 << 20 // 2 MiB
 
+// The directions an instance can run in, and the redaction modes it can use.
+const (
+	syncDirectionInbound  = "inbound"
+	syncDirectionOutbound = "outbound"
+
+	redactionModeOff   = "off"
+	redactionModeTerms = "terms"
+	redactionModeAI    = "ai"
+)
+
+// errInvalidSyncDirection marks a request that does not resolve to exactly one
+// sync direction; the handlers translate it for the client.
+var errInvalidSyncDirection = errors.New("invalid sync direction")
+
+// errMissingAIProvider marks a request that turns on AI redaction without
+// naming a provider. Such an instance would silently fall back to the
+// built-in rules, so the write is refused instead.
+var errMissingAIProvider = errors.New("ai redaction without a provider")
+
 // integrationWebhookBody returns a copy of the request body, or an error when
 // it exceeds the webhook limit. The declared length is checked first so an
 // oversized body is not copied or hashed; the server-wide body limit still
@@ -164,6 +183,12 @@ func handleCreateIntegration(r *fastglue.Request) error {
 
 	row, err := req.toModel(provider, nil)
 	if err != nil {
+		if errors.Is(err, errInvalidSyncDirection) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.direction.invalid"), nil, envelope.InputError)
+		}
+		if errors.Is(err, errMissingAIProvider) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.aiRedaction.provider.required"), nil, envelope.InputError)
+		}
 		return sendErrorEnvelope(r, err)
 	}
 	created, err := app.integration.CreateIntegration(row)
@@ -193,6 +218,12 @@ func handleUpdateIntegration(r *fastglue.Request) error {
 	}
 	row, err := req.toModel(existing.Provider, existing.Config)
 	if err != nil {
+		if errors.Is(err, errInvalidSyncDirection) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.direction.invalid"), nil, envelope.InputError)
+		}
+		if errors.Is(err, errMissingAIProvider) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.aiRedaction.provider.required"), nil, envelope.InputError)
+		}
 		return sendErrorEnvelope(r, err)
 	}
 	updated, err := app.integration.UpdateIntegration(id, row)
@@ -242,11 +273,22 @@ type integrationRequest struct {
 	SyncInterval string `json:"sync_interval"`
 	InboxID      int    `json:"inbox_id"`
 
+	// SyncDirection is the single direction the instance runs in. It is
+	// translated into the inbound and outbound flags, which stay the only
+	// stored truth.
+	SyncDirection string `json:"sync_direction"`
+
 	MailCustomer  bool   `json:"mail_customer"`
 	CloseOnClose  bool   `json:"close_on_close"`
 	ClosedStatus  string `json:"closed_status"`
 	SLAWarnBefore string `json:"sla_warn_before"`
 	SLAWarnMode   string `json:"sla_warn_mode"`
+
+	InboundLabels   []string                `json:"inbound_labels"`
+	OpenedStatus    *string                 `json:"opened_status"`
+	StatusMap       []integrationStatusRule `json:"status_map"`
+	RedactionMode   string                  `json:"redaction_mode"`
+	RedactionPrompt *string                 `json:"redaction_prompt"`
 
 	RedactionEnabled      bool     `json:"redaction_enabled"`
 	RedactionTerms        []string `json:"redaction_terms"`
@@ -256,12 +298,15 @@ type integrationRequest struct {
 	APIToken      string `json:"api_token"`
 	WebhookSecret string `json:"webhook_secret"`
 
-	BaseURL    string   `json:"base_url"`
-	Projects   []string `json:"projects"`
-	Labels     []string `json:"labels"`
-	TriggerTag *string  `json:"trigger_tag"`
+	BaseURL    string              `json:"base_url"`
+	Projects   []string            `json:"projects"`
+	Labels     []string            `json:"labels"`
+	TriggerTag *string             `json:"trigger_tag"`
+	Trigger    *integrationTrigger `json:"trigger"`
 
 	Repositories       []string `json:"repositories"`
+	OutboundProject    string   `json:"outbound_project"`
+	OutboundRepository string   `json:"outbound_repository"`
 	TLSInsecure        bool     `json:"tls_insecure"`
 	CACert             string   `json:"ca_cert"`
 	BaselineOnFirstRun *bool    `json:"baseline_on_first_run"`
@@ -270,6 +315,18 @@ type integrationRequest struct {
 
 	InboundEnabled  *bool `json:"inbound_enabled"`
 	OutboundEnabled *bool `json:"outbound_enabled"`
+}
+
+type integrationTrigger struct {
+	Tags       []string `json:"tags"`
+	Statuses   []string `json:"statuses"`
+	Priorities []string `json:"priorities"`
+}
+
+type integrationStatusRule struct {
+	State  string `json:"state"`
+	Label  string `json:"label"`
+	Status string `json:"status"`
 }
 
 // toModel splits the flat body into shared columns and provider config.
@@ -281,20 +338,50 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 		}
 	}
 
-	inboundDefault, outboundDefault := providerDirectionDefaults(provider)
+	inboundDefault, _ := providerDirectionDefaults(provider)
 	existingInbound, hasInbound := providerConfig["inbound_enabled"].(bool)
 	if !hasInbound {
 		existingInbound = inboundDefault
+	}
+	inbound, outbound, err := resolveDirection(req, provider, providerConfig)
+	if err != nil {
+		return models.Integration{}, err
+	}
+	redactionEnabled, aiRedactionEnabled := redactionFlags(req)
+	if aiRedactionEnabled && req.AIRedactionProviderID <= 0 {
+		return models.Integration{}, errMissingAIProvider
 	}
 
 	switch provider {
 	case "gitlab":
 		providerConfig["base_url"] = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
 		providerConfig["projects"] = nonNilStrings(req.Projects)
+		providerConfig["outbound_project"] = strings.TrimSpace(req.OutboundProject)
 	case "github":
+		providerConfig["base_url"] = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
 		providerConfig["repositories"] = nonNilStrings(req.Repositories)
+		providerConfig["outbound_repository"] = strings.TrimSpace(req.OutboundRepository)
 		providerConfig["tls_insecure"] = req.TLSInsecure
 		providerConfig["ca_cert"] = strings.TrimSpace(req.CACert)
+	}
+	if req.Trigger != nil {
+		providerConfig["trigger"] = map[string]any{
+			"tags":       nonNilStrings(req.Trigger.Tags),
+			"statuses":   nonNilStrings(req.Trigger.Statuses),
+			"priorities": nonNilStrings(req.Trigger.Priorities),
+		}
+		delete(providerConfig, "trigger_tag")
+	}
+	if req.StatusMap != nil {
+		rules := make([]map[string]string, 0, len(req.StatusMap))
+		for _, rule := range req.StatusMap {
+			rules = append(rules, map[string]string{
+				"state":  strings.TrimSpace(rule.State),
+				"label":  strings.TrimSpace(rule.Label),
+				"status": strings.TrimSpace(rule.Status),
+			})
+		}
+		providerConfig["status_map"] = rules
 	}
 	if req.TriggerTag != nil {
 		providerConfig["trigger_tag"] = strings.TrimSpace(*req.TriggerTag)
@@ -311,20 +398,17 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 	if req.SyncComments != nil {
 		providerConfig["sync_comments"] = *req.SyncComments
 	}
-	if _, ok := providerConfig["inbound_enabled"]; !ok {
-		providerConfig["inbound_enabled"] = inboundDefault
+	if req.InboundLabels != nil {
+		providerConfig["inbound_labels"] = nonNilStrings(req.InboundLabels)
 	}
-	if _, ok := providerConfig["outbound_enabled"]; !ok {
-		providerConfig["outbound_enabled"] = outboundDefault
+	if req.OpenedStatus != nil {
+		providerConfig["opened_status"] = strings.TrimSpace(*req.OpenedStatus)
 	}
-	inbound := existingInbound
-	if req.InboundEnabled != nil {
-		providerConfig["inbound_enabled"] = *req.InboundEnabled
-		inbound = *req.InboundEnabled
+	if req.RedactionPrompt != nil {
+		providerConfig["redaction_prompt"] = strings.TrimSpace(*req.RedactionPrompt)
 	}
-	if req.OutboundEnabled != nil {
-		providerConfig["outbound_enabled"] = *req.OutboundEnabled
-	}
+	providerConfig["inbound_enabled"] = inbound
+	providerConfig["outbound_enabled"] = outbound
 
 	if provider == "gitlab" {
 		baseline, ok := providerConfig["baseline_on_first_run"].(bool)
@@ -352,9 +436,9 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 		ClosedStatus:          strings.TrimSpace(req.ClosedStatus),
 		SLAWarnBefore:         strings.TrimSpace(req.SLAWarnBefore),
 		SLAWarnMode:           strings.TrimSpace(req.SLAWarnMode),
-		RedactionEnabled:      req.RedactionEnabled,
+		RedactionEnabled:      redactionEnabled,
 		RedactionTerms:        pq.StringArray(nonNilStrings(req.RedactionTerms)),
-		AIRedactionEnabled:    req.AIRedactionEnabled,
+		AIRedactionEnabled:    aiRedactionEnabled,
 		AIRedactionProviderID: req.AIRedactionProviderID,
 		APIToken:              req.APIToken,
 		WebhookSecret:         req.WebhookSecret,
@@ -394,22 +478,35 @@ type integrationDetail struct {
 	SLAWarnBefore string `json:"sla_warn_before"`
 	SLAWarnMode   string `json:"sla_warn_mode"`
 
+	// SyncDirection is derived from the two flags below, and tells the UI
+	// which direction the instance runs in.
+	SyncDirection      string   `json:"sync_direction"`
+	DirectionAmbiguous bool     `json:"direction_ambiguous"`
+	InboundLabels      []string `json:"inbound_labels"`
+	OpenedStatus       string   `json:"opened_status"`
+
 	RedactionEnabled      bool     `json:"redaction_enabled"`
 	RedactionTerms        []string `json:"redaction_terms"`
 	AIRedactionEnabled    bool     `json:"ai_redaction_enabled"`
 	AIRedactionProviderID int      `json:"ai_redaction_provider_id"`
+	RedactionMode         string   `json:"redaction_mode"`
+	RedactionPrompt       string   `json:"redaction_prompt"`
 
 	APIToken      string `json:"api_token"`
 	WebhookSecret string `json:"webhook_secret"`
 	WebhookURL    string `json:"webhook_url"`
 	HasToken      bool   `json:"has_token"`
 
-	BaseURL    string   `json:"base_url"`
-	Projects   []string `json:"projects"`
-	Labels     []string `json:"labels"`
-	TriggerTag string   `json:"trigger_tag"`
+	BaseURL    string                  `json:"base_url"`
+	Projects   []string                `json:"projects"`
+	Labels     []string                `json:"labels"`
+	TriggerTag string                  `json:"trigger_tag"`
+	Trigger    *integrationTrigger     `json:"trigger"`
+	StatusMap  []integrationStatusRule `json:"status_map"`
 
 	Repositories       []string `json:"repositories"`
+	OutboundProject    string   `json:"outbound_project"`
+	OutboundRepository string   `json:"outbound_repository"`
 	TLSInsecure        bool     `json:"tls_insecure"`
 	CACert             string   `json:"ca_cert"`
 	BaselineOnFirstRun bool     `json:"baseline_on_first_run"`
@@ -425,19 +522,26 @@ type integrationDetail struct {
 // keeping the webhook secret visible for pasting into the tracker.
 func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	var cfg struct {
-		BaseURL            string    `json:"base_url"`
-		Projects           []string  `json:"projects"`
-		Labels             []string  `json:"labels"`
-		TriggerTag         string    `json:"trigger_tag"`
-		Repositories       []string  `json:"repositories"`
-		TLSInsecure        bool      `json:"tls_insecure"`
-		CACert             string    `json:"ca_cert"`
-		BaselineOnFirstRun *bool     `json:"baseline_on_first_run"`
-		SyncComments       *bool     `json:"sync_comments"`
-		Tags               []string  `json:"tags"`
-		InboundEnabled     *bool     `json:"inbound_enabled"`
-		OutboundEnabled    *bool     `json:"outbound_enabled"`
-		InboundSince       time.Time `json:"inbound_since"`
+		BaseURL            string                  `json:"base_url"`
+		Projects           []string                `json:"projects"`
+		Labels             []string                `json:"labels"`
+		InboundLabels      []string                `json:"inbound_labels"`
+		OpenedStatus       string                  `json:"opened_status"`
+		OutboundProject    string                  `json:"outbound_project"`
+		OutboundRepository string                  `json:"outbound_repository"`
+		StatusMap          []integrationStatusRule `json:"status_map"`
+		Trigger            *integrationTrigger     `json:"trigger"`
+		RedactionPrompt    string                  `json:"redaction_prompt"`
+		TriggerTag         string                  `json:"trigger_tag"`
+		Repositories       []string                `json:"repositories"`
+		TLSInsecure        bool                    `json:"tls_insecure"`
+		CACert             string                  `json:"ca_cert"`
+		BaselineOnFirstRun *bool                   `json:"baseline_on_first_run"`
+		SyncComments       *bool                   `json:"sync_comments"`
+		Tags               []string                `json:"tags"`
+		InboundEnabled     *bool                   `json:"inbound_enabled"`
+		OutboundEnabled    *bool                   `json:"outbound_enabled"`
+		InboundSince       time.Time               `json:"inbound_since"`
 	}
 	if err := json.Unmarshal(row.Config, &cfg); err != nil {
 		app.lo.Warn("error decoding integration config", "id", row.ID, "provider", row.Provider, "error", err)
@@ -456,6 +560,19 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	syncComments := true
 	if cfg.SyncComments != nil {
 		syncComments = *cfg.SyncComments
+	}
+	direction, ambiguous := syncDirectionFrom(inbound, outbound)
+	trigger := cfg.Trigger
+	if trigger == nil && cfg.TriggerTag != "" {
+		trigger = &integrationTrigger{Tags: []string{cfg.TriggerTag}}
+	}
+	if trigger == nil {
+		trigger = &integrationTrigger{}
+	}
+	trigger = &integrationTrigger{
+		Tags:       nonNilStrings(trigger.Tags),
+		Statuses:   nonNilStrings(trigger.Statuses),
+		Priorities: nonNilStrings(trigger.Priorities),
 	}
 	root := strings.TrimRight(app.consts.Load().(*constants).AppBaseURL, "/")
 	return integrationDetail{
@@ -476,6 +593,8 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		RedactionTerms:        nonNilStrings([]string(row.RedactionTerms)),
 		AIRedactionEnabled:    row.AIRedactionEnabled,
 		AIRedactionProviderID: row.AIRedactionProviderID,
+		RedactionMode:         redactionModeFrom(row.RedactionEnabled, row.AIRedactionEnabled),
+		RedactionPrompt:       cfg.RedactionPrompt,
 		APIToken:              "",
 		WebhookSecret:         row.WebhookSecret,
 		WebhookURL:            root + "/webhooks/integrations/" + row.Provider + "/" + strconv.Itoa(row.ID),
@@ -483,8 +602,14 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		BaseURL:               cfg.BaseURL,
 		Projects:              nonNilStrings(cfg.Projects),
 		Labels:                nonNilStrings(cfg.Labels),
+		InboundLabels:         nonNilStrings(cfg.InboundLabels),
+		OpenedStatus:          cfg.OpenedStatus,
 		TriggerTag:            cfg.TriggerTag,
+		Trigger:               trigger,
+		StatusMap:             nonNilStatusRules(cfg.StatusMap),
 		Repositories:          nonNilStrings(cfg.Repositories),
+		OutboundProject:       cfg.OutboundProject,
+		OutboundRepository:    cfg.OutboundRepository,
 		TLSInsecure:           cfg.TLSInsecure,
 		CACert:                cfg.CACert,
 		BaselineOnFirstRun:    baseline,
@@ -492,6 +617,8 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		Tags:                  nonNilStrings(cfg.Tags),
 		InboundEnabled:        inbound,
 		OutboundEnabled:       outbound,
+		SyncDirection:         direction,
+		DirectionAmbiguous:    ambiguous,
 		InboundSince:          cfg.InboundSince,
 	}
 }
@@ -507,11 +634,99 @@ func nonNilStrings(in []string) []string {
 	return in
 }
 
+func nonNilStatusRules(in []integrationStatusRule) []integrationStatusRule {
+	if in == nil {
+		return []integrationStatusRule{}
+	}
+	return in
+}
+
 func providerDirectionDefaults(provider string) (inbound, outbound bool) {
 	if provider == "gitlab" {
 		return false, true
 	}
 	return true, false
+}
+
+// resolveDirection returns the inbound and outbound flags of the instance. The
+// sync direction of the request wins; the legacy flags are only read when no
+// direction is sent, and they must then point at one direction only.
+func resolveDirection(req integrationRequest, provider string, providerConfig map[string]any) (inbound, outbound bool, err error) {
+	switch strings.TrimSpace(req.SyncDirection) {
+	case syncDirectionInbound:
+		return true, false, nil
+	case syncDirectionOutbound:
+		return false, true, nil
+	case "":
+	default:
+		return false, false, errInvalidSyncDirection
+	}
+
+	inboundDefault, outboundDefault := providerDirectionDefaults(provider)
+	storedInbound, hasInbound := providerConfig["inbound_enabled"].(bool)
+	if !hasInbound {
+		storedInbound = inboundDefault
+	}
+	storedOutbound, hasOutbound := providerConfig["outbound_enabled"].(bool)
+	if !hasOutbound {
+		storedOutbound = outboundDefault
+	}
+
+	switch {
+	case req.InboundEnabled != nil && req.OutboundEnabled != nil:
+		if *req.InboundEnabled == *req.OutboundEnabled {
+			return false, false, errInvalidSyncDirection
+		}
+		return *req.InboundEnabled, *req.OutboundEnabled, nil
+	case req.InboundEnabled != nil:
+		return *req.InboundEnabled, !*req.InboundEnabled, nil
+	case req.OutboundEnabled != nil:
+		return !*req.OutboundEnabled, *req.OutboundEnabled, nil
+	}
+	return storedInbound, storedOutbound, nil
+}
+
+// redactionFlags returns the redaction flags of the instance. The mode of the
+// request picks the AI pass; without a mode the legacy flag is kept.
+func redactionFlags(req integrationRequest) (enabled, aiEnabled bool) {
+	enabled = req.RedactionEnabled
+	aiEnabled = req.AIRedactionEnabled
+	switch {
+	case !enabled:
+		return false, false
+	case req.RedactionMode == redactionModeOff:
+		return false, false
+	case req.RedactionMode == redactionModeAI:
+		return true, true
+	case req.RedactionMode == redactionModeTerms:
+		return true, false
+	}
+	return enabled, aiEnabled
+}
+
+// syncDirectionFrom derives the direction shown in the UI. An instance with
+// both directions on keeps running both and is reported as ambiguous.
+func syncDirectionFrom(inbound, outbound bool) (direction string, ambiguous bool) {
+	switch {
+	case inbound && outbound:
+		return syncDirectionInbound, true
+	case outbound:
+		return syncDirectionOutbound, false
+	default:
+		return syncDirectionInbound, false
+	}
+}
+
+// redactionModeFrom derives the redaction mode from the stored flags.
+func redactionModeFrom(enabled, aiEnabled bool) string {
+	switch {
+	case !enabled:
+		return redactionModeOff
+	case aiEnabled:
+		return redactionModeAI
+	default:
+		return redactionModeTerms
+	}
 }
 
 func inboundSinceIsZero(value any) bool {

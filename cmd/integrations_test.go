@@ -2,8 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/abhinavxd/libredesk/internal/integration/models"
+	"github.com/zerodha/logf"
 )
 
 func decodedIntegrationConfig(t *testing.T, raw json.RawMessage) map[string]any {
@@ -38,23 +42,28 @@ func TestIntegrationToModelKeepsUnsubmittedDirectionsAndSince(t *testing.T) {
 	}
 }
 
-func TestIntegrationToModelKeepsExplicitFalseDirections(t *testing.T) {
-	row, err := integrationRequest{
-		BaseURL:         "https://gitlab.example.com",
-		Projects:        []string{"team/project"},
-		InboundEnabled:  boolPointer(false),
-		OutboundEnabled: boolPointer(false),
-	}.toModel("gitlab", nil)
-	if err != nil {
-		t.Fatalf("toModel: %v", err)
+func TestIntegrationToModelRejectsTwoDirections(t *testing.T) {
+	cases := []struct {
+		name     string
+		inbound  bool
+		outbound bool
+	}{
+		{name: "both off", inbound: false, outbound: false},
+		{name: "both on", inbound: true, outbound: true},
 	}
 
-	config := decodedIntegrationConfig(t, row.Config)
-	if config["inbound_enabled"] != false || config["outbound_enabled"] != false {
-		t.Fatalf("explicit false directions were not stored: %+v", config)
-	}
-	if _, ok := config["inbound_since"]; ok {
-		t.Fatalf("inbound_since was written while inbound is off: %+v", config)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := integrationRequest{
+				BaseURL:         "https://gitlab.example.com",
+				Projects:        []string{"team/project"},
+				InboundEnabled:  boolPointer(tc.inbound),
+				OutboundEnabled: boolPointer(tc.outbound),
+			}.toModel("gitlab", nil)
+			if !errors.Is(err, errInvalidSyncDirection) {
+				t.Fatalf("toModel error = %v, want errInvalidSyncDirection for inbound=%v outbound=%v", err, tc.inbound, tc.outbound)
+			}
+		})
 	}
 }
 
@@ -235,5 +244,227 @@ func TestIntegrationToModelUsesExistingBaselineWhenRequestOmitsIt(t *testing.T) 
 	config := decodedIntegrationConfig(t, row.Config)
 	if _, ok := config["inbound_since"]; ok {
 		t.Fatalf("inbound_since was written while the stored baseline is disabled: %+v", config)
+	}
+}
+
+func TestIntegrationToModelTranslatesSyncDirection(t *testing.T) {
+	cases := []struct {
+		direction string
+		inbound   bool
+		outbound  bool
+	}{
+		{direction: syncDirectionInbound, inbound: true, outbound: false},
+		{direction: syncDirectionOutbound, inbound: false, outbound: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.direction, func(t *testing.T) {
+			row, err := integrationRequest{
+				SyncDirection: tc.direction,
+				BaseURL:       "https://gitlab.example.com",
+				Projects:      []string{"team/project"},
+			}.toModel("gitlab", json.RawMessage(`{"inbound_enabled":false,"outbound_enabled":true}`))
+			if err != nil {
+				t.Fatalf("toModel: %v", err)
+			}
+			config := decodedIntegrationConfig(t, row.Config)
+			if config["inbound_enabled"] != tc.inbound || config["outbound_enabled"] != tc.outbound {
+				t.Fatalf("directions = inbound=%v outbound=%v, want %v/%v",
+					config["inbound_enabled"], config["outbound_enabled"], tc.inbound, tc.outbound)
+			}
+		})
+	}
+}
+
+func TestIntegrationToModelSyncDirectionWinsOverLegacyFlags(t *testing.T) {
+	row, err := integrationRequest{
+		SyncDirection:   syncDirectionInbound,
+		InboundEnabled:  boolPointer(false),
+		OutboundEnabled: boolPointer(false),
+		BaseURL:         "https://gitlab.example.com",
+		Projects:        []string{"team/project"},
+	}.toModel("gitlab", nil)
+	if err != nil {
+		t.Fatalf("toModel: %v", err)
+	}
+
+	config := decodedIntegrationConfig(t, row.Config)
+	if config["inbound_enabled"] != true || config["outbound_enabled"] != false {
+		t.Fatalf("sync direction did not win: %+v", config)
+	}
+}
+
+func TestIntegrationToModelRejectsUnknownSyncDirection(t *testing.T) {
+	_, err := integrationRequest{
+		SyncDirection: "both",
+		BaseURL:       "https://gitlab.example.com",
+		Projects:      []string{"team/project"},
+	}.toModel("gitlab", nil)
+	if !errors.Is(err, errInvalidSyncDirection) {
+		t.Fatalf("toModel error = %v, want errInvalidSyncDirection", err)
+	}
+}
+
+func TestIntegrationToModelTranslatesRedactionMode(t *testing.T) {
+	cases := []struct {
+		name        string
+		mode        string
+		enabled     bool
+		aiEnabled   bool
+		providerID  int
+		wantEnabled bool
+		wantAI      bool
+	}{
+		{name: "terms", mode: redactionModeTerms, enabled: true, aiEnabled: true, wantEnabled: true, wantAI: false},
+		{name: "ai", mode: redactionModeAI, enabled: true, aiEnabled: false, providerID: 12, wantEnabled: true, wantAI: true},
+		{name: "off", mode: redactionModeOff, enabled: true, aiEnabled: true, wantEnabled: false, wantAI: false},
+		{name: "disabled switch", mode: redactionModeAI, enabled: false, aiEnabled: true, wantEnabled: false, wantAI: false},
+		{name: "legacy ai flag", mode: "", enabled: true, aiEnabled: true, providerID: 12, wantEnabled: true, wantAI: true},
+		{name: "legacy terms flag", mode: "", enabled: true, aiEnabled: false, wantEnabled: true, wantAI: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row, err := integrationRequest{
+				BaseURL:               "https://gitlab.example.com",
+				Projects:              []string{"team/project"},
+				RedactionEnabled:      tc.enabled,
+				AIRedactionEnabled:    tc.aiEnabled,
+				AIRedactionProviderID: tc.providerID,
+				RedactionMode:         tc.mode,
+			}.toModel("gitlab", nil)
+			if err != nil {
+				t.Fatalf("toModel: %v", err)
+			}
+			if row.RedactionEnabled != tc.wantEnabled || row.AIRedactionEnabled != tc.wantAI {
+				t.Fatalf("redaction = enabled:%v ai:%v, want %v/%v",
+					row.RedactionEnabled, row.AIRedactionEnabled, tc.wantEnabled, tc.wantAI)
+			}
+		})
+	}
+}
+
+func TestIntegrationToModelRejectsAIRedactionWithoutProvider(t *testing.T) {
+	cases := []struct {
+		name       string
+		mode       string
+		providerID int
+	}{
+		{name: "zero provider", mode: redactionModeAI, providerID: 0},
+		{name: "negative provider", mode: redactionModeAI, providerID: -1},
+		{name: "legacy ai flag without provider", mode: "", providerID: 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := integrationRequest{
+				BaseURL:               "https://gitlab.example.com",
+				Projects:              []string{"team/project"},
+				RedactionEnabled:      true,
+				AIRedactionEnabled:    true,
+				RedactionMode:         tc.mode,
+				AIRedactionProviderID: tc.providerID,
+			}.toModel("gitlab", nil)
+			if !errors.Is(err, errMissingAIProvider) {
+				t.Fatalf("toModel error = %v, want errMissingAIProvider", err)
+			}
+		})
+	}
+}
+
+func TestIntegrationToModelStoresInboundSettings(t *testing.T) {
+	openedStatus := "Open"
+	redactionPrompt := " be careful "
+	row, err := integrationRequest{
+		SyncDirection:         syncDirectionInbound,
+		BaseURL:               "https://gitlab.example.com",
+		Projects:              []string{"team/project"},
+		InboundLabels:         []string{"bug", "urgent"},
+		OpenedStatus:          &openedStatus,
+		RedactionPrompt:       &redactionPrompt,
+		RedactionEnabled:      true,
+		RedactionMode:         redactionModeAI,
+		AIRedactionProviderID: 12,
+	}.toModel("gitlab", nil)
+	if err != nil {
+		t.Fatalf("toModel: %v", err)
+	}
+
+	config := decodedIntegrationConfig(t, row.Config)
+	labels, _ := config["inbound_labels"].([]any)
+	if len(labels) != 2 || labels[0] != "bug" {
+		t.Fatalf("inbound_labels = %v", config["inbound_labels"])
+	}
+	if config["opened_status"] != "Open" {
+		t.Fatalf("opened_status = %v", config["opened_status"])
+	}
+	if config["redaction_prompt"] != "be careful" {
+		t.Fatalf("redaction_prompt = %v", config["redaction_prompt"])
+	}
+}
+
+func TestSyncDirectionFrom(t *testing.T) {
+	cases := []struct {
+		name          string
+		inbound       bool
+		outbound      bool
+		wantDirection string
+		wantAmbiguous bool
+	}{
+		{name: "inbound only", inbound: true, outbound: false, wantDirection: syncDirectionInbound},
+		{name: "outbound only", inbound: false, outbound: true, wantDirection: syncDirectionOutbound},
+		{name: "both on", inbound: true, outbound: true, wantDirection: syncDirectionInbound, wantAmbiguous: true},
+		{name: "both off", inbound: false, outbound: false, wantDirection: syncDirectionInbound},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			direction, ambiguous := syncDirectionFrom(tc.inbound, tc.outbound)
+			if direction != tc.wantDirection || ambiguous != tc.wantAmbiguous {
+				t.Fatalf("syncDirectionFrom(%v, %v) = %q/%v, want %q/%v",
+					tc.inbound, tc.outbound, direction, ambiguous, tc.wantDirection, tc.wantAmbiguous)
+			}
+		})
+	}
+}
+
+func TestIntegrationDetailDerivesNewFields(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	app := &App{lo: &lo}
+	app.consts.Store(&constants{AppBaseURL: "https://desk.example.com"})
+
+	row := models.Integration{
+		ID:                 4,
+		Provider:           "gitlab",
+		RedactionEnabled:   true,
+		AIRedactionEnabled: true,
+		Config: json.RawMessage(`{
+			"inbound_enabled":true,
+			"outbound_enabled":true,
+			"inbound_labels":["bug"],
+			"opened_status":"Open",
+			"redaction_prompt":"custom"
+		}`),
+	}
+	detail := integrationDetailFrom(app, row)
+	if detail.SyncDirection != syncDirectionInbound || !detail.DirectionAmbiguous {
+		t.Fatalf("direction = %q ambiguous=%v", detail.SyncDirection, detail.DirectionAmbiguous)
+	}
+	if detail.RedactionMode != redactionModeAI {
+		t.Fatalf("redaction mode = %q, want ai", detail.RedactionMode)
+	}
+	if len(detail.InboundLabels) != 1 || detail.OpenedStatus != "Open" || detail.RedactionPrompt != "custom" {
+		t.Fatalf("inbound settings = %+v", detail)
+	}
+
+	row.Config = json.RawMessage(`{"inbound_enabled":false,"outbound_enabled":false}`)
+	row.RedactionEnabled = false
+	row.AIRedactionEnabled = true
+	detail = integrationDetailFrom(app, row)
+	if detail.SyncDirection != syncDirectionInbound || detail.DirectionAmbiguous {
+		t.Fatalf("both off direction = %q ambiguous=%v", detail.SyncDirection, detail.DirectionAmbiguous)
+	}
+	if detail.RedactionMode != redactionModeOff {
+		t.Fatalf("redaction mode = %q, want off", detail.RedactionMode)
 	}
 }

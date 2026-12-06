@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"strconv"
@@ -61,7 +62,7 @@ func newGitHubClient(cfg Config) (*githubClient, error) {
 	return &githubClient{
 		c: &jsonClient{
 			client:  httpClient,
-			baseURL: gitHubAPIBaseURL,
+			baseURL: cmp.Or(cfg.GitHubBaseURL, gitHubAPIBaseURL),
 			headers: map[string]string{
 				"Authorization":        "Bearer " + cfg.GitHubToken,
 				"Accept":               "application/vnd.github+json",

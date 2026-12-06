@@ -7,6 +7,7 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/integration/models"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"github.com/volatiletech/null/v9"
 )
 
@@ -20,6 +21,7 @@ type queries struct {
 	TakeGitLabClaim              *sqlx.Stmt `query:"take-gitlab-claim"`
 	DeleteGitLabClaim            *sqlx.Stmt `query:"delete-gitlab-claim"`
 	UpdateGitLabIssueCursor      *sqlx.Stmt `query:"update-gitlab-issue-cursor"`
+	UpdateGitLabMappedStatus     *sqlx.Stmt `query:"update-gitlab-mapped-status"`
 
 	GetGitHubIssue            *sqlx.Stmt `query:"get-github-issue"`
 	ListGitHubIssues          *sqlx.Stmt `query:"list-github-issues"`
@@ -29,6 +31,7 @@ type queries struct {
 	TakeGitHubClaim           *sqlx.Stmt `query:"take-github-claim"`
 	RefreshGitHubClaim        *sqlx.Stmt `query:"refresh-github-claim"`
 	UpdateGitHubIssueState    *sqlx.Stmt `query:"update-github-issue-state"`
+	UpdateGitHubMappedStatus  *sqlx.Stmt `query:"update-github-mapped-status"`
 	UpdateGitHubIssueCursors  *sqlx.Stmt `query:"update-github-issue-cursors"`
 	UpdateGitHubIssueConv     *sqlx.Stmt `query:"update-github-issue-conversation"`
 	DeleteGitHubIssue         *sqlx.Stmt `query:"delete-github-issue"`
@@ -39,10 +42,10 @@ type queries struct {
 	InsertSLANotice *sqlx.Stmt `query:"insert-sla-notice"`
 	DeleteSLANotice *sqlx.Stmt `query:"delete-sla-notice"`
 
-	EnsureTag                 *sqlx.Stmt `query:"ensure-tag"`
-	ListConversationsByTag    *sqlx.Stmt `query:"list-conversations-by-tag"`
-	ListConversationsWithAttr *sqlx.Stmt `query:"list-conversations-with-custom-attribute"`
-	GetMaxOutgoingMessageID   *sqlx.Stmt `query:"get-max-outgoing-message-id"`
+	EnsureTag                    *sqlx.Stmt `query:"ensure-tag"`
+	ListConversationsForOutbound *sqlx.Stmt `query:"list-conversations-for-outbound"`
+	ListConversationsWithAttr    *sqlx.Stmt `query:"list-conversations-with-custom-attribute"`
+	GetMaxOutgoingMessageID      *sqlx.Stmt `query:"get-max-outgoing-message-id"`
 
 	ListIntegrations         *sqlx.Stmt `query:"list-integrations"`
 	ListIntegrationSummaries *sqlx.Stmt `query:"list-integrations-summary"`
@@ -114,6 +117,12 @@ func (m *Manager) insertGitLabIssue(
 // updateGitLabCursor persists how far the issue notes were consumed.
 func (m *Manager) updateGitLabCursor(id, lastNoteID int64, state string) error {
 	_, err := m.q.UpdateGitLabIssueCursor.Exec(id, lastNoteID, state)
+	return err
+}
+
+// updateGitLabMappedStatus records the last status derived from the issue.
+func (m *Manager) updateGitLabMappedStatus(id int64, status string) error {
+	_, err := m.q.UpdateGitLabMappedStatus.Exec(id, status)
 	return err
 }
 
@@ -288,6 +297,12 @@ func (m *Manager) updateGitHubIssueState(repo string, number int, state, url str
 	return err
 }
 
+// updateGitHubMappedStatus records the last status derived from the issue.
+func (m *Manager) updateGitHubMappedStatus(repo string, number int, status string) error {
+	_, err := m.q.UpdateGitHubMappedStatus.Exec(repo, number, status)
+	return err
+}
+
 // updateGitHubCursors persists comment and outgoing message cursors.
 func (m *Manager) updateGitHubCursors(repo string, number int, lastCommentID, lastOutgoingID int64, state string) error {
 	_, err := m.q.UpdateGitHubIssueCursors.Exec(repo, number, lastCommentID, lastOutgoingID, state)
@@ -378,7 +393,7 @@ func (m *Manager) insertSLANotice(conversationUUID, metric string, deadline time
 	return n > 0, nil
 }
 
-// deleteSLANotice removes a notice whose GitLab comment failed to post.
+// deleteSLANotice removes a notice whose comment failed to post.
 func (m *Manager) deleteSLANotice(conversationUUID, metric string, deadline time.Time, noticeType string) error {
 	_, err := m.q.DeleteSLANotice.Exec(conversationUUID, metric, deadline, noticeType)
 	return err
@@ -394,10 +409,21 @@ func (m *Manager) ensureTags(names []string) error {
 	return nil
 }
 
-// listConversationsByTag returns conversation UUIDs carrying a tag, paginated.
-func (m *Manager) listConversationsByTag(name string, page, pageSize int) ([]string, error) {
+// listConversationsForOutbound returns conversation UUIDs matching every
+// non-empty trigger dimension, paginated.
+func (m *Manager) listConversationsForOutbound(trigger triggerConfig, page, pageSize int) ([]string, error) {
 	uuids := []string{}
-	if err := m.q.ListConversationsByTag.Select(&uuids, name, pageSize, (page-1)*pageSize); err != nil {
+	if triggerEmpty(trigger) {
+		return uuids, nil
+	}
+	if err := m.q.ListConversationsForOutbound.Select(
+		&uuids,
+		pq.Array(lowerStrings(trigger.Tags)),
+		pq.Array(lowerStrings(trigger.Statuses)),
+		pq.Array(lowerStrings(trigger.Priorities)),
+		pageSize,
+		(page-1)*pageSize,
+	); err != nil {
 		return nil, err
 	}
 	return uuids, nil

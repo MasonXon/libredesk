@@ -10,7 +10,10 @@
       :isNewForm="isNewForm"
       :hasToken="hasToken"
       :aiProviders="aiProviders"
+      :statuses="statuses"
+      :priorities="priorities"
       :webhookUrl="webhookUrl"
+      :directionAmbiguous="directionAmbiguous"
     >
       <template #footer>
         <Button type="submit" :isLoading="formLoading">
@@ -58,6 +61,9 @@ const formLoading = ref(false)
 const hasToken = ref(false)
 const webhookUrl = ref('')
 const aiProviders = ref([])
+const statuses = ref([])
+const priorities = ref([])
+const directionAmbiguous = ref(false)
 const showWebhookDialog = ref(false)
 const createdWebhookUrl = ref('')
 const createdWebhookSecret = ref('')
@@ -76,34 +82,46 @@ const initialValues = {
   enabled: true,
   sync_interval: '60s',
   inbox_id: 0,
+  sync_direction: provider.value === 'github' ? 'inbound' : 'outbound',
   mail_customer: true,
   close_on_close: false,
   closed_status: 'Closed',
   sla_warn_before: '30m',
   sla_warn_mode: 'fixed',
   redaction_enabled: true,
+  redaction_mode: 'terms',
   redaction_terms: [],
-  ai_redaction_enabled: false,
+  redaction_prompt: '',
   ai_redaction_provider_id: 0,
   api_token: '',
   webhook_secret: '',
   base_url: '',
   projects: [],
   labels: [],
+  inbound_labels: [],
+  opened_status: '',
+  status_map: [],
   trigger_tag: '',
+  trigger: { tags: [], statuses: [], priorities: [] },
+  outbound_project: '',
+  outbound_repository: '',
   repositories: [],
   tls_insecure: false,
   ca_cert: '',
   baseline_on_first_run: true,
   sync_comments: true,
-  tags: provider.value === 'github' ? ['GitHub'] : [],
-  inbound_enabled: provider.value === 'github',
-  outbound_enabled: provider.value === 'gitlab'
+  tags: provider.value === 'github' ? ['GitHub'] : []
 }
 
 const form = useForm({
-  validationSchema: toTypedSchema(
-    createFormSchema(t, { provider: provider.value, isNew: isNewForm.value })
+  validationSchema: computed(() =>
+    toTypedSchema(
+      createFormSchema(t, {
+        provider: provider.value,
+        isNew: isNewForm.value,
+        statuses: statuses.value
+      })
+    )
   ),
   // Hiding the fixed lead time in auto mode must not drop the fallback value.
   keepValuesOnUnmount: true,
@@ -123,6 +141,9 @@ const onSubmit = form.handleSubmit(async (values) => {
       createdWebhookSecret.value = created.webhook_secret
       showWebhookDialog.value = true
     }
+    // The saved instance now runs a single direction, so the ambiguous
+    // direction hint no longer applies.
+    directionAmbiguous.value = false
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'success',
       description: t('globals.messages.savedSuccessfully')
@@ -161,6 +182,26 @@ onMounted(async () => {
     })
   }
 
+  try {
+    const resp = await api.getStatuses()
+    statuses.value = resp.data.data || []
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  }
+
+  try {
+    const resp = await api.getPriorities()
+    priorities.value = resp.data.data || []
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  }
+
   if (!props.id) return
 
   try {
@@ -169,10 +210,14 @@ onMounted(async () => {
     const integration = resp.data.data
     hasToken.value = integration.has_token
     webhookUrl.value = integration.webhook_url
+    directionAmbiguous.value = Boolean(integration.direction_ambiguous)
     form.setValues(
       {
         ...integration,
-        api_token: ''
+        api_token: '',
+        // The API reports "off" for a disabled instance; the mode only runs
+        // while redaction is enabled.
+        redaction_mode: integration.redaction_mode === 'off' ? 'terms' : integration.redaction_mode
       },
       false
     )

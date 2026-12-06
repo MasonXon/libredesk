@@ -25,18 +25,49 @@ type gitlabWebhookPayload struct {
 		Username string `json:"username"`
 	} `json:"user"`
 	ObjectAttributes struct {
-		ID     int64  `json:"id"`
-		Action string `json:"action"`
-		IID    int    `json:"iid"`
-		Note   string `json:"note"`
-		URL    string `json:"url"`
-		WebURL string `json:"web_url"`
+		ID     int64                `json:"id"`
+		Action string               `json:"action"`
+		IID    int                  `json:"iid"`
+		State  string               `json:"state"`
+		Labels *gitlabWebhookLabels `json:"labels"`
+		Note   string               `json:"note"`
+		URL    string               `json:"url"`
+		WebURL string               `json:"web_url"`
 		Issue  struct {
 			IID    int    `json:"iid"`
 			Title  string `json:"title"`
 			WebURL string `json:"web_url"`
 		} `json:"issue"`
 	} `json:"object_attributes"`
+}
+
+// gitlabWebhookLabels accepts both plain label names and the label objects some
+// GitLab versions send in issue events.
+type gitlabWebhookLabels []string
+
+func (l *gitlabWebhookLabels) UnmarshalJSON(data []byte) error {
+	var names []string
+	if err := json.Unmarshal(data, &names); err == nil {
+		*l = names
+		return nil
+	}
+	var objects []struct {
+		Title string `json:"title"`
+		Name  string `json:"name"`
+	}
+	if err := json.Unmarshal(data, &objects); err != nil {
+		return err
+	}
+	names = make([]string, 0, len(objects))
+	for _, object := range objects {
+		if object.Title != "" {
+			names = append(names, object.Title)
+			continue
+		}
+		names = append(names, object.Name)
+	}
+	*l = names
+	return nil
 }
 
 // githubWebhookPayload is the subset of the GitHub webhook payload the sync uses.
@@ -46,11 +77,12 @@ type githubWebhookPayload struct {
 		FullName string `json:"full_name"`
 	} `json:"repository"`
 	Issue struct {
-		Number      int    `json:"number"`
-		Title       string `json:"title"`
-		Body        string `json:"body"`
-		HTMLURL     string `json:"html_url"`
-		State       string `json:"state"`
+		Number      int           `json:"number"`
+		Title       string        `json:"title"`
+		Body        string        `json:"body"`
+		HTMLURL     string        `json:"html_url"`
+		State       string        `json:"state"`
+		Labels      []githubLabel `json:"labels"`
 		PullRequest *struct {
 			URL string `json:"url"`
 		} `json:"pull_request"`
@@ -145,11 +177,79 @@ func (m *Manager) handleGitLabNoteEvent(ctx context.Context, cfg Config, payload
 	return m.updateGitLabCursor(mapping.ID, payload.ObjectAttributes.ID, mapping.IssueState)
 }
 
-// handleGitLabIssueEvent mirrors an issue state change into the conversation.
+// handleGitLabIssueEvent turns a newly opened issue into a ticket and mirrors
+// state changes of tracked issues into the conversation.
 func (m *Manager) handleGitLabIssueEvent(ctx context.Context, cfg Config, payload gitlabWebhookPayload) error {
-	if payload.ObjectAttributes.Action != "close" {
+	switch payload.ObjectAttributes.Action {
+	case "open":
+		return m.importGitLabIssueFromWebhook(ctx, cfg, payload)
+	case "update", "reopen":
+		return m.updateGitLabIssueStatusFromWebhook(ctx, cfg, payload)
+	case "close":
+		return m.closeGitLabIssueFromWebhook(ctx, cfg, payload)
+	}
+	return nil
+}
+
+// updateGitLabIssueStatusFromWebhook applies the state mapping of an updated or
+// reopened issue. It never creates a ticket.
+func (m *Manager) updateGitLabIssueStatusFromWebhook(ctx context.Context, cfg Config, payload gitlabWebhookPayload) error {
+	iid := payload.ObjectAttributes.IID
+	if iid == 0 {
 		return nil
 	}
+	mapping, err := m.findGitLabIssue(payload.Project.PathWithNamespace, iid)
+	if err != nil || mapping == nil {
+		return err
+	}
+	state, labels, err := m.gitlabIssueStateFromWebhook(ctx, cfg, payload)
+	if err != nil {
+		return err
+	}
+	if _, err := m.applyGitLabStatusMapping(cfg, *mapping, state, labels); err != nil {
+		return err
+	}
+	return m.updateGitLabCursor(mapping.ID, mapping.LastNoteID, state)
+}
+
+// gitlabIssueStateFromWebhook reads the state and labels from the payload and
+// only falls back to the API when the event omits them.
+func (m *Manager) gitlabIssueStateFromWebhook(ctx context.Context, cfg Config, payload gitlabWebhookPayload) (string, []string, error) {
+	if payload.ObjectAttributes.State != "" && payload.ObjectAttributes.Labels != nil {
+		return payload.ObjectAttributes.State, []string(*payload.ObjectAttributes.Labels), nil
+	}
+	issue, err := newGitLabClient(cfg, payload.Project.PathWithNamespace).getIssue(ctx, payload.ObjectAttributes.IID)
+	if err != nil {
+		return "", nil, err
+	}
+	return issue.State, issue.Labels, nil
+}
+
+// importGitLabIssueFromWebhook creates a ticket for a newly opened issue. The
+// payload does not reliably carry the author, the description or the labels,
+// so the issue is fetched from the API and imported like a polled one.
+func (m *Manager) importGitLabIssueFromWebhook(ctx context.Context, cfg Config, payload gitlabWebhookPayload) error {
+	if !cfg.GitLabInboundEnabled {
+		return nil
+	}
+	iid := payload.ObjectAttributes.IID
+	if iid == 0 {
+		return nil
+	}
+	project := payload.Project.PathWithNamespace
+	gl := newGitLabClient(cfg, project)
+	issue, err := gl.getIssue(ctx, iid)
+	if err != nil {
+		m.lo.Error("error fetching the GitLab issue of a webhook event", "project", project, "issue_iid", iid, "error", err)
+		return err
+	}
+	m.importGitLabIssue(ctx, cfg, gl, project, issue)
+	return nil
+}
+
+// closeGitLabIssueFromWebhook records that the issue was closed and closes the
+// conversation when the instance asks for it.
+func (m *Manager) closeGitLabIssueFromWebhook(ctx context.Context, cfg Config, payload gitlabWebhookPayload) error {
 	iid := payload.ObjectAttributes.IID
 	if iid == 0 {
 		return nil
@@ -162,12 +262,27 @@ func (m *Manager) handleGitLabIssueEvent(ctx context.Context, cfg Config, payloa
 		return nil
 	}
 
+	state, labels, err := m.gitlabIssueStateFromWebhook(ctx, cfg, payload)
+	if err != nil {
+		return err
+	}
+	closedByRule, err := m.applyGitLabStatusMapping(cfg, *mapping, state, labels)
+	if err != nil {
+		return err
+	}
+	applied := closedByRule && mapping.MappedStatus != ""
+
 	url := payload.ObjectAttributes.WebURL
 	if url == "" {
 		url = payload.ObjectAttributes.Issue.WebURL
 	}
-	if err := m.notifyIssueClosed(cfg, *mapping, url); err != nil {
+	if err := m.notifyIssueClosed(cfg, *mapping, url, !applied); err != nil {
 		return err
+	}
+	if !applied && !closedByRule && cfg.CloseOnClose {
+		if err := m.updateGitLabMappedStatus(mapping.ID, cfg.ClosedStatus); err != nil {
+			return err
+		}
 	}
 	return m.updateGitLabCursor(mapping.ID, mapping.LastNoteID, "closed")
 }
@@ -240,7 +355,7 @@ func (m *Manager) handleGitHubCommentEvent(ctx context.Context, cfg Config, payl
 	return m.updateGitHubCursors(repo, mapping.IssueNumber, payload.Comment.ID, mapping.LastOutgoingMessageID, mapping.IssueState)
 }
 
-// handleGitHubIssueEvent imports a newly opened issue and mirrors closed ones.
+// handleGitHubIssueEvent imports a newly opened issue and mirrors state changes.
 func (m *Manager) handleGitHubIssueEvent(ctx context.Context, cfg Config, payload githubWebhookPayload, repo string) error {
 	switch payload.Action {
 	case "opened":
@@ -260,12 +375,25 @@ func (m *Manager) handleGitHubIssueEvent(ctx context.Context, cfg Config, payloa
 			Body:    payload.Issue.Body,
 			HTMLURL: payload.Issue.HTMLURL,
 			State:   payload.Issue.State,
+			Labels:  payload.Issue.Labels,
 			User: githubUser{
 				Login: payload.Issue.User.Login,
 				Email: payload.Issue.User.Email,
 			},
 		}
 		m.createGitHubTicket(ctx, cfg, gh, repo, issue)
+		return nil
+	case "reopened", "labeled", "unlabeled":
+		mapping, err := m.getGitHubIssue(repo, payload.Issue.Number)
+		if err != nil || mapping == nil || mapping.ConversationUUID == "" {
+			return err
+		}
+		if _, err := m.applyGitHubStatusMapping(cfg, *mapping, payload.Issue.State, githubLabelNames(payload.Issue.Labels)); err != nil {
+			return err
+		}
+		if mapping.IssueState != payload.Issue.State {
+			return m.updateGitHubIssueState(repo, payload.Issue.Number, payload.Issue.State, payload.Issue.HTMLURL)
+		}
 		return nil
 	case "closed":
 		mapping, err := m.getGitHubIssue(repo, payload.Issue.Number)
@@ -275,6 +403,11 @@ func (m *Manager) handleGitHubIssueEvent(ctx context.Context, cfg Config, payloa
 		if mapping.IssueState == "closed" {
 			return nil
 		}
+		closedByRule, err := m.applyGitHubStatusMapping(cfg, *mapping, payload.Issue.State, githubLabelNames(payload.Issue.Labels))
+		if err != nil {
+			return err
+		}
+		applied := closedByRule && mapping.MappedStatus != ""
 		actor, err := m.systemUser()
 		if err != nil {
 			return err
@@ -283,8 +416,15 @@ func (m *Manager) handleGitHubIssueEvent(ctx context.Context, cfg Config, payloa
 		if _, err := m.convo.SendPrivateNote(nil, actor.ID, mapping.ConversationUUID, note, nil); err != nil {
 			return err
 		}
-		if cfg.CloseOnClose {
-			m.closeConversation(cfg, mapping.ConversationUUID, actor)
+		if cfg.CloseOnClose && !applied {
+			if err := m.closeConversation(cfg, mapping.ConversationUUID, actor); err != nil {
+				return err
+			}
+			if !closedByRule {
+				if err := m.updateGitHubMappedStatus(repo, payload.Issue.Number, cfg.ClosedStatus); err != nil {
+					return err
+				}
+			}
 		}
 		return m.updateGitHubIssueState(repo, payload.Issue.Number, "closed", mapping.IssueURL)
 	}

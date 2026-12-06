@@ -66,16 +66,47 @@ func (m *Manager) importGitLabIssues(ctx context.Context, cfg Config, gl *gitlab
 		m.lo.Warn("GitLab issue listing hit the page limit, older issues may not be synced", "project", project, "issues", len(issues))
 	}
 	for _, issue := range issues {
+		// The webhook path locks the same issue, so a webhook and the poll
+		// cannot both create a ticket for it.
+		unlock := m.locks.lock(gitlabIssueLockKey(project, issue.IID))
 		m.importGitLabIssue(ctx, cfg, gl, project, issue)
+		unlock()
 	}
 }
 
 // gitlabIssueNeedsImport filters issues before any mapping lookup. Outbound
-// issues carry the marker and must never come back as tickets.
+// issues carry the marker and must never come back as tickets, only the
+// issues matching the label filter are imported, and only an issue that is
+// still open becomes a ticket. A redelivered webhook can arrive after the
+// issue was closed, and importing it would leave a ticket nobody closes.
 func gitlabIssueNeedsImport(cfg Config, issue gitlabIssue) bool {
-	return issue.IID > 0 &&
-		!hasAnyConversationMarker(issue.Description) &&
-		gitlabIssueWithinInboundWindow(cfg, issue.CreatedAt)
+	if issue.IID <= 0 || hasAnyConversationMarker(issue.Description) {
+		return false
+	}
+	if issue.State != "opened" {
+		return false
+	}
+	if !gitlabIssueWithinInboundWindow(cfg, issue.CreatedAt) {
+		return false
+	}
+	return gitlabIssueMatchesLabels(cfg.GitLabInboundLabels, issue.Labels)
+}
+
+// gitlabIssueMatchesLabels reports whether an issue passes the label filter.
+// The filter is an OR: an issue passes when it carries any of the listed
+// labels. An empty filter passes every issue.
+func gitlabIssueMatchesLabels(filter, labels []string) bool {
+	if len(filter) == 0 {
+		return true
+	}
+	for _, want := range filter {
+		for _, label := range labels {
+			if strings.EqualFold(strings.TrimSpace(label), strings.TrimSpace(want)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // importGitLabIssue creates one ticket for an issue, unless it is already
@@ -219,6 +250,14 @@ func (m *Manager) importGitLabIssue(ctx context.Context, cfg Config, gl *gitlabC
 
 	if conv, err := m.convo.GetConversation(0, conversationUUID, ""); err == nil {
 		m.addTags(conv, actor, cfg.GitLabTags)
+	}
+	target, _ := statusMappingTarget(cfg, issue.State, issue.Labels)
+	if target != "" {
+		if err := m.setConversationStatus(conversationUUID, target, actor); err != nil {
+			m.lo.Error("error applying GitLab mapped status", "conversation_uuid", conversationUUID, "error", err)
+		} else if err := m.updateGitLabMappedStatus(linked.ID, target); err != nil {
+			m.lo.Error("error recording GitLab mapped status", "conversation_uuid", conversationUUID, "error", err)
+		}
 	}
 	m.auditRedaction(actor, conversationUUID, findings, fmt.Sprintf("GitLab %s#%d", project, issue.IID))
 	m.lo.Info("imported GitLab issue", "project", project, "issue_iid", issue.IID, "conversation_uuid", conversationUUID)

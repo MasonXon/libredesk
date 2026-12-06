@@ -73,9 +73,14 @@ func (m *Manager) importGitLabNote(ctx context.Context, cfg Config, mapping mode
 	return nil
 }
 
-// importGitHubComment writes a GitHub issue comment into the conversation as a
-// private note.
+// importGitHubComment writes a GitHub issue comment into the conversation, as a
+// customer reply when mailing the customer is enabled, otherwise as a private
+// note. GitHub noreply addresses are never mailed.
 func (m *Manager) importGitHubComment(ctx context.Context, cfg Config, mapping models.GitHubIssue, author, text, url string) error {
+	conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, "")
+	if err != nil {
+		return err
+	}
 	actor, err := m.systemUser()
 	if err != nil {
 		return err
@@ -96,7 +101,18 @@ func (m *Manager) importGitHubComment(ctx context.Context, cfg Config, mapping m
 		html.EscapeString(author),
 		body,
 		html.EscapeString(url))
-	if _, err := m.convo.SendPrivateNote(nil, actor.ID, mapping.ConversationUUID, content, nil); err != nil {
+
+	var to []string
+	if cfg.MailCustomer && conv.Contact.Email.Valid && conv.Contact.Email.String != "" &&
+		!strings.HasSuffix(strings.ToLower(conv.Contact.Email.String), "@users.noreply.github.com") {
+		to = []string{conv.Contact.Email.String}
+	}
+	if len(to) > 0 {
+		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, content, to, nil, nil, "", map[string]any{})
+	} else {
+		_, err = m.convo.SendPrivateNote(nil, actor.ID, conv.UUID, content, nil)
+	}
+	if err != nil {
 		return err
 	}
 
@@ -106,7 +122,7 @@ func (m *Manager) importGitHubComment(ctx context.Context, cfg Config, mapping m
 
 // notifyIssueClosed records that the external issue was closed and optionally
 // closes the conversation.
-func (m *Manager) notifyIssueClosed(cfg Config, mapping models.GitLabIssue, issueURL string) error {
+func (m *Manager) notifyIssueClosed(cfg Config, mapping models.GitLabIssue, issueURL string, closeConversation bool) error {
 	actor, err := m.systemUser()
 	if err != nil {
 		return err
@@ -115,8 +131,8 @@ func (m *Manager) notifyIssueClosed(cfg Config, mapping models.GitLabIssue, issu
 	if _, err := m.convo.SendPrivateNote(nil, actor.ID, mapping.ConversationUUID, note, nil); err != nil {
 		return err
 	}
-	if cfg.CloseOnClose {
-		m.closeConversation(cfg, mapping.ConversationUUID, actor)
+	if cfg.CloseOnClose && closeConversation {
+		return m.closeConversation(cfg, mapping.ConversationUUID, actor)
 	}
 	return nil
 }

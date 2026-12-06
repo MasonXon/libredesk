@@ -1,17 +1,17 @@
 -- name: get-gitlab-issue-by-conversation
-SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_gitlab_issues
 WHERE conversation_uuid = $1;
 
 -- name: list-gitlab-issues
-SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_gitlab_issues
 ORDER BY id;
 
 -- name: get-gitlab-issue-by-project-iid
-SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_gitlab_issues
 WHERE project = $1 AND issue_iid = $2;
@@ -36,7 +36,7 @@ ON CONFLICT (conversation_uuid) DO UPDATE SET
     updated_at = NOW()
 WHERE integration_gitlab_issues.issue_iid = 0
   AND integration_gitlab_issues.claim_token IS NOT DISTINCT FROM NULLIF($7, '')
-RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: claim-gitlab-issue
@@ -46,7 +46,7 @@ INSERT INTO integration_gitlab_issues
     (conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id, claim_token, claimed_at)
 VALUES ($1, $2, 0, '', 'opened', 0, $3, NOW())
 ON CONFLICT (conversation_uuid) DO NOTHING
-RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: take-gitlab-claim
@@ -55,7 +55,7 @@ RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, iss
 UPDATE integration_gitlab_issues
 SET claim_token = $2, claimed_at = NOW(), updated_at = NOW()
 WHERE conversation_uuid = $1 AND issue_iid = 0 AND claim_token = $3
-RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id,
+RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: delete-gitlab-claim
@@ -67,10 +67,15 @@ UPDATE integration_gitlab_issues
 SET last_note_id = GREATEST(last_note_id, $2), issue_state = $3, updated_at = NOW()
 WHERE id = $1;
 
+-- name: update-gitlab-mapped-status
+UPDATE integration_gitlab_issues
+SET mapped_status = $2, updated_at = NOW()
+WHERE id = $1;
+
 -- name: get-github-issue
 SELECT id, created_at, updated_at, repo, issue_number,
        COALESCE(conversation_uuid::text, '') AS conversation_uuid,
-       issue_url, issue_state, last_comment_id, last_outgoing_message_id,
+       issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_github_issues
 WHERE repo = $1 AND issue_number = $2;
@@ -78,7 +83,7 @@ WHERE repo = $1 AND issue_number = $2;
 -- name: list-github-issues
 SELECT id, created_at, updated_at, repo, issue_number,
        COALESCE(conversation_uuid::text, '') AS conversation_uuid,
-       issue_url, issue_state, last_comment_id, last_outgoing_message_id,
+       issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_github_issues
 ORDER BY id;
@@ -86,7 +91,7 @@ ORDER BY id;
 -- name: list-github-issues-by-conversation
 SELECT id, created_at, updated_at, repo, issue_number,
        COALESCE(conversation_uuid::text, '') AS conversation_uuid,
-       issue_url, issue_state, last_comment_id, last_outgoing_message_id,
+       issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_github_issues
 WHERE conversation_uuid = $1;
@@ -107,7 +112,7 @@ VALUES ($1, $2, NULL, $3, $4, 0, 0, $5, NOW())
 ON CONFLICT (repo, issue_number) DO NOTHING
 RETURNING id, created_at, updated_at, repo, issue_number,
           COALESCE(conversation_uuid::text, '') AS conversation_uuid,
-          issue_url, issue_state, last_comment_id, last_outgoing_message_id,
+          issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: take-github-claim
@@ -119,12 +124,17 @@ SET claim_token = $5, claimed_at = NOW(), issue_url = $3, issue_state = $4, upda
 WHERE repo = $1 AND issue_number = $2 AND conversation_uuid IS NULL AND claim_token = $6
 RETURNING id, created_at, updated_at, repo, issue_number,
           COALESCE(conversation_uuid::text, '') AS conversation_uuid,
-          issue_url, issue_state, last_comment_id, last_outgoing_message_id,
+          issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: update-github-issue-state
 UPDATE integration_github_issues
 SET issue_state = $3, issue_url = $4, updated_at = NOW()
+WHERE repo = $1 AND issue_number = $2;
+
+-- name: update-github-mapped-status
+UPDATE integration_github_issues
+SET mapped_status = $3, updated_at = NOW()
 WHERE repo = $1 AND issue_number = $2;
 
 -- name: update-github-issue-cursors
@@ -183,14 +193,21 @@ WHERE conversation_uuid = $1 AND metric = $2 AND deadline_at = $3 AND notice_typ
 -- name: ensure-tag
 INSERT INTO tags (name) VALUES ($1) ON CONFLICT (name) DO NOTHING;
 
--- name: list-conversations-by-tag
+-- name: list-conversations-for-outbound
 SELECT c.uuid
 FROM conversations c
-JOIN conversation_tags ct ON ct.conversation_id = c.id
-JOIN tags t ON t.id = ct.tag_id
-WHERE t.name = $1
+JOIN conversation_statuses cs ON cs.id = c.status_id
+LEFT JOIN conversation_priorities cp ON cp.id = c.priority_id
+WHERE (cardinality($1::text[]) = 0 OR EXISTS (
+        SELECT 1
+        FROM conversation_tags ct
+        JOIN tags t ON t.id = ct.tag_id
+        WHERE ct.conversation_id = c.id AND lower(t.name) = ANY($1::text[])
+      ))
+  AND (cardinality($2::text[]) = 0 OR lower(cs.name) = ANY($2::text[]))
+  AND (cardinality($3::text[]) = 0 OR lower(cp.name) = ANY($3::text[]))
 ORDER BY c.updated_at DESC, c.id DESC
-LIMIT $2 OFFSET $3;
+LIMIT $4 OFFSET $5;
 
 -- name: list-conversations-with-custom-attribute
 SELECT uuid, custom_attributes

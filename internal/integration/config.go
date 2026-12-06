@@ -37,6 +37,8 @@ type Config struct {
 	SyncInterval time.Duration
 	Enabled      bool
 	InboxID      int
+	Trigger      triggerConfig
+	StatusMap    []statusRule
 
 	MailCustomer  bool
 	CloseOnClose  bool
@@ -49,6 +51,7 @@ type Config struct {
 	GitLabToken              string
 	GitLabProjects           []string
 	GitLabLabels             []string
+	GitLabInboundLabels      []string
 	GitLabTriggerTag         string
 	GitLabWebhookSecret      string
 	GitLabInboundEnabled     bool
@@ -57,10 +60,13 @@ type Config struct {
 	GitLabSyncComments       bool
 	GitLabTags               []string
 	GitLabInboundSince       time.Time
+	GitLabOutboundProject    string
 
 	GitHubEnabled            bool
+	GitHubBaseURL            string
 	GitHubToken              string
 	GitHubRepositories       []string
+	GitHubInboundLabels      []string
 	GitHubTLSInsecure        bool
 	GitHubCACert             string
 	GitHubBaselineOnFirstRun bool
@@ -71,11 +77,30 @@ type Config struct {
 	GitHubOutboundEnabled    bool
 	GitHubTriggerTag         string
 	GitHubLabels             []string
+	GitHubOutboundRepository string
 
+	OpenedStatus       string
 	RedactionEnabled   bool
 	RedactionTerms     []string
+	RedactionPrompt    string
 	AIRedactionEnabled bool
 	AIProviderID       int
+}
+
+// triggerConfig decides which conversations are pushed to the tracker. All
+// non-empty dimensions must match; within one dimension any value matches.
+type triggerConfig struct {
+	Tags       []string `json:"tags,omitempty"`
+	Statuses   []string `json:"statuses,omitempty"`
+	Priorities []string `json:"priorities,omitempty"`
+}
+
+// statusRule maps an issue state and label to a conversation status. Rules are
+// evaluated in order and the first match wins.
+type statusRule struct {
+	State  string `json:"state,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Status string `json:"status"`
 }
 
 // gitlabConfig is the provider-specific part of a GitLab instance.
@@ -87,6 +112,15 @@ type gitlabConfig struct {
 	Project    string   `json:"project,omitempty"`
 	Labels     []string `json:"labels"`
 	TriggerTag string   `json:"trigger_tag"`
+	// InboundLabels filters the imported issues by their labels. The filter
+	// is an OR: an issue passes when it carries any of the listed labels.
+	InboundLabels   []string       `json:"inbound_labels,omitempty"`
+	OpenedStatus    string         `json:"opened_status,omitempty"`
+	OutboundProject string         `json:"outbound_project,omitempty"`
+	StatusMap       []statusRule   `json:"status_map,omitempty"`
+	Trigger         *triggerConfig `json:"trigger,omitempty"`
+	// RedactionPrompt replaces the built-in AI redaction prompt.
+	RedactionPrompt string `json:"redaction_prompt,omitempty"`
 
 	InboundEnabled     *bool     `json:"inbound_enabled,omitempty"`
 	OutboundEnabled    *bool     `json:"outbound_enabled,omitempty"`
@@ -98,12 +132,19 @@ type gitlabConfig struct {
 
 // githubConfig is the provider-specific part of a GitHub instance.
 type githubConfig struct {
-	Repositories       []string `json:"repositories"`
-	TLSInsecure        bool     `json:"tls_insecure"`
-	CACert             string   `json:"ca_cert"`
-	BaselineOnFirstRun *bool    `json:"baseline_on_first_run,omitempty"`
-	SyncComments       *bool    `json:"sync_comments,omitempty"`
-	Tags               []string `json:"tags,omitempty"`
+	BaseURL            string         `json:"base_url,omitempty"`
+	Repositories       []string       `json:"repositories"`
+	InboundLabels      []string       `json:"inbound_labels,omitempty"`
+	OpenedStatus       string         `json:"opened_status,omitempty"`
+	OutboundRepository string         `json:"outbound_repository,omitempty"`
+	StatusMap          []statusRule   `json:"status_map,omitempty"`
+	Trigger            *triggerConfig `json:"trigger,omitempty"`
+	RedactionPrompt    string         `json:"redaction_prompt,omitempty"`
+	TLSInsecure        bool           `json:"tls_insecure"`
+	CACert             string         `json:"ca_cert"`
+	BaselineOnFirstRun *bool          `json:"baseline_on_first_run,omitempty"`
+	SyncComments       *bool          `json:"sync_comments,omitempty"`
+	Tags               []string       `json:"tags,omitempty"`
 
 	InboundEnabled  *bool    `json:"inbound_enabled,omitempty"`
 	OutboundEnabled *bool    `json:"outbound_enabled,omitempty"`
@@ -186,6 +227,7 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.GitLabToken = row.APIToken
 		cfg.GitLabProjects = gitLabProjects(providerCfg)
 		cfg.GitLabLabels = nonNil(providerCfg.Labels)
+		cfg.GitLabInboundLabels = nonNil(providerCfg.InboundLabels)
 		cfg.GitLabTriggerTag = providerCfg.TriggerTag
 		cfg.GitLabWebhookSecret = row.WebhookSecret
 		cfg.GitLabInboundEnabled = boolValue(providerCfg.InboundEnabled, false)
@@ -194,14 +236,21 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.GitLabSyncComments = boolValue(providerCfg.SyncComments, defaultSyncComments)
 		cfg.GitLabTags = nonNil(providerCfg.Tags)
 		cfg.GitLabInboundSince = providerCfg.InboundSince
+		cfg.GitLabOutboundProject = strings.TrimSpace(providerCfg.OutboundProject)
+		cfg.OpenedStatus = providerCfg.OpenedStatus
+		cfg.StatusMap = providerCfg.StatusMap
+		cfg.Trigger = triggerFromConfig(providerCfg.Trigger, providerCfg.TriggerTag)
+		cfg.RedactionPrompt = providerCfg.RedactionPrompt
 	case providerGitHub:
 		var providerCfg githubConfig
 		if err := json.Unmarshal(row.Config, &providerCfg); err != nil {
 			return Config{}, err
 		}
 		cfg.GitHubEnabled = row.Enabled
+		cfg.GitHubBaseURL = trimRightSlash(providerCfg.BaseURL)
 		cfg.GitHubToken = row.APIToken
 		cfg.GitHubRepositories = nonNil(providerCfg.Repositories)
+		cfg.GitHubInboundLabels = nonNil(providerCfg.InboundLabels)
 		cfg.GitHubTLSInsecure = providerCfg.TLSInsecure
 		cfg.GitHubCACert = providerCfg.CACert
 		cfg.GitHubBaselineOnFirstRun = boolValue(providerCfg.BaselineOnFirstRun, defaultBaselineOnFirstRun)
@@ -212,6 +261,11 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.GitHubOutboundEnabled = boolValue(providerCfg.OutboundEnabled, false)
 		cfg.GitHubTriggerTag = providerCfg.TriggerTag
 		cfg.GitHubLabels = nonNil(providerCfg.Labels)
+		cfg.GitHubOutboundRepository = strings.TrimSpace(providerCfg.OutboundRepository)
+		cfg.OpenedStatus = providerCfg.OpenedStatus
+		cfg.StatusMap = providerCfg.StatusMap
+		cfg.Trigger = triggerFromConfig(providerCfg.Trigger, providerCfg.TriggerTag)
+		cfg.RedactionPrompt = providerCfg.RedactionPrompt
 	default:
 		return Config{}, fmt.Errorf("invalid integration provider: %s", row.Provider)
 	}
@@ -242,6 +296,26 @@ func gitLabProjects(cfg gitlabConfig) []string {
 		return []string{project}
 	}
 	return []string{}
+}
+
+func (cfg Config) gitLabOutboundProject() string {
+	if project := strings.TrimSpace(cfg.GitLabOutboundProject); project != "" {
+		return project
+	}
+	if len(cfg.GitLabProjects) > 0 {
+		return cfg.GitLabProjects[0]
+	}
+	return ""
+}
+
+func (cfg Config) gitHubOutboundRepository() string {
+	if repo := strings.TrimSpace(cfg.GitHubOutboundRepository); repo != "" {
+		return repo
+	}
+	if len(cfg.GitHubRepositories) > 0 {
+		return cfg.GitHubRepositories[0]
+	}
+	return ""
 }
 
 func parseDurationOr(value string, fallback time.Duration) time.Duration {

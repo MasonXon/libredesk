@@ -10,16 +10,105 @@ import (
 )
 
 type fakeAIProviderResolver struct {
-	calls      int
-	providerID int
-	out        string
-	err        error
+	calls        int
+	promptCalls  int
+	providerID   int
+	systemPrompt string
+	text         string
+	out          string
+	err          error
 }
 
-func (r *fakeAIProviderResolver) Redact(_ context.Context, providerID int, _ string) (string, error) {
+func (r *fakeAIProviderResolver) Redact(_ context.Context, providerID int, text string) (string, error) {
 	r.calls++
 	r.providerID = providerID
+	r.text = text
 	return r.out, r.err
+}
+
+func (r *fakeAIProviderResolver) RedactWithPrompt(_ context.Context, providerID int, systemPrompt, text string) (string, error) {
+	r.promptCalls++
+	r.providerID = providerID
+	r.systemPrompt = systemPrompt
+	r.text = text
+	return r.out, r.err
+}
+
+// TestRedactUsesTheConfiguredPrompt covers an instance with its own AI prompt:
+// the provider receives it instead of the built-in one.
+func TestRedactUsesTheConfiguredPrompt(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	ai := &fakeAIProviderResolver{out: "AI cleaned text"}
+	m := &Manager{lo: &lo, ai: ai}
+
+	cfg := Config{
+		RedactionEnabled:   true,
+		AIRedactionEnabled: true,
+		AIProviderID:       12,
+		RedactionPrompt:    "custom prompt",
+	}
+	out, _ := m.redactText(context.Background(), cfg, "a harmless line")
+
+	if ai.promptCalls != 1 || ai.systemPrompt != "custom prompt" {
+		t.Fatalf("prompt redaction calls = %d with prompt %q", ai.promptCalls, ai.systemPrompt)
+	}
+	if ai.calls != 0 {
+		t.Fatalf("the built-in prompt was used although a custom one is configured")
+	}
+	if out != "AI cleaned text" {
+		t.Fatalf("redacted text = %q", out)
+	}
+}
+
+// TestRedactUsesTheBuiltInPromptWhenNoneIsConfigured covers the fallback to the
+// built-in prompt.
+func TestRedactUsesTheBuiltInPromptWhenNoneIsConfigured(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	ai := &fakeAIProviderResolver{out: "AI cleaned text"}
+	m := &Manager{lo: &lo, ai: ai}
+
+	cfg := Config{RedactionEnabled: true, AIRedactionEnabled: true, AIProviderID: 12}
+	m.redactText(context.Background(), cfg, "a harmless line")
+
+	if ai.calls != 1 || ai.promptCalls != 0 {
+		t.Fatalf("built-in calls = %d, prompt calls = %d, want 1/0", ai.calls, ai.promptCalls)
+	}
+}
+
+// TestRedactTermsModeDoesNotCallAI covers the exclusivity in the other
+// direction: terms mode applies the custom terms and never calls the provider.
+func TestRedactTermsModeDoesNotCallAI(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	ai := &fakeAIProviderResolver{out: "should not be used"}
+	m := &Manager{lo: &lo, ai: ai}
+
+	cfg := Config{RedactionEnabled: true, RedactionTerms: []string{"Acme Corp"}}
+	out, findings := m.redactText(context.Background(), cfg, "Acme Corp reported it")
+
+	if ai.calls != 0 || ai.promptCalls != 0 {
+		t.Fatalf("AI was called in terms mode: %d/%d", ai.calls, ai.promptCalls)
+	}
+	if strings.Contains(out, "Acme Corp") {
+		t.Fatalf("the custom term was not applied: %q", out)
+	}
+	if !contains(findings, "指定敏感词") {
+		t.Fatalf("findings = %v, want the custom-term finding", findings)
+	}
+}
+
+// TestRedactRunsTheRulesForTheAIPass covers the built-in rules always running
+// while the AI pass is enabled, even if the rule switch itself is off.
+func TestRedactRunsTheRulesForTheAIPass(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	ai := &fakeAIProviderResolver{out: "AI cleaned text"}
+	m := &Manager{lo: &lo, ai: ai}
+
+	cfg := Config{AIRedactionEnabled: true, AIProviderID: 12}
+	_, findings := m.redactText(context.Background(), cfg, "contact alice@example.com")
+
+	if !contains(findings, "邮箱") {
+		t.Fatalf("findings = %v, want the email rule to run for the AI pass", findings)
+	}
 }
 
 // TestRedactUsesTheConfiguredAIProvider covers routing the AI pass through a
@@ -133,10 +222,10 @@ func TestRedactKeepsRulesWhenTheAIProviderFails(t *testing.T) {
 	}
 }
 
-// TestRedactFallsBackToRulesWhenAIOnlyProviderFails covers AI-only redaction
-// whose provider fails: the rules must still sanitise the original text so the
-// audit note matches what was actually sent.
-func TestRedactFallsBackToRulesWhenAIOnlyProviderFails(t *testing.T) {
+// TestRedactAIFallbackSkipsCustomTerms covers AI-only redaction whose provider
+// fails: the built-in rules still sanitise the text, but the terms of terms
+// mode are not applied in AI mode.
+func TestRedactAIFallbackSkipsCustomTerms(t *testing.T) {
 	lo := logf.New(logf.Opts{})
 	ai := &fakeAIProviderResolver{err: errors.New("provider not found")}
 	m := &Manager{lo: &lo, ai: ai}
@@ -151,15 +240,19 @@ func TestRedactFallsBackToRulesWhenAIOnlyProviderFails(t *testing.T) {
 	if ai.calls != 1 {
 		t.Fatalf("AI provider calls = %d, want 1", ai.calls)
 	}
-	for _, unwanted := range []string{"alice@example.com", "Acme Corp"} {
-		if strings.Contains(out, unwanted) {
-			t.Fatalf("the rule fallback did not run: %q still contains %q", out, unwanted)
-		}
+	if strings.Contains(out, "alice@example.com") {
+		t.Fatalf("the built-in rule fallback did not run: %q", out)
 	}
-	for _, want := range []string{"邮箱", "指定敏感词", aiFailureFinding} {
+	if !strings.Contains(out, "Acme Corp") {
+		t.Fatalf("the custom term was applied in AI mode: %q", out)
+	}
+	for _, want := range []string{"邮箱", aiFailureFinding} {
 		if !contains(findings, want) {
 			t.Fatalf("findings = %v, want %q", findings, want)
 		}
+	}
+	if contains(findings, "指定敏感词") {
+		t.Fatalf("findings = %v, want no custom-term finding in AI mode", findings)
 	}
 }
 
@@ -203,9 +296,9 @@ func TestRedactionApplied(t *testing.T) {
 	}
 }
 
-// TestRedactRechecksTheAIPassWithEveryRule covers the full rule chain running
-// again over AI output, including IPv6, internal hosts and configured terms.
-func TestRedactRechecksTheAIPassWithEveryRule(t *testing.T) {
+// TestRedactRechecksTheAIPassWithBuiltInRules covers the built-in rules running
+// again over AI output, while the custom terms stay unused.
+func TestRedactRechecksTheAIPassWithBuiltInRules(t *testing.T) {
 	lo := logf.New(logf.Opts{})
 	ai := &fakeAIProviderResolver{out: "reach db01.corp.internal or 2001:db8:0:0:0:0:0:1 about Acme Corp"}
 	m := &Manager{lo: &lo, ai: ai}
@@ -218,21 +311,27 @@ func TestRedactRechecksTheAIPassWithEveryRule(t *testing.T) {
 	}
 	out, findings := m.redactText(context.Background(), cfg, "a harmless line")
 
-	for _, unwanted := range []string{"db01.corp.internal", "2001:db8:0:0:0:0:0:1", "Acme Corp"} {
+	for _, unwanted := range []string{"db01.corp.internal", "2001:db8:0:0:0:0:0:1"} {
 		if strings.Contains(out, unwanted) {
 			t.Fatalf("AI output was not rechecked: %q still contains %q", out, unwanted)
 		}
 	}
-	for _, want := range []string{"IPv6(AI后复检)", "内部域名(AI后复检)", "指定敏感词(AI后复检)"} {
+	if !strings.Contains(out, "Acme Corp") {
+		t.Fatalf("the custom term was applied in AI mode: %q", out)
+	}
+	for _, want := range []string{"IPv6(AI后复检)", "内部域名(AI后复检)"} {
 		if !contains(findings, want) {
 			t.Fatalf("findings = %v, want %q", findings, want)
 		}
 	}
+	if contains(findings, "指定敏感词(AI后复检)") {
+		t.Fatalf("findings = %v, want no custom-term recheck in AI mode", findings)
+	}
 }
 
-// TestRedactRechecksTermsAfterAIWithoutTheRuleSwitch covers AI-only redaction
-// whose output reintroduces a configured term.
-func TestRedactRechecksTermsAfterAIWithoutTheRuleSwitch(t *testing.T) {
+// TestRedactDoesNotApplyTermsAfterAI covers AI-only redaction whose output
+// contains a configured term: the custom term belongs to terms mode and stays as is.
+func TestRedactDoesNotApplyTermsAfterAI(t *testing.T) {
 	lo := logf.New(logf.Opts{})
 	ai := &fakeAIProviderResolver{out: "write to Acme Corp"}
 	m := &Manager{lo: &lo, ai: ai}
@@ -244,10 +343,10 @@ func TestRedactRechecksTermsAfterAIWithoutTheRuleSwitch(t *testing.T) {
 	}
 	out, findings := m.redactText(context.Background(), cfg, "a harmless line")
 
-	if strings.Contains(out, "Acme Corp") {
-		t.Fatalf("AI output was not rechecked: %q", out)
+	if !strings.Contains(out, "Acme Corp") {
+		t.Fatalf("the custom term was applied in AI mode: %q", out)
 	}
-	if !contains(findings, "指定敏感词(AI后复检)") {
-		t.Fatalf("findings = %v, want the term recheck label", findings)
+	if contains(findings, "指定敏感词(AI后复检)") {
+		t.Fatalf("findings = %v, want no custom-term recheck in AI mode", findings)
 	}
 }

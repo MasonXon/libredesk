@@ -8,10 +8,55 @@ import (
 
 // V2_10_0_RC12 restyles the built-in notification email bodies so every
 // notification shares the same hierarchy, metadata panel and button style.
-// Only built-in rows are touched; admin-created templates are left alone.
+// Only built-in rows that still have the old default body are touched; admin
+// customizations and rows already migrated are left alone.
 func V2_10_0_RC12(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
-	bodies := map[string]string{
-		"Conversation assigned": `<p>Hi {{ .Recipient.FirstName }},</p>
+	tx, err := db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for name, migration := range rc12Bodies {
+		if _, err := tx.Exec(`
+			UPDATE templates
+			SET body = $1, updated_at = NOW()
+			WHERE type = 'email_notification' AND name = $2 AND is_builtin = TRUE AND body = $3
+		`, migration.newBody, name, migration.oldBody); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+type bodyMigration struct {
+	oldBody string
+	newBody string
+}
+
+var rc12Bodies = map[string]bodyMigration{
+	"Conversation assigned": {
+		oldBody: `
+<p>Hi {{ .Recipient.FirstName }},</p>
+
+<p>A new conversation has been assigned to you:</p>
+
+<div>
+    Reference number: {{ .Conversation.ReferenceNumber }} <br>
+    Subject: {{ .Conversation.Subject }}
+</div>
+
+<p>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+</p>
+
+<div>
+    Best regards,<br>
+    Libredesk
+</div>
+
+`,
+		newBody: `<p>Hi {{ .Recipient.FirstName }},</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">A new conversation has been assigned to you</p>
 
@@ -44,7 +89,33 @@ func V2_10_0_RC12(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-		"New reply from contact": `<p>Hi {{ .Recipient.FirstName }},</p>
+	},
+	"New reply from contact": {
+		oldBody: `
+<p>Hi {{ .Recipient.FirstName }},</p>
+
+<p>{{ .Author.FullName }} replied to a conversation assigned to you:</p>
+
+<div>
+    Reference number: {{ .Conversation.ReferenceNumber }} <br>
+    Subject: {{ .Conversation.Subject }}
+</div>
+
+<blockquote style="background-color: #f5f5f5; padding: 12px; margin: 16px 0; border-left: 4px solid #ddd;">
+{{ .Message.Content }}
+</blockquote>
+
+<p>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+</p>
+
+<div>
+    Best regards,<br>
+    Libredesk
+</div>
+
+`,
+		newBody: `<p>Hi {{ .Recipient.FirstName }},</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">{{ .Author.FullName }} replied to a conversation assigned to you</p>
 
@@ -81,7 +152,33 @@ func V2_10_0_RC12(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-		"New reply on participating conversation": `<p>Hi {{ .Recipient.FirstName }},</p>
+	},
+	"New reply on participating conversation": {
+		oldBody: `
+<p>Hi {{ .Recipient.FirstName }},</p>
+
+<p>{{ .Author.FullName }} replied to a conversation you are participating in:</p>
+
+<div>
+    Reference number: {{ .Conversation.ReferenceNumber }} <br>
+    Subject: {{ .Conversation.Subject }}
+</div>
+
+<blockquote style="background-color: #f5f5f5; padding: 12px; margin: 16px 0; border-left: 4px solid #ddd;">
+{{ .Message.Content }}
+</blockquote>
+
+<p>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+</p>
+
+<div>
+    Best regards,<br>
+    Libredesk
+</div>
+
+`,
+		newBody: `<p>Hi {{ .Recipient.FirstName }},</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">{{ .Author.FullName }} replied to a conversation you are participating in</p>
 
@@ -118,7 +215,33 @@ func V2_10_0_RC12(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-		"Conversation reopened": `<p>Hi {{ .Recipient.FirstName }},</p>
+	},
+	"Conversation reopened": {
+		oldBody: `
+<p>Hi {{ .Recipient.FirstName }},</p>
+
+<p>{{ .Author.FullName }} replied and reopened a conversation assigned to you:</p>
+
+<div>
+    Reference number: {{ .Conversation.ReferenceNumber }} <br>
+    Subject: {{ .Conversation.Subject }}
+</div>
+
+<blockquote style="background-color: #f5f5f5; padding: 12px; margin: 16px 0; border-left: 4px solid #ddd;">
+{{ .Message.Content }}
+</blockquote>
+
+<p>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+</p>
+
+<div>
+    Best regards,<br>
+    Libredesk
+</div>
+
+`,
+		newBody: `<p>Hi {{ .Recipient.FirstName }},</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">{{ .Author.FullName }} replied and reopened a conversation assigned to you</p>
 
@@ -155,7 +278,32 @@ func V2_10_0_RC12(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-		"SLA breach warning": `<p>Hi {{ .Recipient.FirstName }},</p>
+	},
+	"SLA breach warning": {
+		oldBody: `
+<p>Hi {{ .Recipient.FirstName }},</p>
+
+<p>This is a notification that the SLA for conversation {{ .Conversation.ReferenceNumber }} is approaching the SLA deadline for {{ .SLA.Metric }}.</p>
+
+<p>
+  Details:<br>
+  - Conversation reference number: {{ .Conversation.ReferenceNumber }}<br>
+  - Metric: {{ .SLA.Metric }}<br>
+  - Due in: {{ .SLA.DueIn }}
+</p>
+
+<p>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+</p>
+
+
+<p>
+  Best regards,<br>
+  Libredesk
+</p>
+
+`,
+		newBody: `<p>Hi {{ .Recipient.FirstName }},</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">SLA deadline approaching</p>
 
@@ -186,7 +334,32 @@ func V2_10_0_RC12(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-		"SLA breached": `<p>Hi {{ .Recipient.FirstName }},</p>
+	},
+	"SLA breached": {
+		oldBody: `
+<p>Hi {{ .Recipient.FirstName }},</p>
+
+<p>This is an urgent alert that the SLA for conversation {{ .Conversation.ReferenceNumber }} has been breached for {{ .SLA.Metric }}. Please take immediate action.</p>
+
+<p>
+  Details:<br>
+  - Conversation reference number: {{ .Conversation.ReferenceNumber }}<br>
+  - Metric: {{ .SLA.Metric }}<br>
+  - Overdue by: {{ .SLA.OverdueBy }}
+</p>
+
+<p>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+</p>
+
+
+<p>
+  Best regards,<br>
+  Libredesk
+</p>
+
+`,
+		newBody: `<p>Hi {{ .Recipient.FirstName }},</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">SLA breached</p>
 
@@ -215,7 +388,27 @@ func V2_10_0_RC12(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-		"Mentioned in conversation": `<p>Hi {{ .Recipient.FirstName }},</p>
+	},
+	"Mentioned in conversation": {
+		oldBody: `
+<p>Hi {{ .Recipient.FirstName }},</p>
+
+<p>{{ .MentionedBy.FullName }} mentioned you in a private note on conversation #{{ .Conversation.ReferenceNumber }}.</p>
+
+<blockquote style="background-color: #f5f5f5; padding: 12px; margin: 16px 0; border-left: 4px solid #ddd;">
+{{ .Message.Content }}
+</blockquote>
+
+<p>
+<a href="{{ RootURL }}/inboxes/mentioned/conversation/{{ .Conversation.UUID }}?scrollTo={{ .Message.UUID }}">View Conversation</a>
+</p>
+
+<p>
+Best regards,<br>
+libredesk
+</p>
+`,
+		newBody: `<p>Hi {{ .Recipient.FirstName }},</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">{{ .MentionedBy.FullName }} mentioned you in a private note</p>
 
@@ -252,7 +445,53 @@ func V2_10_0_RC12(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-		"CSAT request": `<p style="margin: 0 0 8px; font-size: 21px; line-height: 28px; font-weight: 600; color: #09090b; text-align: center;">How was your experience?</p>
+	},
+	"CSAT request": {
+		oldBody: `
+<p style="margin: 0 0 4px; font-size: 15px; color: #374151; text-align: center; line-height: 1.5;">
+  Your conversation <strong style="color: #111827;">#{{ .Conversation.ReferenceNumber }}</strong> has been resolved.
+</p>
+<p style="margin: 0 0 28px; font-size: 13px; color: #9ca3af; text-align: center;">
+  We would love to hear how it went.
+</p>
+<p style="margin: 0 0 20px; font-size: 14px; font-weight: 600; color: #374151; text-align: center;">
+  How would you rate your experience?
+</p>
+<!-- Variable CSATUUID is also available -->
+<div style="text-align: center; margin: 0 auto; max-width: 400px; font-size: 0;">
+  <div style="display: inline-block; width: 72px; text-align: center; vertical-align: top; padding: 4px 0;">
+    <a href="{{ .CSATLink }}?rating=1" style="text-decoration: none; display: block;">
+      <span style="font-size: 34px; display: block; line-height: 1.4;">&#128546;</span>
+      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">Poor</span>
+    </a>
+  </div>
+  <div style="display: inline-block; width: 72px; text-align: center; vertical-align: top; padding: 4px 0;">
+    <a href="{{ .CSATLink }}?rating=2" style="text-decoration: none; display: block;">
+      <span style="font-size: 34px; display: block; line-height: 1.4;">&#128533;</span>
+      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">Fair</span>
+    </a>
+  </div>
+  <div style="display: inline-block; width: 72px; text-align: center; vertical-align: top; padding: 4px 0;">
+    <a href="{{ .CSATLink }}?rating=3" style="text-decoration: none; display: block;">
+      <span style="font-size: 34px; display: block; line-height: 1.4;">&#128522;</span>
+      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">Good</span>
+    </a>
+  </div>
+  <div style="display: inline-block; width: 72px; text-align: center; vertical-align: top; padding: 4px 0;">
+    <a href="{{ .CSATLink }}?rating=4" style="text-decoration: none; display: block;">
+      <span style="font-size: 34px; display: block; line-height: 1.4;">&#128515;</span>
+      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">Great</span>
+    </a>
+  </div>
+  <div style="display: inline-block; width: 72px; text-align: center; vertical-align: top; padding: 4px 0;">
+    <a href="{{ .CSATLink }}?rating=5" style="text-decoration: none; display: block;">
+      <span style="font-size: 34px; display: block; line-height: 1.4;">&#129321;</span>
+      <span style="font-size: 10px; display: block; font-weight: 600; color: #b0b5bd; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">Excellent</span>
+    </a>
+  </div>
+</div>
+`,
+		newBody: `<p style="margin: 0 0 8px; font-size: 21px; line-height: 28px; font-weight: 600; color: #09090b; text-align: center;">How was your experience?</p>
 
 <p style="margin: 0 0 6px; font-size: 14px; line-height: 22px; color: #52525b; text-align: center;">Conversation #{{ .Conversation.ReferenceNumber }} has been resolved.</p>
 
@@ -292,22 +531,5 @@ func V2_10_0_RC12(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
     </td>
   </tr>
 </table>`,
-	}
-
-	tx, err := db.Beginx()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	for name, body := range bodies {
-		if _, err := tx.Exec(`
-			UPDATE templates
-			SET body = $1, updated_at = NOW()
-			WHERE type = 'email_notification' AND name = $2 AND is_builtin = TRUE AND body IS DISTINCT FROM $1
-		`, body, name); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	},
 }

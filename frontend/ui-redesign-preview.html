@@ -287,14 +287,15 @@
     .conv-item:not([aria-current="true"]) .unread { background: var(--border-strong); }
     .conv-top time { display: none; }
     .conv-snippet { margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.5; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .conv-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+    .conv-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
     .tag {
       display: inline-flex; align-items: center; gap: 4px;
-      padding: 2px 7px; border: 1px solid var(--border); border-radius: 5px;
-      background: var(--surface); color: var(--muted); font-size: 12px;
+      min-height: 18px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px;
+      background: var(--surface); color: var(--muted); font-size: 11px; line-height: 1;
     }
+    .tag .icon.sm { width: 11px; height: 11px; }
     .tag.priority { background: var(--warning-soft); border-color: #e7cf9f; color: var(--warning); }
-    .tag.priority::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--warning); }
+    .tag.priority::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--warning); }
 
     .thread-panel { display: flex; flex-direction: column; overflow: hidden; }
     .thread-top {
@@ -604,9 +605,9 @@
           <section class="panel list-panel" aria-label="Conversation list">
             <div class="panel-head"><h2>Conversations</h2><span class="hint">24</span></div>
             <div class="list-toolbar">
-              <button class="chip" type="button" aria-pressed="true">All<span class="chip-count">24</span></button>
+              <button class="chip" type="button" aria-pressed="true">All</button>
               <button class="chip" type="button" aria-pressed="false">Mine</button>
-              <button class="chip" type="button" aria-pressed="false">Unassigned<span class="chip-count">6</span></button>
+              <button class="chip" type="button" aria-pressed="false">Unassigned</button>
               <button class="chip" type="button" aria-pressed="false">SLA risk</button>
             </div>
             <div class="conv-list" role="list">

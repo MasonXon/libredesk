@@ -42,11 +42,11 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 		if _, ok := attrs[attrClassifiedAt]; ok {
 			return nil
 		}
-		// An earlier rule already routed this conversation: leave it alone.
-		// This deliberately also covers the fallback team assigned by a
-		// low-confidence classification: like any team assignment it blocks
-		// further automatic reclassification.
-		if conv.AssignedTeamID.Valid && conv.AssignedTeamID.Int > 0 {
+		// An earlier rule already routed this conversation: leave it alone,
+		// unless this assistant is configured to overwrite the existing
+		// routing. This deliberately also covers the fallback team assigned by
+		// a low-confidence classification.
+		if conv.AssignedTeamID.Valid && conv.AssignedTeamID.Int > 0 && !assistant.OverwriteExisting {
 			return nil
 		}
 	}
@@ -175,11 +175,31 @@ func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, 
 		return m.applyLowConfidence(assistant, conv, result, latestMessageID)
 	}
 
-	// Team first: it also applies the team SLA policy.
+	// Team first: it also applies the team SLA policy and clears the previous
+	// agent when the team changes.
+	teamChanged := result.TeamID > 0 && (!conv.AssignedTeamID.Valid || int(conv.AssignedTeamID.Int) != result.TeamID)
 	if result.TeamID > 0 {
 		if err := m.convo.UpdateConversationTeamAssignee(conv.UUID, result.TeamID, actor); err != nil {
 			return fmt.Errorf("%w: assigning classification team: %v", errRetry, err)
 		}
+	}
+
+	// Assign the agent after the team, since a team change clears the previous
+	// one. A conversation already assigned to a human is only taken over when
+	// the assistant overwrites existing settings, or when the team change just
+	// cleared the previous assignee.
+	assigneeAllowed := assistant.OverwriteExisting || !conv.AssignedUserID.Valid || teamChanged
+	if result.AssigneeID > 0 && assigneeAllowed {
+		// The agent can turn out unavailable between the prompt and the write
+		// (for example away and reassigning under a workspace setting). That
+		// must not discard the rest of the routing.
+		if err := m.convo.UpdateConversationUserAssignee(conv.UUID, result.AssigneeID, actor); err != nil {
+			m.lo.Warn("error assigning classification agent", "conversation_uuid", conv.UUID, "assignee_id", result.AssigneeID, "error", err)
+			result.AssigneeID = 0
+		}
+	} else {
+		// Do not report an agent the classification did not assign.
+		result.AssigneeID = 0
 	}
 
 	// SLA override: the model's policy wins over the team policy.
@@ -200,11 +220,17 @@ func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, 
 	}
 
 	tags := uniqueTags(append(append([]string{}, result.Tags...), assistant.ClassificationTag))
-	if len(tags) > 0 {
+	tagAction := models.ActionAddTags
+	if assistant.OverwriteExisting {
+		// Overwriting replaces the whole tag list, including clearing it when
+		// the classification produced no tags.
+		tagAction = models.ActionSetTags
+	}
+	if len(tags) > 0 || tagAction == models.ActionSetTags {
 		if err := m.ensureTags(tags); err != nil {
 			return fmt.Errorf("%w: creating classification tags: %v", errRetry, err)
 		}
-		if err := m.convo.SetConversationTags(conv.UUID, models.ActionAddTags, tags, actor); err != nil {
+		if err := m.convo.SetConversationTags(conv.UUID, tagAction, tags, actor); err != nil {
 			return fmt.Errorf("%w: tagging classified conversation: %v", errRetry, err)
 		}
 		if m.issues != nil {
@@ -235,15 +261,18 @@ func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, 
 		reasonSuffix(result.Reason),
 	))
 
-	m.lo.Info("classified conversation", "conversation_uuid", conv.UUID, "team_id", result.TeamID, "priority_id", result.PriorityID, "confidence", result.Confidence)
+	m.lo.Info("classified conversation", "conversation_uuid", conv.UUID, "team_id", result.TeamID, "assignee_id", result.AssigneeID, "priority_id", result.PriorityID, "confidence", result.Confidence)
 	return nil
 }
 
 // routingSummary renders the applied routing for the private note.
 func routingSummary(workspace promptContext, result Result, tags []string) string {
-	parts := make([]string, 0, 4)
+	parts := make([]string, 0, 5)
 	if name := nameOf(workspace.teams, result.TeamID); name != "" {
 		parts = append(parts, "团队 "+name)
+	}
+	if name := agentName(workspace.agents, result.AssigneeID); name != "" {
+		parts = append(parts, "客服 "+name)
 	}
 	if name := nameOf(workspace.slaPolicies, result.SLAPolicyID); name != "" {
 		parts = append(parts, "SLA "+name)

@@ -15,6 +15,8 @@ import (
 type PreviewResult struct {
 	TeamID        int      `json:"team_id"`
 	TeamName      string   `json:"team_name,omitempty"`
+	AssigneeID    int      `json:"assignee_id"`
+	AssigneeName  string   `json:"assignee_name,omitempty"`
 	SLAPolicyID   int      `json:"sla_policy_id"`
 	SLAPolicyName string   `json:"sla_policy_name,omitempty"`
 	PriorityID    int      `json:"priority_id"`
@@ -49,6 +51,8 @@ func (m *Manager) Preview(ctx context.Context, assistantID int, message string) 
 	return PreviewResult{
 		TeamID:        result.TeamID,
 		TeamName:      nameOf(workspace.teams, result.TeamID),
+		AssigneeID:    result.AssigneeID,
+		AssigneeName:  agentName(workspace.agents, result.AssigneeID),
 		SLAPolicyID:   result.SLAPolicyID,
 		SLAPolicyName: nameOf(workspace.slaPolicies, result.SLAPolicyID),
 		PriorityID:    result.PriorityID,

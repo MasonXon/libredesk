@@ -7,6 +7,7 @@ import (
 
 	amodels "github.com/abhinavxd/libredesk/internal/aiagent/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/lib/pq"
 )
 
 const (
@@ -21,6 +22,7 @@ const (
 // from the workspace lists, plus its confidence and reason.
 type Result struct {
 	TeamID      int      `json:"team_id"`
+	AssigneeID  int      `json:"assignee_id"`
 	SLAPolicyID int      `json:"sla_policy_id"`
 	PriorityID  int      `json:"priority_id"`
 	Tags        []string `json:"tags"`
@@ -33,12 +35,23 @@ type namedID struct {
 	Name string `db:"name"`
 }
 
+// routingAgent is an enabled agent the model may assign a conversation to,
+// with the teams it belongs to and its current open conversation load.
+type routingAgent struct {
+	ID                 int           `db:"id"`
+	Name               string        `db:"name"`
+	AvailabilityStatus string        `db:"availability_status"`
+	TeamIDs            pq.Int64Array `db:"team_ids"`
+	OpenCount          int           `db:"open_count"`
+}
+
 // promptContext is the workspace vocabulary a classification can choose from.
 // The model may only return values listed here.
 type promptContext struct {
 	teams         []namedID
 	slaPolicies   []namedID
 	priorities    []namedID
+	agents        []routingAgent
 	availableTags []string
 }
 
@@ -62,6 +75,12 @@ func (m *Manager) loadPromptContext() promptContext {
 		m.lo.Warn("error loading tag names for classification prompt", "error", err)
 	}
 	context.availableTags = tags
+
+	agents := []routingAgent{}
+	if err := m.q.Agents.Select(&agents); err != nil {
+		m.lo.Warn("error loading agents for classification prompt", "error", err)
+	}
+	context.agents = agents
 	return context
 }
 
@@ -71,8 +90,29 @@ func (c promptContext) validate(result Result) Result {
 	result.TeamID = validID(c.teams, result.TeamID)
 	result.SLAPolicyID = validID(c.slaPolicies, result.SLAPolicyID)
 	result.PriorityID = validID(c.priorities, result.PriorityID)
+	result.AssigneeID = c.validAssignee(result.TeamID, result.AssigneeID)
 	result.Tags = c.knownTags(result.Tags)
 	return result
+}
+
+// validAssignee accepts an agent only when it is in the workspace list and, if
+// a team was picked, belongs to that team.
+func (c promptContext) validAssignee(teamID, assigneeID int) int {
+	for _, agent := range c.agents {
+		if agent.ID != assigneeID {
+			continue
+		}
+		if teamID == 0 {
+			return assigneeID
+		}
+		for _, id := range agent.TeamIDs {
+			if int(id) == teamID {
+				return assigneeID
+			}
+		}
+		return 0
+	}
+	return 0
 }
 
 func validID(items []namedID, id int) int {
@@ -108,6 +148,15 @@ func nameOf(items []namedID, id int) string {
 	return ""
 }
 
+func agentName(agents []routingAgent, id int) string {
+	for _, agent := range agents {
+		if agent.ID == id {
+			return agent.Name
+		}
+	}
+	return ""
+}
+
 // renderList renders one workspace list as "id: name" lines.
 func renderList(title string, items []namedID) string {
 	var sb strings.Builder
@@ -121,6 +170,45 @@ func renderList(title string, items []namedID) string {
 		fmt.Fprintf(&sb, "- %d: %s\n", item.ID, item.Name)
 	}
 	return sb.String()
+}
+
+// renderAgents renders the assignable agents with their teams and load. Team
+// names are used instead of ids so the model can match them to the team list.
+func (c promptContext) renderAgents() string {
+	var sb strings.Builder
+	sb.WriteString("Agents:\n")
+	if len(c.agents) == 0 {
+		sb.WriteString("- none configured\n")
+		return sb.String()
+	}
+	for _, agent := range c.agents {
+		fmt.Fprintf(
+			&sb,
+			"- %d: %s (teams: %s; %s; %d open conversations)\n",
+			agent.ID,
+			agent.Name,
+			c.teamNames(agent.TeamIDs),
+			agent.AvailabilityStatus,
+			agent.OpenCount,
+		)
+	}
+	return sb.String()
+}
+
+func (c promptContext) teamNames(ids pq.Int64Array) string {
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		for _, team := range c.teams {
+			if int64(team.ID) == id {
+				names = append(names, team.Name)
+				break
+			}
+		}
+	}
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ", ")
 }
 
 func (c promptContext) availableTagsLine() string {
@@ -157,20 +245,23 @@ func buildSystemPrompt(assistant amodels.Assistant, context promptContext) strin
 		sb.WriteString("\n\n")
 	}
 
-	sb.WriteString("You classify a support conversation and route it to a team, an SLA policy, a priority and a set of tags. Choose only values from the lists below. Omit anything that does not clearly fit: use 0 for an id and an empty list for tags.\n\n")
+	sb.WriteString("You classify a support conversation and route it to a team, an agent, an SLA policy, a priority and a set of tags. Choose only values from the lists below. Omit anything that does not clearly fit: use 0 for an id and an empty list for tags.\n\n")
 	sb.WriteString(renderList("Teams", context.teams))
 	sb.WriteString("\n")
 	sb.WriteString(renderList("SLA policies", context.slaPolicies))
 	sb.WriteString("\n")
 	sb.WriteString(renderList("Priorities", context.priorities))
 	sb.WriteString("\n")
+	sb.WriteString(context.renderAgents())
+	sb.WriteString("\n")
 	if tags := context.availableTagsLine(); tags != "" {
 		sb.WriteString(tags)
 		sb.WriteString("\n")
 	}
-	sb.WriteString("Only use ids from the lists above and tag names from the tag list. Never invent a team, policy, priority or tag.\n\n")
+	sb.WriteString("Only use ids from the lists above and tag names from the tag list. Never invent a team, agent, policy, priority or tag.\n\n")
+	sb.WriteString("Assign the conversation to an agent only when a suitable one is listed, and only an agent that belongs to the chosen team. Priority reflects how hard the conversation is: for a harder conversation prefer an available agent, and balance the load by preferring agents with fewer open conversations. Use 0 when no agent fits.\n\n")
 	sb.WriteString("Answer with a single JSON object and nothing else, in this format:\n")
-	sb.WriteString(`{"team_id": <id or 0>, "sla_policy_id": <id or 0>, "priority_id": <id or 0>, "tags": ["<tag>"], "confidence": <number between 0 and 1>, "reason": "<one short sentence>"}` + "\n")
+	sb.WriteString(`{"team_id": <id or 0>, "assignee_id": <id or 0>, "sla_policy_id": <id or 0>, "priority_id": <id or 0>, "tags": ["<tag>"], "confidence": <number between 0 and 1>, "reason": "<one short sentence>"}` + "\n")
 	sb.WriteString("Use a confidence below 0.5 when a choice is a guess.\n")
 
 	return sb.String()

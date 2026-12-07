@@ -67,6 +67,10 @@
                     </dt>
                     <dd>{{ classificationPreview.team_name || '—' }}</dd>
                     <dt class="text-muted-foreground">
+                      {{ t('admin.ai.assistant.preview.agent') }}
+                    </dt>
+                    <dd>{{ classificationPreview.assignee_name || '—' }}</dd>
+                    <dt class="text-muted-foreground">
                       {{ t('admin.ai.assistant.preview.priority') }}
                     </dt>
                     <dd>{{ classificationPreview.priority_name || '—' }}</dd>

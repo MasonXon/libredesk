@@ -529,9 +529,11 @@ func (m *Manager) testProviderError(err error) error {
 }
 
 // providerConfigured reports whether a provider has enough identity to be used.
-// Local OpenAI-compatible services usually have a base URL and model but no key.
+// A model alone is not a usable configuration: it would fall back to the default
+// OpenAI host without credentials. Local OpenAI-compatible services usually set
+// a base URL, and may omit the API key.
 func providerConfigured(cfg models.ProviderConfig) bool {
-	return cfg.Model != "" || cfg.BaseURL != "" || cfg.APIKey != ""
+	return cfg.BaseURL != "" || cfg.APIKey != ""
 }
 
 func capProviderErrorMessage(err error) string {

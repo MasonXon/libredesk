@@ -365,10 +365,11 @@
     .recent-list span { display: block; margin-top: 3px; color: var(--muted); font-family: var(--font-mono); font-size: 12px; font-weight: 400; }
 
     .chat-layout { flex: 1; display: grid; grid-template-columns: 345px minmax(390px, 1fr) 280px; gap: 8px; min-height: 0; padding: 10px; }
-    #page-chat .reports-toolbar { margin: 10px 10px 0; }
-    .chat-toolbar { align-items: baseline; }
-    .chat-title-group { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-    .chat-title-group p { margin: 0; }
+
+    .page-title-bar { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 10px 10px 0; min-height: 36px; }
+    .page-title-group { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
+    .page-title-group h1 { margin: 0; font-size: 20px; line-height: 1.2; letter-spacing: -.025em; }
+    .page-title-group p { margin: 0; color: var(--muted); font-size: 12px; }
     .title-stat { color: var(--primary-hover); font-size: 13px; font-style: italic; font-weight: 700; opacity: .82; }
     .chat-list { display: flex; flex-direction: column; overflow: hidden; }
     .chat-list-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: inherit; text-align: left; }
@@ -403,9 +404,6 @@
     .suggestion span { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; }
     .summary { margin: 0; color: var(--ink-soft); font-size: 13px; line-height: 1.6; }
 
-    .reports-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-    .reports-toolbar h1 { margin: 0; font-size: 20px; line-height: 1.2; letter-spacing: -.025em; }
-    .reports-toolbar p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
     .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
     .stat { padding: 14px; }
     .stat-label { color: var(--muted); font-size: 13px; }
@@ -435,8 +433,6 @@
 
     .settings-layout { display: grid; grid-template-columns: 345px minmax(0, 1fr); gap: 8px; padding: 10px; }
     .settings-side { min-width: 0; }
-    .settings-side > h1 { margin: 0; font-size: 20px; line-height: 1.2; letter-spacing: -.025em; }
-    .settings-side > p { margin: 3px 0 10px; color: var(--muted); font-size: 12px; }
     .settings-nav { position: sticky; top: 0; align-self: start; }
     .settings-nav nav { display: grid; gap: 3px; }
     .settings-nav button { width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; text-align: left; }
@@ -596,12 +592,16 @@
 
     <main class="content" id="main">
       <section class="page" id="page-inbox" data-page-panel aria-labelledby="inbox-title">
+        <div class="page-title-bar">
+          <div class="page-title-group">
+            <h1 id="inbox-title">Inbox</h1>
+            <p><strong class="title-stat">24</strong> open conversations · <strong class="title-stat">6</strong> unassigned</p>
+          </div>
+          <button class="icon-btn" type="button" aria-label="Filter conversations"><svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg></button>
+        </div>
         <div class="inbox-layout">
           <section class="panel list-panel" aria-label="Conversation list">
-            <div class="inbox-page-head">
-              <h1 id="inbox-title">Inbox</h1>
-              <button class="icon-btn" type="button" aria-label="Filter conversations"><svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg></button>
-            </div>
+            <div class="panel-head"><h2>Conversations</h2><span class="hint">24</span></div>
             <div class="list-toolbar">
               <button class="chip" type="button" aria-pressed="true">All<span class="chip-count">24</span></button>
               <button class="chip" type="button" aria-pressed="false">Mine</button>
@@ -695,8 +695,8 @@
       </section>
 
       <section class="page" id="page-chat" data-page-panel aria-labelledby="chat-title" hidden>
-        <div class="reports-toolbar chat-toolbar">
-          <div class="chat-title-group">
+        <div class="page-title-bar">
+          <div class="page-title-group">
             <h1 id="chat-title-header">Live chat</h1>
             <p><strong class="title-stat">3</strong> active conversations · <strong class="title-stat">1</strong> waiting over <strong class="title-stat">1</strong> minute</p>
           </div>
@@ -744,11 +744,14 @@
       </section>
 
       <section class="page scrollable" id="page-reports" data-page-panel aria-labelledby="reports-title" hidden>
-        <div class="page-inner">
-          <div class="reports-toolbar">
-            <div><h1 id="reports-title">Reports</h1><p>How the team handled conversations over the last 30 days.</p></div>
-            <span class="segmented" aria-label="Date range"><button type="button" aria-pressed="false">7 days</button><button type="button" aria-pressed="true">30 days</button><button type="button" aria-pressed="false">90 days</button></span>
+        <div class="page-title-bar">
+          <div class="page-title-group">
+            <h1 id="reports-title">Reports</h1>
+            <p>How the team handled conversations over the last 30 days.</p>
           </div>
+          <span class="segmented" aria-label="Date range"><button type="button" aria-pressed="false">7 days</button><button type="button" aria-pressed="true">30 days</button><button type="button" aria-pressed="false">90 days</button></span>
+        </div>
+        <div class="page-inner">
           <div class="stats">
             <div class="panel stat"><span class="stat-label">First response time</span><strong class="stat-value">18m</strong><div class="stat-delta">↓ 14% vs previous period</div></div>
             <div class="panel stat"><span class="stat-label">Resolution rate</span><strong class="stat-value">87%</strong><div class="stat-delta">↑ 3 pts vs previous period</div></div>
@@ -792,10 +795,14 @@
       </section>
 
       <section class="page scrollable" id="page-settings" data-page-panel aria-labelledby="settings-title" hidden>
-        <div class="settings-layout" style="padding-bottom:28px">
-          <div class="settings-side">
+        <div class="page-title-bar">
+          <div class="page-title-group">
             <h1 id="settings-title">Settings</h1>
             <p>Manage your workspace defaults and agent notifications.</p>
+          </div>
+        </div>
+        <div class="settings-layout" style="padding-bottom:28px">
+          <div class="settings-side">
             <nav class="settings-nav" aria-label="Settings sections"><button type="button" aria-current="true">General</button><button type="button">Channels</button><button type="button">Team</button><button type="button">Automations</button><button type="button">Notifications</button><button type="button">Billing</button></nav>
           </div>
           <div class="settings-stack">

@@ -199,7 +199,7 @@
     .page { height: 100%; }
     .page:not(.scrollable) { display: flex; flex-direction: column; }
     .page.scrollable { overflow: auto; scrollbar-gutter: stable; }
-    .page-inner { flex: none; padding: 10px 12px 8px; }
+    .page-inner { flex: none; padding: 10px; }
     .list-toolbar { display: flex; align-items: center; gap: 5px; padding: 7px 9px; }
     .list-toolbar .toolbar-spacer { flex: 1; min-width: 4px; }
     .list-toolbar .icon-btn { width: 30px; height: 30px; }
@@ -364,8 +364,14 @@
     .recent-list a:hover { color: var(--primary); }
     .recent-list span { display: block; margin-top: 3px; color: var(--muted); font-family: var(--font-mono); font-size: 12px; font-weight: 400; }
 
-    .chat-layout { flex: 1; display: grid; grid-template-columns: 230px minmax(390px, 1fr) 260px; gap: 8px; min-height: 0; padding: 0 12px 12px; }
-    .chat-list { overflow: hidden; }
+    .chat-layout { flex: 1; display: grid; grid-template-columns: 345px minmax(390px, 1fr) 280px; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-height: 0; padding: 10px; }
+    .chat-layout > .chat-list { grid-row: 1 / span 2; }
+    .chat-layout > .chat-main,
+    .chat-layout > .assistant-panel { grid-row: 2; }
+    .chat-list { display: flex; flex-direction: column; overflow: hidden; }
+    .chat-list .inbox-page-head { padding: 8px 12px 4px; }
+    .chat-list .inbox-page-head h2 { margin: 0; font-size: 20px; line-height: 1.2; letter-spacing: -.025em; }
+    .chat-list .inbox-page-head .btn { min-height: 30px; }
     .chat-list-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: inherit; text-align: left; }
     .chat-list-item:hover { background: var(--surface-2); }
     .chat-list-item[aria-current="true"] { background: var(--primary-soft); }
@@ -398,6 +404,9 @@
     .suggestion span { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; }
     .summary { margin: 0; color: var(--ink-soft); font-size: 13px; line-height: 1.6; }
 
+    .reports-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .reports-toolbar h1 { margin: 0; font-size: 20px; line-height: 1.2; letter-spacing: -.025em; }
+    .reports-toolbar p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
     .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
     .stat { padding: 14px; }
     .stat-label { color: var(--muted); font-size: 13px; }
@@ -425,7 +434,10 @@
     th { color: var(--muted); font-weight: 600; }
     td.num { font-family: var(--font-mono); text-align: right; }
 
-    .settings-layout { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 16px; }
+    .settings-layout { display: grid; grid-template-columns: 345px minmax(0, 1fr); gap: 8px; padding: 10px; }
+    .settings-side { min-width: 0; }
+    .settings-side > h1 { margin: 0; font-size: 20px; line-height: 1.2; letter-spacing: -.025em; }
+    .settings-side > p { margin: 3px 0 10px; color: var(--muted); font-size: 12px; }
     .settings-nav { position: sticky; top: 0; align-self: start; }
     .settings-nav nav { display: grid; gap: 3px; }
     .settings-nav button { width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; text-align: left; }
@@ -475,7 +487,7 @@
     @media (max-width: 1180px) {
       .inbox-layout { grid-template-columns: 330px minmax(360px, 1fr); }
       .context-panel { display: none; }
-      .chat-layout { grid-template-columns: 210px minmax(380px, 1fr); }
+      .chat-layout { grid-template-columns: 320px minmax(360px, 1fr); }
       .assistant-panel { display: none; }
     }
     @media (max-width: 960px) {
@@ -486,10 +498,10 @@
       .side-item .count { position: absolute; right: 4px; top: 3px; min-width: 16px; padding: 0 4px; font-size: 12px; }
       .topbar { gap: 12px; padding: 0 14px; }
       .workspace-pill { display: none; }
-      .page-inner { padding: 12px; }
+      .page-inner { padding: 10px; }
       .inbox-layout { padding: 10px; }
       .chat-layout { padding: 0 12px 12px; }
-      .settings-layout { grid-template-columns: 160px minmax(0, 1fr); }
+      .settings-layout { grid-template-columns: 260px minmax(0, 1fr); }
     }
     @media (max-width: 760px) {
       body { overflow: auto; }
@@ -684,10 +696,12 @@
       </section>
 
       <section class="page" id="page-chat" data-page-panel aria-labelledby="chat-title" hidden>
-        <div class="page-inner"><div class="page-head"><div><h1 id="chat-title-header">Live chat</h1><p>3 active conversations · 1 waiting over 1 minute</p></div><div class="page-actions"><button class="btn primary" type="button"><svg class="icon sm" aria-hidden="true"><use href="#i-plus"/></svg> Start chat</button></div></div></div>
         <div class="chat-layout">
           <section class="panel chat-list" aria-label="Active chats">
-            <div class="panel-head"><h2>Active</h2><span class="hint">3</span></div>
+            <div class="inbox-page-head">
+              <h2>Live chat</h2>
+              <button class="btn primary" type="button"><svg class="icon sm" aria-hidden="true"><use href="#i-plus"/></svg> Start chat</button>
+            </div>
             <button class="chat-list-item" type="button" aria-current="true"><span class="avatar blue">EW</span><span><strong>Eli Moore</strong><span>Is the team inbox in Standard?</span></span></button>
             <button class="chat-list-item" type="button"><span class="avatar amber">JL</span><span><strong>Eli</strong><span>Can I import contacts?</span></span></button>
             <button class="chat-list-item" type="button"><span class="avatar">SN</span><span><strong>Amara</strong><span>Thanks, that worked.</span></span></button>
@@ -728,7 +742,10 @@
 
       <section class="page scrollable" id="page-reports" data-page-panel aria-labelledby="reports-title" hidden>
         <div class="page-inner">
-          <div class="page-head"><div><h1 id="reports-title">Reports</h1><p>How the team handled conversations over the last 30 days.</p></div><div class="segmented" aria-label="Date range"><button type="button" aria-pressed="false">7 days</button><button type="button" aria-pressed="true">30 days</button><button type="button" aria-pressed="false">90 days</button></div></div>
+          <div class="reports-toolbar">
+            <div><h1 id="reports-title">Reports</h1><p>How the team handled conversations over the last 30 days.</p></div>
+            <span class="segmented" aria-label="Date range"><button type="button" aria-pressed="false">7 days</button><button type="button" aria-pressed="true">30 days</button><button type="button" aria-pressed="false">90 days</button></span>
+          </div>
           <div class="stats">
             <div class="panel stat"><span class="stat-label">First response time</span><strong class="stat-value">18m</strong><div class="stat-delta">↓ 14% vs previous period</div></div>
             <div class="panel stat"><span class="stat-label">Resolution rate</span><strong class="stat-value">87%</strong><div class="stat-delta">↑ 3 pts vs previous period</div></div>
@@ -772,9 +789,12 @@
       </section>
 
       <section class="page scrollable" id="page-settings" data-page-panel aria-labelledby="settings-title" hidden>
-        <div class="page-inner"><div class="page-head"><div><h1 id="settings-title">Settings</h1><p>Manage your workspace defaults and agent notifications.</p></div></div></div>
         <div class="settings-layout" style="padding-bottom:28px">
-          <nav class="settings-nav" aria-label="Settings sections"><button type="button" aria-current="true">General</button><button type="button">Channels</button><button type="button">Team</button><button type="button">Automations</button><button type="button">Notifications</button><button type="button">Billing</button></nav>
+          <div class="settings-side">
+            <h1 id="settings-title">Settings</h1>
+            <p>Manage your workspace defaults and agent notifications.</p>
+            <nav class="settings-nav" aria-label="Settings sections"><button type="button" aria-current="true">General</button><button type="button">Channels</button><button type="button">Team</button><button type="button">Automations</button><button type="button">Notifications</button><button type="button">Billing</button></nav>
+          </div>
           <div class="settings-stack">
             <section class="panel settings-card"><h2>Workspace details</h2><p>These details appear in replies, the help center, and customer notifications.</p><div class="form-grid">
               <div class="field"><label for="workspaceName">Workspace name</label><input id="workspaceName" type="text" value="Northstar Support"><span class="help">Used in email headers and the help center.</span></div>

@@ -21,3 +21,42 @@ export const containsQuoteMarkers = (html) => {
   if (!html) return false
   return QUOTE_MARKERS.some((marker) => html.includes(marker))
 }
+
+// The raw-HTML counterparts of the .hide-quoted-text rules. Elements in
+// QUOTE_CONTAINERS hide themselves; elements in QUOTE_SPLITTERS also hide
+// every following sibling.
+const QUOTE_CONTAINERS = [
+  'blockquote',
+  '[class*="yahoo_quoted"]',
+  '[class*="gmail_quote_container"]',
+  '[class*="protonmail_quote"]'
+]
+
+const QUOTE_SPLITTERS = [
+  '[id$="divRplyFwdMsg"]',
+  '[id$="appendonsend"]',
+  '[id$="OLK_SRC_BODY_SECTION"]',
+  '[class*="OutlookMessageHeader"]'
+]
+
+// A reply whose entire body is quoted history renders as an empty bubble
+// once the quote is hidden. Callers use this to start such messages
+// expanded, so the quoted image or text is still visible.
+export const isQuoteOnly = (html) => {
+  if (!html || !containsQuoteMarkers(html)) return false
+
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.querySelectorAll(QUOTE_CONTAINERS.join(',')).forEach((el) => el.remove())
+  for (const selector of QUOTE_SPLITTERS) {
+    doc.querySelectorAll(selector).forEach((marker) => {
+      for (let node = marker; node;) {
+        const next = node.nextSibling
+        node.remove()
+        node = next
+      }
+    })
+  }
+
+  const text = (doc.body.textContent || '').trim()
+  return text === '' && !doc.body.querySelector('img, picture, video, audio')
+}

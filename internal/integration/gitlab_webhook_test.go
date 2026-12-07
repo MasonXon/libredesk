@@ -68,6 +68,11 @@ func (f *fakeWebhookConversationStore) SendPrivateNote(_ []mmodels.Media, _ int,
 	return cmodels.Message{}, nil
 }
 
+func (f *fakeWebhookConversationStore) SendRedactionAuditNote(_ int, _ string, content string) (cmodels.Message, error) {
+	f.notes = append(f.notes, content)
+	return cmodels.Message{}, nil
+}
+
 func (f *fakeWebhookConversationStore) QueueReply(_ []mmodels.Media, _, _, _ int, _, content string, to, _, _ []string, _ string, _ map[string]interface{}) (cmodels.Message, error) {
 	f.replies = append(f.replies, webhookReply{content: content, to: to})
 	return cmodels.Message{}, nil

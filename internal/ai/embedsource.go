@@ -178,6 +178,9 @@ func (m *Manager) runEmbedJob(fn func(baseURL, model string, dimensions int)) {
 		if err != nil {
 			return
 		}
+		if !providerConfigured(cfg) {
+			return
+		}
 		fn(cfg.BaseURL, cfg.Model, cfg.Dimensions)
 	}()
 }

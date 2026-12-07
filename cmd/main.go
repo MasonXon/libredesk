@@ -295,6 +295,7 @@ func main() {
 	automation.SetSystemUserID(systemUser.ID)
 	conversation.SetAIAgent(aiAgent)
 	conversation.SetClassifier(classifierManager)
+	conversation.SetOutboundRedactor(integrationManager)
 
 	waClient := initWhatsAppClient()
 	waTemplates := initWhatsAppTemplates(db, i18n, waClient, inbox)

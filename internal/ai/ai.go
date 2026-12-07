@@ -46,7 +46,6 @@ var (
 	htmlTagRe = regexp.MustCompile(`(?i)</?[a-z][a-z0-9]*(\s[^>]*)?/?>`)
 
 	ErrInvalidAPIKey       = errors.New("invalid API Key")
-	ErrApiKeyNotSet        = errors.New("api Key not set")
 	ErrRateLimited         = errors.New("rate limited by AI provider")
 	ErrProviderUnavailable = errors.New("AI provider unavailable")
 )
@@ -492,6 +491,11 @@ func (m *Manager) getProviderClient(providerType string) (ProviderClient, error)
 	if err != nil {
 		return nil, err
 	}
+	// An all-empty provider would otherwise post to the default OpenAI host
+	// without a key, leaking the text and failing late.
+	if !providerConfigured(cfg) {
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("ai.providerUnavailable"), nil)
+	}
 	return NewOpenAIClient(cfg, m.lo, m.providerHTTPClient, m.WorkspaceLocation()), nil
 }
 
@@ -502,9 +506,6 @@ func (m *Manager) providerError(err error) error {
 	if errors.Is(err, ErrInvalidAPIKey) {
 		m.lo.Error("invalid provider API key")
 		return envelope.NewError(envelope.InputError, m.i18n.T("ai.invalidAPIKey"), nil)
-	}
-	if errors.Is(err, ErrApiKeyNotSet) {
-		return envelope.NewError(envelope.InputError, m.i18n.T("ai.apiKeyNotSet"), nil)
 	}
 	if errors.Is(err, ErrRateLimited) {
 		m.lo.Error("rate limited by AI provider", "error", err)
@@ -524,10 +525,13 @@ func (m *Manager) providerError(err error) error {
 
 // testProviderError surfaces the provider's own error message so the admin can act on it.
 func (m *Manager) testProviderError(err error) error {
-	if errors.Is(err, ErrApiKeyNotSet) {
-		return envelope.NewError(envelope.InputError, m.i18n.T("ai.apiKeyNotSet"), nil)
-	}
 	return envelope.NewError(envelope.InputError, capProviderErrorMessage(err), nil)
+}
+
+// providerConfigured reports whether a provider has enough identity to be used.
+// Local OpenAI-compatible services usually have a base URL and model but no key.
+func providerConfigured(cfg models.ProviderConfig) bool {
+	return cfg.Model != "" || cfg.BaseURL != "" || cfg.APIKey != ""
 }
 
 func capProviderErrorMessage(err error) string {

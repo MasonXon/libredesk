@@ -352,6 +352,10 @@ func (m *Manager) getProviderClientByID(id int) (ProviderClient, error) {
 		}
 		cfg.APIKey = decrypted
 	}
+	// An all-empty provider would post the content to the default OpenAI host without a key.
+	if !providerConfigured(cfg) {
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("ai.providerUnavailable"), nil)
+	}
 	return NewOpenAIClient(cfg, m.lo, m.providerHTTPClient, m.WorkspaceLocation()), nil
 }
 

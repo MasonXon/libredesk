@@ -323,8 +323,8 @@ func (m *Manager) reconcile(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	// The API key is stored encrypted, so a non-empty value is enough to know a provider is configured.
-	if cfg.APIKey == "" {
+	// Local providers often need only a base URL and model, so any of the three identifies a configured provider.
+	if !providerConfigured(cfg) {
 		return
 	}
 

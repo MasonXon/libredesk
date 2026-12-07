@@ -115,10 +115,6 @@ func (o *OpenAIClient) SendPrompt(ctx context.Context, payload models.PromptPayl
 
 // SendChatCompletion posts a chat completion, optionally advertising tools.
 func (o *OpenAIClient) SendChatCompletion(ctx context.Context, payload models.ChatCompletionPayload) (models.ChatCompletionResult, error) {
-	if o.cfg.APIKey == "" {
-		return models.ChatCompletionResult{}, ErrApiKeyNotSet
-	}
-
 	model := o.cfg.Model
 	if model == "" {
 		model = defaultCompletionModel
@@ -196,9 +192,6 @@ func (o *OpenAIClient) GetEmbeddings(ctx context.Context, text string) ([]float3
 
 // GetEmbeddingsBatch returns embedding vectors for all texts in a single request.
 func (o *OpenAIClient) GetEmbeddingsBatch(ctx context.Context, texts []string) ([][]float32, error) {
-	if o.cfg.APIKey == "" {
-		return nil, ErrApiKeyNotSet
-	}
 	if len(texts) == 0 {
 		return nil, nil
 	}
@@ -355,7 +348,9 @@ func (o *OpenAIClient) doRequest(ctx context.Context, path string, bodyBytes []b
 	if err != nil {
 		return nil, 0, false, fmt.Errorf("creating request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+o.cfg.APIKey)
+	if o.cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+o.cfg.APIKey)
+	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := o.client.Do(req)

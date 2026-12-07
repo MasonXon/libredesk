@@ -500,4 +500,27 @@ func TestIntegrationDetailBackfillsLegacyOutboundTarget(t *testing.T) {
 	if detail.OutboundRepository != "acme/legacy" {
 		t.Fatalf("outbound repository = %q, want acme/legacy", detail.OutboundRepository)
 	}
+
+	row.Provider = "gitlab"
+	row.Config = json.RawMessage(`{
+		"inbound_enabled":false,
+		"outbound_enabled":true,
+		"projects":["team/legacy"],
+		"outbound_project":"team/chosen"
+	}`)
+	detail = integrationDetailFrom(app, row)
+	if detail.OutboundProject != "team/chosen" {
+		t.Fatalf("outbound project = %q, want the configured team/chosen", detail.OutboundProject)
+	}
+
+	row.Config = json.RawMessage(`{
+		"inbound_enabled":true,
+		"outbound_enabled":false,
+		"projects":["team/legacy"],
+		"outbound_project":""
+	}`)
+	detail = integrationDetailFrom(app, row)
+	if detail.OutboundProject != "" {
+		t.Fatalf("outbound project = %q, want it empty for a pure inbound instance", detail.OutboundProject)
+	}
 }

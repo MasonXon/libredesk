@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/abhinavxd/libredesk/internal/ai/models"
+	"github.com/abhinavxd/libredesk/internal/envelope"
 )
 
 const (
@@ -50,6 +51,10 @@ func (m *Manager) newAgentRun(systemPrompt string, history []models.ChatMessage,
 	cfg, err := m.getProviderConfig(models.ProviderTypeCompletion)
 	if err != nil {
 		return nil, err
+	}
+	// An all-empty provider would post the prompt to the default OpenAI host without a key.
+	if !providerConfigured(cfg) {
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("ai.providerUnavailable"), nil)
 	}
 	client := NewOpenAIClient(cfg, m.lo, m.providerHTTPClient, m.WorkspaceLocation())
 	systemPrompt += "\n\n" + historyTimestampPrompt

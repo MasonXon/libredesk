@@ -380,6 +380,16 @@ func (m *Message) IsContinuityMessage() bool {
 	return isContinuity
 }
 
+// IsRedactionAudit returns true if the message is the outbound redaction audit note.
+func (m *Message) IsRedactionAudit() bool {
+	var meta map[string]any
+	if err := json.Unmarshal([]byte(m.Meta), &meta); err != nil {
+		return false
+	}
+	isAudit, _ := meta["redaction_audit"].(bool)
+	return isAudit
+}
+
 // SendFrom returns the immutable sender address stored for an outgoing message.
 func (m *Message) SendFrom() string { return metaString(m.Meta, "send_from") }
 
@@ -399,6 +409,17 @@ func (m *Message) IsAutomated() bool {
 	}
 	isAutomated, _ := meta["is_automated"].(bool)
 	return isAutomated
+}
+
+// IsRedactionDone reports whether the message was already redacted before it
+// was queued, so the send path must not run the model over it again.
+func (m *Message) IsRedactionDone() bool {
+	var meta map[string]any
+	if err := json.Unmarshal([]byte(m.Meta), &meta); err != nil {
+		return false
+	}
+	done, _ := meta["redaction_done"].(bool)
+	return done
 }
 
 // csatMeta unmarshals the message meta and returns the map and whether is_csat is true.

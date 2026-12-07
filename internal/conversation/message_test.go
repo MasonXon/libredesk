@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -130,6 +131,145 @@ func TestAIConversationMessagesFilterBeforePagination(t *testing.T) {
 				t.Fatalf("generic total lost surveys: %#v", all)
 			}
 		})
+	}
+}
+
+type fakeOutboundRedaction struct {
+	replyCalls   int
+	historyCalls int
+	closed       bool
+}
+
+func (r *fakeOutboundRedaction) RedactReply(content string) string {
+	r.replyCalls++
+	return "redacted:" + content
+}
+
+func (r *fakeOutboundRedaction) RedactHistory(content string) string {
+	r.historyCalls++
+	return "redacted:" + content
+}
+
+func (r *fakeOutboundRedaction) Close() {
+	r.closed = true
+}
+
+type fakeOutboundRedactor struct {
+	prepareCalls int
+	prepareErr   error
+	session      *fakeOutboundRedaction
+}
+
+func (r *fakeOutboundRedactor) PrepareOutboundRedaction(_ context.Context, _ string) (models.OutboundRedaction, error) {
+	r.prepareCalls++
+	if r.prepareErr != nil {
+		return nil, r.prepareErr
+	}
+	if r.session == nil {
+		r.session = &fakeOutboundRedaction{}
+	}
+	return r.session, nil
+}
+
+func TestRedactOutgoingContent(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	for _, tc := range []struct {
+		name         string
+		channel      string
+		redactor     *fakeOutboundRedactor
+		meta         string
+		want         string
+		wantPrepares int
+		wantReplies  int
+	}{
+		{name: "email", channel: inbox.ChannelEmail, redactor: &fakeOutboundRedactor{}, want: "redacted:secret", wantPrepares: 1, wantReplies: 1},
+		{name: "non-email", channel: inbox.ChannelLiveChat, redactor: &fakeOutboundRedactor{}, want: "secret"},
+		{name: "nil redactor", channel: inbox.ChannelEmail, want: "secret"},
+		{name: "prepare error", channel: inbox.ChannelEmail, redactor: &fakeOutboundRedactor{prepareErr: errors.New("boom")}, want: "secret", wantPrepares: 1},
+		{name: "already redacted", channel: inbox.ChannelEmail, redactor: &fakeOutboundRedactor{}, meta: `{"redaction_done":true}`, want: "secret"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Manager{lo: &lo}
+			if tc.redactor != nil {
+				m.outboundRedactor = tc.redactor
+			}
+			message := &models.Message{Content: "secret", Meta: json.RawMessage(tc.meta)}
+			m.prepareOutboundRedaction(context.Background(), tc.channel, message)
+			if message.Content != tc.want {
+				t.Fatalf("content = %q, want %q", message.Content, tc.want)
+			}
+			if tc.redactor == nil {
+				return
+			}
+			if tc.redactor.prepareCalls != tc.wantPrepares {
+				t.Fatalf("prepare calls = %d, want %d", tc.redactor.prepareCalls, tc.wantPrepares)
+			}
+			replyCalls := 0
+			if tc.redactor.session != nil {
+				replyCalls = tc.redactor.session.replyCalls
+			}
+			if replyCalls != tc.wantReplies {
+				t.Fatalf("reply redactions = %d, want %d", replyCalls, tc.wantReplies)
+			}
+		})
+	}
+}
+
+func TestPreviousMessagesRedactsOutgoingOnly(t *testing.T) {
+	db := testutil.NewDB(t, "outbound_redaction_history")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t)}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+
+	var contactID, agentID, inboxID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, email, first_name, last_name)
+		VALUES ('contact', 'contact@example.com', 'Contact', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&agentID, `INSERT INTO users (type, email, first_name, last_name)
+		VALUES ('agent', 'agent@example.com', 'Agent', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Support', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var conversationID int
+	var conversationUUID string
+	if err := db.QueryRow(`INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses LIMIT 1)) RETURNING id, uuid`,
+		contactID, inboxID).Scan(&conversationID, &conversationUUID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO conversation_messages
+		(conversation_id, type, status, sender_id, sender_type, content, text_content, content_type, meta)
+		VALUES ($1, 'incoming', 'received', $2, 'contact', 'alice@example.com', 'alice@example.com', 'text', '{}')`,
+		conversationID, contactID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO conversation_messages
+		(conversation_id, type, status, sender_id, sender_type, content, text_content, content_type, meta)
+		VALUES ($1, 'outgoing', 'sent', $2, 'agent', 'bob@example.com', 'bob@example.com', 'text', '{"to":["contact@example.com"]}')`,
+		conversationID, agentID); err != nil {
+		t.Fatal(err)
+	}
+
+	redaction := &fakeOutboundRedaction{}
+	rows := m.previousMessagesData(conversationID, 1<<30, redaction)
+	if len(rows) != 2 {
+		t.Fatalf("previous messages = %d, want 2", len(rows))
+	}
+	for _, row := range rows {
+		if row.IsIncoming && row.Content != "alice@example.com" {
+			t.Fatalf("incoming history was redacted: %q", row.Content)
+		}
+		if !row.IsIncoming && row.Content != "redacted:bob@example.com" {
+			t.Fatalf("outgoing history = %q, want redacted", row.Content)
+		}
+	}
+	if redaction.historyCalls != 1 {
+		t.Fatalf("history redactions = %d, want 1", redaction.historyCalls)
 	}
 }
 

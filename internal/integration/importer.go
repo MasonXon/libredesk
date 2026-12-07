@@ -61,7 +61,7 @@ func (m *Manager) importGitLabNote(ctx context.Context, cfg Config, mapping mode
 		to = []string{conv.Contact.Email.String}
 	}
 	if len(to) > 0 {
-		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, content, to, nil, nil, "", map[string]any{})
+		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, content, to, nil, nil, "", map[string]any{"redaction_done": true})
 	} else {
 		_, err = m.convo.SendPrivateNote(nil, actor.ID, conv.UUID, content, nil)
 	}
@@ -108,7 +108,7 @@ func (m *Manager) importGitHubComment(ctx context.Context, cfg Config, mapping m
 		to = []string{conv.Contact.Email.String}
 	}
 	if len(to) > 0 {
-		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, content, to, nil, nil, "", map[string]any{})
+		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, content, to, nil, nil, "", map[string]any{"redaction_done": true})
 	} else {
 		_, err = m.convo.SendPrivateNote(nil, actor.ID, conv.UUID, content, nil)
 	}

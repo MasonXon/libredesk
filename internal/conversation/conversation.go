@@ -129,6 +129,7 @@ type Manager struct {
 	subjectRefFormat           string
 	aiAgent                    AIAgentEngine
 	classifier                 Classifier
+	outboundRedactor           OutboundRedactor
 }
 
 type replyNotificationGroup struct {
@@ -159,6 +160,16 @@ type Classifier interface {
 // SetClassifier wires the AI classifier after construction to avoid an import cycle.
 func (c *Manager) SetClassifier(cl Classifier) {
 	c.classifier = cl
+}
+
+// OutboundRedactor removes customer identifiers from a reply before it reaches the customer.
+type OutboundRedactor interface {
+	PrepareOutboundRedaction(ctx context.Context, conversationUUID string) (models.OutboundRedaction, error)
+}
+
+// SetOutboundRedactor wires outbound redaction after construction to avoid an import cycle.
+func (c *Manager) SetOutboundRedactor(r OutboundRedactor) {
+	c.outboundRedactor = r
 }
 
 // WidgetConversationView represents the conversation data for widget clients

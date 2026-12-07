@@ -298,6 +298,40 @@ SELECT
 FROM integrations
 WHERE id = $1;
 
+-- name: get-conversation-redaction-integrations
+-- Instances whose mapped project or repository matches this conversation.
+-- A conversation without a matching mapping is left alone: the redaction
+-- rules belong to the integration that carries it, not to every customer.
+SELECT
+    i.id,
+    i.provider,
+    i.redaction_enabled,
+    i.redaction_terms,
+    i.ai_redaction_enabled,
+    i.ai_redaction_provider_id,
+    i.config
+FROM integrations i
+WHERE i.enabled
+  AND (i.redaction_enabled OR i.ai_redaction_enabled)
+  AND (
+    EXISTS (
+        SELECT 1
+        FROM integration_gitlab_issues g
+        WHERE g.conversation_uuid = $1
+          AND g.issue_iid > 0
+          AND i.provider = 'gitlab'
+          AND jsonb_exists(COALESCE(i.config->'projects', '[]'::jsonb), g.project)
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM integration_github_issues gh
+        WHERE gh.conversation_uuid = $1
+          AND i.provider = 'github'
+          AND jsonb_exists(COALESCE(i.config->'repositories', '[]'::jsonb), gh.repo)
+    )
+  )
+ORDER BY i.id;
+
 -- name: insert-integration
 INSERT INTO integrations (
     provider,

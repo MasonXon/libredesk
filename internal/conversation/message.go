@@ -157,7 +157,7 @@ func (m *Manager) MessageSenderWorker(ctx context.Context) {
 			if !ok {
 				return
 			}
-			m.sendOutgoingMessage(message)
+			m.sendOutgoingMessage(ctx, message)
 		}
 	}
 }
@@ -169,7 +169,7 @@ func (m *Manager) GetAIConversationMessages(conversationUUID string, page, pageS
 }
 
 // sendOutgoingMessage sends an outgoing message.
-func (m *Manager) sendOutgoingMessage(message models.Message) {
+func (m *Manager) sendOutgoingMessage(ctx context.Context, message models.Message) {
 	defer m.outgoingProcessingMessages.Delete(message.ID)
 
 	// Helper function to handle errors
@@ -188,8 +188,13 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 		return
 	}
 
+	redaction := m.prepareOutboundRedaction(ctx, inb.Channel(), &message)
+	if redaction != nil {
+		defer redaction.Close()
+	}
+
 	// Render content in template
-	if err := m.RenderMessageInTemplate(inb.Channel(), &message); err != nil {
+	if err := m.renderMessageInTemplate(inb.Channel(), &message, redaction); err != nil {
 		handleError(err, "error rendering content in template")
 		return
 	}
@@ -316,6 +321,10 @@ func (m *Manager) BuildTemplateData(conversationUUID string, senderID int) (map[
 }
 
 func (m *Manager) RenderMessageInTemplate(channel string, message *models.Message) error {
+	return m.renderMessageInTemplate(channel, message, nil)
+}
+
+func (m *Manager) renderMessageInTemplate(channel string, message *models.Message, redaction models.OutboundRedaction) error {
 	switch channel {
 	case inbox.ChannelEmail:
 		data, err := m.BuildTemplateData(message.ConversationUUID, message.SenderID)
@@ -326,7 +335,7 @@ func (m *Manager) RenderMessageInTemplate(channel string, message *models.Messag
 		content := m.emailTemplateContent(message, data)
 		isContinuity, _ := data["IsContinuityEmail"].(bool)
 		if !isContinuity && m.template.DefaultOutgoingEmailTemplateContains("PreviousMessages") {
-			data["PreviousMessages"] = m.previousMessagesData(message.ConversationID, message.ID)
+			data["PreviousMessages"] = m.previousMessagesData(message.ConversationID, message.ID, redaction)
 		}
 		message.Content, err = m.template.RenderEmailWithTemplate(data, content)
 		if err != nil {
@@ -359,8 +368,26 @@ func (m *Manager) emailTemplateContent(message *models.Message, data map[string]
 	return content + m.emailArticleReferences(message)
 }
 
+// prepareOutboundRedaction loads the redaction config once for the reply and
+// redacts the copy sent to the customer, leaving the stored text untouched.
+func (m *Manager) prepareOutboundRedaction(ctx context.Context, channel string, message *models.Message) models.OutboundRedaction {
+	if channel != inbox.ChannelEmail || m.outboundRedactor == nil || message.IsRedactionDone() {
+		return nil
+	}
+	redaction, err := m.outboundRedactor.PrepareOutboundRedaction(ctx, message.ConversationUUID)
+	if err != nil {
+		m.lo.Error("error preparing outbound redaction", "message_uuid", message.UUID, "conversation_uuid", message.ConversationUUID, "error", err)
+		return nil
+	}
+	if redaction == nil {
+		return nil
+	}
+	message.Content = redaction.RedactReply(message.Content)
+	return redaction
+}
+
 // previousMessagesData returns the conversation's earlier messages exchanged with the contact, newest first, with incoming reply chains removed.
-func (m *Manager) previousMessagesData(conversationID, messageID int) []previousMessage {
+func (m *Manager) previousMessagesData(conversationID, messageID int, redaction models.OutboundRedaction) []previousMessage {
 	out := []previousMessage{}
 	var rows []previousMessageRow
 	if err := m.q.GetPreviousMessages.Select(&rows, conversationID, messageID, maxPreviousMessages); err != nil {
@@ -374,6 +401,9 @@ func (m *Manager) previousMessagesData(conversationID, messageID int) []previous
 		}
 		if text == "" {
 			continue
+		}
+		if !r.IsIncoming && redaction != nil {
+			text = redaction.RedactHistory(text)
 		}
 		sender := umodels.User{FirstName: r.FirstName, LastName: r.LastName}
 		out = append(out, previousMessage{
@@ -575,6 +605,16 @@ func (m *Manager) RenderStaffTemplate(conversationUUID string, senderID int, con
 
 // SendPrivateNote inserts a private message in a conversation.
 func (m *Manager) SendPrivateNote(media []mmodels.Media, senderID int, conversationUUID, content string, mentions []models.MentionInput) (models.Message, error) {
+	return m.sendPrivateNote(media, senderID, conversationUUID, content, mentions, nil)
+}
+
+// SendRedactionAuditNote inserts the outbound redaction audit note. The meta
+// tag keeps the note from replacing the inbox list preview with audit text.
+func (m *Manager) SendRedactionAuditNote(senderID int, conversationUUID, content string) (models.Message, error) {
+	return m.sendPrivateNote(nil, senderID, conversationUUID, content, nil, map[string]any{"redaction_audit": true})
+}
+
+func (m *Manager) sendPrivateNote(media []mmodels.Media, senderID int, conversationUUID, content string, mentions []models.MentionInput, meta map[string]any) (models.Message, error) {
 	message := models.Message{
 		ConversationUUID: conversationUUID,
 		SenderID:         senderID,
@@ -586,6 +626,13 @@ func (m *Manager) SendPrivateNote(media []mmodels.Media, senderID int, conversat
 		ContentType:      models.ContentTypeHTML,
 		Private:          true,
 		Media:            media,
+	}
+	if len(meta) > 0 {
+		metaJSON, err := json.Marshal(meta)
+		if err != nil {
+			return models.Message{}, err
+		}
+		message.Meta = metaJSON
 	}
 	if err := m.InsertMessage(&message); err != nil {
 		return models.Message{}, err
@@ -818,14 +865,23 @@ func (m *Manager) AfterMessageInsert(message *models.Message, inlineUUIDs []stri
 			}
 		}
 
-		// Update conversation last message details (also conditionally updates last_interaction if not activity/private).
-		m.UpdateConversationLastMessage(message.ConversationID, message.ConversationUUID, lastMessage, message.SenderType, message.Type, message.Private, message.CreatedAt, message.SenderID)
+		// Audit notes annotate a reply; replacing the preview would show internal audit text in the inbox list.
+		if !message.IsRedactionAudit() {
+			// Update conversation last message details (also conditionally updates last_interaction if not activity/private).
+			m.UpdateConversationLastMessage(message.ConversationID, message.ConversationUUID, lastMessage, message.SenderType, message.Type, message.Private, message.CreatedAt, message.SenderID)
+		}
 
 		var convItem *models.ConversationListItem
 		if item, err := m.GetConversationListItem(message.ConversationUUID); err == nil {
 			convItem = &item
 		} else {
 			m.lo.Error("error fetching conversation list item for broadcast", "uuid", message.ConversationUUID, "error", err)
+		}
+		if message.IsRedactionAudit() {
+			lastMessage = ""
+			if convItem != nil {
+				lastMessage = convItem.LastMessage.String
+			}
 		}
 		m.BroadcastNewMessage(message, convItem, lastMessage)
 	}

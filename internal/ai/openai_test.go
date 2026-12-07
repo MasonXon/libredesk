@@ -111,6 +111,54 @@ func TestEmbeddingTokenLimit(t *testing.T) {
 	}
 }
 
+// TestAuthHeaderSentOnlyWhenKeySet covers local providers that run without a
+// key: the request must still succeed and omit the Authorization header.
+func TestAuthHeaderSentOnlyWhenKeySet(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		apiKey string
+		want   string
+	}{
+		{name: "no key", apiKey: "", want: ""},
+		{name: "key set", apiKey: "sk-test", want: "Bearer sk-test"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var auths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				auths = append(auths, r.Header.Get("Authorization"))
+				switch r.URL.Path {
+				case "/chat/completions":
+					w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+				case "/embeddings":
+					w.Write([]byte(`{"data":[{"index":0,"embedding":[0.1,0.2]}]}`))
+				}
+			}))
+			defer srv.Close()
+
+			lo := logf.New(logf.Opts{})
+			client := NewOpenAIClient(models.ProviderConfig{BaseURL: srv.URL, APIKey: tc.apiKey}, &lo, srv.Client(), time.UTC)
+
+			if _, err := client.SendChatCompletion(context.Background(), models.ChatCompletionPayload{
+				Messages: []models.ChatMessage{{Role: "user", Content: "hi"}},
+			}); err != nil {
+				t.Fatalf("chat completion: %v", err)
+			}
+			if _, err := client.GetEmbeddingsBatch(context.Background(), []string{"hi"}); err != nil {
+				t.Fatalf("embeddings: %v", err)
+			}
+
+			if len(auths) != 2 {
+				t.Fatalf("requests = %d, want 2", len(auths))
+			}
+			for _, got := range auths {
+				if got != tc.want {
+					t.Fatalf("Authorization = %q, want %q", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // Gemini 3 returns a thought signature in extra_content on each tool call and rejects the
 // next turn unless the assistant message replays it unchanged.
 func TestToolCallExtraContentRoundTrip(t *testing.T) {

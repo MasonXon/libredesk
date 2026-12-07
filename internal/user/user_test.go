@@ -33,6 +33,32 @@ func TestPasswordMismatchDoesNotLogApplicationError(t *testing.T) {
 	}
 }
 
+func TestAgentListIncludesTeams(t *testing.T) {
+	u, db := newTestManager(t)
+	var agentID int
+	if err := db.Get(&agentID, `INSERT INTO users (type, first_name, last_name, email) VALUES ('agent', 'Tess', '', 'tess@example.com') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var teamID int
+	if err := db.Get(&teamID, `INSERT INTO teams (name, conversation_assignment_type) VALUES ('Support', 'Manual') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO team_members (team_id, user_id) VALUES ($1, $2)`, teamID, agentID); err != nil {
+		t.Fatal(err)
+	}
+
+	agents, err := u.GetAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 1 {
+		t.Fatalf("GetAgents returned %d agents, want 1", len(agents))
+	}
+	if len(agents[0].Teams) != 1 || agents[0].Teams[0].Name != "Support" {
+		t.Fatalf("agent teams = %+v, want Support", agents[0].Teams)
+	}
+}
+
 func TestUserListCountMatchesFilteredPages(t *testing.T) {
 	u, db := newTestManager(t)
 	for n := 1; n <= 5; n++ {

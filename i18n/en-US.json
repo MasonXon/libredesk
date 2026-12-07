@@ -58,6 +58,7 @@
   "admin.agent.apiKey.warningMessage": "This secret will only be shown once. Make sure to copy it now.",
   "admin.agent.deleteConfirmation": "This will permanently delete the agent. Consider disabling the account instead.",
   "admin.agent.help": "Manage support agents, roles, permissions and teams.",
+  "admin.agent.teamStats": "Agents per team",
   "admin.ai.apiKeyPlaceholder": "Leave blank to remove the saved key",
   "admin.ai.autoFetchModels": "Auto-fetch",
   "admin.ai.fetchModelsHint": "Fill in the base URL and API key first.",

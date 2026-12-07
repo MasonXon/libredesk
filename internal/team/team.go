@@ -47,6 +47,7 @@ type queries struct {
 	UpdateTeam           *sqlx.Stmt `query:"update-team"`
 	DeleteTeam           *sqlx.Stmt `query:"delete-team"`
 	GetTeamMembers       *sqlx.Stmt `query:"get-team-members"`
+	GetTeamStats         *sqlx.Stmt `query:"get-team-stats"`
 	UpsertUserTeams      *sqlx.Stmt `query:"upsert-user-teams"`
 	UserBelongsToTeam    *sqlx.Stmt `query:"user-belongs-to-team"`
 }
@@ -154,6 +155,19 @@ func (u *Manager) Delete(id int) ([]int, error) {
 		ids = append(ids, m.ID)
 	}
 	return ids, nil
+}
+
+// GetStats returns every team with its member count, largest first.
+func (u *Manager) GetStats() ([]models.TeamStats, error) {
+	stats := make([]models.TeamStats, 0)
+	if err := u.q.GetTeamStats.Select(&stats); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return stats, nil
+		}
+		u.lo.Error("error fetching team stats", "error", err)
+		return stats, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return stats, nil
 }
 
 // GetUserTeams retrieves teams of a user by user ID.

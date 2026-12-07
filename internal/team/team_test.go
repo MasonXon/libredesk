@@ -1,6 +1,7 @@
 package team
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/testutil"
@@ -86,6 +87,46 @@ func TestGetAllCompactPagination(t *testing.T) {
 	}
 	if len(pastEnd) != 0 {
 		t.Fatalf("page past the end returned %d teams, want none", len(pastEnd))
+	}
+}
+
+func TestGetStatsCountsMembersLargestFirst(t *testing.T) {
+	mgr, db := newTestManager(t)
+	ids := seedTeams(t, db, "busy", "solo", "empty")
+
+	agents := make([]int, 0, 3)
+	for i := 0; i < 3; i++ {
+		var id int
+		if err := db.Get(&id, `INSERT INTO users (type, first_name, last_name) VALUES ('agent', $1, '') RETURNING id`, fmt.Sprintf("Agent %d", i)); err != nil {
+			t.Fatalf("seeding agent %d: %v", i, err)
+		}
+		agents = append(agents, id)
+	}
+	for _, m := range []struct{ team, user int }{
+		{ids["busy"], agents[0]},
+		{ids["busy"], agents[1]},
+		{ids["solo"], agents[2]},
+	} {
+		if _, err := db.Exec(`INSERT INTO team_members (team_id, user_id) VALUES ($1, $2)`, m.team, m.user); err != nil {
+			t.Fatalf("seeding team member: %v", err)
+		}
+	}
+
+	stats, err := mgr.GetStats()
+	if err != nil {
+		t.Fatalf("GetStats: %v", err)
+	}
+	if len(stats) != 3 {
+		t.Fatalf("GetStats returned %d teams, want 3 (zero-member teams included): %+v", len(stats), stats)
+	}
+	if stats[0].Name != "busy" || stats[0].Members != 2 {
+		t.Fatalf("first stat = %+v, want busy with 2 members", stats[0])
+	}
+	if stats[1].Name != "solo" || stats[1].Members != 1 {
+		t.Fatalf("second stat = %+v, want solo with 1 member", stats[1])
+	}
+	if stats[2].Name != "empty" || stats[2].Members != 0 {
+		t.Fatalf("third stat = %+v, want empty with 0 members", stats[2])
 	}
 }
 

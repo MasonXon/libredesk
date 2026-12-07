@@ -51,9 +51,11 @@ RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, iss
 
 -- name: take-gitlab-claim
 -- Takes over a stale claim (crashed import). The token comparison makes the
--- takeover atomic when several workers see the same stale row.
+-- takeover atomic when several workers see the same stale row. The project is
+-- rewritten too: the admin may have replaced it since the claim was made, and
+-- a pending claim must never pin the conversation to a project that is gone.
 UPDATE integration_gitlab_issues
-SET claim_token = $2, claimed_at = NOW(), updated_at = NOW()
+SET claim_token = $2, claimed_at = NOW(), updated_at = NOW(), project = $4
 WHERE conversation_uuid = $1 AND issue_iid = 0 AND claim_token = $3
 RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;

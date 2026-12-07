@@ -29,6 +29,14 @@ type TeamCompact struct {
 	Emoji null.String `db:"emoji" json:"emoji"`
 }
 
+// TeamStats is one team's member count, used by the admin team summary.
+type TeamStats struct {
+	ID      int         `db:"id" json:"id"`
+	Name    string      `db:"name" json:"name"`
+	Emoji   null.String `db:"emoji" json:"emoji"`
+	Members int         `db:"members" json:"members"`
+}
+
 type TeamMember struct {
 	ID                 int    `db:"id" json:"id"`
 	AvailabilityStatus string `db:"availability_status" json:"availability_status"`

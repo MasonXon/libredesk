@@ -182,6 +182,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 
 	// Teams.
 	g.GET("/api/v1/teams/compact", auth(handleGetTeamsCompact))
+	g.GET("/api/v1/teams/stats", auth(handleGetTeamStats))
 	g.GET("/api/v1/teams", perm(handleGetTeams, "teams:manage"))
 	g.GET("/api/v1/teams/{id}", perm(handleGetTeam, "teams:manage"))
 	g.POST("/api/v1/teams", perm(handleCreateTeam, "teams:manage"))

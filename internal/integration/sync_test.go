@@ -54,6 +54,44 @@ func TestGitLabNeedsAttrAdoptionOnlyWithoutMapping(t *testing.T) {
 	}
 }
 
+func TestGitLabTargetProject(t *testing.T) {
+	cfg := Config{
+		GitLabProjects:        []string{"team/project"},
+		GitLabOutboundProject: "team/project",
+	}
+
+	cases := []struct {
+		name    string
+		mapping *models.GitLabIssue
+		want    string
+	}{
+		{name: "no mapping uses the outbound project", want: "team/project"},
+		{
+			name:    "pending claim follows the outbound project even from another project",
+			mapping: &models.GitLabIssue{IssueIID: 0, Project: "old/project", ClaimToken: "t"},
+			want:    "team/project",
+		},
+		{
+			name:    "linked issue stays in its configured project",
+			mapping: &models.GitLabIssue{IssueIID: 7, Project: "team/project"},
+			want:    "team/project",
+		},
+		{
+			name:    "linked issue in a removed project is skipped",
+			mapping: &models.GitLabIssue{IssueIID: 7, Project: "old/project"},
+			want:    "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gitLabTargetProject(cfg, tc.mapping); got != tc.want {
+				t.Fatalf("gitLabTargetProject() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestGitLabIssueDescriptionCarriesMarker(t *testing.T) {
 	conv := cmodels.Conversation{UUID: "8f7e7f0e-1111-2222-3333-444455556666", ReferenceNumber: "ABC123"}
 	description := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文")

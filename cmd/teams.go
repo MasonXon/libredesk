@@ -42,6 +42,18 @@ func handleGetTeamsCompact(r *fastglue.Request) error {
 	return r.SendEnvelope(teams)
 }
 
+// handleGetTeamStats returns every team with its member count.
+func handleGetTeamStats(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+	)
+	stats, err := app.team.GetStats()
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(stats)
+}
+
 // handleGetTeam returns a single team.
 func handleGetTeam(r *fastglue.Request) error {
 	var (

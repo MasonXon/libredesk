@@ -237,6 +237,7 @@ const createTeam = (data) => http.post('/api/v1/teams', data, {
   }
 })
 const getTeamsCompact = (params) => http.get('/api/v1/teams/compact', { params })
+const getTeamStats = () => http.get('/api/v1/teams/stats')
 const deleteTeam = (id) => http.delete(`/api/v1/teams/${id}`)
 const updateUser = (id, data) =>
   http.put(`/api/v1/agents/${id}`, data, {
@@ -820,6 +821,7 @@ export default {
   updateStatus,
   deleteStatus,
   getTeamsCompact,
+  getTeamStats,
   getUsersCompact,
   getEmailNotificationSettings,
   updateEmailNotificationSettings,

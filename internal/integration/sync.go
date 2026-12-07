@@ -45,13 +45,7 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 		if err != nil {
 			m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
 		} else {
-			project := ""
-			switch {
-			case mapping == nil:
-				project = cfg.gitLabOutboundProject()
-			case slices.Contains(cfg.GitLabProjects, mapping.Project):
-				project = mapping.Project
-			}
+			project := gitLabTargetProject(cfg, mapping)
 			if project != "" {
 				gl := newGitLabClient(cfg, project)
 				m.syncTicketToGitLab(ctx, cfg, gl, conv, project)
@@ -142,12 +136,11 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
 		return
 	}
-	if existing != nil && existing.Project != project {
-		return
-	}
-	// A linked issue is the steady state. Adopting it again on every event would
-	// re-read its notes from the API and refresh a cursor that is already
-	// correct.
+	// A linked issue is the steady state and keeps its project: adopting it
+	// again on every event would re-read its notes from the API and refresh a
+	// cursor that is already correct. A pending claim, unlike a linked issue, may
+	// name a project the admin has since replaced; it is recovered below under
+	// the project now configured instead of being skipped forever.
 	if gitlabIssueLinked(existing) {
 		return
 	}
@@ -779,6 +772,20 @@ func gitlabIssueDescription(conv cmodels.Conversation, rootURL, subject, body st
 // mapping. A pending claim (issue_iid = 0) is not linked: it is recovered.
 func gitlabIssueLinked(issue *models.GitLabIssue) bool {
 	return issue != nil && issue.IssueIID > 0
+}
+
+// gitLabTargetProject picks the project a conversation should sync into. A
+// linked issue stays in its own project and is skipped when that project is no
+// longer configured; a conversation without one, or with only a pending claim,
+// follows the outbound project so a stale claim cannot block it forever.
+func gitLabTargetProject(cfg Config, mapping *models.GitLabIssue) string {
+	switch {
+	case mapping == nil || !gitlabIssueLinked(mapping):
+		return cfg.gitLabOutboundProject()
+	case slices.Contains(cfg.GitLabProjects, mapping.Project):
+		return mapping.Project
+	}
+	return ""
 }
 
 // gitlabNeedsAttrAdoption reports whether the issue URL stored on a conversation

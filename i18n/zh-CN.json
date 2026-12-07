@@ -58,6 +58,7 @@
   "admin.agent.apiKey.warningMessage": "此密钥仅显示一次。请确保立即复制。",
   "admin.agent.deleteConfirmation": "这将永久删除该客服。请考虑改为禁用该帐户。",
   "admin.agent.help": "管理支持客服、角色、权限和团队。",
+  "admin.agent.teamStats": "各团队人数",
   "admin.ai.apiKeyPlaceholder": "留空可移除已保存的密钥",
   "admin.ai.autoFetchModels": "自动获取",
   "admin.ai.fetchModelsHint": "请先填写基础 URL 和 API 密钥",

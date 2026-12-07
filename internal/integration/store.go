@@ -231,7 +231,7 @@ func (m *Manager) acquireGitLabClaim(conversationUUID, project string) (claim *m
 		return nil, false, false, err
 	}
 	if existing != nil {
-		return m.recoverGitLabClaim(existing)
+		return m.recoverGitLabClaim(existing, project)
 	}
 
 	token, err := newClaimToken()
@@ -249,15 +249,16 @@ func (m *Manager) acquireGitLabClaim(conversationUUID, project string) (claim *m
 		if err != nil || existing == nil {
 			return nil, false, false, err
 		}
-		return m.recoverGitLabClaim(existing)
+		return m.recoverGitLabClaim(existing, project)
 	}
 	return &inserted, true, false, nil
 }
 
-// recoverGitLabClaim takes over a stale, pending claim. A pending GitLab row
-// keeps its conversation UUID (the column is NOT NULL), so "not linked" is
-// issue_iid == 0 here instead of an empty UUID as on GitHub.
-func (m *Manager) recoverGitLabClaim(existing *models.GitLabIssue) (*models.GitLabIssue, bool, bool, error) {
+// recoverGitLabClaim takes over a stale, pending claim under the project being
+// synced now. A pending GitLab row keeps its conversation UUID (the column is
+// NOT NULL), so "not linked" is issue_iid == 0 here instead of an empty UUID as
+// on GitHub.
+func (m *Manager) recoverGitLabClaim(existing *models.GitLabIssue, project string) (*models.GitLabIssue, bool, bool, error) {
 	if existing.IssueIID > 0 {
 		return nil, false, false, nil
 	}
@@ -271,7 +272,7 @@ func (m *Manager) recoverGitLabClaim(existing *models.GitLabIssue) (*models.GitL
 	}
 
 	var claim models.GitLabIssue
-	if err := m.q.TakeGitLabClaim.Get(&claim, existing.ConversationUUID, token, existing.ClaimToken); err != nil {
+	if err := m.q.TakeGitLabClaim.Get(&claim, existing.ConversationUUID, token, existing.ClaimToken, project); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, false, false, nil
 		}

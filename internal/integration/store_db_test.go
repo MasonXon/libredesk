@@ -92,6 +92,45 @@ func TestGitLabClaimRecoveryKeepsBaseline(t *testing.T) {
 	}
 }
 
+// TestGitLabClaimRetargetsStaleProject covers an instance whose admin switched
+// the project: a pending claim made against the old project must be taken over
+// under the new one instead of blocking the conversation forever.
+func TestGitLabClaimRetargetsStaleProject(t *testing.T) {
+	m, db, conversationUUID := newStoreFixture(t, "gitlab_claim_retarget")
+	const (
+		oldProject = "old/project"
+		newProject = "new/project"
+	)
+
+	first, owned, _, err := m.acquireGitLabClaim(conversationUUID, oldProject)
+	if err != nil || !owned || first == nil || first.Project != oldProject {
+		t.Fatalf("first claim: claim=%+v owned=%v err=%v", first, owned, err)
+	}
+
+	// A live claim is still owned by its attempt, whatever project it names.
+	if claim, owned, _, err := m.acquireGitLabClaim(conversationUUID, newProject); err != nil || owned || claim != nil {
+		t.Fatalf("live claim taken over: claim=%+v owned=%v err=%v", claim, owned, err)
+	}
+
+	db.MustExec(`UPDATE integration_gitlab_issues
+		SET claimed_at = NOW() - interval '1 hour'
+		WHERE conversation_uuid = $1`, conversationUUID)
+
+	claim, owned, recovered, err := m.acquireGitLabClaim(conversationUUID, newProject)
+	if err != nil || !owned || !recovered || claim == nil {
+		t.Fatalf("retarget: claim=%+v owned=%v recovered=%v err=%v", claim, owned, recovered, err)
+	}
+	if claim.Project != newProject {
+		t.Fatalf("claim project = %q, want %q", claim.Project, newProject)
+	}
+
+	// The retargeted claim links the issue in the new project.
+	linked, err := m.insertGitLabIssue(conversationUUID, newProject, 9, "https://gitlab.example.com/new/project/-/issues/9", "opened", 0, claim.ClaimToken)
+	if err != nil || linked == nil || linked.Project != newProject {
+		t.Fatalf("link: issue=%+v err=%v", linked, err)
+	}
+}
+
 func TestListConversationsForOutboundDimensions(t *testing.T) {
 	m, db, _ := newStoreFixture(t, "outbound_trigger_dimensions")
 

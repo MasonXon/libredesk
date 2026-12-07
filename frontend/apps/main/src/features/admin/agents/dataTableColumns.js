@@ -58,6 +58,28 @@ export const createColumns = (t) => [
     }
   },
   {
+    id: 'teams',
+    accessorFn: (row) => (row.teams || []).map((team) => team.name).join(', '),
+    header: function () {
+      return h('div', null, t('globals.terms.team', 2))
+    },
+    cell: function ({ row }) {
+      const teams = row.original.teams || []
+      if (!teams.length) {
+        return h('span', { class: 'text-muted-foreground' }, '—')
+      }
+      return h(
+        'div',
+        { class: 'flex flex-wrap gap-1' },
+        teams.map((team) =>
+          h(Badge, { key: team.id, variant: 'secondary' }, () =>
+            `${team.emoji ? `${team.emoji} ` : ''}${team.name}`
+          )
+        )
+      )
+    }
+  },
+  {
     accessorKey: 'created_at',
     meta: { compact: true },
     enableGlobalFilter: false,

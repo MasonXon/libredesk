@@ -293,6 +293,86 @@ describe('Email Inbox Form Schema', () => {
         expect(() => schema.parse(withSmtp({ hello_hostname: 'desk.example.com' }))).not.toThrow()
     })
 
+    test('filters default to disabled with no rules', () => {
+        expect(schema.parse(validForm).filters).toEqual({ enabled: false, rules: [] })
+    })
+
+    test('null filter rules normalize to an empty list', () => {
+        expect(schema.parse({
+            ...validForm,
+            filters: { enabled: false, rules: null }
+        }).filters).toEqual({ enabled: false, rules: [] })
+    })
+
+    test('valid filters', () => {
+        expect(() => schema.parse({
+            ...validForm,
+            filters: {
+                enabled: true,
+                rules: [
+                    { enabled: true, field: 'from', header: '', operator: 'contains', value: 'spam.example' },
+                    { enabled: true, field: 'subject', header: '', operator: 'regex', value: '^invoice' },
+                    { enabled: true, field: 'header', header: 'X-Spam-Flag', operator: 'exists', value: '' }
+                ]
+            }
+        })).not.toThrow()
+    })
+
+    test('invalid filter field', () => {
+        expect(() => schema.parse({
+            ...validForm,
+            filters: { enabled: true, rules: [{ enabled: true, field: 'body', operator: 'contains', value: 'x' }] }
+        })).toThrow()
+    })
+
+    test('invalid filter operator', () => {
+        expect(() => schema.parse({
+            ...validForm,
+            filters: { enabled: true, rules: [{ enabled: true, field: 'from', operator: 'starts', value: 'x' }] }
+        })).toThrow()
+    })
+
+    test('header filter requires a header name', () => {
+        expect(() => schema.parse({
+            ...validForm,
+            filters: { enabled: true, rules: [{ enabled: true, field: 'header', header: '  ', operator: 'exists', value: '' }] }
+        })).toThrow()
+    })
+
+    test('filter value is required except for exists', () => {
+        expect(() => schema.parse({
+            ...validForm,
+            filters: { enabled: true, rules: [{ enabled: true, field: 'from', operator: 'equals', value: ' ' }] }
+        })).toThrow()
+        expect(() => schema.parse({
+            ...validForm,
+            filters: { enabled: true, rules: [{ enabled: true, field: 'from', operator: 'exists', value: '' }] }
+        })).not.toThrow()
+    })
+
+    test('domain filter rejects whitespace, at signs, and slashes', () => {
+        for (const value of ['spam example.com', 'spam@example.com', 'spam/example.com']) {
+            expect(() => schema.parse({
+                ...validForm,
+                filters: { enabled: true, rules: [{ enabled: true, field: 'from', operator: 'domain', value }] }
+            })).toThrow()
+        }
+    })
+
+    test('regex filter delegates expression validation to the backend', () => {
+        expect(() => schema.parse({
+            ...validForm,
+            filters: { enabled: true, rules: [{ enabled: true, field: 'subject', operator: 'regex', value: '(?i)^invoice' }] }
+        })).not.toThrow()
+    })
+
+    test('disabled filter rule skips conditional validation', () => {
+        expect(() => schema.parse({
+            ...validForm,
+            filters: { enabled: true, rules: [{ enabled: false, field: 'header', header: '', operator: 'equals', value: '' }] }
+        })).not.toThrow()
+    })
+
     test('empty object', () => {
         expect(() => schema.parse({})).toThrow()
     })

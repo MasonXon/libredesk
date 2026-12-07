@@ -409,6 +409,181 @@
             </div>
           </AccordionContent>
         </AccordionItem>
+        <AccordionItem value="filters" data-section="filters">
+          <AccordionTrigger type="button" class="hover:no-underline">
+            {{ $t('admin.inbox.filters.title') }}
+          </AccordionTrigger>
+          <AccordionContent force-mount class="space-y-4 pb-6 pt-1">
+            <FormField v-slot="{ componentField, handleChange, meta }" name="filters.enabled">
+              <FormItem>
+                <SwitchField
+                  :title="$t('admin.inbox.filters.enabled')"
+                  :description="$t('admin.inbox.filters.enabled.description')"
+                  :checked="componentField.modelValue"
+                  @update:checked="(v) => handleChange(v, meta.validated)"
+                />
+              </FormItem>
+            </FormField>
+            <p class="ui-description">{{ $t('admin.inbox.filters.description') }}</p>
+            <div v-show="form.values.filters?.enabled" class="space-y-3">
+              <p v-show="!filterRuleFields.length" class="text-sm text-muted-foreground">
+                {{ $t('admin.inbox.filters.empty') }}
+              </p>
+              <ul v-show="filterRuleFields.length" class="divide-y" role="list">
+                <li
+                  v-for="(rule, index) in filterRuleFields"
+                  :key="rule.key"
+                  data-filter-row
+                  class="py-3 first:pt-0 last:pb-0"
+                >
+                  <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
+                    <FormField
+                      v-slot="{ componentField, handleChange, meta }"
+                      :name="`filters.rules[${index}].enabled`"
+                    >
+                      <FormItem class="lg:col-span-1">
+                        <FormLabel class="sr-only">{{ $t('globals.terms.enabled') }}</FormLabel>
+                        <FormControl>
+                          <Switch
+                            :checked="componentField.modelValue"
+                            :aria-label="$t('globals.terms.enabled')"
+                            @update:checked="(v) => handleChange(v, meta.validated)"
+                          />
+                        </FormControl>
+                      </FormItem>
+                    </FormField>
+                    <FormField
+                      v-slot="{ componentField, handleChange, meta }"
+                      :name="`filters.rules[${index}].field`"
+                    >
+                      <FormItem class="lg:col-span-2">
+                        <FormLabel>{{ $t('admin.inbox.filters.field.label') }}</FormLabel>
+                        <FormControl>
+                          <Select
+                            :name="componentField.name"
+                            :model-value="componentField.modelValue"
+                            @update:model-value="(v) => handleChange(v, meta.validated)"
+                          >
+                            <SelectTrigger type="button">
+                              <SelectValue :placeholder="$t('admin.inbox.filters.field.label')" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="from">
+                                {{ $t('admin.inbox.filters.field.from') }}
+                              </SelectItem>
+                              <SelectItem value="to">
+                                {{ $t('admin.inbox.filters.field.to') }}
+                              </SelectItem>
+                              <SelectItem value="cc">
+                                {{ $t('admin.inbox.filters.field.cc') }}
+                              </SelectItem>
+                              <SelectItem value="subject">
+                                {{ $t('admin.inbox.filters.field.subject') }}
+                              </SelectItem>
+                              <SelectItem value="header">
+                                {{ $t('admin.inbox.filters.field.header') }}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    </FormField>
+                    <FormField
+                      v-slot="{ componentField, handleChange, meta }"
+                      :name="`filters.rules[${index}].header`"
+                    >
+                      <FormItem v-show="rule.value?.field === 'header'" class="lg:col-span-2">
+                        <FormLabel>{{ $t('admin.inbox.filters.headerName.label') }}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type="text"
+                            :placeholder="$t('admin.inbox.filters.headerName.placeholder')"
+                            :name="componentField.name"
+                            :model-value="componentField.modelValue"
+                            @update:model-value="(v) => handleChange(v, meta.validated)"
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    </FormField>
+                    <FormField
+                      v-slot="{ componentField, handleChange, meta }"
+                      :name="`filters.rules[${index}].operator`"
+                    >
+                      <FormItem class="lg:col-span-2">
+                        <FormLabel>{{ $t('admin.inbox.filters.operator.label') }}</FormLabel>
+                        <FormControl>
+                          <Select
+                            :name="componentField.name"
+                            :model-value="componentField.modelValue"
+                            @update:model-value="(v) => handleChange(v, meta.validated)"
+                          >
+                            <SelectTrigger type="button">
+                              <SelectValue :placeholder="$t('admin.inbox.filters.operator.label')" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="contains">
+                                {{ $t('admin.inbox.filters.operator.contains') }}
+                              </SelectItem>
+                              <SelectItem value="equals">
+                                {{ $t('admin.inbox.filters.operator.equals') }}
+                              </SelectItem>
+                              <SelectItem value="domain">
+                                {{ $t('admin.inbox.filters.operator.domain') }}
+                              </SelectItem>
+                              <SelectItem value="regex">
+                                {{ $t('admin.inbox.filters.operator.regex') }}
+                              </SelectItem>
+                              <SelectItem value="exists">
+                                {{ $t('admin.inbox.filters.operator.exists') }}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    </FormField>
+                    <FormField
+                      v-slot="{ componentField, handleChange, meta }"
+                      :name="`filters.rules[${index}].value`"
+                    >
+                      <FormItem v-show="rule.value?.operator !== 'exists'" class="lg:col-span-3">
+                        <FormLabel>{{ $t('admin.inbox.filters.value.label') }}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type="text"
+                            :placeholder="$t('admin.inbox.filters.value.placeholder')"
+                            :name="componentField.name"
+                            :model-value="componentField.modelValue"
+                            @update:model-value="(v) => handleChange(v, meta.validated)"
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    </FormField>
+                    <div class="flex items-end justify-end lg:col-span-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        class="text-muted-foreground hover:text-destructive"
+                        :aria-label="$t('admin.inbox.filters.remove')"
+                        @click="removeFilterRule(index)"
+                      >
+                        <Trash2 class="size-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+                </li>
+              </ul>
+              <Button type="button" variant="outline" size="sm" @click="addFilterRule">
+                <Plus class="size-4" aria-hidden="true" />
+                {{ $t('admin.inbox.filters.addRule') }}
+              </Button>
+            </div>
+          </AccordionContent>
+        </AccordionItem>
         <AccordionItem value="smtp" data-section="smtp" data-connection="smtp">
           <AccordionTrigger type="button" class="hover:no-underline">
             {{ $t('admin.inbox.smtpConfig') }}
@@ -928,6 +1103,7 @@ import {
 } from '@shared-ui/components/ui/form/index.js'
 import { Input } from '@shared-ui/components/ui/input/index.js'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
+import { Switch } from '@shared-ui/components/ui/switch'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import HelpPopover from '@main/components/HelpPopover.vue'
 import { formatTemplateVariables } from '@shared-ui/utils/string'
@@ -1093,6 +1269,10 @@ const form = useForm({
     name: '',
     from: '',
     aliases: [],
+    filters: {
+      enabled: false,
+      rules: []
+    },
     from_name_template: '',
     reply_to: '',
     enabled: true,
@@ -1130,11 +1310,22 @@ const form = useForm({
 })
 
 const { fields: aliasFields, push: pushAlias, remove: removeAlias } = useFieldArray('aliases')
+const {
+  fields: filterRuleFields,
+  push: pushFilterRule,
+  remove: removeFilterRule
+} = useFieldArray('filters.rules')
 
 const addAlias = async () => {
   pushAlias({ email: '' })
   await nextTick()
   formEl.value?.querySelector('[data-alias-row]:last-child input')?.focus()
+}
+
+const addFilterRule = async () => {
+  pushFilterRule({ enabled: true, field: 'from', header: '', operator: 'contains', value: '' })
+  await nextTick()
+  formEl.value?.querySelector('[data-filter-row]:last-child input')?.focus()
 }
 
 const savedAliasStatus = (alias) =>
@@ -1172,6 +1363,7 @@ const imapAdvanced = ref('')
 const smtpAdvanced = ref('')
 
 const getFieldSection = (key) => {
+  if (key.startsWith('filters')) return 'filters'
   if (key.startsWith('imap.')) return 'imap'
   if (key.startsWith('smtp.')) return 'smtp'
   if (

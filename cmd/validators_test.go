@@ -251,6 +251,18 @@ func TestValidateEmailConfig(t *testing.T) {
 		{"imap empty tls type", `{"imap":[{"host":"imap.example.com","port":993,"mailbox":"INBOX"}]}`, true},
 		{"imap starttls", `{"imap":[{"host":"imap.example.com","port":143,"mailbox":"INBOX","tls_type":"starttls"}]}`, false},
 		{"imap none", `{"imap":[{"host":"imap.example.com","port":143,"mailbox":"INBOX","tls_type":"none"}]}`, false},
+
+		{"valid filters", `{"filters":{"enabled":true,"rules":[{"enabled":true,"field":"from","operator":"contains","value":"spam.example"}]}}`, false},
+		{"valid exists filter without value", `{"filters":{"enabled":true,"rules":[{"enabled":true,"field":"header","header":"X-Spam-Flag","operator":"exists"}]}}`, false},
+		{"invalid filter field", `{"filters":{"enabled":true,"rules":[{"enabled":true,"field":"bogus","operator":"contains","value":"x"}]}}`, true},
+		{"invalid filter operator", `{"filters":{"enabled":true,"rules":[{"enabled":true,"field":"from","operator":"bogus","value":"x"}]}}`, true},
+		{"header filter missing header", `{"filters":{"enabled":true,"rules":[{"enabled":true,"field":"header","operator":"exists"}]}}`, true},
+		{"filter missing value", `{"filters":{"enabled":true,"rules":[{"enabled":true,"field":"from","operator":"equals","value":"  "}]}}`, true},
+		{"filter domain with at", `{"filters":{"enabled":true,"rules":[{"enabled":true,"field":"from","operator":"domain","value":"spam@example.com"}]}}`, true},
+		{"filter domain with slash", `{"filters":{"enabled":true,"rules":[{"enabled":true,"field":"from","operator":"domain","value":"spam/example.com"}]}}`, true},
+		{"filter domain with whitespace", `{"filters":{"enabled":true,"rules":[{"enabled":true,"field":"from","operator":"domain","value":"spam example.com"}]}}`, true},
+		{"filter invalid regex", `{"filters":{"enabled":true,"rules":[{"enabled":true,"field":"subject","operator":"regex","value":"("}]}}`, true},
+		{"disabled filter rule is ignored", `{"filters":{"enabled":true,"rules":[{"enabled":false,"field":"bogus","operator":"bogus"}]}}`, false},
 	}
 
 	for _, tc := range tests {
@@ -258,6 +270,25 @@ func TestValidateEmailConfig(t *testing.T) {
 			assertValidation(t, validateEmailConfig(app, json.RawMessage(tc.config)), tc.wantErr)
 		})
 	}
+}
+
+func TestValidateEmailConfigFilterRuleLimit(t *testing.T) {
+	app := newValidatorTestApp(t)
+	rules := make([]imodels.EmailFilter, 101)
+	for i := range rules {
+		rules[i] = imodels.EmailFilter{Enabled: true, Field: imodels.EmailFilterFieldFrom, Operator: imodels.EmailFilterOperatorContains, Value: "spam.example"}
+	}
+	config, err := json.Marshal(imodels.Config{Filters: imodels.Filters{Enabled: true, Rules: rules}})
+	if err != nil {
+		t.Fatalf("marshalling config: %v", err)
+	}
+	assertValidation(t, validateEmailConfig(app, config), true)
+
+	config, err = json.Marshal(imodels.Config{Filters: imodels.Filters{Enabled: true, Rules: rules[:100]}})
+	if err != nil {
+		t.Fatalf("marshalling config: %v", err)
+	}
+	assertValidation(t, validateEmailConfig(app, config), false)
 }
 
 func TestValidateEmailConfigAuthTypeConstants(t *testing.T) {

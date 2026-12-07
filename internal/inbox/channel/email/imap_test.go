@@ -1496,6 +1496,103 @@ func mailboxProcessor(t testing.TB) func(*testing.T, string, string) models.Inco
 	}
 }
 
+func filterMailbox(t *testing.T, filters imodels.Filters) (*Email, *fakeMessageStore, func(string)) {
+	t.Helper()
+	user := imapmemserver.NewUser("test", "secret")
+	require.NoError(t, user.Create("INBOX", nil /* options */))
+	mem := imapmemserver.New()
+	mem.AddUser(user)
+	server := imapserver.New(&imapserver.Options{
+		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+			return mem.NewSession(), nil, nil
+		},
+		Caps:         imap.CapSet{imap.CapIMAP4rev1: {}},
+		InsecureAuth: true,
+	})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { server.Close() })
+	go server.Serve(listener)
+	client, err := imapclient.DialInsecure(listener.Addr().String(), nil /* options */)
+	require.NoError(t, err)
+	t.Cleanup(func() { client.Close() })
+	require.NoError(t, client.Login("test", "secret").Wait())
+
+	logger := logf.New(logf.Opts{Writer: io.Discard})
+	store := &fakeMessageStore{}
+	e := &Email{
+		primary:        "support@example.com",
+		uuid:           "inbox-uuid",
+		lo:             &logger,
+		messageStore:   store,
+		userStore:      fakeUserStore{},
+		filters:        filters,
+		filterMatchers: compileFilterMatchers(filters, &logger),
+	}
+	host, port, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	portNum, err := strconv.Atoi(port)
+	require.NoError(t, err)
+	cfg := imodels.IMAPConfig{Host: host, Port: portNum, Username: "test", Password: "secret", Mailbox: "INBOX", TLSType: "none"}
+	return e, store, func(raw string) {
+		t.Helper()
+		appendCmd := client.Append("INBOX", int64(len(raw)), nil /* options */)
+		_, err := io.WriteString(appendCmd, raw)
+		require.NoError(t, err)
+		require.NoError(t, appendCmd.Close())
+		_, err = appendCmd.Wait()
+		require.NoError(t, err)
+		require.NoError(t, e.processMailbox(t.Context(), time.Hour, cfg))
+	}
+}
+
+func TestFilteredMessageIsNotEnqueued(t *testing.T) {
+	filters := imodels.Filters{Enabled: true, Rules: []imodels.EmailFilter{
+		{Enabled: true, Field: imodels.EmailFilterFieldFrom, Operator: imodels.EmailFilterOperatorContains, Value: "spam.example"},
+	}}
+	_, store, deliver := filterMailbox(t, filters)
+	deliver("From: offer@spam.example\r\nTo: support@example.com\r\nSubject: Win big\r\nMessage-ID: <filtered@example.com>\r\n\r\nbody")
+	require.Empty(t, store.enqueued)
+}
+
+func TestUnfilteredMessageIsEnqueued(t *testing.T) {
+	filters := imodels.Filters{Enabled: true, Rules: []imodels.EmailFilter{
+		{Enabled: true, Field: imodels.EmailFilterFieldFrom, Operator: imodels.EmailFilterOperatorContains, Value: "spam.example"},
+	}}
+	_, store, deliver := filterMailbox(t, filters)
+	deliver("From: customer@example.com\r\nTo: support@example.com\r\nSubject: Help\r\nMessage-ID: <unfiltered@example.com>\r\n\r\nbody")
+	require.Len(t, store.enqueued, 1)
+	require.Equal(t, "body", store.enqueued[0].Content)
+}
+
+func TestReplyMatchingFilterIsEnqueued(t *testing.T) {
+	filters := imodels.Filters{Enabled: true, Rules: []imodels.EmailFilter{
+		{Enabled: true, Field: imodels.EmailFilterFieldFrom, Operator: imodels.EmailFilterOperatorContains, Value: "spam.example"},
+	}}
+	_, store, deliver := filterMailbox(t, filters)
+	deliver("From: offer@spam.example\r\nTo: support@example.com\r\nIn-Reply-To: <parent@example.com>\r\nSubject: Re: Help\r\nMessage-ID: <reply@example.com>\r\n\r\nbody")
+	require.Len(t, store.enqueued, 1)
+}
+
+func TestFilterMatchingVerificationMessageIsStillProcessed(t *testing.T) {
+	filters := imodels.Filters{Enabled: true, Rules: []imodels.EmailFilter{
+		{Enabled: true, Field: imodels.EmailFilterFieldFrom, Operator: imodels.EmailFilterOperatorContains, Value: "billing@example.com"},
+	}}
+	e, store, deliver := filterMailbox(t, filters)
+	processed := false
+	e.aliasVerificationCallback = func(ctx context.Context, token, from string) error {
+		processed = true
+		require.Equal(t, "test-token", token)
+		require.Equal(t, "billing@example.com", from)
+		return nil
+	}
+	deliver("From: billing@example.com\r\nTo: support@example.com\r\n" +
+		headerAliasVerification + ": test-token\r\n" +
+		headerLibredeskLoopPrevention + ": inbox-uuid\r\n\r\nverification")
+	require.True(t, processed)
+	require.Empty(t, store.enqueued)
+}
+
 // Raw responses preserve the sender charset that imapmemserver converts before delivery.
 func serveEncodedSenderEnvelope(listener net.Listener, from string) error {
 	conn, err := listener.Accept()

@@ -81,6 +81,7 @@ const submitForm = (values) => {
       auth_type: values.auth_type,
       reply_to: values.reply_to,
       enable_plus_addressing: values.enable_plus_addressing,
+      filters: values.filters,
       imap: values.imap_enabled === false ? [] : [{ ...values.imap }],
       smtp: [{ ...values.smtp }]
     }
@@ -239,6 +240,11 @@ const setInboxData = (inboxData) => {
   inboxData.oauth = inboxData?.config?.oauth || {}
   inboxData.enable_plus_addressing = inboxData?.config?.enable_plus_addressing || false
   inboxData.reply_to = inboxData?.config?.reply_to || ''
+  const filters = inboxData?.config?.filters
+  inboxData.filters = {
+    enabled: filters?.enabled || false,
+    rules: Array.isArray(filters?.rules) ? filters.rules : []
+  }
   inboxData.aliases = inboxData?.aliases || []
   inbox.value = inboxData
   setAliasVerificationState(inboxData.aliases)

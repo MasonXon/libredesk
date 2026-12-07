@@ -154,6 +154,7 @@ describe('IntegrationForm directions', () => {
     expect(root.textContent).toContain('admin.integrations.sync.projects')
     expect(root.textContent).not.toContain('admin.integrations.outbound.trigger')
     expect(root.textContent).not.toContain('admin.integrations.outbound.labels')
+    expect(root.textContent).not.toContain('admin.integrations.outbound.target')
   })
 
   it('switches to the outbound parameter group when the direction changes', async () => {
@@ -180,6 +181,34 @@ describe('IntegrationForm directions', () => {
     expect(root.textContent).toContain('admin.integrations.slaWarnMode')
     expect(root.textContent).not.toContain('admin.integrations.inboxId')
     expect(root.textContent).not.toContain('admin.integrations.inbound.labels')
+    expect(root.textContent).not.toContain('admin.integrations.sync.projects')
+  })
+
+  it('renders the outbound target as free text without the shared scope', () => {
+    const root = mountForm(createForm({
+      sync_direction: 'outbound',
+      redaction_enabled: false,
+      close_on_close: false,
+      sla_warn_mode: 'fixed'
+    }))
+
+    expect(root.textContent).toContain('admin.integrations.outbound.target')
+    expect(root.textContent).not.toContain('admin.integrations.sync.projects')
+    expect(root.querySelector('input[placeholder="group/project"]')).not.toBeNull()
+  })
+
+  it('uses the GitHub repository placeholder for the outbound target', () => {
+    const root = mountForm(
+      createForm({
+        sync_direction: 'outbound',
+        redaction_enabled: false,
+        close_on_close: false,
+        sla_warn_mode: 'fixed'
+      }),
+      { provider: 'github' }
+    )
+
+    expect(root.querySelector('input[placeholder="owner/repo"]')).not.toBeNull()
   })
 
   it('shows the closed status only when closing on issue close is on', async () => {

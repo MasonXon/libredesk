@@ -203,29 +203,29 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
       }
 
       if (provider === 'gitlab') {
-        if (values.projects.length === 0) {
+        if (values.sync_direction === 'inbound' && values.projects.length === 0) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             path: ['projects'],
             message: requiredMessage(t, 'admin.integrations.sync.projects')
           })
         }
-        validateOutboundTarget(values, 'outbound_project', values.projects, ctx, t)
+        validateOutboundTarget(values, 'outbound_project', ctx, t)
         return
       }
 
-      if (values.repositories.length === 0) {
+      if (values.sync_direction === 'inbound' && values.repositories.length === 0) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['repositories'],
           message: requiredMessage(t, 'admin.integrations.sync.repositories')
         })
       }
-      validateOutboundTarget(values, 'outbound_repository', values.repositories, ctx, t)
+      validateOutboundTarget(values, 'outbound_repository', ctx, t)
     })
 }
 
-const validateOutboundTarget = (values, field, scope, ctx, t) => {
+const validateOutboundTarget = (values, field, ctx, t) => {
   if (values.sync_direction !== 'outbound') return
 
   const trigger = values.trigger || EMPTY_TRIGGER
@@ -245,14 +245,6 @@ const validateOutboundTarget = (values, field, scope, ctx, t) => {
       code: z.ZodIssueCode.custom,
       path: [field],
       message: t('admin.integrations.outbound.target.required')
-    })
-    return
-  }
-  if (!scope.includes(values[field])) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: [field],
-      message: t('admin.integrations.outbound.target.invalid')
     })
   }
 }

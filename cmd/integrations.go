@@ -562,6 +562,14 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		syncComments = *cfg.SyncComments
 	}
 	direction, ambiguous := syncDirectionFrom(inbound, outbound)
+	if outbound {
+		if row.Provider == "gitlab" && cfg.OutboundProject == "" && len(cfg.Projects) > 0 {
+			cfg.OutboundProject = cfg.Projects[0]
+		}
+		if row.Provider == "github" && cfg.OutboundRepository == "" && len(cfg.Repositories) > 0 {
+			cfg.OutboundRepository = cfg.Repositories[0]
+		}
+	}
 	trigger := cfg.Trigger
 	if trigger == nil && cfg.TriggerTag != "" {
 		trigger = &integrationTrigger{Tags: []string{cfg.TriggerTag}}

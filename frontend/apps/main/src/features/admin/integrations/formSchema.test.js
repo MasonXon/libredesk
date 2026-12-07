@@ -33,7 +33,7 @@ describe('Integrations Form Schema', () => {
 
   test('requires GitLab projects and token when enabled on create', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
-    const result = schema.safeParse(baseForm)
+    const result = schema.safeParse({ ...baseForm, sync_direction: 'inbound', inbox_id: 1 })
     expect(result.success).toBe(false)
     expect(issuePaths(result)).toEqual(expect.arrayContaining(['projects', 'api_token']))
   })
@@ -313,19 +313,33 @@ describe('Integrations Form Schema gap fill', () => {
     expect(issuePaths(result)).toContain('trigger')
   })
 
-  test('requires the outbound target to belong to the scope', () => {
-    const schema = createFormSchema(mockT, { provider: 'github', isNew: false })
+  test('accepts an outbound integration with a target and no scope', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
     const result = schema.safeParse({
       ...baseForm,
       enabled: true,
       sync_direction: 'outbound',
-      repositories: ['acme/widgets'],
+      projects: [],
       api_token: 'token',
-      outbound_repository: 'acme/other',
+      outbound_project: 'group/project',
+      trigger: { tags: ['support'], statuses: [], priorities: [] }
+    })
+    expect(result.success).toBe(true)
+  })
+
+  test('requires the outbound target', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+    const result = schema.safeParse({
+      ...baseForm,
+      enabled: true,
+      sync_direction: 'outbound',
+      projects: [],
+      api_token: 'token',
+      outbound_project: '',
       trigger: { tags: ['support'], statuses: [], priorities: [] }
     })
     expect(result.success).toBe(false)
-    expect(issuePaths(result)).toContain('outbound_repository')
+    expect(issuePaths(result)).toContain('outbound_project')
   })
 
   test('validates the status of every status mapping row', () => {

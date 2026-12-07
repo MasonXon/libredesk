@@ -468,3 +468,36 @@ func TestIntegrationDetailDerivesNewFields(t *testing.T) {
 		t.Fatalf("redaction mode = %q, want off", detail.RedactionMode)
 	}
 }
+
+func TestIntegrationDetailBackfillsLegacyOutboundTarget(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	app := &App{lo: &lo}
+	app.consts.Store(&constants{AppBaseURL: "https://desk.example.com"})
+
+	row := models.Integration{
+		ID:       6,
+		Provider: "gitlab",
+		Config: json.RawMessage(`{
+			"inbound_enabled":false,
+			"outbound_enabled":true,
+			"projects":["team/legacy"],
+			"outbound_project":""
+		}`),
+	}
+	detail := integrationDetailFrom(app, row)
+	if detail.OutboundProject != "team/legacy" {
+		t.Fatalf("outbound project = %q, want team/legacy", detail.OutboundProject)
+	}
+
+	row.Provider = "github"
+	row.Config = json.RawMessage(`{
+		"inbound_enabled":false,
+		"outbound_enabled":true,
+		"repositories":["acme/legacy"],
+		"outbound_repository":""
+	}`)
+	detail = integrationDetailFrom(app, row)
+	if detail.OutboundRepository != "acme/legacy" {
+		t.Fatalf("outbound repository = %q, want acme/legacy", detail.OutboundRepository)
+	}
+}

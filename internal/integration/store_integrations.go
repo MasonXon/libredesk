@@ -371,6 +371,11 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		cfg.Labels = nonNil(cfg.Labels)
 		cfg.TriggerTag = strings.TrimSpace(cfg.TriggerTag)
 		cfg.OutboundProject = strings.TrimSpace(cfg.OutboundProject)
+		inboundOn := cfg.InboundEnabled != nil && *cfg.InboundEnabled
+		outboundOn := cfg.OutboundEnabled != nil && *cfg.OutboundEnabled
+		if outboundOn && cfg.OutboundProject != "" && !inboundOn {
+			cfg.Projects = []string{cfg.OutboundProject}
+		}
 		cfg.OpenedStatus = strings.TrimSpace(cfg.OpenedStatus)
 		normalizeTrigger(cfg.Trigger)
 		if err := m.normalizeStatusMap(cfg.StatusMap, cfg.OpenedStatus); err != nil {
@@ -382,10 +387,10 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		if row.Enabled && len(cfg.Projects) == 0 {
 			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.sync.projects.required"), nil)
 		}
-		if row.Enabled && cfg.InboundEnabled != nil && *cfg.InboundEnabled && row.InboxID <= 0 {
+		if row.Enabled && inboundOn && row.InboxID <= 0 {
 			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.inbound.inboxRequired"), nil)
 		}
-		if row.Enabled && cfg.OutboundEnabled != nil && *cfg.OutboundEnabled {
+		if row.Enabled && outboundOn {
 			if triggerEmpty(triggerFromConfig(cfg.Trigger, cfg.TriggerTag)) {
 				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.trigger.required"), nil)
 			}
@@ -413,6 +418,11 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		cfg.Tags = nonNil(cfg.Tags)
 		cfg.BaseURL = trimRightSlash(cfg.BaseURL)
 		cfg.OutboundRepository = strings.TrimSpace(cfg.OutboundRepository)
+		inboundOn := cfg.InboundEnabled != nil && *cfg.InboundEnabled
+		outboundOn := cfg.OutboundEnabled != nil && *cfg.OutboundEnabled
+		if outboundOn && cfg.OutboundRepository != "" && !inboundOn {
+			cfg.Repositories = []string{cfg.OutboundRepository}
+		}
 		cfg.OpenedStatus = strings.TrimSpace(cfg.OpenedStatus)
 		if cfg.BaseURL != "" && !httputil.IsValidHTTPURL(cfg.BaseURL) {
 			return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidUrl"), nil)
@@ -427,10 +437,10 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		if row.Enabled && len(cfg.Repositories) == 0 {
 			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.sync.repositories.required"), nil)
 		}
-		if row.Enabled && cfg.InboundEnabled != nil && *cfg.InboundEnabled && row.InboxID <= 0 {
+		if row.Enabled && inboundOn && row.InboxID <= 0 {
 			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.inbound.inboxRequired"), nil)
 		}
-		if row.Enabled && cfg.OutboundEnabled != nil && *cfg.OutboundEnabled {
+		if row.Enabled && outboundOn {
 			if triggerEmpty(triggerFromConfig(cfg.Trigger, cfg.TriggerTag)) {
 				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.trigger.required"), nil)
 			}

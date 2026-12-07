@@ -620,18 +620,11 @@
                 <FormItem>
                   <FormLabel>{{ $t('admin.integrations.outbound.target') }}</FormLabel>
                   <FormControl>
-                    <Select v-bind="componentField">
-                      <SelectTrigger>
-                        <SelectValue :placeholder="$t('admin.integrations.outbound.target')" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem v-for="target in scopeTargets" :key="target" :value="target">
-                            {{ target }}
-                          </SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
+                    <Input
+                      type="text"
+                      :placeholder="outboundTargetPlaceholder"
+                      v-bind="componentField"
+                    />
                   </FormControl>
                   <FormDescription>
                     {{ $t('admin.integrations.outbound.target.description') }}
@@ -687,7 +680,7 @@
           </div>
         </div>
 
-        <FormGrid class="settings-grid">
+        <FormGrid v-if="direction === 'inbound'" class="settings-grid">
           <template v-if="provider === 'gitlab'">
             <FormField v-slot="{ componentField, handleChange }" name="projects">
               <FormItem>
@@ -709,11 +702,7 @@
                   </TagsInput>
                 </FormControl>
                 <FormDescription>
-                  {{
-                    direction === 'inbound'
-                      ? $t('admin.integrations.sync.projects.description')
-                      : $t('admin.integrations.sync.projects.targetDescription')
-                  }}
+                  {{ $t('admin.integrations.sync.projects.description') }}
                 </FormDescription>
                 <FormMessage />
               </FormItem>
@@ -741,11 +730,7 @@
                   </TagsInput>
                 </FormControl>
                 <FormDescription>
-                  {{
-                    direction === 'inbound'
-                      ? $t('admin.integrations.sync.repositories.description')
-                      : $t('admin.integrations.sync.repositories.targetDescription')
-                  }}
+                  {{ $t('admin.integrations.sync.repositories.description') }}
                 </FormDescription>
                 <FormMessage />
               </FormItem>
@@ -982,10 +967,8 @@ const anyIssueState = '__any__'
 const direction = computed(() => props.form.values.sync_direction || 'inbound')
 const slaWarnMode = computed(() => props.form.values.sla_warn_mode || 'fixed')
 const statusMapRows = computed(() => props.form.values.status_map || [])
-const scopeTargets = computed(() =>
-  props.provider === 'gitlab'
-    ? props.form.values.projects || []
-    : props.form.values.repositories || []
+const outboundTargetPlaceholder = computed(() =>
+  props.provider === 'gitlab' ? 'group/project' : 'owner/repo'
 )
 const baseURLPlaceholder = computed(() =>
   props.provider === 'gitlab'

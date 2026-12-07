@@ -166,15 +166,82 @@ func TestIntegrationValidationRejectsIncompleteDirections(t *testing.T) {
 
 	outsideScope := integrationRowWithConfig(providerGitLab, "outside scope", "token", gitlabConfig{
 		Projects:        []string{"team/scope"},
+		InboundEnabled:  boolPtr(true),
 		OutboundEnabled: boolPtr(true),
 		OutboundProject: "team/other",
 		Trigger:         &triggerConfig{Tags: []string{"support"}},
 	})
+	outsideScope.InboxID = 1
 	if _, err := m.CreateIntegration(outsideScope); err == nil {
-		t.Fatal("outbound target outside the scope was accepted")
+		t.Fatal("legacy dual-direction outbound target outside the scope was accepted")
 	} else {
 		requireErrorType(t, err, envelope.InputError)
 	}
+}
+
+func TestOutboundNormalizesScopeFromTarget(t *testing.T) {
+	m, _ := newIntegrationFixture(t, "integration_outbound_scope")
+
+	t.Run("gitlab empty scope", func(t *testing.T) {
+		row := integrationRowWithConfig(providerGitLab, "gitlab empty scope", "token", gitlabConfig{
+			InboundEnabled:  boolPtr(false),
+			OutboundEnabled: boolPtr(true),
+			OutboundProject: "team/target",
+			Trigger:         &triggerConfig{Tags: []string{"support"}},
+		})
+		created, err := m.CreateIntegration(row)
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		var cfg gitlabConfig
+		if err := json.Unmarshal(created.Config, &cfg); err != nil {
+			t.Fatalf("decode config: %v", err)
+		}
+		if len(cfg.Projects) != 1 || cfg.Projects[0] != "team/target" {
+			t.Fatalf("projects = %v, want [team/target]", cfg.Projects)
+		}
+	})
+
+	t.Run("gitlab multiple scope", func(t *testing.T) {
+		row := integrationRowWithConfig(providerGitLab, "gitlab multiple scope", "token", gitlabConfig{
+			Projects:        []string{"team/one", "team/two"},
+			InboundEnabled:  boolPtr(false),
+			OutboundEnabled: boolPtr(true),
+			OutboundProject: "team/two",
+			Trigger:         &triggerConfig{Tags: []string{"support"}},
+		})
+		created, err := m.CreateIntegration(row)
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		var cfg gitlabConfig
+		if err := json.Unmarshal(created.Config, &cfg); err != nil {
+			t.Fatalf("decode config: %v", err)
+		}
+		if len(cfg.Projects) != 1 || cfg.Projects[0] != "team/two" {
+			t.Fatalf("projects = %v, want [team/two]", cfg.Projects)
+		}
+	})
+
+	t.Run("github empty scope", func(t *testing.T) {
+		row := integrationRowWithConfig(providerGitHub, "github empty scope", "token", githubConfig{
+			InboundEnabled:     boolPtr(false),
+			OutboundEnabled:    boolPtr(true),
+			OutboundRepository: "acme/widgets",
+			Trigger:            &triggerConfig{Tags: []string{"support"}},
+		})
+		created, err := m.CreateIntegration(row)
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		var cfg githubConfig
+		if err := json.Unmarshal(created.Config, &cfg); err != nil {
+			t.Fatalf("decode config: %v", err)
+		}
+		if len(cfg.Repositories) != 1 || cfg.Repositories[0] != "acme/widgets" {
+			t.Fatalf("repositories = %v, want [acme/widgets]", cfg.Repositories)
+		}
+	})
 }
 
 func TestIntegrationValidationRejectsInvalidGitHubBaseURL(t *testing.T) {

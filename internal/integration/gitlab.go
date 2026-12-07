@@ -77,6 +77,13 @@ func (g *gitlabClient) issuesPath() string {
 	return "/api/v4/projects/" + url.PathEscape(g.project) + "/issues"
 }
 
+// ping verifies the instance is reachable and the token can read the project.
+// It is the connectivity check that runs before a sync pass.
+func (g *gitlabClient) ping(ctx context.Context) error {
+	_, err := g.c.do(ctx, "GET", "/api/v4/projects/"+url.PathEscape(g.project), nil, nil, nil)
+	return err
+}
+
 // listIssues returns the project's opened issues, newest first.
 func (g *gitlabClient) listIssues(ctx context.Context, project string) ([]gitlabIssue, error) {
 	issues := []gitlabIssue{}

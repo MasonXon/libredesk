@@ -19,7 +19,9 @@ import (
 // reconcile performs a full pass over both trackers. It runs periodically and
 // catches anything the event-driven path missed.
 func (m *Manager) reconcile(ctx context.Context, cfg Config) {
-	if cfg.GitLabEnabled {
+	// Probe first: an unreachable instance would otherwise make every pass do
+	// nothing, without a single log line to show the integration is broken.
+	if cfg.GitLabEnabled && m.gitLabReachable(ctx, cfg) {
 		m.reconcileGitLab(ctx, cfg)
 	}
 	if cfg.GitHubEnabled {

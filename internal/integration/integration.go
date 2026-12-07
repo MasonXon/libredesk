@@ -44,6 +44,13 @@ const (
 	// eventDedupeWindow coalesces bursts of events for the same conversation.
 	eventDedupeWindow = 5 * time.Second
 	defaultQueueSize  = 256
+
+	// connectivityProbeTimeout bounds the reachability check so an unreachable
+	// tracker cannot stall the sync loop for the full HTTP timeout.
+	connectivityProbeTimeout = 10 * time.Second
+	// connectivityLogInterval keeps a permanently unreachable tracker from
+	// logging on every sync pass.
+	connectivityLogInterval = 10 * time.Minute
 )
 
 var (
@@ -119,6 +126,55 @@ type Manager struct {
 	enabled       atomic.Bool
 	encryptionKey string
 	i18n          *i18n.I18n
+
+	// connMu guards the per-instance GitLab reachability state that rate-limits
+	// the "unreachable" log line.
+	connMu sync.Mutex
+	conn   map[int]connState
+}
+
+// connState remembers whether a tracker was unreachable and when that was last
+// logged.
+type connState struct {
+	down    bool
+	lastLog time.Time
+}
+
+// shouldLogConnectivity reports whether a failed probe should be logged now.
+func shouldLogConnectivity(state connState, now time.Time) bool {
+	return !state.down || now.Sub(state.lastLog) >= connectivityLogInterval
+}
+
+// gitLabReachable probes the configured GitLab instance before a sync pass.
+// Without the probe an unreachable instance makes every pass do nothing and
+// log nothing, which reads exactly like a healthy integration with no work.
+func (m *Manager) gitLabReachable(ctx context.Context, cfg Config) bool {
+	probeCtx, cancel := context.WithTimeout(ctx, connectivityProbeTimeout)
+	defer cancel()
+
+	err := newGitLabClient(cfg, cfg.gitLabOutboundProject()).ping(probeCtx)
+
+	m.connMu.Lock()
+	defer m.connMu.Unlock()
+	if m.conn == nil {
+		m.conn = map[int]connState{}
+	}
+
+	now := time.Now()
+	state := m.conn[cfg.ID]
+	if err == nil {
+		if state.down {
+			m.lo.Info("GitLab API is reachable again", "integration_id", cfg.ID, "base_url", cfg.GitLabBaseURL)
+		}
+		m.conn[cfg.ID] = connState{}
+		return true
+	}
+	if shouldLogConnectivity(state, now) {
+		m.lo.Error("GitLab API is unreachable, skipping the sync pass",
+			"integration_id", cfg.ID, "base_url", cfg.GitLabBaseURL, "error", err)
+	}
+	m.conn[cfg.ID] = connState{down: true, lastLog: now}
+	return false
 }
 
 // keyedMutex is a mutex per key that releases and forgets keys nobody waits on.

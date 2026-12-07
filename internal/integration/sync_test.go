@@ -54,6 +54,42 @@ func TestGitLabNeedsAttrAdoptionOnlyWithoutMapping(t *testing.T) {
 	}
 }
 
+func TestGitLabConversationSourced(t *testing.T) {
+	cfg := Config{
+		GitLabBaseURL:  "https://gitlab.example.com",
+		GitLabProjects: []string{"team/project"},
+	}
+	const project = "team/project"
+
+	cases := []struct {
+		name     string
+		attrs    map[string]any
+		issueURL string
+		want     bool
+	}{
+		{name: "imported conversation", attrs: map[string]any{"source": "gitlab"}, want: true},
+		{
+			name:     "issue in the configured project",
+			issueURL: "https://gitlab.example.com/team/project/-/issues/7",
+			want:     true,
+		},
+		{
+			name:     "issue in a project the admin replaced",
+			issueURL: "https://gitlab.example.com/old/project/-/issues/4428",
+			want:     false,
+		},
+		{name: "no source and no issue", want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gitlabConversationSourced(cfg, project, tc.attrs, tc.issueURL); got != tc.want {
+				t.Fatalf("gitlabConversationSourced() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestGitLabTargetProject(t *testing.T) {
 	cfg := Config{
 		GitLabProjects:        []string{"team/project"},

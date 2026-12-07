@@ -38,6 +38,18 @@ func isGitLabSourced(attrs map[string]any) bool {
 	return url != ""
 }
 
+// gitlabConversationSourced reports whether a conversation was imported from
+// the GitLab instance being synced. A gitlab_issue URL that names another
+// project (for example the project the admin has since replaced) does not
+// count: treating it as sourced would keep the conversation from ever getting
+// an issue in the project configured now.
+func gitlabConversationSourced(cfg Config, project string, attrs map[string]any, issueURL string) bool {
+	if source, _ := attrs["source"].(string); source == "gitlab" {
+		return true
+	}
+	return issueURL != "" && gitlabIssueBelongsTo(cfg, project, issueURL)
+}
+
 // gitlabIssueWithinInboundWindow applies the first-run baseline.
 func gitlabIssueWithinInboundWindow(cfg Config, createdAt time.Time) bool {
 	if !cfg.GitLabBaselineOnFirstRun {

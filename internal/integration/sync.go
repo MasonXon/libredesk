@@ -127,7 +127,8 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		return
 	}
 	attrs := conversationCustomAttributes(conv)
-	if isGitHubSourced(attrs) || isGitLabSourced(attrs) {
+	issueURL, _ := attrs["gitlab_issue"].(string)
+	if isGitHubSourced(attrs) || gitlabConversationSourced(cfg, project, attrs, issueURL) {
 		return
 	}
 
@@ -144,8 +145,6 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	if gitlabIssueLinked(existing) {
 		return
 	}
-
-	issueURL, _ := attrs["gitlab_issue"].(string)
 
 	// No mapping at all, but an issue URL on the conversation: adopt what the
 	// previous external adapter created. A pending claim is recovered below

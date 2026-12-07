@@ -376,7 +376,9 @@
     .page-title-group { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
     .page-title-group h1 { margin: 0; font-size: 20px; line-height: 1.2; letter-spacing: -.025em; }
     .page-title-group p { margin: 0; color: var(--muted); font-size: 12px; }
-    .title-stat { color: var(--primary-hover); font-size: 13px; font-style: italic; font-weight: 700; opacity: .82; }
+    .title-stat { display: inline-block; margin: 0 3px; color: var(--primary-hover); font-size: 13px; font-style: italic; font-weight: 700; opacity: .82; }
+    .title-stat:first-child { margin-left: 0; }
+    .title-stat:last-child { margin-right: 0; }
     .chat-list { display: flex; flex-direction: column; overflow: hidden; }
     .chat-list-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: inherit; text-align: left; }
     .chat-list-item:hover { background: var(--surface-2); }

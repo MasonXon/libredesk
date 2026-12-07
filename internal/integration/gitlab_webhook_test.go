@@ -11,6 +11,7 @@ import (
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	smodels "github.com/abhinavxd/libredesk/internal/conversation/status/models"
+	"github.com/abhinavxd/libredesk/internal/integration/models"
 	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/volatiletech/null/v9"
@@ -29,6 +30,7 @@ type webhookStatusCall struct {
 type webhookReply struct {
 	content string
 	to      []string
+	meta    map[string]interface{}
 }
 
 // fakeWebhookConversationStore records what an import creates, without the
@@ -73,8 +75,8 @@ func (f *fakeWebhookConversationStore) SendRedactionAuditNote(_ int, _ string, c
 	return cmodels.Message{}, nil
 }
 
-func (f *fakeWebhookConversationStore) QueueReply(_ []mmodels.Media, _, _, _ int, _, content string, to, _, _ []string, _ string, _ map[string]interface{}) (cmodels.Message, error) {
-	f.replies = append(f.replies, webhookReply{content: content, to: to})
+func (f *fakeWebhookConversationStore) QueueReply(_ []mmodels.Media, _, _, _ int, _, content string, to, _, _ []string, _ string, meta map[string]interface{}) (cmodels.Message, error) {
+	f.replies = append(f.replies, webhookReply{content: content, to: to, meta: meta})
 	return cmodels.Message{}, nil
 }
 
@@ -172,6 +174,54 @@ const openedIssuePayload = `{
 	"project": {"path_with_namespace": "team/project"},
 	"object_attributes": {"iid": 7, "action": "open"}
 }`
+
+func TestImportGitLabNoteMailsCustomerAndAppliesRedaction(t *testing.T) {
+	m, _, conversationUUID := newStoreFixture(t, "gitlab_mail_customer")
+	store := &fakeWebhookConversationStore{uuid: conversationUUID, contactEmail: "alice@example.com"}
+	m.convo = store
+	m.users = &fakeWebhookContactStore{contactID: 42}
+
+	mapping := models.GitLabIssue{Project: "team/project", IssueIID: 7, ConversationUUID: conversationUUID}
+	cfg := Config{RedactionEnabled: true, RedactionTerms: []string{"Acme Corp"}, MailCustomer: true}
+	if err := m.importGitLabNote(context.Background(), cfg, mapping, "bob", "contact alice@example.com at Acme Corp", "https://gitlab.example.com/note"); err != nil {
+		t.Fatalf("importGitLabNote: %v", err)
+	}
+
+	if len(store.replies) != 1 || len(store.replies[0].to) != 1 || store.replies[0].to[0] != "alice@example.com" {
+		t.Fatalf("replies = %+v, want the customer email", store.replies)
+	}
+	reply := store.replies[0]
+	if strings.Contains(reply.content, "alice@example.com") || strings.Contains(reply.content, "Acme Corp") {
+		t.Fatalf("raw sensitive content was queued for the customer: %s", reply.content)
+	}
+	if !strings.Contains(reply.content, redactedEmail) || !strings.Contains(reply.content, redactedTerm) {
+		t.Fatalf("redacted content missing placeholders: %s", reply.content)
+	}
+	if done, _ := reply.meta["redaction_done"].(bool); !done {
+		t.Fatalf("redaction_done flag missing: %v", reply.meta)
+	}
+	if len(store.notes) == 0 || !strings.Contains(store.notes[0], "已脱敏") {
+		t.Fatalf("redaction audit note missing: %v", store.notes)
+	}
+}
+
+func TestImportGitLabNoteUsesPrivateNoteWhenMailCustomerOff(t *testing.T) {
+	m, _, conversationUUID := newStoreFixture(t, "gitlab_private_note")
+	store := &fakeWebhookConversationStore{uuid: conversationUUID, contactEmail: "alice@example.com"}
+	m.convo = store
+	m.users = &fakeWebhookContactStore{contactID: 42}
+
+	mapping := models.GitLabIssue{Project: "team/project", IssueIID: 7, ConversationUUID: conversationUUID}
+	if err := m.importGitLabNote(context.Background(), Config{RedactionEnabled: true}, mapping, "bob", "comment", ""); err != nil {
+		t.Fatalf("importGitLabNote: %v", err)
+	}
+	if len(store.replies) != 0 {
+		t.Fatalf("replies = %+v, want none", store.replies)
+	}
+	if len(store.notes) != 1 || !strings.Contains(store.notes[0], "在 GitLab 评论") {
+		t.Fatalf("private notes = %v, want the GitLab note", store.notes)
+	}
+}
 
 func TestGitLabIssueWebhookImportsOpenedIssue(t *testing.T) {
 	m, _, conversationUUID := newStoreFixture(t, "gitlab_webhook_import")

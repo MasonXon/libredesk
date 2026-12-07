@@ -321,7 +321,11 @@
           </FormItem>
         </FormField>
 
-        <FormField v-slot="{ componentField }" name="fallback_team_id">
+        <FormField
+          v-if="form.values.low_confidence_action === 'fallback'"
+          v-slot="{ componentField }"
+          name="fallback_team_id"
+        >
           <FormItem>
             <FormLabel>{{ t('admin.ai.classification.fallbackTeam') }}</FormLabel>
             <FormControl>

@@ -62,6 +62,22 @@
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <Tooltip v-if="canClassify">
+          <TooltipTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              :class="MOBILE_ICON_BUTTON_CLASS"
+              :aria-label="t('conversation.reclassify')"
+              :disabled="isClassifying"
+              @click="classifyConversation"
+            >
+              <Loader2 v-if="isClassifying" class="w-4 h-4 animate-spin" aria-hidden="true" />
+              <Sparkles v-else class="w-4 h-4" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{{ t('conversation.reclassify') }}</TooltipContent>
+        </Tooltip>
         <DropdownMenu>
           <DropdownMenuTrigger as-child>
             <Button
@@ -93,13 +109,6 @@
             >
               {{ t('conversation.summarize') }}
             </DropdownMenuItem>
-            <DropdownMenuItem
-              v-if="canClassify"
-              :disabled="isClassifying"
-              @click="classifyConversation"
-            >
-              {{ t('conversation.reclassify') }}
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -121,7 +130,15 @@ import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
 import { useAIAssistantStore } from '@main/stores/aiAssistant'
-import { Clock, MoreHorizontal, ChevronLeft, PanelRight, PanelRightClose } from 'lucide-vue-next'
+import {
+  Clock,
+  MoreHorizontal,
+  ChevronLeft,
+  PanelRight,
+  PanelRightClose,
+  Sparkles,
+  Loader2
+} from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { useIsMobile } from '@shared-ui/composables'
 import {

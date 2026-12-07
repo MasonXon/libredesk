@@ -113,20 +113,12 @@
         <label class="text-sm font-medium leading-none">
           {{ t('admin.ai.assistant.categoryTags') }}
         </label>
-        <TagsInput
-          :modelValue="category.tags || []"
-          @update:modelValue="(value) => updateCategory(index, 'tags', value)"
-        >
-          <TagsInputItem
-            v-for="item in category.tags || []"
-            :key="item"
-            :value="item"
-          >
-            <TagsInputItemText />
-            <TagsInputItemDelete />
-          </TagsInputItem>
-          <TagsInputInput :placeholder="t('admin.ai.assistant.categoryTagsPlaceholder')" />
-        </TagsInput>
+        <SelectTagCombobox
+          multiple
+          :model-value="category.tags || []"
+          :placeholder="t('admin.ai.assistant.categoryTagsPlaceholder')"
+          @update:model-value="(value) => updateCategory(index, 'tags', value)"
+        />
       </div>
     </div>
 
@@ -149,13 +141,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@shared-ui/components/ui/select/index.js'
-import {
-  TagsInput,
-  TagsInputInput,
-  TagsInputItem,
-  TagsInputItemDelete,
-  TagsInputItemText
-} from '@shared-ui/components/ui/tags-input/index.js'
+import SelectTagCombobox from '@/components/combobox/SelectTagCombobox.vue'
 import api from '@/api'
 
 const props = defineProps({

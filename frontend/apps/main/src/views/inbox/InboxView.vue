@@ -37,7 +37,10 @@ const fetchForCurrentRoute = () => {
   lastFetchedKey = key
 
   // List already loaded: soft-refresh in place. A full fetch resets the list first and blanks it.
-  if (storeHasCurrentList()) {
+  // An in-flight list request is aborted on route change, which leaves the store initialized
+  // but empty; without rows, re-enter through a full fetch so the inbox cannot stay on an
+  // empty list that repeated inbox clicks never refetch.
+  if (storeHasCurrentList() && conversationStore.conversations.data.length > 0) {
     conversationStore.refreshConversationList()
     return
   }

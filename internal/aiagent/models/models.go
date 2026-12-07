@@ -75,6 +75,10 @@ type Assistant struct {
 	LowConfidenceAction string `db:"low_confidence_action" json:"low_confidence_action"`
 	// ClassificationTag is added to every conversation the assistant classifies.
 	ClassificationTag string `db:"classification_tag" json:"classification_tag"`
+	// OverwriteExisting makes a classification replace the team, assignee,
+	// priority, SLA policy and tags already set on the conversation instead of
+	// only adding to them.
+	OverwriteExisting bool `db:"overwrite_existing" json:"overwrite_existing"`
 
 	// RemoveAvatar, when set on a save request, clears the assistant's current avatar.
 	RemoveAvatar bool `db:"-" json:"remove_avatar"`

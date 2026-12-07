@@ -373,8 +373,8 @@ const getRulesValidationError = () => {
   }
 
   // At least one group should have at least one rule.
-  const group1HasRules = rule.value.rules[0].groups[0].rules.length > 0
-  const group2HasRules = rule.value.rules[0].groups[1].rules.length > 0
+  const group1HasRules = rule.value.rules[0].groups[0]?.rules.length > 0
+  const group2HasRules = rule.value.rules[0].groups[1]?.rules.length > 0
   if (!group1HasRules && !group2HasRules) {
     return t('admin.automation.validation.addCondition')
   }

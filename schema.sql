@@ -866,6 +866,7 @@ CREATE TABLE ai_assistants (
 	min_confidence DOUBLE PRECISION NOT NULL DEFAULT 0.6,
 	low_confidence_action TEXT NOT NULL DEFAULT 'skip',
 	classification_tag TEXT NOT NULL DEFAULT '',
+	overwrite_existing BOOLEAN NOT NULL DEFAULT false,
 	CONSTRAINT constraint_ai_assistants_on_tone CHECK (tone IN ('friendly', 'professional', 'neutral', 'casual')),
 	CONSTRAINT constraint_ai_assistants_on_type CHECK (type IN ('support', 'classification')),
 	CONSTRAINT constraint_ai_assistants_on_low_confidence_action CHECK (low_confidence_action IN ('skip', 'fallback')),

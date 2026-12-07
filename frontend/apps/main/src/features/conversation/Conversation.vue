@@ -67,13 +67,16 @@
             <Button
               type="button"
               variant="ghost"
-              :class="MOBILE_ICON_BUTTON_CLASS"
+              class="h-11 lg:h-8 px-2 lg:px-2.5 gap-1.5"
               :aria-label="t('conversation.reclassify')"
               :disabled="isClassifying"
               @click="classifyConversation"
             >
               <Loader2 v-if="isClassifying" class="w-4 h-4 animate-spin" aria-hidden="true" />
               <Sparkles v-else class="w-4 h-4" aria-hidden="true" />
+              <span class="hidden lg:inline text-xs font-medium">{{
+                t('conversation.reclassify')
+              }}</span>
             </Button>
           </TooltipTrigger>
           <TooltipContent>{{ t('conversation.reclassify') }}</TooltipContent>

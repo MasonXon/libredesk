@@ -345,6 +345,17 @@
         </FormField>
       </FormGrid>
 
+      <FormField v-slot="{ componentField, handleChange }" name="overwrite_existing">
+        <FormItem>
+          <SwitchField
+            :title="t('admin.ai.classification.overwriteExisting')"
+            :description="t('admin.ai.classification.overwriteExisting.description')"
+            :checked="componentField.modelValue"
+            @update:checked="handleChange"
+          />
+        </FormItem>
+      </FormField>
+
       <FormField v-slot="{ componentField, handleChange }" name="classification_tag">
         <FormItem>
           <FormLabel>{{ t('admin.ai.classification.tag') }}</FormLabel>
@@ -474,6 +485,7 @@ const form = useForm({
       min_confidence: z.coerce.number().min(0).max(1).optional(),
       low_confidence_action: z.string().optional(),
       classification_tag: z.string().optional(),
+      overwrite_existing: z.boolean().optional(),
       enabled: z.boolean().optional()
     })
   ),
@@ -494,6 +506,7 @@ const form = useForm({
     min_confidence: 0.6,
     low_confidence_action: 'skip',
     classification_tag: '',
+    overwrite_existing: false,
     enabled: true
   }
 })
@@ -530,6 +543,7 @@ watch(
         min_confidence: values.min_confidence ?? 0.6,
         low_confidence_action: values.low_confidence_action || 'skip',
         classification_tag: values.classification_tag || '',
+        overwrite_existing: values.overwrite_existing ?? false,
         enabled: values.enabled ?? true
       },
       false
@@ -593,6 +607,7 @@ const onSubmit = form.handleSubmit(async (values) => {
       low_confidence_action: values.low_confidence_action || 'skip',
       classification_tag:
         values.type === 'classification' ? (values.classification_tag || '').trim() : '',
+      overwrite_existing: values.type === 'classification' ? !!values.overwrite_existing : false,
       enabled: !!values.enabled,
       remove_avatar: removeAvatar.value,
       tool_ids: [...selectedToolIds.value]

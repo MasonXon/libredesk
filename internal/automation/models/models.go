@@ -140,10 +140,38 @@ type RuleDetail struct {
 	CaseSensitiveMatch bool   `json:"case_sensitive_match" db:"case_sensitive_match"`
 }
 
+// ActionValues is the value list of an action. Older rules store ids as JSON
+// numbers, so it accepts both strings and numbers; a rule that fails to
+// unmarshal is skipped by the engine and never runs.
+type ActionValues []string
+
+func (v *ActionValues) UnmarshalJSON(data []byte) error {
+	var items []json.RawMessage
+	if err := json.Unmarshal(data, &items); err != nil {
+		return err
+	}
+	values := make(ActionValues, 0, len(items))
+	for _, item := range items {
+		var str string
+		if err := json.Unmarshal(item, &str); err == nil {
+			values = append(values, str)
+			continue
+		}
+		var num json.Number
+		if err := json.Unmarshal(item, &num); err == nil {
+			values = append(values, num.String())
+			continue
+		}
+		values = append(values, string(item))
+	}
+	*v = values
+	return nil
+}
+
 type RuleAction struct {
-	Type         string   `json:"type" db:"type"`
-	Value        []string `json:"value" db:"value"`
-	DisplayValue []string `json:"display_value" db:"-"`
+	Type         string       `json:"type" db:"type"`
+	Value        ActionValues `json:"value" db:"value"`
+	DisplayValue []string     `json:"display_value" db:"-"`
 
 	// Set only for the notify action.
 	Subject    string   `json:"subject,omitempty"`

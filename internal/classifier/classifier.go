@@ -75,6 +75,7 @@ type queries struct {
 	SLAPolicies *sqlx.Stmt `query:"all-sla-policies"`
 	Priorities  *sqlx.Stmt `query:"all-priorities"`
 	TagNames    *sqlx.Stmt `query:"tag-names"`
+	Agents      *sqlx.Stmt `query:"routing-agents"`
 }
 
 // ConversationStore is the subset of the conversation manager the classifier needs.
@@ -85,6 +86,7 @@ type ConversationStore interface {
 	SetConversationTags(uuid string, action string, tagNames []string, actor umodels.User) error
 	UpdateConversationCustomAttributes(uuid string, customAttributes map[string]any) error
 	UpdateConversationTeamAssignee(uuid string, teamID int, actor umodels.User) error
+	UpdateConversationUserAssignee(uuid string, assigneeID int, actor umodels.User) error
 	UpdateConversationPriority(uuid string, priorityID int, priority string, actor umodels.User) error
 	ApplySLA(conversation cmodels.Conversation, policyID int, actor umodels.User) error
 }

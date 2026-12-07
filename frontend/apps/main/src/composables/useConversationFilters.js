@@ -298,7 +298,7 @@ export function useConversationFilters () {
     const classificationAssistantOptions = computed(() =>
         aiAssistantStore.classificationAssistants.map((assistant) => ({
             label: assistant.name,
-            value: assistant.id
+            value: String(assistant.id)
         }))
     )
 

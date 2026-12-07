@@ -163,7 +163,7 @@
           </FormItem>
         </FormField>
 
-        <FormField v-slot="{ componentField }" name="max_turns">
+        <FormField v-slot="{ componentField }" name="max_turns" keep-value>
           <FormItem>
             <FormLabel>{{ t('admin.ai.assistant.maxTurns') }}</FormLabel>
             <FormControl>

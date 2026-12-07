@@ -44,6 +44,9 @@ const (
 	// classifyMessageLimit is how many recent messages are read as input.
 	classifyMessageLimit = 20
 
+	// maxClassificationImages bounds the image parts sent to the vision model.
+	maxClassificationImages = 3
+
 	// maxClassificationContent caps the conversation text sent to the model.
 	maxClassificationContent = 8000
 
@@ -91,6 +94,11 @@ type ConversationStore interface {
 	ApplySLA(conversation cmodels.Conversation, policyID int, actor umodels.User) error
 }
 
+// MediaStore reads raw attachment bytes for multimodal classification.
+type MediaStore interface {
+	GetBlob(name string) ([]byte, error)
+}
+
 // AssistantStore loads classification assistants.
 type AssistantStore interface {
 	GetAssistant(id int) (amodels.Assistant, error)
@@ -124,6 +132,7 @@ type Manager struct {
 	assistants AssistantStore
 	users      UserStore
 	issues     IssueSync
+	media      MediaStore
 
 	mu       sync.Mutex
 	queue    []job
@@ -143,6 +152,7 @@ type Opts struct {
 	Assistants   AssistantStore
 	Users        UserStore
 	Issues       IssueSync
+	Media        MediaStore
 	WorkerCount  int
 }
 
@@ -166,6 +176,7 @@ func New(opts Opts) (*Manager, error) {
 		assistants: opts.Assistants,
 		users:      opts.Users,
 		issues:     opts.Issues,
+		media:      opts.Media,
 		pending:    map[string]bool{},
 		requeue:    map[string]job{},
 		notify:     make(chan struct{}, 1),

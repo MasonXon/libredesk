@@ -1350,6 +1350,7 @@ func initClassifier(
 	aiAgent *aiagent.Manager,
 	users *user.Manager,
 	integration *integration.Manager,
+	mediaStore *media.Manager,
 ) *classifier.Manager {
 	m, err := classifier.New(classifier.Opts{
 		DB:           db,
@@ -1359,6 +1360,7 @@ func initClassifier(
 		Assistants:   aiAgent,
 		Users:        users,
 		Issues:       integration,
+		Media:        mediaStore,
 		WorkerCount:  ko.Int("classifier.worker_count"),
 	})
 	if err != nil {

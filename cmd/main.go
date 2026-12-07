@@ -282,7 +282,7 @@ func main() {
 		helpCenter                  = initHelpCenter(db, i18n, ai)
 		autoassigner                = initAutoAssigner(team, user, conversation)
 		integrationManager          = initIntegration(db, settings, conversation, user, status, sla, ai, webhook, i18n)
-		classifierManager           = initClassifier(db, ai, conversation, aiAgent, user, integrationManager)
+		classifierManager           = initClassifier(db, ai, conversation, aiAgent, user, integrationManager, media)
 		rateLimiter                 = initRateLimit(rdb, ko.String("app.server.client_ip_header"))
 	)
 

@@ -8,9 +8,12 @@ import (
 	"strings"
 	"time"
 
+	aimodels "github.com/abhinavxd/libredesk/internal/ai/models"
 	amodels "github.com/abhinavxd/libredesk/internal/aiagent/models"
+	"github.com/abhinavxd/libredesk/internal/attachment"
 	"github.com/abhinavxd/libredesk/internal/automation/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/image"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 )
 
@@ -51,8 +54,8 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 		}
 	}
 
-	content, latestMessageID := m.conversationContent(conv)
-	if content == "" {
+	content, images, latestMessageID := m.conversationContent(conv)
+	if content == "" && len(images) == 0 {
 		return fmt.Errorf("%w: conversation has no content to classify", errRetry)
 	}
 	if !j.force {
@@ -65,7 +68,7 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 	}
 
 	workspace := m.loadPromptContext()
-	result, err := m.classifyWithModel(ctx, assistant, workspace, conv, content)
+	result, err := m.classifyWithModel(ctx, assistant, workspace, conv, content, images)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errRetry, err)
 	}
@@ -73,24 +76,29 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 	return m.apply(assistant, conv, workspace, result, latestMessageID)
 }
 
-// conversationContent returns the text of the conversation, preferring what the
-// customer wrote. Outgoing messages are used when there is no inbound text yet,
-// which is the normal case for agent-initiated conversations. It also returns
-// the newest message ID, which identifies the content that was classified.
-func (m *Manager) conversationContent(conv cmodels.Conversation) (string, int64) {
+// conversationContent returns the text and inline images of the conversation,
+// preferring what the customer wrote. Outgoing messages are used when there is
+// no inbound content yet, which is the normal case for agent-initiated
+// conversations. It also returns the newest message ID, which identifies the
+// content that was classified.
+func (m *Manager) conversationContent(conv cmodels.Conversation) (string, []aimodels.ChatImage, int64) {
 	messages, err := m.convo.GetAllConversationMessages(conv.UUID, boolPtr(false), nil, classifyMessageLimit)
 	if err != nil {
 		m.lo.Error("error reading conversation messages for classification", "conversation_uuid", conv.UUID, "error", err)
-		return "", 0
+		return "", nil, 0
 	}
 
 	incoming := make([]string, 0, len(messages))
 	outgoing := make([]string, 0, len(messages))
+	var images []aimodels.ChatImage
 	var incomingID, outgoingID int64
 	for _, message := range messages {
 		text := strings.TrimSpace(message.TextContent)
 		if text == "" {
 			text = strings.TrimSpace(message.Content)
+		}
+		if text == "" && message.Type == cmodels.MessageIncoming {
+			text = m.imagePlaceholder(message.Attachments)
 		}
 		if text == "" {
 			continue
@@ -98,6 +106,7 @@ func (m *Manager) conversationContent(conv cmodels.Conversation) (string, int64)
 		if message.Type == cmodels.MessageIncoming {
 			incoming = append(incoming, text)
 			incomingID = max(incomingID, int64(message.ID))
+			images = append(images, m.messageImages(message.Attachments)...)
 			continue
 		}
 		outgoing = append(outgoing, text)
@@ -112,7 +121,43 @@ func (m *Manager) conversationContent(conv cmodels.Conversation) (string, int64)
 		content = strings.Join(incoming, "\n\n")
 		latestMessageID = incomingID
 	}
-	return truncateContent(content, maxClassificationContent), latestMessageID
+	return truncateContent(content, maxClassificationContent), images, latestMessageID
+}
+
+func (m *Manager) messageImages(attachments attachment.Attachments) []aimodels.ChatImage {
+	if m.media == nil || !m.ai.VisionEnabled() {
+		return nil
+	}
+	images := make([]aimodels.ChatImage, 0, len(attachments))
+	for _, att := range attachments {
+		if len(images) >= maxClassificationImages {
+			break
+		}
+		if !strings.HasPrefix(att.ContentType, "image/") {
+			continue
+		}
+		blob, err := m.media.GetBlob(att.UUID)
+		if err != nil {
+			m.lo.Warn("error reading classification image", "uuid", att.UUID, "error", err)
+			continue
+		}
+		data, mediaType, err := image.EncodeForLLM(blob)
+		if err != nil {
+			m.lo.Warn("error encoding classification image", "uuid", att.UUID, "error", err)
+			continue
+		}
+		images = append(images, aimodels.ChatImage{MediaType: mediaType, Data: data})
+	}
+	return images
+}
+
+func (m *Manager) imagePlaceholder(attachments attachment.Attachments) string {
+	for _, att := range attachments {
+		if strings.HasPrefix(att.ContentType, "image/") {
+			return "[Customer sent an image]"
+		}
+	}
+	return ""
 }
 
 // truncateContent caps the text sent to the model so a long thread cannot
@@ -146,8 +191,8 @@ func attrInt64(attrs map[string]any, key string) (int64, bool) {
 
 // classifyWithModel asks the model to classify the conversation and validates
 // the answer against the workspace lists.
-func (m *Manager) classifyWithModel(ctx context.Context, assistant amodels.Assistant, workspace promptContext, conv cmodels.Conversation, content string) (Result, error) {
-	raw, err := m.ai.CompletionRaw(ctx, buildSystemPrompt(assistant, workspace), buildUserPrompt(conv, content))
+func (m *Manager) classifyWithModel(ctx context.Context, assistant amodels.Assistant, workspace promptContext, conv cmodels.Conversation, content string, images []aimodels.ChatImage) (Result, error) {
+	raw, err := m.ai.CompletionRawWithImages(ctx, buildSystemPrompt(assistant, workspace), buildUserPrompt(conv, content), images)
 	if err != nil {
 		return Result{}, err
 	}

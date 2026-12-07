@@ -265,8 +265,9 @@ type ToolFunction struct {
 }
 
 type PromptPayload struct {
-	SystemPrompt string `json:"system_prompt"`
-	UserPrompt   string `json:"user_prompt"`
+	SystemPrompt string      `json:"system_prompt"`
+	UserPrompt   string      `json:"user_prompt"`
+	Images       []ChatImage `json:"images,omitempty"`
 }
 
 type ChatCompletionPayload struct {

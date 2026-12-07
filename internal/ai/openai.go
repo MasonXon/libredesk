@@ -115,10 +115,11 @@ func NewOpenAIClient(cfg models.ProviderConfig, lo *logf.Logger, client *http.Cl
 
 // SendPrompt runs a single system+user prompt and returns the assistant text.
 func (o *OpenAIClient) SendPrompt(ctx context.Context, payload models.PromptPayload) (string, error) {
+	userMessage := models.ChatMessage{Role: models.RoleUser, Content: payload.UserPrompt, Images: payload.Images}
 	res, err := o.SendChatCompletion(ctx, models.ChatCompletionPayload{
 		Messages: []models.ChatMessage{
 			{Role: models.RoleSystem, Content: payload.SystemPrompt},
-			{Role: models.RoleUser, Content: payload.UserPrompt},
+			userMessage,
 		},
 	})
 	if err != nil {

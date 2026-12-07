@@ -43,7 +43,7 @@ func (m *Manager) Preview(ctx context.Context, assistantID int, message string) 
 		return PreviewResult{}, fmt.Errorf("assistant %d is not a classification assistant", assistantID)
 	}
 	workspace := m.loadPromptContext()
-	result, err := m.classifyWithModel(ctx, assistant, workspace, cmodels.Conversation{}, message)
+	result, err := m.classifyWithModel(ctx, assistant, workspace, cmodels.Conversation{}, message, nil)
 	if err != nil {
 		return PreviewResult{}, err
 	}

@@ -217,11 +217,20 @@ func (m *Manager) Completion(ctx context.Context, k string, prompt string) (stri
 
 // CompletionRaw runs an ad-hoc system+user prompt (no DB-stored prompt) and returns the text.
 func (m *Manager) CompletionRaw(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+	return m.CompletionRawWithImages(ctx, systemPrompt, userPrompt, nil)
+}
+
+// CompletionRawWithImages runs a single completion and attaches images to the
+// user message when the completion provider is marked as vision-capable.
+func (m *Manager) CompletionRawWithImages(ctx context.Context, systemPrompt, userPrompt string, images []models.ChatImage) (string, error) {
 	client, err := m.getProviderClient(models.ProviderTypeCompletion)
 	if err != nil {
 		return "", err
 	}
-	response, err := client.SendPrompt(ctx, models.PromptPayload{SystemPrompt: systemPrompt, UserPrompt: userPrompt})
+	if !m.VisionEnabled() {
+		images = nil
+	}
+	response, err := client.SendPrompt(ctx, models.PromptPayload{SystemPrompt: systemPrompt, UserPrompt: userPrompt, Images: images})
 	if err != nil {
 		return "", m.providerError(err)
 	}

@@ -55,6 +55,14 @@ type gitlabNote struct {
 	} `json:"author"`
 }
 
+// gitlabUpload is the subset of the project upload payload the sync uses.
+type gitlabUpload struct {
+	Alt      string `json:"alt"`
+	URL      string `json:"url"`
+	FullPath string `json:"full_path"`
+	Markdown string `json:"markdown"`
+}
+
 // gitlabClient talks to the GitLab REST API v4.
 type gitlabClient struct {
 	c       *jsonClient
@@ -107,6 +115,17 @@ func (g *gitlabClient) listIssues(ctx context.Context, project string) ([]gitlab
 		}
 	}
 	return issues, nil
+}
+
+// uploadFile stores a file in the project and returns the Markdown snippet
+// GitLab renders for it. Project uploads are permanent, unlike the signed
+// LibreDesk media URL an image came from.
+func (g *gitlabClient) uploadFile(ctx context.Context, filename, contentType string, content []byte) (gitlabUpload, error) {
+	var upload gitlabUpload
+	_, err := g.c.doMultipart(ctx,
+		"/api/v4/projects/"+url.PathEscape(g.project)+"/uploads",
+		"file", filename, contentType, content, &upload)
+	return upload, err
 }
 
 // createIssue opens an issue and returns its IID, URL and state.

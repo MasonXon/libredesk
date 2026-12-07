@@ -1,9 +1,13 @@
 package integration
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/abhinavxd/libredesk/internal/attachment"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/integration/models"
 )
@@ -182,5 +186,122 @@ func TestHasGitLabConversationMarker(t *testing.T) {
 				t.Fatalf("hasGitLabConversationMarker() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestFirstIncomingMessageKeepsImageOnlyMessage(t *testing.T) {
+	messages := []cmodels.Message{
+		{Type: cmodels.MessageOutgoing, Content: "agent reply"},
+		{Type: cmodels.MessageIncoming, Private: true, Content: "internal note"},
+		{Type: cmodels.MessageIncoming, Content: "<p><img src=\"cid:shot\"></p>"},
+		{Type: cmodels.MessageIncoming, Content: "later message"},
+	}
+
+	message := firstIncomingMessage(messages)
+	if message == nil {
+		t.Fatal("firstIncomingMessage returned nil")
+	}
+	if message.Content != "<p><img src=\"cid:shot\"></p>" {
+		t.Fatalf("selected message = %q, want the image-only incoming message", message.Content)
+	}
+}
+
+func TestMessageTextDropsImageOnlyMarkup(t *testing.T) {
+	message := &cmodels.Message{
+		ContentType: cmodels.ContentTypeHTML,
+		Content:     `<p><img src="cid:ldsk-abc"></p>`,
+	}
+	if got := messageText(message); got != "" {
+		t.Fatalf("messageText() = %q, want empty text", got)
+	}
+
+	message.TextContent = "see screenshot"
+	if got := messageText(message); got != "see screenshot" {
+		t.Fatalf("messageText() = %q, want stored text", got)
+	}
+}
+
+func TestJoinIssueImages(t *testing.T) {
+	cases := []struct {
+		name   string
+		body   string
+		images []string
+		want   string
+	}{
+		{name: "no images trims the body", body: "  hello \n", want: "hello"},
+		{name: "images without text replace the placeholder", images: []string{"![a](u1)"}, want: "![a](u1)"},
+		{
+			name:   "images follow the text",
+			body:   "hello",
+			images: []string{"![a](u1)", "![b](u2)"},
+			want:   "hello\n\n![a](u1)\n\n![b](u2)",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := joinIssueImages(tc.body, tc.images); got != tc.want {
+				t.Fatalf("joinIssueImages() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsIssueImage(t *testing.T) {
+	cases := []struct {
+		contentType string
+		want        bool
+	}{
+		{contentType: "image/png", want: true},
+		{contentType: "IMAGE/JPEG; name=shot.jpg", want: true},
+		{contentType: "image/svg+xml", want: true},
+		{contentType: "application/pdf", want: false},
+		{contentType: "", want: false},
+	}
+
+	for _, tc := range cases {
+		if got := isIssueImage(tc.contentType); got != tc.want {
+			t.Errorf("isIssueImage(%q) = %v, want %v", tc.contentType, got, tc.want)
+		}
+	}
+}
+
+type fakeMediaStore map[string][]byte
+
+func (f fakeMediaStore) GetBlob(name string) ([]byte, error) {
+	return f[name], nil
+}
+
+func TestUploadGitLabIssueImages(t *testing.T) {
+	uploads := 0
+	client := newGitLabClient(Config{GitLabBaseURL: "http://gitlab.test", GitLabToken: "token"}, "team/project")
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uploads++
+		if _, _, err := r.FormFile("file"); err != nil {
+			t.Fatalf("reading multipart file: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"markdown": "![shot.png](/uploads/abc/shot.png)",
+		})
+	}))
+
+	manager := &Manager{media: fakeMediaStore{
+		"image-uuid": []byte("png-bytes"),
+	}}
+	message := &cmodels.Message{
+		ConversationUUID: "conversation-uuid",
+		Attachments: attachment.Attachments{
+			{UUID: "image-uuid", Name: "shot.png", ContentType: "image/png"},
+			{UUID: "file-uuid", Name: "log.txt", ContentType: "text/plain"},
+		},
+	}
+
+	images := manager.uploadGitLabIssueImages(context.Background(), client, message)
+	if uploads != 1 {
+		t.Fatalf("uploads = %d, want 1", uploads)
+	}
+	if len(images) != 1 || images[0] != "![shot.png](/uploads/abc/shot.png)" {
+		t.Fatalf("images = %v", images)
 	}
 }

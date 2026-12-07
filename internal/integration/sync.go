@@ -13,6 +13,7 @@ import (
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/integration/models"
 	"github.com/abhinavxd/libredesk/internal/sla"
+	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 )
 
@@ -204,7 +205,9 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		m.releaseGitLabClaim(conv.UUID, claim.ClaimToken)
 		return
 	}
-	body, findings := m.redactText(ctx, cfg, firstIncomingText(messages))
+	message := firstIncomingMessage(messages)
+	body, findings := m.redactText(ctx, cfg, messageText(message))
+	body = joinIssueImages(body, m.uploadGitLabIssueImages(ctx, gl, message))
 	if body == "" {
 		body = "（客户正文为空）"
 	}
@@ -744,15 +747,92 @@ func firstIncomingText(messages []cmodels.Message) string {
 		if message.Private || message.Type != cmodels.MessageIncoming {
 			continue
 		}
-		text := strings.TrimSpace(message.TextContent)
-		if text == "" {
-			text = strings.TrimSpace(message.Content)
-		}
-		if text != "" {
+		if text := messageText(&message); text != "" {
 			return text
 		}
 	}
 	return ""
+}
+
+// firstIncomingMessage returns the customer's first public message, including
+// an empty one whose only content is an image.
+func firstIncomingMessage(messages []cmodels.Message) *cmodels.Message {
+	for i := range messages {
+		if !messages[i].Private && messages[i].Type == cmodels.MessageIncoming {
+			return &messages[i]
+		}
+	}
+	return nil
+}
+
+// messageText returns the plain text of a message. An HTML message with no
+// text (e.g. only an image) yields "", never the raw markup.
+func messageText(message *cmodels.Message) string {
+	if message == nil {
+		return ""
+	}
+	if text := strings.TrimSpace(message.TextContent); text != "" {
+		return text
+	}
+	if message.ContentType == cmodels.ContentTypeText {
+		return strings.TrimSpace(message.Content)
+	}
+	return strings.TrimSpace(stringutil.HTML2Text(message.Content))
+}
+
+// joinIssueImages appends uploaded image Markdown to the issue body. An
+// image-only message must not render as the empty-body placeholder.
+func joinIssueImages(body string, images []string) string {
+	body = strings.TrimSpace(body)
+	if len(images) == 0 {
+		return body
+	}
+	if body == "" {
+		return strings.Join(images, "\n\n")
+	}
+	return body + "\n\n" + strings.Join(images, "\n\n")
+}
+
+// isIssueImage reports whether an attachment is an image.
+func isIssueImage(contentType string) bool {
+	contentType = strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
+	return strings.HasPrefix(contentType, "image/")
+}
+
+// uploadGitLabIssueImages copies the first message's images into the project
+// and returns Markdown references. Uploads are best-effort: a failure must not
+// block the issue itself.
+func (m *Manager) uploadGitLabIssueImages(ctx context.Context, gl *gitlabClient, message *cmodels.Message) []string {
+	if message == nil || m.media == nil {
+		return nil
+	}
+
+	images := make([]string, 0, len(message.Attachments))
+	for _, attachment := range message.Attachments {
+		if !isIssueImage(attachment.ContentType) {
+			continue
+		}
+		content, err := m.media.GetBlob(attachment.UUID)
+		if err != nil {
+			m.lo.Warn("error reading attachment for GitLab issue",
+				"conversation_uuid", message.ConversationUUID,
+				"attachment_uuid", attachment.UUID,
+				"error", err)
+			continue
+		}
+		upload, err := gl.uploadFile(ctx, attachment.Name, attachment.ContentType, content)
+		if err != nil {
+			m.lo.Warn("error uploading attachment to GitLab issue",
+				"conversation_uuid", message.ConversationUUID,
+				"attachment_uuid", attachment.UUID,
+				"error", err)
+			continue
+		}
+		if upload.Markdown != "" {
+			images = append(images, upload.Markdown)
+		}
+	}
+	return images
 }
 
 // gitlabIssueDescription builds the issue body. The conversation marker comes

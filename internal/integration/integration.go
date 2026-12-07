@@ -99,6 +99,12 @@ type AIProviderResolver interface {
 	Redact(ctx context.Context, providerID int, text string) (string, error)
 }
 
+// MediaStore reads attachment bytes so customer images can be re-uploaded to
+// the tracker; signed LibreDesk URLs would expire after the issue is created.
+type MediaStore interface {
+	GetBlob(name string) ([]byte, error)
+}
+
 // Manager runs the external issue tracker sync.
 type Manager struct {
 	q        queries
@@ -110,6 +116,7 @@ type Manager struct {
 	statuses StatusStore
 	sla      SLAPolicyStore
 	ai       AIProviderResolver
+	media    MediaStore
 
 	jobs   chan string
 	seen   map[string]time.Time
@@ -225,6 +232,7 @@ type Opts struct {
 	Statuses      StatusStore
 	SLA           SLAPolicyStore
 	AI            AIProviderResolver
+	Media         MediaStore
 	Webhook       *webhook.Manager
 	QueueSize     int
 	EncryptionKey string
@@ -253,6 +261,7 @@ func New(opts Opts) (*Manager, error) {
 		statuses:      opts.Statuses,
 		sla:           opts.SLA,
 		ai:            opts.AI,
+		media:         opts.Media,
 		jobs:          make(chan string, queueSize),
 		seen:          map[string]time.Time{},
 		encryptionKey: opts.EncryptionKey,

@@ -259,6 +259,10 @@
     .chip:hover { background: var(--surface-2); color: var(--ink); }
     .chip[aria-pressed="true"] { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary-hover); }
     .conv-list { flex: 1; min-height: 0; overflow: auto; }
+    .conv-list.chip-swipe-left .conv-item { animation: chip-swipe-left 180ms ease-out both; }
+    .conv-list.chip-swipe-right .conv-item { animation: chip-swipe-right 180ms ease-out both; }
+    @keyframes chip-swipe-left { from { transform: translateX(16px); opacity: .45; } to { transform: translateX(0); opacity: 1; } }
+    @keyframes chip-swipe-right { from { transform: translateX(-16px); opacity: .45; } to { transform: translateX(0); opacity: 1; } }
     .conv-item {
       display: grid; grid-template-columns: 30px minmax(0, 1fr) 7px; gap: 9px;
       width: 100%; padding: 6px 11px; border: 0; border-bottom: 1px solid var(--border);
@@ -605,41 +609,41 @@
           <section class="panel list-panel" aria-label="Conversation list">
             <div class="panel-head"><h2>Conversations</h2><span class="hint">24</span></div>
             <div class="list-toolbar">
-              <button class="chip" type="button" aria-pressed="true">All</button>
-              <button class="chip" type="button" aria-pressed="false">Mine</button>
-              <button class="chip" type="button" aria-pressed="false">Unassigned</button>
-              <button class="chip" type="button" aria-pressed="false">SLA risk</button>
+              <button class="chip" type="button" data-filter="all" aria-pressed="true">All</button>
+              <button class="chip" type="button" data-filter="mine" aria-pressed="false">Mine</button>
+              <button class="chip" type="button" data-filter="unassigned" aria-pressed="false">Unassigned</button>
+              <button class="chip" type="button" data-filter="sla" aria-pressed="false">SLA risk</button>
             </div>
             <div class="conv-list" role="list">
-              <button class="conv-item" type="button" role="listitem" aria-current="true">
+              <button class="conv-item" type="button" role="listitem" data-filters="mine sla" aria-current="true">
                 <span class="avatar">AR</span>
                 <span class="conv-body"><span class="conv-top"><span class="conv-subject">Refund hasn't reached my card</span><span class="conv-name">Amara Reid</span></span>
                   <span class="conv-snippet">I checked with my bank this morning and the credit still isn't showing.</span>
                   <span class="conv-meta"><span class="tag priority">SLA risk</span><span class="tag"><svg class="icon sm" aria-hidden="true"><use href="#i-mail"/></svg> Email</span></span>
                 </span><span class="unread" aria-label="Unread"></span>
               </button>
-              <button class="conv-item" type="button" role="listitem">
+              <button class="conv-item" type="button" role="listitem" data-filters="unassigned">
                 <span class="avatar blue">JT</span>
                 <span class="conv-body"><span class="conv-top"><span class="conv-subject">Workspace invite not arriving</span><span class="conv-name">Jonas Teo</span></span>
                   <span class="conv-snippet">We tried adding two teammates but neither received the invitation email.</span>
                   <span class="conv-meta"><span class="tag"><svg class="icon sm" aria-hidden="true"><use href="#i-globe"/></svg> Chat</span></span>
                 </span><span></span>
               </button>
-              <button class="conv-item" type="button" role="listitem">
+              <button class="conv-item" type="button" role="listitem" data-filters="mine">
                 <span class="avatar amber">SL</span>
                 <span class="conv-body"><span class="conv-top"><span class="conv-subject">Change billing email</span><span class="conv-name">Sofia Lind</span></span>
                   <span class="conv-snippet">Could you point me to where our billing contact is updated?</span>
                   <span class="conv-meta"><span class="tag"><svg class="icon sm" aria-hidden="true"><use href="#i-whatsapp"/></svg> WhatsApp</span></span>
                 </span><span></span>
               </button>
-              <button class="conv-item" type="button" role="listitem">
+              <button class="conv-item" type="button" role="listitem" data-filters="unassigned">
                 <span class="avatar purple">DK</span>
                 <span class="conv-body"><span class="conv-top"><span class="conv-subject">API webhook retries</span><span class="conv-name">Dev Kapoor</span></span>
                   <span class="conv-snippet">Is there a way to see which events were retried last week?</span>
                   <span class="conv-meta"><span class="tag"><svg class="icon sm" aria-hidden="true"><use href="#i-mail"/></svg> Email</span></span>
                 </span><span></span>
               </button>
-              <button class="conv-item" type="button" role="listitem">
+              <button class="conv-item" type="button" role="listitem" data-filters="mine sla">
                 <span class="avatar">MP</span>
                 <span class="conv-body"><span class="conv-top"><span class="conv-subject">Thanks for the quick help</span><span class="conv-name">Mira Patel</span></span>
                   <span class="conv-snippet">That fixed it. Appreciate the clear steps.</span>
@@ -847,6 +851,19 @@ Northstar Support</textarea><span class="help">Agents can override this in their
       document.querySelectorAll('.chip, .segmented button').forEach(function (btn) {
         btn.addEventListener('click', function () {
           btn.parentElement.querySelectorAll('button').forEach(function (other) { other.setAttribute('aria-pressed', String(other === btn)); });
+          if (btn.classList.contains('chip') && btn.dataset.filter) {
+            var filter = btn.dataset.filter;
+            var list = document.querySelector('#page-inbox .conv-list');
+            document.querySelectorAll('#page-inbox .conv-item').forEach(function (item) {
+              var filters = (item.dataset.filters || '').split(/\s+/);
+              item.hidden = filter !== 'all' && filters.indexOf(filter) === -1;
+            });
+            if (list) {
+              list.classList.remove('chip-swipe-left', 'chip-swipe-right');
+              void list.offsetWidth;
+              list.classList.add(filter === 'all' ? 'chip-swipe-right' : 'chip-swipe-left');
+            }
+          }
         });
       });
       document.querySelectorAll('.conv-item').forEach(function (item) {

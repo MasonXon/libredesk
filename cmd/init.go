@@ -540,6 +540,7 @@ func getTmplFuncs(consts *constants, i18n *i18n.I18n, fs stuffbin.FileSystem) te
 		"L": func() any {
 			return i18n
 		},
+		"T": tmpl.TranslationFunc(i18n),
 		"map": func(pairs ...any) (map[string]any, error) {
 			if len(pairs)%2 != 0 {
 				return nil, fmt.Errorf("map: odd number of arguments")

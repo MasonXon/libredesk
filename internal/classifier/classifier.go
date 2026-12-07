@@ -71,7 +71,11 @@ var (
 )
 
 type queries struct {
-	EnsureTag *sqlx.Stmt `query:"ensure-tag"`
+	EnsureTag      *sqlx.Stmt `query:"ensure-tag"`
+	TeamNames      *sqlx.Stmt `query:"team-names"`
+	SLAPolicyNames *sqlx.Stmt `query:"sla-policy-names"`
+	PriorityNames  *sqlx.Stmt `query:"priority-names"`
+	TagNames       *sqlx.Stmt `query:"tag-names"`
 }
 
 // ConversationStore is the subset of the conversation manager the classifier needs.

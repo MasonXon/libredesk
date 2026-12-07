@@ -149,7 +149,8 @@ func attrInt64(attrs map[string]any, key string) (int64, bool) {
 
 // classifyWithModel asks the model to pick a category for the conversation.
 func (m *Manager) classifyWithModel(ctx context.Context, assistant amodels.Assistant, categories []amodels.Category, conv cmodels.Conversation, content string) (Result, error) {
-	raw, err := m.ai.CompletionRaw(ctx, buildSystemPrompt(assistant, categories), buildUserPrompt(conv, content))
+	promptContext := m.loadPromptContext(categories)
+	raw, err := m.ai.CompletionRaw(ctx, buildSystemPrompt(assistant, categories, promptContext), buildUserPrompt(conv, content))
 	if err != nil {
 		return Result{}, err
 	}

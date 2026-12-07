@@ -95,25 +95,6 @@
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Tooltip v-if="canClassify">
-          <TooltipTrigger as-child>
-            <Button
-              type="button"
-              variant="ghost"
-              class="h-11 lg:h-8 px-2 lg:px-2.5 gap-1.5"
-              :aria-label="t('conversation.reclassify')"
-              :disabled="isClassifying"
-              @click="classifyConversation"
-            >
-              <Loader2 v-if="isClassifying" class="w-4 h-4 animate-spin" aria-hidden="true" />
-              <Sparkles v-else class="w-4 h-4" aria-hidden="true" />
-              <span class="hidden lg:inline text-xs font-medium">{{
-                t('conversation.reclassify')
-              }}</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{{ t('conversation.reclassify') }}</TooltipContent>
-        </Tooltip>
       </div>
     </div>
 
@@ -138,9 +119,7 @@ import {
   MoreHorizontal,
   ChevronLeft,
   PanelRight,
-  PanelRightClose,
-  Sparkles,
-  Loader2
+  PanelRightClose
 } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { useIsMobile } from '@shared-ui/composables'
@@ -227,34 +206,6 @@ const isWhatsAppChannel = computed(
 )
 
 const isSummarizing = ref(false)
-
-const isClassifying = ref(false)
-const canClassify = computed(
-  () =>
-    userStore.can(perms.CONVERSATIONS_UPDATE_TEAM_ASSIGNEE) &&
-    userStore.can(perms.CONVERSATIONS_UPDATE_PRIORITY) &&
-    userStore.can(perms.CONVERSATIONS_UPDATE_TAGS) &&
-    aiAssistantStore.classificationAssistants.length > 0
-)
-
-const classifyConversation = async () => {
-  const conversation = conversationStore.current
-  if (!conversation || isClassifying.value) return
-  try {
-    isClassifying.value = true
-    await api.classifyConversation(conversation.uuid)
-    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-      description: t('conversation.reclassifyQueued')
-    })
-  } catch (error) {
-    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-      variant: 'destructive',
-      description: handleHTTPError(error).message
-    })
-  } finally {
-    isClassifying.value = false
-  }
-}
 
 const summarize = async () => {
   const conversation = conversationStore.current

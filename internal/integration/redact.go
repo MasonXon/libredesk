@@ -6,26 +6,7 @@ import (
 	"strings"
 )
 
-var (
-	ipv4RE    = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	ipv6RE    = regexp.MustCompile(`\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b`)
-	emailRE   = regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b`)
-	secretRE  = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer)(\s*[:=]\s*)([^\s,;"'<>]+)`)
-	urlAuthRE = regexp.MustCompile(`(?i)(https?://)([^/\s:@]+):([^/\s@]+)@`)
-	phoneRE   = regexp.MustCompile(`\b1[3-9]\d{9}\b`)
-	idRE      = regexp.MustCompile(`\b\d{17}[\dXx]\b`)
-	hostRE    = regexp.MustCompile(`(?i)\b[a-z0-9][a-z0-9\-]*(?:\.[a-z0-9\-]+)*(?:\.internal|\.local|\.corp|\.test|\.staging|\.dev)\b`)
-)
-
 const (
-	redactedIP       = "[IP已脱敏]"
-	redactedEmail    = "[邮箱已脱敏]"
-	redactedPhone    = "[电话已脱敏]"
-	redactedID       = "[证件号已脱敏]"
-	redactedHost     = "[内部域名已脱敏]"
-	redactedTerm     = "[信息已脱敏]"
-	redactedSecret   = "[已脱敏]"
-	redactedURLAuth  = "[已脱敏]@"
 	aiFailureFinding = "AI失败"
 )
 
@@ -103,14 +84,16 @@ func applyRedactionRules(cfg Config, text string, withTerms bool) (string, []str
 		}
 	}
 
-	sub(secretRE, "${1}${2}"+redactedSecret, "凭据")
-	sub(urlAuthRE, "${1}"+redactedURLAuth, "URL凭据")
-	sub(ipv4RE, redactedIP, "IP")
-	sub(ipv6RE, redactedIP, "IPv6")
-	sub(emailRE, redactedEmail, "邮箱")
-	sub(phoneRE, redactedPhone, "电话")
-	sub(idRE, redactedID, "证件号")
-	sub(hostRE, redactedHost, "内部域名")
+	for index, rule := range effectiveRedactionRules(cfg) {
+		if !rule.Enabled {
+			continue
+		}
+		re, err := regexp.Compile(rule.Pattern)
+		if err != nil {
+			continue
+		}
+		sub(re, rule.Replacement, redactionRuleLabel(index, rule))
+	}
 
 	if !withTerms {
 		return out, findings

@@ -10,6 +10,7 @@
       :isNewForm="isNewForm"
       :hasToken="hasToken"
       :aiProviders="aiProviders"
+      :defaultRedactionRules="defaultRedactionRules"
       :statuses="statuses"
       :priorities="priorities"
       :webhookUrl="webhookUrl"
@@ -61,6 +62,7 @@ const formLoading = ref(false)
 const hasToken = ref(false)
 const webhookUrl = ref('')
 const aiProviders = ref([])
+const defaultRedactionRules = ref([])
 const statuses = ref([])
 const priorities = ref([])
 const directionAmbiguous = ref(false)
@@ -90,6 +92,7 @@ const initialValues = {
   sla_warn_mode: 'fixed',
   redaction_enabled: true,
   redaction_mode: 'terms',
+  redaction_rules: null,
   redaction_terms: [],
   redaction_prompt: '',
   ai_redaction_provider_id: 0,
@@ -195,6 +198,19 @@ onMounted(async () => {
   try {
     const resp = await api.getPriorities()
     priorities.value = resp.data.data || []
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  }
+
+  try {
+    const resp = await api.getDefaultRedactionRules()
+    defaultRedactionRules.value = resp.data.data || []
+    if (!props.id) {
+      form.setFieldValue('redaction_rules', defaultRedactionRules.value.map((rule) => ({ ...rule })))
+    }
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',

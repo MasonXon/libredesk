@@ -780,6 +780,110 @@
             </FormItem>
           </FormField>
 
+          <div v-if="form.values.redaction_enabled" class="col-span-full space-y-3">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <Label>{{ $t('admin.integrations.redaction.rules') }}</Label>
+                <p class="text-sm text-muted-foreground">
+                  {{ $t('admin.integrations.redaction.rules.description') }}
+                </p>
+              </div>
+              <div class="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="add-redaction-rule"
+                  @click="addRedactionRule"
+                >
+                  {{ $t('admin.integrations.redaction.rules.add') }}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  :disabled="!defaultRedactionRules.length"
+                  data-testid="reset-redaction-rules"
+                  @click="resetRulesDialogOpen = true"
+                >
+                  {{ $t('admin.integrations.redaction.rules.reset') }}
+                </Button>
+              </div>
+            </div>
+
+            <FormField v-slot="{ errorMessage }" name="redaction_rules">
+              <p v-if="errorMessage" class="text-sm text-destructive">{{ errorMessage }}</p>
+            </FormField>
+
+            <div v-if="redactionRules.length" class="space-y-2">
+              <div
+                v-for="(rule, index) in redactionRules"
+                :key="index"
+                data-testid="redaction-rule"
+                class="grid gap-2 rounded-md border border-border p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,8rem)_auto]"
+              >
+                <FormField
+                  v-slot="{ componentField }"
+                  :name="`redaction_rules[${index}].pattern`"
+                >
+                  <FormItem>
+                    <FormLabel>{{ $t('admin.integrations.redaction.rules.pattern') }}</FormLabel>
+                    <FormControl>
+                      <Input type="text" v-bind="componentField" />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField
+                  v-slot="{ componentField }"
+                  :name="`redaction_rules[${index}].replacement`"
+                >
+                  <FormItem>
+                    <FormLabel>{{ $t('admin.integrations.redaction.rules.replacement') }}</FormLabel>
+                    <FormControl>
+                      <Input type="text" v-bind="componentField" />
+                    </FormControl>
+                    <FormDescription>
+                      {{ $t('admin.integrations.redaction.rules.replacement.description') }}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField
+                  v-slot="{ componentField, handleChange }"
+                  :name="`redaction_rules[${index}].enabled`"
+                >
+                  <FormItem>
+                    <SwitchField
+                      :title="$t('admin.integrations.redaction.rules.enabled')"
+                      :checked="componentField.modelValue"
+                      @update:checked="handleChange"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <div class="flex items-end">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-testid="remove-redaction-rule"
+                    @click="removeRedactionRule(index)"
+                  >
+                    {{ $t('admin.integrations.redaction.rules.remove') }}
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <p v-if="enabledRedactionRuleCount === 0" class="text-sm text-muted-foreground">
+              {{ $t('admin.integrations.redaction.rules.empty') }}
+            </p>
+          </div>
+
           <FormField
             v-if="form.values.redaction_enabled && form.values.redaction_mode === 'terms'"
             v-slot="{ componentField, handleChange }"
@@ -867,6 +971,28 @@
       </div>
     </section>
 
+    <AlertDialog :open="resetRulesDialogOpen" @update:open="resetRulesDialogOpen = $event">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {{ $t('admin.integrations.redaction.rules.reset.title') }}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {{ $t('admin.integrations.redaction.rules.reset.description') }}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{{ $t('globals.messages.cancel') }}</AlertDialogCancel>
+          <AlertDialogAction
+            data-testid="confirm-reset-redaction-rules"
+            @click="resetRedactionRules"
+          >
+            {{ $t('admin.integrations.redaction.rules.reset') }}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
     <div class="border-t border-border pt-4">
       <slot name="footer"></slot>
     </div>
@@ -874,10 +1000,20 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from '@shared-ui/components/ui/alert-dialog'
 import { Badge } from '@shared-ui/components/ui/badge'
 import { Button } from '@shared-ui/components/ui/button'
 import { Checkbox } from '@shared-ui/components/ui/checkbox'
@@ -931,6 +1067,10 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
+  defaultRedactionRules: {
+    type: Array,
+    default: () => []
+  },
   statuses: {
     type: Array,
     default: () => []
@@ -955,10 +1095,15 @@ const { t } = useI18n()
 // translated back to the empty value the API expects.
 const noStatus = '__none__'
 const anyIssueState = '__any__'
+const resetRulesDialogOpen = ref(false)
 
 const direction = computed(() => props.form.values.sync_direction || 'inbound')
 const slaWarnMode = computed(() => props.form.values.sla_warn_mode || 'fixed')
 const statusMapRows = computed(() => props.form.values.status_map || [])
+const redactionRules = computed(() => props.form.values.redaction_rules || [])
+const enabledRedactionRuleCount = computed(
+  () => redactionRules.value.filter((rule) => rule.enabled).length
+)
 const outboundTargetPlaceholder = computed(() =>
   props.provider === 'gitlab' ? 'group/project' : 'owner/repo'
 )
@@ -985,6 +1130,29 @@ const removeStatusRule = (index) => {
   props.form.setFieldValue(
     'status_map',
     statusMapRows.value.filter((_, ruleIndex) => ruleIndex !== index)
+  )
+}
+
+const addRedactionRule = () => {
+  props.form.setFieldValue('redaction_rules', [
+    ...redactionRules.value,
+    { pattern: '', replacement: '', enabled: true }
+  ])
+}
+
+const removeRedactionRule = (index) => {
+  props.form.setFieldValue(
+    'redaction_rules',
+    redactionRules.value.filter((_, ruleIndex) => ruleIndex !== index)
+  )
+}
+
+const resetRedactionRules = () => {
+  resetRulesDialogOpen.value = false
+  if (!props.defaultRedactionRules.length) return
+  props.form.setFieldValue(
+    'redaction_rules',
+    props.defaultRedactionRules.map((rule) => ({ ...rule }))
   )
 }
 

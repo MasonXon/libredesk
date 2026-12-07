@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, reactive } from 'vue'
 
+const formFieldCalls = vi.hoisted(() => ({ handleChange: vi.fn(), values: {} }))
+
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 vi.mock('@shared-ui/components/FormGrid.vue', () => ({
   default: {
@@ -10,24 +12,64 @@ vi.mock('@shared-ui/components/FormGrid.vue', () => ({
 }))
 vi.mock('@shared-ui/components/SwitchField.vue', () => ({
   default: {
-    props: ['title', 'description'],
-    setup: (props, { attrs }) => () => h('div', attrs, [props.title, props.description])
+    props: ['title', 'description', 'checked'],
+    emits: ['update:checked'],
+    setup: (props, { attrs, emit }) => () =>
+      h('div', attrs, [
+        props.title,
+        props.description,
+        h(
+          'button',
+          {
+            type: 'button',
+            'data-testid': 'switch-toggle',
+            onClick: () => emit('update:checked', !props.checked)
+          },
+          'toggle'
+        )
+      ])
   }
 }))
+vi.mock('@shared-ui/components/ui/alert-dialog', () => {
+  const container = (tag = 'div') => ({
+    setup: (_, { slots, attrs }) => () => h(tag, attrs, slots.default?.())
+  })
+  return {
+    AlertDialog: container(),
+    AlertDialogContent: container(),
+    AlertDialogHeader: container(),
+    AlertDialogFooter: container(),
+    AlertDialogTitle: container('h2'),
+    AlertDialogDescription: container('p'),
+    AlertDialogAction: container('button'),
+    AlertDialogCancel: container('button')
+  }
+})
 vi.mock('@shared-ui/components/ui/badge', () => ({
   Badge: {
     setup: (_, { slots, attrs }) => () => h('span', attrs, slots.default?.())
   }
 }))
-vi.mock('@shared-ui/components/ui/form', () => ({
-  FormField: {
-    setup: (_, { slots }) => () =>
-      slots.default?.({
-        componentField: { modelValue: '' },
-        value: '',
-        handleChange: () => {}
-      })
-  },
+vi.mock('@shared-ui/components/ui/form', () => {
+  const getFieldValue = (values, name) => {
+    if (!name) return undefined
+    return name
+      .replace(/\[(\d+)\]/g, '.$1')
+      .split('.')
+      .reduce((value, key) => (value == null ? undefined : value[key]), values)
+  }
+  return {
+    FormField: {
+      props: ['name'],
+      setup: (props, { slots }) => () => {
+        const value = getFieldValue(formFieldCalls.values, props.name)
+        return slots.default?.({
+          componentField: { modelValue: value },
+          value,
+          handleChange: formFieldCalls.handleChange
+        })
+      }
+    },
   FormItem: {
     setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.())
   },
@@ -40,10 +82,11 @@ vi.mock('@shared-ui/components/ui/form', () => ({
   FormDescription: {
     setup: (_, { slots, attrs }) => () => h('p', attrs, slots.default?.())
   },
-  FormMessage: {
-    setup: () => () => null
+    FormMessage: {
+      setup: () => () => null
+    }
   }
-}))
+})
 vi.mock('@shared-ui/components/ui/input', () => ({
   Input: {
     setup: (_, { attrs }) => () => h('input', attrs)
@@ -93,10 +136,15 @@ vi.mock('@/components/combobox/SelectTagCombobox.vue', () => ({
 
 import IntegrationForm from './IntegrationForm.vue'
 
-const createForm = (values) => reactive({ values })
+const createForm = (values) =>
+  reactive({
+    values,
+    setFieldValue: vi.fn()
+  })
 let app
 
 const mountForm = (form, props = {}) => {
+  formFieldCalls.values = form.values
   app = createApp(IntegrationForm, {
     form,
     provider: 'gitlab',
@@ -288,5 +336,78 @@ describe('IntegrationForm redaction', () => {
     form.values.redaction_enabled = false
     await settle()
     expect(root.textContent).not.toContain('admin.integrations.redaction.mode')
+  })
+})
+
+describe('IntegrationForm redaction rules', () => {
+  const rules = [
+    { pattern: 'ticket-\\d+', replacement: '#', enabled: true },
+    { pattern: 'secret', replacement: '', enabled: false }
+  ]
+
+  const baseValues = {
+    sync_direction: 'inbound',
+    redaction_enabled: true,
+    redaction_mode: 'terms',
+    redaction_rules: rules,
+    close_on_close: false,
+    sla_warn_mode: 'fixed'
+  }
+
+  it('renders one row per rule', () => {
+    const root = mountForm(createForm(baseValues), { defaultRedactionRules: rules })
+    expect(root.querySelectorAll('[data-testid="redaction-rule"]')).toHaveLength(2)
+    expect(root.textContent).toContain('admin.integrations.redaction.rules')
+  })
+
+  it('adds and removes rules through the form', () => {
+    const form = createForm(baseValues)
+    const root = mountForm(form, { defaultRedactionRules: rules })
+
+    root.querySelector('[data-testid="add-redaction-rule"]').click()
+    expect(form.setFieldValue).toHaveBeenCalledWith('redaction_rules', [
+      ...rules,
+      { pattern: '', replacement: '', enabled: true }
+    ])
+
+    form.setFieldValue.mockClear()
+    root.querySelector('[data-testid="remove-redaction-rule"]').click()
+    expect(form.setFieldValue).toHaveBeenCalledWith('redaction_rules', [rules[1]])
+  })
+
+  it('toggles a rule through the form field', () => {
+    formFieldCalls.handleChange.mockClear()
+    const root = mountForm(createForm(baseValues), { defaultRedactionRules: rules })
+
+    root.querySelector('[data-testid="redaction-rule"] [data-testid="switch-toggle"]').click()
+    expect(formFieldCalls.handleChange).toHaveBeenCalledWith(false)
+  })
+
+  it('resets to the defaults after confirming', async () => {
+    const defaults = [
+      { pattern: 'email', replacement: '[email]', enabled: true },
+      { pattern: 'ip', replacement: '[ip]', enabled: true }
+    ]
+    const form = createForm(baseValues)
+    const root = mountForm(form, { defaultRedactionRules: defaults })
+
+    root.querySelector('[data-testid="reset-redaction-rules"]').click()
+    await settle()
+    root.querySelector('[data-testid="confirm-reset-redaction-rules"]').click()
+
+    expect(form.setFieldValue).toHaveBeenCalledWith('redaction_rules', defaults)
+    expect(form.setFieldValue.mock.calls[0][1]).not.toBe(defaults)
+  })
+
+  it('shows a non-blocking hint when no rule is enabled', () => {
+    const root = mountForm(
+      createForm({
+        ...baseValues,
+        redaction_rules: [{ pattern: 'secret', replacement: '', enabled: false }]
+      }),
+      { defaultRedactionRules: rules }
+    )
+
+    expect(root.textContent).toContain('admin.integrations.redaction.rules.empty')
   })
 })

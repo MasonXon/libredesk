@@ -5,6 +5,9 @@ const optionalURL = (message) => z.string().trim().url({ message }).or(z.literal
 
 const requiredMessage = (t, labelKey) => t('globals.messages.required', { name: t(labelKey) })
 
+const MAX_REDACTION_RULES = 50
+const MAX_REDACTION_RULE_FIELD = 1024
+
 const durationInSeconds = (value) => {
   const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value)
   if (!match) return NaN
@@ -19,6 +22,7 @@ const SHARED_FIELDS = [
   'inbox_id',
   'redaction_enabled',
   'redaction_mode',
+  'redaction_rules',
   'redaction_terms',
   'redaction_prompt',
   'ai_redaction_provider_id',
@@ -61,6 +65,12 @@ const ARRAY_FIELDS = new Set([
 const EMPTY_TRIGGER = { tags: [], statuses: [], priorities: [] }
 const EMPTY_STATUS_MAP = []
 
+const redactionRuleSchema = z.object({
+  pattern: z.string().default(''),
+  replacement: z.string().default(''),
+  enabled: z.boolean().default(true)
+})
+
 export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuses = [] } = {}) => {
   return z
     .object({
@@ -93,6 +103,7 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
       sla_warn_mode: z.enum(['fixed', 'auto']).default('fixed'),
       redaction_enabled: z.boolean().default(false),
       redaction_mode: z.enum(['terms', 'ai']).default('terms'),
+      redaction_rules: z.array(redactionRuleSchema).nullable().default(null),
       redaction_terms: z.array(z.string()).default([]),
       redaction_prompt: z.string().default(''),
       ai_redaction_provider_id: z.coerce.number().int().nonnegative().default(0),
@@ -187,6 +198,8 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
         }
       }
 
+      validateRedactionRules(values.redaction_rules, ctx, t)
+
       if (!values.enabled) return
 
       if (!values.api_token && isNew) {
@@ -223,6 +236,87 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
       }
       validateOutboundTarget(values, 'outbound_repository', ctx, t)
     })
+}
+
+const compileRedactionPattern = (pattern) => {
+  let source = pattern
+  let flags = ''
+  let match
+  while ((match = /^\(\?([ims]+)\)/.exec(source))) {
+    for (const flag of match[1]) {
+      if (!flags.includes(flag)) flags += flag
+    }
+    source = source.slice(match[0].length)
+  }
+  return new RegExp(source, flags)
+}
+
+const validateRedactionRules = (rules, ctx, t) => {
+  if (rules === null || rules === undefined) return
+
+  if (rules.length > MAX_REDACTION_RULES) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['redaction_rules'],
+      message: t('admin.integrations.redaction.rules.tooMany', {
+        max: MAX_REDACTION_RULES
+      })
+    })
+  }
+
+  const seen = new Set()
+  for (const [index, rule] of rules.entries()) {
+    const number = index + 1
+    const pattern = rule.pattern.trim()
+    if (!pattern) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['redaction_rules', index, 'pattern'],
+        message: t('admin.integrations.redaction.rules.patternRequired', { number })
+      })
+    } else if (pattern.length > MAX_REDACTION_RULE_FIELD) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['redaction_rules', index, 'pattern'],
+        message: t('admin.integrations.redaction.rules.patternTooLong', {
+          number,
+          max: MAX_REDACTION_RULE_FIELD
+        })
+      })
+    } else {
+      try {
+        compileRedactionPattern(pattern)
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['redaction_rules', index, 'pattern'],
+          message: t('admin.integrations.redaction.rules.invalidPattern', { number })
+        })
+      }
+    }
+
+    if (rule.replacement.length > MAX_REDACTION_RULE_FIELD) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['redaction_rules', index, 'replacement'],
+        message: t('admin.integrations.redaction.rules.replacementTooLong', {
+          number,
+          max: MAX_REDACTION_RULE_FIELD
+        })
+      })
+    }
+
+    const key = `${pattern}\u0000${rule.replacement}`
+    if (seen.has(key)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['redaction_rules', index, 'pattern'],
+        message: t('admin.integrations.redaction.rules.duplicate', { number })
+      })
+    } else {
+      seen.add(key)
+    }
+  }
 }
 
 const validateOutboundTarget = (values, field, ctx, t) => {

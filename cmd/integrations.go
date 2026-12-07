@@ -150,6 +150,12 @@ func handleGetIntegrations(r *fastglue.Request) error {
 	return r.SendEnvelope(out)
 }
 
+// handleGetDefaultRedactionRules returns the built-in rules used by the reset
+// action and by a new instance that has not saved its own list yet.
+func handleGetDefaultRedactionRules(r *fastglue.Request) error {
+	return r.SendEnvelope(integration.DefaultRedactionRules())
+}
+
 // handleGetIntegration returns the full flat configuration of one instance.
 func handleGetIntegration(r *fastglue.Request) error {
 	var (
@@ -284,11 +290,12 @@ type integrationRequest struct {
 	SLAWarnBefore string `json:"sla_warn_before"`
 	SLAWarnMode   string `json:"sla_warn_mode"`
 
-	InboundLabels   []string                `json:"inbound_labels"`
-	OpenedStatus    *string                 `json:"opened_status"`
-	StatusMap       []integrationStatusRule `json:"status_map"`
-	RedactionMode   string                  `json:"redaction_mode"`
-	RedactionPrompt *string                 `json:"redaction_prompt"`
+	InboundLabels   []string                   `json:"inbound_labels"`
+	OpenedStatus    *string                    `json:"opened_status"`
+	StatusMap       []integrationStatusRule    `json:"status_map"`
+	RedactionMode   string                     `json:"redaction_mode"`
+	RedactionPrompt *string                    `json:"redaction_prompt"`
+	RedactionRules  []integrationRedactionRule `json:"redaction_rules"`
 
 	RedactionEnabled      bool     `json:"redaction_enabled"`
 	RedactionTerms        []string `json:"redaction_terms"`
@@ -327,6 +334,12 @@ type integrationStatusRule struct {
 	State  string `json:"state"`
 	Label  string `json:"label"`
 	Status string `json:"status"`
+}
+
+type integrationRedactionRule struct {
+	Pattern     string `json:"pattern"`
+	Replacement string `json:"replacement"`
+	Enabled     bool   `json:"enabled"`
 }
 
 // toModel splits the flat body into shared columns and provider config.
@@ -407,6 +420,17 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 	if req.RedactionPrompt != nil {
 		providerConfig["redaction_prompt"] = strings.TrimSpace(*req.RedactionPrompt)
 	}
+	if req.RedactionRules != nil {
+		rules := make([]integration.RedactionRule, 0, len(req.RedactionRules))
+		for _, rule := range req.RedactionRules {
+			rules = append(rules, integration.RedactionRule{
+				Pattern:     rule.Pattern,
+				Replacement: rule.Replacement,
+				Enabled:     rule.Enabled,
+			})
+		}
+		providerConfig["redaction_rules"] = rules
+	}
 	providerConfig["inbound_enabled"] = inbound
 	providerConfig["outbound_enabled"] = outbound
 
@@ -485,12 +509,13 @@ type integrationDetail struct {
 	InboundLabels      []string `json:"inbound_labels"`
 	OpenedStatus       string   `json:"opened_status"`
 
-	RedactionEnabled      bool     `json:"redaction_enabled"`
-	RedactionTerms        []string `json:"redaction_terms"`
-	AIRedactionEnabled    bool     `json:"ai_redaction_enabled"`
-	AIRedactionProviderID int      `json:"ai_redaction_provider_id"`
-	RedactionMode         string   `json:"redaction_mode"`
-	RedactionPrompt       string   `json:"redaction_prompt"`
+	RedactionEnabled      bool                        `json:"redaction_enabled"`
+	RedactionTerms        []string                    `json:"redaction_terms"`
+	AIRedactionEnabled    bool                        `json:"ai_redaction_enabled"`
+	AIRedactionProviderID int                         `json:"ai_redaction_provider_id"`
+	RedactionMode         string                      `json:"redaction_mode"`
+	RedactionPrompt       string                      `json:"redaction_prompt"`
+	RedactionRules        []integration.RedactionRule `json:"redaction_rules"`
 
 	APIToken      string `json:"api_token"`
 	WebhookSecret string `json:"webhook_secret"`
@@ -522,26 +547,27 @@ type integrationDetail struct {
 // keeping the webhook secret visible for pasting into the tracker.
 func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	var cfg struct {
-		BaseURL            string                  `json:"base_url"`
-		Projects           []string                `json:"projects"`
-		Labels             []string                `json:"labels"`
-		InboundLabels      []string                `json:"inbound_labels"`
-		OpenedStatus       string                  `json:"opened_status"`
-		OutboundProject    string                  `json:"outbound_project"`
-		OutboundRepository string                  `json:"outbound_repository"`
-		StatusMap          []integrationStatusRule `json:"status_map"`
-		Trigger            *integrationTrigger     `json:"trigger"`
-		RedactionPrompt    string                  `json:"redaction_prompt"`
-		TriggerTag         string                  `json:"trigger_tag"`
-		Repositories       []string                `json:"repositories"`
-		TLSInsecure        bool                    `json:"tls_insecure"`
-		CACert             string                  `json:"ca_cert"`
-		BaselineOnFirstRun *bool                   `json:"baseline_on_first_run"`
-		SyncComments       *bool                   `json:"sync_comments"`
-		Tags               []string                `json:"tags"`
-		InboundEnabled     *bool                   `json:"inbound_enabled"`
-		OutboundEnabled    *bool                   `json:"outbound_enabled"`
-		InboundSince       time.Time               `json:"inbound_since"`
+		BaseURL            string                      `json:"base_url"`
+		Projects           []string                    `json:"projects"`
+		Labels             []string                    `json:"labels"`
+		InboundLabels      []string                    `json:"inbound_labels"`
+		OpenedStatus       string                      `json:"opened_status"`
+		OutboundProject    string                      `json:"outbound_project"`
+		OutboundRepository string                      `json:"outbound_repository"`
+		StatusMap          []integrationStatusRule     `json:"status_map"`
+		Trigger            *integrationTrigger         `json:"trigger"`
+		RedactionPrompt    string                      `json:"redaction_prompt"`
+		RedactionRules     []integration.RedactionRule `json:"redaction_rules"`
+		TriggerTag         string                      `json:"trigger_tag"`
+		Repositories       []string                    `json:"repositories"`
+		TLSInsecure        bool                        `json:"tls_insecure"`
+		CACert             string                      `json:"ca_cert"`
+		BaselineOnFirstRun *bool                       `json:"baseline_on_first_run"`
+		SyncComments       *bool                       `json:"sync_comments"`
+		Tags               []string                    `json:"tags"`
+		InboundEnabled     *bool                       `json:"inbound_enabled"`
+		OutboundEnabled    *bool                       `json:"outbound_enabled"`
+		InboundSince       time.Time                   `json:"inbound_since"`
 	}
 	if err := json.Unmarshal(row.Config, &cfg); err != nil {
 		app.lo.Warn("error decoding integration config", "id", row.ID, "provider", row.Provider, "error", err)
@@ -583,6 +609,10 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		Priorities: nonNilStrings(trigger.Priorities),
 	}
 	root := strings.TrimRight(app.consts.Load().(*constants).AppBaseURL, "/")
+	redactionRules := cfg.RedactionRules
+	if redactionRules == nil {
+		redactionRules = integration.DefaultRedactionRules()
+	}
 	return integrationDetail{
 		ID:                    row.ID,
 		CreatedAt:             row.CreatedAt,
@@ -603,6 +633,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		AIRedactionProviderID: row.AIRedactionProviderID,
 		RedactionMode:         redactionModeFrom(row.RedactionEnabled, row.AIRedactionEnabled),
 		RedactionPrompt:       cfg.RedactionPrompt,
+		RedactionRules:        redactionRules,
 		APIToken:              "",
 		WebhookSecret:         row.WebhookSecret,
 		WebhookURL:            root + "/webhooks/integrations/" + row.Provider + "/" + strconv.Itoa(row.ID),

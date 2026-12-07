@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/integration/models"
+	"github.com/valyala/fasthttp"
+	"github.com/zerodha/fastglue"
 	"github.com/zerodha/logf"
 )
 
@@ -466,6 +468,104 @@ func TestIntegrationDetailDerivesNewFields(t *testing.T) {
 	}
 	if detail.RedactionMode != redactionModeOff {
 		t.Fatalf("redaction mode = %q, want off", detail.RedactionMode)
+	}
+}
+
+func TestIntegrationToModelWritesRedactionRules(t *testing.T) {
+	row, err := integrationRequest{
+		BaseURL:  "https://gitlab.example.com",
+		Projects: []string{"team/project"},
+		RedactionRules: []integrationRedactionRule{{
+			Pattern:     `ticket-\d+`,
+			Replacement: "#",
+			Enabled:     true,
+		}},
+	}.toModel("gitlab", json.RawMessage(`{
+		"redaction_rules":[{"pattern":"old","replacement":"x","enabled":false}]
+	}`))
+	if err != nil {
+		t.Fatalf("toModel: %v", err)
+	}
+
+	rules, ok := decodedIntegrationConfig(t, row.Config)["redaction_rules"].([]any)
+	if !ok || len(rules) != 1 {
+		t.Fatalf("redaction_rules = %#v", decodedIntegrationConfig(t, row.Config)["redaction_rules"])
+	}
+	rule, _ := rules[0].(map[string]any)
+	if rule["pattern"] != `ticket-\d+` || rule["replacement"] != "#" || rule["enabled"] != true {
+		t.Fatalf("rule = %#v", rule)
+	}
+}
+
+func TestIntegrationToModelKeepsStoredRedactionRulesWhenUnsubmitted(t *testing.T) {
+	row, err := integrationRequest{
+		BaseURL:  "https://gitlab.example.com",
+		Projects: []string{"team/project"},
+	}.toModel("gitlab", json.RawMessage(`{
+		"redaction_rules":[{"pattern":"stored","replacement":"x","enabled":true}]
+	}`))
+	if err != nil {
+		t.Fatalf("toModel: %v", err)
+	}
+
+	rules, ok := decodedIntegrationConfig(t, row.Config)["redaction_rules"].([]any)
+	if !ok || len(rules) != 1 {
+		t.Fatalf("redaction_rules = %#v", decodedIntegrationConfig(t, row.Config)["redaction_rules"])
+	}
+	rule, _ := rules[0].(map[string]any)
+	if rule["pattern"] != "stored" {
+		t.Fatalf("rule = %#v, want the stored rule", rule)
+	}
+}
+
+func TestIntegrationDetailReturnsDefaultRedactionRulesForOldInstances(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	app := &App{lo: &lo}
+	app.consts.Store(&constants{AppBaseURL: "https://desk.example.com"})
+
+	detail := integrationDetailFrom(app, models.Integration{
+		ID:       8,
+		Provider: "gitlab",
+		Config:   json.RawMessage(`{"projects":["team/project"]}`),
+	})
+	if len(detail.RedactionRules) != 8 {
+		t.Fatalf("detail rules = %+v, want the 8 defaults", detail.RedactionRules)
+	}
+
+	detail = integrationDetailFrom(app, models.Integration{
+		ID:       9,
+		Provider: "github",
+		Config:   json.RawMessage(`{"repositories":["acme/widgets"],"redaction_rules":[]}`),
+	})
+	if detail.RedactionRules == nil || len(detail.RedactionRules) != 0 {
+		t.Fatalf("detail rules = %#v, want an empty list", detail.RedactionRules)
+	}
+}
+
+func TestGetDefaultRedactionRulesEndpoint(t *testing.T) {
+	ctx := &fasthttp.RequestCtx{}
+	r := &fastglue.Request{RequestCtx: ctx}
+	if err := handleGetDefaultRedactionRules(r); err != nil {
+		t.Fatalf("handleGetDefaultRedactionRules: %v", err)
+	}
+
+	var response struct {
+		Data []struct {
+			Pattern     string `json:"pattern"`
+			Replacement string `json:"replacement"`
+			Enabled     bool   `json:"enabled"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(ctx.Response.Body(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response.Data) != 8 {
+		t.Fatalf("default rules = %d, want 8", len(response.Data))
+	}
+	for _, rule := range response.Data {
+		if rule.Pattern == "" || !rule.Enabled {
+			t.Fatalf("default rule = %+v", rule)
+		}
 	}
 }
 

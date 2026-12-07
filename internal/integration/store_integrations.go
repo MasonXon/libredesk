@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -356,6 +357,11 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 				return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 			}
 		}
+		rules, err := normalizeRedactionRules(cfg.RedactionRules)
+		if err != nil {
+			return m.redactionRulesInputError(err)
+		}
+		cfg.RedactionRules = rules
 		cfg.BaseURL = trimRightSlash(cfg.BaseURL)
 		if cfg.BaseURL == "" {
 			cfg.BaseURL = "https://gitlab.com"
@@ -413,6 +419,11 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 				return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 			}
 		}
+		rules, err := normalizeRedactionRules(cfg.RedactionRules)
+		if err != nil {
+			return m.redactionRulesInputError(err)
+		}
+		cfg.RedactionRules = rules
 		cfg.Repositories = nonNil(cfg.Repositories)
 		cfg.CACert = strings.TrimSpace(cfg.CACert)
 		cfg.Tags = nonNil(cfg.Tags)
@@ -460,6 +471,21 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return nil
+}
+
+func (m *Manager) redactionRulesInputError(err error) error {
+	ruleErr, ok := err.(redactionRuleError)
+	if !ok {
+		return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	params := []string{}
+	if ruleErr.number > 0 {
+		params = append(params, "number", strconv.Itoa(ruleErr.number))
+	}
+	if ruleErr.max > 0 {
+		params = append(params, "max", strconv.Itoa(ruleErr.max))
+	}
+	return envelope.NewError(envelope.InputError, m.i18n.Ts(ruleErr.key, params...), nil)
 }
 
 // normalizeTrigger trims and de-duplicates the values of every dimension.

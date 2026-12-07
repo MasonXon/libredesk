@@ -48,6 +48,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 
 	// Integration instances.
 	g.GET("/api/v1/integrations", perm(handleGetIntegrations, "integrations:manage"))
+	g.GET("/api/v1/integrations/redaction-rules/defaults", perm(handleGetDefaultRedactionRules, "integrations:manage"))
 	g.GET("/api/v1/integrations/{id}", perm(handleGetIntegration, "integrations:manage"))
 	g.POST("/api/v1/integrations", perm(handleCreateIntegration, "integrations:manage"))
 	g.PUT("/api/v1/integrations/{id}", perm(handleUpdateIntegration, "integrations:manage"))

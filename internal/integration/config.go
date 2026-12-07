@@ -81,6 +81,7 @@ type Config struct {
 
 	OpenedStatus       string
 	RedactionEnabled   bool
+	RedactionRules     []RedactionRule
 	RedactionTerms     []string
 	RedactionPrompt    string
 	AIRedactionEnabled bool
@@ -103,6 +104,14 @@ type statusRule struct {
 	Status string `json:"status"`
 }
 
+// RedactionRule is one ordered redaction rule. The replacement is a Go
+// ReplaceAllString template and may be empty to delete the match.
+type RedactionRule struct {
+	Pattern     string `json:"pattern"`
+	Replacement string `json:"replacement"`
+	Enabled     bool   `json:"enabled"`
+}
+
 // gitlabConfig is the provider-specific part of a GitLab instance.
 type gitlabConfig struct {
 	BaseURL  string   `json:"base_url"`
@@ -121,6 +130,9 @@ type gitlabConfig struct {
 	Trigger         *triggerConfig `json:"trigger,omitempty"`
 	// RedactionPrompt replaces the built-in AI redaction prompt.
 	RedactionPrompt string `json:"redaction_prompt,omitempty"`
+	// The field has no omitempty so an explicit empty list stays empty instead
+	// of being read back as a missing key with its default rules.
+	RedactionRules []RedactionRule `json:"redaction_rules"`
 
 	InboundEnabled     *bool     `json:"inbound_enabled,omitempty"`
 	OutboundEnabled    *bool     `json:"outbound_enabled,omitempty"`
@@ -132,19 +144,20 @@ type gitlabConfig struct {
 
 // githubConfig is the provider-specific part of a GitHub instance.
 type githubConfig struct {
-	BaseURL            string         `json:"base_url,omitempty"`
-	Repositories       []string       `json:"repositories"`
-	InboundLabels      []string       `json:"inbound_labels,omitempty"`
-	OpenedStatus       string         `json:"opened_status,omitempty"`
-	OutboundRepository string         `json:"outbound_repository,omitempty"`
-	StatusMap          []statusRule   `json:"status_map,omitempty"`
-	Trigger            *triggerConfig `json:"trigger,omitempty"`
-	RedactionPrompt    string         `json:"redaction_prompt,omitempty"`
-	TLSInsecure        bool           `json:"tls_insecure"`
-	CACert             string         `json:"ca_cert"`
-	BaselineOnFirstRun *bool          `json:"baseline_on_first_run,omitempty"`
-	SyncComments       *bool          `json:"sync_comments,omitempty"`
-	Tags               []string       `json:"tags,omitempty"`
+	BaseURL            string          `json:"base_url,omitempty"`
+	Repositories       []string        `json:"repositories"`
+	InboundLabels      []string        `json:"inbound_labels,omitempty"`
+	OpenedStatus       string          `json:"opened_status,omitempty"`
+	OutboundRepository string          `json:"outbound_repository,omitempty"`
+	StatusMap          []statusRule    `json:"status_map,omitempty"`
+	Trigger            *triggerConfig  `json:"trigger,omitempty"`
+	RedactionPrompt    string          `json:"redaction_prompt,omitempty"`
+	RedactionRules     []RedactionRule `json:"redaction_rules"`
+	TLSInsecure        bool            `json:"tls_insecure"`
+	CACert             string          `json:"ca_cert"`
+	BaselineOnFirstRun *bool           `json:"baseline_on_first_run,omitempty"`
+	SyncComments       *bool           `json:"sync_comments,omitempty"`
+	Tags               []string        `json:"tags,omitempty"`
 
 	InboundEnabled  *bool    `json:"inbound_enabled,omitempty"`
 	OutboundEnabled *bool    `json:"outbound_enabled,omitempty"`
@@ -241,6 +254,7 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.StatusMap = providerCfg.StatusMap
 		cfg.Trigger = triggerFromConfig(providerCfg.Trigger, providerCfg.TriggerTag)
 		cfg.RedactionPrompt = providerCfg.RedactionPrompt
+		cfg.RedactionRules = providerCfg.RedactionRules
 	case providerGitHub:
 		var providerCfg githubConfig
 		if err := json.Unmarshal(row.Config, &providerCfg); err != nil {
@@ -266,6 +280,7 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.StatusMap = providerCfg.StatusMap
 		cfg.Trigger = triggerFromConfig(providerCfg.Trigger, providerCfg.TriggerTag)
 		cfg.RedactionPrompt = providerCfg.RedactionPrompt
+		cfg.RedactionRules = providerCfg.RedactionRules
 	default:
 		return Config{}, fmt.Errorf("invalid integration provider: %s", row.Provider)
 	}
@@ -278,6 +293,9 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 	}
 	if cfg.GitLabBaseURL == "" {
 		cfg.GitLabBaseURL = "https://gitlab.com"
+	}
+	if cfg.RedactionRules == nil {
+		cfg.RedactionRules = DefaultRedactionRules()
 	}
 
 	cfg.GitLabEnabled = cfg.GitLabEnabled && cfg.GitLabToken != "" && len(cfg.GitLabProjects) > 0

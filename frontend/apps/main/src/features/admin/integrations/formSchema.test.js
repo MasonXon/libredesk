@@ -372,3 +372,73 @@ describe('Integrations Form Schema gap fill', () => {
     expect(result.error.issues[0].path).toEqual(['status_map', 0, 'state'])
   })
 })
+
+describe('Integrations redaction rules', () => {
+  const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })
+  const parseWithRules = (rules) =>
+    schema.safeParse({
+      ...baseForm,
+      enabled: false,
+      redaction_rules: rules
+    })
+
+  test('accepts valid nested rules and Go inline flags', () => {
+    const result = parseWithRules([
+      { pattern: String.raw`(?i)\bticket-\d+\b`, replacement: '#', enabled: true }
+    ])
+    expect(result.success).toBe(true)
+  })
+
+  test('accepts an empty replacement', () => {
+    const result = parseWithRules([{ pattern: 'secret', replacement: '', enabled: true }])
+    expect(result.success).toBe(true)
+  })
+
+  test('rejects empty, invalid, overlong, duplicate and too many rules', () => {
+    const empty = parseWithRules([{ pattern: '   ', replacement: '', enabled: true }])
+    expect(empty.success).toBe(false)
+    expect(empty.error.issues[0].path).toEqual(['redaction_rules', 0, 'pattern'])
+
+    const invalid = parseWithRules([{ pattern: '(', replacement: '', enabled: true }])
+    expect(invalid.success).toBe(false)
+    expect(invalid.error.issues[0].path).toEqual(['redaction_rules', 0, 'pattern'])
+
+    const overlong = parseWithRules([
+      { pattern: 'a'.repeat(1025), replacement: '', enabled: true }
+    ])
+    expect(overlong.success).toBe(false)
+    expect(overlong.error.issues[0].path).toEqual(['redaction_rules', 0, 'pattern'])
+
+    const duplicate = parseWithRules([
+      { pattern: ' ticket ', replacement: '#', enabled: true },
+      { pattern: 'ticket', replacement: '#', enabled: true }
+    ])
+    expect(duplicate.success).toBe(false)
+    expect(duplicate.error.issues[0].path).toEqual(['redaction_rules', 1, 'pattern'])
+
+    const tooMany = parseWithRules(
+      Array.from({ length: 51 }, (_, index) => ({
+        pattern: `ticket-${index}`,
+        replacement: '',
+        enabled: true
+      }))
+    )
+    expect(tooMany.success).toBe(false)
+    expect(tooMany.error.issues[0].path).toEqual(['redaction_rules'])
+  })
+
+  test('keeps unloaded rules null and preserves an explicit empty list', () => {
+    expect(
+      buildIntegrationPayload(
+        { ...baseForm, enabled: false, redaction_rules: null },
+        'gitlab'
+      ).redaction_rules
+    ).toBeNull()
+    expect(
+      buildIntegrationPayload(
+        { ...baseForm, enabled: false, redaction_rules: [] },
+        'gitlab'
+      ).redaction_rules
+    ).toEqual([])
+  })
+})

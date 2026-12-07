@@ -338,3 +338,53 @@ func TestConfigFromModelLegacyDirectionDefaults(t *testing.T) {
 			github.GitHubInboundEnabled, github.GitHubOutboundEnabled)
 	}
 }
+
+func TestConfigFromModelRedactionRules(t *testing.T) {
+	m := &Manager{}
+
+	missing, err := m.configFromModel(models.Integration{
+		Provider: providerGitLab,
+		Enabled:  true,
+		APIToken: "token",
+		Config:   json.RawMessage(`{"projects":["team/project"]}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel missing rules: %v", err)
+	}
+	if len(missing.RedactionRules) != 8 {
+		t.Fatalf("missing rules = %+v, want the 8 defaults", missing.RedactionRules)
+	}
+
+	empty, err := m.configFromModel(models.Integration{
+		Provider: providerGitHub,
+		Enabled:  true,
+		APIToken: "token",
+		Config:   json.RawMessage(`{"repositories":["acme/widgets"],"redaction_rules":[]}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel empty rules: %v", err)
+	}
+	if empty.RedactionRules == nil || len(empty.RedactionRules) != 0 {
+		t.Fatalf("explicit empty rules = %#v, want an empty list", empty.RedactionRules)
+	}
+
+	custom, err := m.configFromModel(models.Integration{
+		Provider: providerGitLab,
+		Enabled:  true,
+		APIToken: "token",
+		Config: json.RawMessage(`{
+			"projects":["team/project"],
+			"redaction_rules":[{"pattern":"ticket-\\d+","replacement":"#","enabled":false}]
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel custom rules: %v", err)
+	}
+	if len(custom.RedactionRules) != 1 {
+		t.Fatalf("custom rules = %+v", custom.RedactionRules)
+	}
+	rule := custom.RedactionRules[0]
+	if rule.Pattern != `ticket-\d+` || rule.Replacement != "#" || rule.Enabled {
+		t.Fatalf("custom rule = %+v", rule)
+	}
+}

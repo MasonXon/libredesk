@@ -590,8 +590,7 @@ const onSubmit = form.handleSubmit(async (values) => {
       instructions: values.instructions || '',
       guardrails: values.guardrails || '',
       min_confidence: values.type === 'classification' ? Number(values.min_confidence) || 0.6 : 0,
-      low_confidence_action:
-        values.type === 'classification' ? values.low_confidence_action || 'skip' : '',
+      low_confidence_action: values.low_confidence_action || 'skip',
       classification_tag:
         values.type === 'classification' ? (values.classification_tag || '').trim() : '',
       enabled: !!values.enabled,

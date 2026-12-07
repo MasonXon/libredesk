@@ -458,9 +458,10 @@ func (m *Manager) validateType(a *models.Assistant) error {
 		a.ClassificationTag = strings.TrimSpace(a.ClassificationTag)
 	} else {
 		// Only classification assistants carry classifier knobs. FallbackTeamID
-		// stays: a support assistant hands off to it.
+		// stays: a support assistant hands off to it. The low confidence action
+		// still needs a valid value for the database constraint.
 		a.MinConfidence = 0
-		a.LowConfidenceAction = ""
+		a.LowConfidenceAction = models.LowConfidenceSkip
 		a.ClassificationTag = ""
 	}
 

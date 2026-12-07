@@ -273,7 +273,7 @@ func TestRenderNotificationEmailUsesSystemLayout(t *testing.T) {
 			if strings.Contains(got, "<script>") || !strings.Contains(got, "{{ .Author.FirstName }}") {
 				t.Fatal("message content was interpreted as HTML or template code")
 			}
-			if !strings.Contains(got, "<!doctype html>") || !strings.Contains(got, "</html>") || !strings.Contains(got, "support.example.com/images/logo.png") {
+			if !strings.Contains(got, "<!doctype html>") || !strings.Contains(got, "</html>") || !strings.Contains(got, "support.example.com/static/public/launcher-logo.png") {
 				t.Fatal("notification lost the system layout")
 			}
 		})
@@ -489,7 +489,7 @@ func emailTemplateManager(t *testing.T) *Manager {
 		"RootURL":     func() string { return "https://support.example.com" },
 		"SiteName":    func() string { return "Support" },
 		"BrandName":   func() string { return "Support" },
-		"LogoURL":     func() string { return "" },
+		"LogoURL":     func() string { return "https://support.example.com/static/public/launcher-logo.png" },
 		"EmailFooter": func() template.HTML { return template.HTML("") },
 	}
 	layout, err := template.New("emails").Option("missingkey=error").Funcs(funcs).ParseFiles(

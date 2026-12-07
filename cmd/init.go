@@ -129,6 +129,19 @@ func (c *constants) EmailFooterHTML() template.HTML {
 	return template.HTML(c.BrandString(c.EmailFooter))
 }
 
+// EmailLogoURL returns the logo used in email layouts, falling back to the
+// bundled asset because the old /images/logo.png path is not shipped.
+func (c *constants) EmailLogoURL() string {
+	if c.LogoURL != "" {
+		return c.LogoURL
+	}
+	root := strings.TrimRight(c.AppBaseURL, "/")
+	if root == "" {
+		return "/static/public/launcher-logo.png"
+	}
+	return root + "/static/public/launcher-logo.png"
+}
+
 // Config loads config from files and environment variables into koanf.
 func initConfig(ko *koanf.Koanf) {
 	for _, f := range ko.Strings("config") {
@@ -526,7 +539,7 @@ func getTmplFuncs(consts *constants, i18n *i18n.I18n, fs stuffbin.FileSystem) te
 			return time.Now().Format(layout)
 		},
 		"LogoURL": func() string {
-			return consts.LogoURL
+			return consts.EmailLogoURL()
 		},
 		"SiteName": func() string {
 			return consts.SiteName

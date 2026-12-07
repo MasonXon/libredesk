@@ -33,6 +33,11 @@ type webhookReply struct {
 	meta    map[string]interface{}
 }
 
+type webhookNote struct {
+	content string
+	meta    map[string]interface{}
+}
+
 // fakeWebhookConversationStore records what an import creates, without the
 // conversation manager behind it.
 type fakeWebhookConversationStore struct {
@@ -41,6 +46,7 @@ type fakeWebhookConversationStore struct {
 	created      []webhookCreatedConversation
 	statusCalls  []webhookStatusCall
 	notes        []string
+	noteRecords  []webhookNote
 	messages     []string
 	replies      []webhookReply
 	statusErr    error
@@ -67,6 +73,11 @@ func (f *fakeWebhookConversationStore) GetAllConversationMessages(_ string, _ *b
 
 func (f *fakeWebhookConversationStore) SendPrivateNote(_ []mmodels.Media, _ int, _ string, content string, _ []cmodels.MentionInput) (cmodels.Message, error) {
 	f.notes = append(f.notes, content)
+	return cmodels.Message{}, nil
+}
+
+func (f *fakeWebhookConversationStore) SendPrivateNoteWithMeta(_ []mmodels.Media, _ int, _ string, content string, _ []cmodels.MentionInput, meta map[string]any) (cmodels.Message, error) {
+	f.noteRecords = append(f.noteRecords, webhookNote{content: content, meta: meta})
 	return cmodels.Message{}, nil
 }
 
@@ -200,6 +211,12 @@ func TestImportGitLabNoteMailsCustomerAndAppliesRedaction(t *testing.T) {
 	if done, _ := reply.meta["redaction_done"].(bool); !done {
 		t.Fatalf("redaction_done flag missing: %v", reply.meta)
 	}
+	if strings.Contains(reply.content, "在 GitLab 评论") || strings.Contains(reply.content, "来源：") {
+		t.Fatalf("source label leaked into customer email: %s", reply.content)
+	}
+	if reply.meta["source_label"] != "bob 在 GitLab 评论" || reply.meta["source_url"] != "https://gitlab.example.com/note" {
+		t.Fatalf("source metadata missing: %v", reply.meta)
+	}
 	if len(store.notes) == 0 || !strings.Contains(store.notes[0], "已脱敏") {
 		t.Fatalf("redaction audit note missing: %v", store.notes)
 	}
@@ -218,8 +235,17 @@ func TestImportGitLabNoteUsesPrivateNoteWhenMailCustomerOff(t *testing.T) {
 	if len(store.replies) != 0 {
 		t.Fatalf("replies = %+v, want none", store.replies)
 	}
-	if len(store.notes) != 1 || !strings.Contains(store.notes[0], "在 GitLab 评论") {
-		t.Fatalf("private notes = %v, want the GitLab note", store.notes)
+	if len(store.notes) != 0 {
+		t.Fatalf("audit notes = %v, want none", store.notes)
+	}
+	if len(store.noteRecords) != 1 || !strings.Contains(store.noteRecords[0].content, "comment") {
+		t.Fatalf("private notes = %v, want the GitLab note", store.noteRecords)
+	}
+	if strings.Contains(store.noteRecords[0].content, "在 GitLab 评论") || strings.Contains(store.noteRecords[0].content, "来源：") {
+		t.Fatalf("source label leaked into private note: %s", store.noteRecords[0].content)
+	}
+	if store.noteRecords[0].meta["source_label"] != "bob 在 GitLab 评论" {
+		t.Fatalf("source metadata missing: %v", store.noteRecords[0].meta)
 	}
 }
 

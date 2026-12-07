@@ -274,6 +274,13 @@ func TestImportGitHubCommentMailsCustomersButNotNoreply(t *testing.T) {
 	if len(store.replies) != 1 || len(store.replies[0].to) != 1 || store.replies[0].to[0] != "alice@example.com" {
 		t.Fatalf("replies = %+v, want the customer email", store.replies)
 	}
+	reply := store.replies[0]
+	if strings.Contains(reply.content, "GitHub acme/widgets#3") || strings.Contains(reply.content, "来源：") {
+		t.Fatalf("source label leaked into customer email: %s", reply.content)
+	}
+	if reply.meta["source_label"] != "GitHub acme/widgets#3 bob评论" || reply.meta["source_url"] != "https://github.com/acme/widgets/issues/3#issuecomment-1" {
+		t.Fatalf("source metadata missing: %v", reply.meta)
+	}
 	if len(store.notes) != 0 {
 		t.Fatalf("private notes = %v, want none", store.notes)
 	}
@@ -287,5 +294,11 @@ func TestImportGitHubCommentMailsCustomersButNotNoreply(t *testing.T) {
 	}
 	if len(store.notes) != 1 {
 		t.Fatalf("private notes = %v, want the noreply comment stored as a note", store.notes)
+	}
+	if len(store.noteRecords) != 1 || !strings.Contains(store.noteRecords[0].content, "again") {
+		t.Fatalf("private note records = %v, want the noreply comment", store.noteRecords)
+	}
+	if store.noteRecords[0].meta["source_label"] != "GitHub acme/widgets#3 bob评论" {
+		t.Fatalf("source metadata missing: %v", store.noteRecords[0].meta)
 	}
 }

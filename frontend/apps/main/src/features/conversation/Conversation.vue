@@ -62,25 +62,6 @@
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Tooltip v-if="canClassify">
-          <TooltipTrigger as-child>
-            <Button
-              type="button"
-              variant="ghost"
-              class="h-11 lg:h-8 px-2 lg:px-2.5 gap-1.5"
-              :aria-label="t('conversation.reclassify')"
-              :disabled="isClassifying"
-              @click="classifyConversation"
-            >
-              <Loader2 v-if="isClassifying" class="w-4 h-4 animate-spin" aria-hidden="true" />
-              <Sparkles v-else class="w-4 h-4" aria-hidden="true" />
-              <span class="hidden lg:inline text-xs font-medium">{{
-                t('conversation.reclassify')
-              }}</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{{ t('conversation.reclassify') }}</TooltipContent>
-        </Tooltip>
         <DropdownMenu>
           <DropdownMenuTrigger as-child>
             <Button
@@ -114,6 +95,25 @@
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <Tooltip v-if="canClassify">
+          <TooltipTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              class="h-11 lg:h-8 px-2 lg:px-2.5 gap-1.5"
+              :aria-label="t('conversation.reclassify')"
+              :disabled="isClassifying"
+              @click="classifyConversation"
+            >
+              <Loader2 v-if="isClassifying" class="w-4 h-4 animate-spin" aria-hidden="true" />
+              <Sparkles v-else class="w-4 h-4" aria-hidden="true" />
+              <span class="hidden lg:inline text-xs font-medium">{{
+                t('conversation.reclassify')
+              }}</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{{ t('conversation.reclassify') }}</TooltipContent>
+        </Tooltip>
       </div>
     </div>
 

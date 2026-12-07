@@ -56,7 +56,7 @@ func TestInsertGitLabIssueKeepsCursorAndFencesClaim(t *testing.T) {
 
 	// Only the attempt that owns the pending claim may turn it into a mapping.
 	requireContains(t, stmt, "integration_gitlab_issues.issue_iid = 0")
-	requireContains(t, stmt, "integration_gitlab_issues.claim_token IS NOT DISTINCT FROM NULLIF($7, '')")
+	requireContains(t, stmt, "integration_gitlab_issues.claim_token IS NOT DISTINCT FROM NULLIF($8, '')")
 
 	// The claim itself is released once the mapping exists.
 	requireContains(t, stmt, "claim_token = NULL")

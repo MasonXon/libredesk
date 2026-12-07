@@ -1155,6 +1155,7 @@ CREATE TABLE integration_gitlab_issues (
 	id BIGSERIAL PRIMARY KEY,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	integration_id BIGINT NOT NULL DEFAULT 0,
 	conversation_uuid UUID NOT NULL REFERENCES conversations(uuid) ON DELETE CASCADE ON UPDATE CASCADE,
 	project TEXT NOT NULL,
 	issue_iid INT NOT NULL,
@@ -1163,11 +1164,12 @@ CREATE TABLE integration_gitlab_issues (
 	mapped_status TEXT NOT NULL DEFAULT '',
 	last_note_id BIGINT NOT NULL DEFAULT 0,
 	claim_token TEXT,
-	claimed_at TIMESTAMPTZ,
-	UNIQUE (conversation_uuid)
+	claimed_at TIMESTAMPTZ
 );
 -- Pending imports use issue_iid = 0 until the issue exists, so they are
 -- excluded from the uniqueness guarantee.
+CREATE UNIQUE INDEX index_integration_gitlab_issues_on_integration_conversation
+	ON integration_gitlab_issues (integration_id, conversation_uuid);
 CREATE UNIQUE INDEX index_integration_gitlab_issues_on_project_iid
 	ON integration_gitlab_issues (project, issue_iid) WHERE issue_iid > 0;
 

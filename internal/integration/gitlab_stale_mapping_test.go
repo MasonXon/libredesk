@@ -52,7 +52,7 @@ func TestRemoveStaleGitLabMapping(t *testing.T) {
 				attrs: map[string]any{"gitlab_issue": url, "source": "gitlab"},
 			}
 			conversationUUID = uuid
-			if _, err := m.insertGitLabIssue(conversationUUID, project, 3, url, "opened", 0, ""); err != nil {
+			if _, err := m.insertGitLabIssue(1, conversationUUID, project, 3, url, "opened", 0, ""); err != nil {
 				t.Fatal(err)
 			}
 			gl := newGitLabClient(Config{GitLabBaseURL: "http://gitlab.test", GitLabToken: "token"}, project)
@@ -84,8 +84,7 @@ func TestRemoveStaleGitLabMapping(t *testing.T) {
 	}
 }
 
-func TestDeleteGitLabIssueQueryFencedByConversation(t *testing.T) {
+func TestDeleteGitLabIssueQueryFencedByID(t *testing.T) {
 	stmt := sqlStatement(t, "delete-gitlab-issue")
-	requireContains(t, stmt, "conversation_uuid = $1")
-	requireContains(t, stmt, "issue_iid = $2")
+	requireContains(t, stmt, "WHERE id = $1")
 }

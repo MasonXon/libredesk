@@ -48,13 +48,13 @@ func TestGitLabClaimRecoveryKeepsBaseline(t *testing.T) {
 	m, db, conversationUUID := newStoreFixture(t, "gitlab_claim_recovery")
 	const project = "team/project"
 
-	first, owned, recovered, err := m.acquireGitLabClaim(conversationUUID, project)
+	first, owned, recovered, err := m.acquireGitLabClaim(1, conversationUUID, project)
 	if err != nil || !owned || recovered || first == nil || first.ClaimToken == "" {
 		t.Fatalf("first claim: claim=%+v owned=%v recovered=%v err=%v", first, owned, recovered, err)
 	}
 
 	// A live claim belongs to its attempt and must not be taken over.
-	if claim, owned, _, err := m.acquireGitLabClaim(conversationUUID, project); err != nil || owned || claim != nil {
+	if claim, owned, _, err := m.acquireGitLabClaim(1, conversationUUID, project); err != nil || owned || claim != nil {
 		t.Fatalf("live claim taken over: claim=%+v owned=%v err=%v", claim, owned, err)
 	}
 
@@ -63,7 +63,7 @@ func TestGitLabClaimRecoveryKeepsBaseline(t *testing.T) {
 		SET claimed_at = NOW() - interval '1 hour', last_note_id = 42
 		WHERE conversation_uuid = $1`, conversationUUID)
 
-	second, owned, recovered, err := m.acquireGitLabClaim(conversationUUID, project)
+	second, owned, recovered, err := m.acquireGitLabClaim(1, conversationUUID, project)
 	if err != nil || !owned || !recovered || second == nil {
 		t.Fatalf("recovery: claim=%+v owned=%v recovered=%v err=%v", second, owned, recovered, err)
 	}
@@ -72,13 +72,13 @@ func TestGitLabClaimRecoveryKeepsBaseline(t *testing.T) {
 	}
 
 	// The crashed attempt can no longer turn its claim into a mapping.
-	if got, err := m.insertGitLabIssue(conversationUUID, project, 7, "https://gitlab.example.com/team/project/-/issues/7", "opened", 42, first.ClaimToken); err != nil || got != nil {
+	if got, err := m.insertGitLabIssue(1, conversationUUID, project, 7, "https://gitlab.example.com/team/project/-/issues/7", "opened", 42, first.ClaimToken); err != nil || got != nil {
 		t.Fatalf("stale attempt linked the issue: issue=%+v err=%v", got, err)
 	}
 
 	// Even when the recovered attempt reports an older baseline, the cursor must
 	// only move forward.
-	linked, err := m.insertGitLabIssue(conversationUUID, project, 7, "https://gitlab.example.com/team/project/-/issues/7", "opened", 10, second.ClaimToken)
+	linked, err := m.insertGitLabIssue(1, conversationUUID, project, 7, "https://gitlab.example.com/team/project/-/issues/7", "opened", 10, second.ClaimToken)
 	if err != nil || linked == nil {
 		t.Fatalf("link: issue=%+v err=%v", linked, err)
 	}
@@ -87,7 +87,7 @@ func TestGitLabClaimRecoveryKeepsBaseline(t *testing.T) {
 	}
 
 	// A repeated event on a linked conversation must not re-adopt the issue.
-	if got, err := m.insertGitLabIssue(conversationUUID, project, 7, "https://gitlab.example.com/team/project/-/issues/7", "opened", 0, ""); err != nil || got != nil {
+	if got, err := m.insertGitLabIssue(1, conversationUUID, project, 7, "https://gitlab.example.com/team/project/-/issues/7", "opened", 0, ""); err != nil || got != nil {
 		t.Fatalf("linked mapping was overwritten: issue=%+v err=%v", got, err)
 	}
 }
@@ -102,13 +102,13 @@ func TestGitLabClaimRetargetsStaleProject(t *testing.T) {
 		newProject = "new/project"
 	)
 
-	first, owned, _, err := m.acquireGitLabClaim(conversationUUID, oldProject)
+	first, owned, _, err := m.acquireGitLabClaim(1, conversationUUID, oldProject)
 	if err != nil || !owned || first == nil || first.Project != oldProject {
 		t.Fatalf("first claim: claim=%+v owned=%v err=%v", first, owned, err)
 	}
 
 	// A live claim is still owned by its attempt, whatever project it names.
-	if claim, owned, _, err := m.acquireGitLabClaim(conversationUUID, newProject); err != nil || owned || claim != nil {
+	if claim, owned, _, err := m.acquireGitLabClaim(1, conversationUUID, newProject); err != nil || owned || claim != nil {
 		t.Fatalf("live claim taken over: claim=%+v owned=%v err=%v", claim, owned, err)
 	}
 
@@ -116,7 +116,7 @@ func TestGitLabClaimRetargetsStaleProject(t *testing.T) {
 		SET claimed_at = NOW() - interval '1 hour'
 		WHERE conversation_uuid = $1`, conversationUUID)
 
-	claim, owned, recovered, err := m.acquireGitLabClaim(conversationUUID, newProject)
+	claim, owned, recovered, err := m.acquireGitLabClaim(1, conversationUUID, newProject)
 	if err != nil || !owned || !recovered || claim == nil {
 		t.Fatalf("retarget: claim=%+v owned=%v recovered=%v err=%v", claim, owned, recovered, err)
 	}
@@ -125,9 +125,37 @@ func TestGitLabClaimRetargetsStaleProject(t *testing.T) {
 	}
 
 	// The retargeted claim links the issue in the new project.
-	linked, err := m.insertGitLabIssue(conversationUUID, newProject, 9, "https://gitlab.example.com/new/project/-/issues/9", "opened", 0, claim.ClaimToken)
+	linked, err := m.insertGitLabIssue(1, conversationUUID, newProject, 9, "https://gitlab.example.com/new/project/-/issues/9", "opened", 0, claim.ClaimToken)
 	if err != nil || linked == nil || linked.Project != newProject {
 		t.Fatalf("link: issue=%+v err=%v", linked, err)
+	}
+}
+
+func TestGitLabMappingsAreIsolatedPerIntegration(t *testing.T) {
+	m, _, conversationUUID := newStoreFixture(t, "gitlab_multi_integration_mapping")
+
+	first, owned, _, err := m.acquireGitLabClaim(1, conversationUUID, "team/a")
+	if err != nil || !owned || first == nil {
+		t.Fatalf("first claim: claim=%+v owned=%v err=%v", first, owned, err)
+	}
+	second, owned, _, err := m.acquireGitLabClaim(2, conversationUUID, "team/b")
+	if err != nil || !owned || second == nil {
+		t.Fatalf("second claim: claim=%+v owned=%v err=%v", second, owned, err)
+	}
+	if first.ID == second.ID {
+		t.Fatal("two integration entries share one mapping row")
+	}
+
+	if _, err := m.insertGitLabIssue(1, conversationUUID, "team/a", 7, "https://gitlab.example.com/team/a/-/issues/7", "opened", 0, first.ClaimToken); err != nil {
+		t.Fatalf("linking first mapping: %v", err)
+	}
+	if _, err := m.insertGitLabIssue(2, conversationUUID, "team/b", 8, "https://gitlab.example.com/team/b/-/issues/8", "opened", 0, second.ClaimToken); err != nil {
+		t.Fatalf("linking second mapping: %v", err)
+	}
+
+	mappings, err := m.listGitLabIssuesByConversation(conversationUUID)
+	if err != nil || len(mappings) != 2 {
+		t.Fatalf("mappings = %d, err = %v, want 2", len(mappings), err)
 	}
 }
 
@@ -287,10 +315,10 @@ func TestGitLabInboundMappingConflictRejectsSecondConversation(t *testing.T) {
 		t.Fatalf("creating second conversation: %v", err)
 	}
 
-	if _, err := m.insertGitLabIssue(firstConversationUUID, project, 7, issueURL, "opened", 0, ""); err != nil {
+	if _, err := m.insertGitLabIssue(1, firstConversationUUID, project, 7, issueURL, "opened", 0, ""); err != nil {
 		t.Fatalf("first mapping: %v", err)
 	}
-	_, err := m.insertGitLabIssue(secondConversationUUID, project, 7, issueURL, "opened", 0, "")
+	_, err := m.insertGitLabIssue(1, secondConversationUUID, project, 7, issueURL, "opened", 0, "")
 	if !dbutil.IsUniqueViolationError(err) {
 		t.Fatalf("conflicting mapping error = %v, want a unique violation", err)
 	}

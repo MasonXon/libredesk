@@ -50,24 +50,22 @@ func (m *Manager) PushConversationLabels(conversationUUID string) error {
 
 // pushGitLabLabels adds the labels to the conversation's GitLab issue, if any.
 func (m *Manager) pushGitLabLabels(ctx context.Context, cfg Config, conversationUUID string, labels []string) {
-	mapping, err := m.getGitLabIssue(conversationUUID)
+	mappings, err := m.listGitLabIssuesByConversation(conversationUUID)
 	if err != nil {
-		m.lo.Error("error reading GitLab mapping for label push", "conversation_uuid", conversationUUID, "error", err)
+		m.lo.Error("error reading GitLab mappings for label push", "conversation_uuid", conversationUUID, "error", err)
 		return
 	}
-	if mapping == nil || mapping.IssueIID == 0 {
-		return
-	}
-
-	if !slices.Contains(cfg.GitLabProjects, mapping.Project) {
-		return
-	}
-	if err := newGitLabClient(cfg, mapping.Project).addIssueLabels(ctx, mapping.IssueIID, labels); err != nil {
-		m.lo.Error("error pushing labels to GitLab issue",
-			"conversation_uuid", conversationUUID,
-			"project", mapping.Project,
-			"issue_iid", mapping.IssueIID,
-			"error", err)
+	for _, mapping := range mappings {
+		if mapping.IssueIID == 0 || !slices.Contains(cfg.GitLabProjects, mapping.Project) {
+			continue
+		}
+		if err := newGitLabClient(cfg, mapping.Project).addIssueLabels(ctx, mapping.IssueIID, labels); err != nil {
+			m.lo.Error("error pushing labels to GitLab issue",
+				"conversation_uuid", conversationUUID,
+				"project", mapping.Project,
+				"issue_iid", mapping.IssueIID,
+				"error", err)
+		}
 	}
 }
 

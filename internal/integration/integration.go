@@ -57,7 +57,8 @@ var (
 	//go:embed queries.sql
 	efs embed.FS
 
-	issueIIDRE = regexp.MustCompile(`/issues/(\d+)/?$`)
+	issueIIDRE       = regexp.MustCompile(`/issues/(\d+)/?$`)
+	githubIssueURLRE = regexp.MustCompile(`/issues/(\d+)/?$`)
 )
 
 // ConversationStore is the subset of the conversation manager the sync needs.
@@ -539,8 +540,12 @@ func isGitHubSourced(attrs map[string]any) bool {
 	if source == "github" {
 		return true
 	}
-	url, _ := attrs["github_issue"].(string)
-	return url != ""
+	for _, url := range githubIssueAttrs(attrs) {
+		if url != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // issueIIDFromURL extracts the IID from a GitLab issue web URL.
@@ -588,10 +593,18 @@ func (m *Manager) addTags(conv cmodels.Conversation, actor umodels.User, tags []
 	}
 }
 
-// addGitLabIssueToAttrs mirrors the issue URL into the conversation custom
-// attributes, matching what the previous external adapter stored.
-func (m *Manager) addGitLabIssueToAttrs(conv cmodels.Conversation, url string) {
-	if err := m.mergeCustomAttributes(conv, map[string]any{"gitlab_issue": url}); err != nil {
+// addGitLabIssueToAttrs records an outbound issue URL by project while keeping
+// the single-value keys for older readers.
+func (m *Manager) addGitLabIssueToAttrs(conv cmodels.Conversation, project, url string) {
+	attrs := conversationCustomAttributes(conv)
+	issues := gitLabIssueAttrs(attrs)
+	issues[project] = url
+	attrs["gitlab_issues"] = issues
+	if current, _ := attrs["gitlab_project"].(string); current == "" {
+		attrs["gitlab_project"] = project
+		attrs["gitlab_issue"] = url
+	}
+	if err := m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs); err != nil {
 		m.lo.Error("error storing GitLab issue on conversation", "conversation_uuid", conv.UUID, "error", err)
 	}
 }

@@ -377,9 +377,8 @@
     .page-title-group { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
     .page-title-group h1 { margin: 0; font-size: 20px; line-height: 1.2; letter-spacing: -.025em; }
     .page-title-group p { margin: 0; color: var(--muted); font-size: 12px; }
-    .title-stat { display: inline-block; margin: 0 3px; color: var(--primary-hover); font-size: 13px; font-style: italic; font-weight: 700; opacity: .82; }
-    .title-stat:first-child { margin-left: 0; }
-    .title-stat:last-child { margin-right: 0; }
+    .title-stat { color: var(--primary-hover); font-size: 13px; font-style: italic; font-weight: 700; opacity: .82; }
+    .page-title-group p { word-spacing: 4px; }
     .chat-list { display: flex; flex-direction: column; overflow: hidden; }
     .chat-list-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: inherit; text-align: left; }
     .chat-list-item:hover { background: var(--surface-2); }
@@ -603,13 +602,13 @@
         <div class="page-title-bar">
           <div class="page-title-group">
             <h1 id="inbox-title">Inbox</h1>
-            <p><strong class="title-stat">24</strong> open conversations · <strong class="title-stat">6</strong> unassigned</p>
+            <p><strong class="title-stat">24</strong> open conversations · <strong class="title-stat">6</strong> unassigned · <strong class="title-stat">3</strong> mine · <strong class="title-stat">2</strong> SLA risk</p>
           </div>
           <button class="btn primary" type="button"><svg class="icon sm" aria-hidden="true"><use href="#i-plus"/></svg> New conversation</button>
         </div>
         <div class="inbox-layout">
           <section class="panel list-panel" aria-label="Conversation list">
-            <div class="panel-head"><h2>Conversations</h2><span class="panel-actions"><span class="hint">24</span><button class="icon-btn" type="button" aria-label="Filter conversations"><svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg></button></span></div>
+            <div class="panel-head"><h2>Conversations</h2><span class="panel-actions"><button class="icon-btn" type="button" aria-label="Filter conversations"><svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg></button></span></div>
             <div class="list-toolbar">
               <button class="chip" type="button" data-filter="all" aria-pressed="true">All</button>
               <button class="chip" type="button" data-filter="mine" aria-pressed="false">Mine</button>

@@ -140,7 +140,7 @@ func (m *Manager) syncGitHubOutboundIssue(ctx context.Context, cfg Config, gh *g
 		return
 	}
 
-	issue, err := gh.createIssue(ctx, repo, title, gitlabIssueDescription(conv, cfg.RootURL, subject, body), cfg.GitHubLabels)
+	issue, err := gh.createIssue(ctx, repo, title, gitlabIssueDescription(conv, cfg.RootURL, subject, body, redactionOn(cfg)), cfg.GitHubLabels)
 	if err != nil {
 		m.lo.Error("error creating GitHub issue", "conversation_uuid", conv.UUID, "repo", repo, "error", err)
 		return

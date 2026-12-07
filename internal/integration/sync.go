@@ -209,7 +209,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		body = "（客户正文为空）"
 	}
 
-	issue, err := gl.createIssue(ctx, title, gitlabIssueDescription(conv, cfg.RootURL, subject, body), cfg.GitLabLabels)
+	issue, err := gl.createIssue(ctx, title, gitlabIssueDescription(conv, cfg.RootURL, subject, body, redactionOn(cfg)), cfg.GitLabLabels)
 	if err != nil {
 		m.lo.Error("error creating GitLab issue", "conversation_uuid", conv.UUID, "error", err)
 		if gitlabCreateRejected(err) {
@@ -638,7 +638,7 @@ func (m *Manager) publishSLANotice(ctx context.Context, cfg Config, conv cmodels
 	}
 
 	body, _ := m.redactText(ctx, cfg, fmt.Sprintf(
-		"SLA 提醒：工单 %s 的【%s】%s。请及时处理，提醒已同步到工单系统接单人。",
+		"SLA 提醒：工单 %s 的【%s】%s。请及时处理，提醒已同步到工单系统。",
 		reference(conv), notice.metric, notice.kind))
 	if err := post(body); err != nil {
 		m.lo.Error("error posting SLA notice", "source", source, "conversation_uuid", conv.UUID, "error", err)
@@ -757,12 +757,18 @@ func firstIncomingText(messages []cmodels.Message) string {
 
 // gitlabIssueDescription builds the issue body. The conversation marker comes
 // first: unlike the title it cannot be edited, so an interrupted import can
-// always find the issue it already created.
-func gitlabIssueDescription(conv cmodels.Conversation, rootURL, subject, body string) string {
+// always find the issue it already created. The redaction notice is only added
+// when redaction is configured; claiming it otherwise misstates what happens
+// to the customer's data.
+func gitlabIssueDescription(conv cmodels.Conversation, rootURL, subject, body string, redacted bool) string {
+	note := "说明：请通过工单系统回复客户。"
+	if redacted {
+		note = "说明：客户联系方式与敏感信息已脱敏，请通过工单系统回复客户。"
+	}
 	meta := strings.Join([]string{
 		fmt.Sprintf("LibreDesk 工单：%s（%s）", reference(conv), html.EscapeString(subject)),
 		fmt.Sprintf("工单链接：%s/inboxes/all/conversation/%s", rootURL, conv.UUID),
-		"说明：客户联系方式与敏感信息已脱敏，请通过工单系统回复客户。",
+		note,
 	}, "\n")
 	return gitlabConversationMarker(conv.UUID) + "\n\n" + body + "\n\n---\n\n" + meta
 }

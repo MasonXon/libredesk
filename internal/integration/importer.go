@@ -50,8 +50,9 @@ func (m *Manager) importGitLabNote(ctx context.Context, cfg Config, mapping mode
 	}
 
 	body := strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(safe)), "\n", "<br/>")
-	content := fmt.Sprintf("%s 在 GitLab 评论（自动脱敏）：<br/><br/>%s",
-		html.EscapeString(author), body)
+	label := redactionLabel(cfg)
+	content := fmt.Sprintf("%s 在 GitLab 评论%s：<br/><br/>%s",
+		html.EscapeString(author), label, body)
 	if url != "" {
 		content += fmt.Sprintf("<br/><br/>来源：%s", html.EscapeString(url))
 	}
@@ -61,7 +62,7 @@ func (m *Manager) importGitLabNote(ctx context.Context, cfg Config, mapping mode
 		to = []string{conv.Contact.Email.String}
 	}
 	if len(to) > 0 {
-		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, content, to, nil, nil, "", map[string]any{"redaction_done": true})
+		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, content, to, nil, nil, "", redactionMeta(cfg))
 	} else {
 		_, err = m.convo.SendPrivateNote(nil, actor.ID, conv.UUID, content, nil)
 	}
@@ -95,9 +96,10 @@ func (m *Manager) importGitHubComment(ctx context.Context, cfg Config, mapping m
 	}
 
 	body := strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(safe)), "\n", "<br/>")
-	content := fmt.Sprintf("GitHub %s#%d 评论（自动脱敏）：%s<br/><br/>%s<br/><br/>来源：%s",
+	content := fmt.Sprintf("GitHub %s#%d 评论%s：%s<br/><br/>%s<br/><br/>来源：%s",
 		html.EscapeString(mapping.Repo),
 		mapping.IssueNumber,
+		redactionLabel(cfg),
 		html.EscapeString(author),
 		body,
 		html.EscapeString(url))
@@ -108,7 +110,7 @@ func (m *Manager) importGitHubComment(ctx context.Context, cfg Config, mapping m
 		to = []string{conv.Contact.Email.String}
 	}
 	if len(to) > 0 {
-		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, content, to, nil, nil, "", map[string]any{"redaction_done": true})
+		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, content, to, nil, nil, "", redactionMeta(cfg))
 	} else {
 		_, err = m.convo.SendPrivateNote(nil, actor.ID, conv.UUID, content, nil)
 	}

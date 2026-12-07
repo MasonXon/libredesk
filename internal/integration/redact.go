@@ -17,6 +17,32 @@ type promptRedactor interface {
 	RedactWithPrompt(ctx context.Context, providerID int, systemPrompt, text string) (string, error)
 }
 
+// redactionOn reports whether redaction is configured in any form. A message
+// path uses it to decide whether text has already been through redaction.
+func redactionOn(cfg Config) bool {
+	return cfg.RedactionEnabled || (cfg.AIRedactionEnabled && cfg.AIProviderID > 0)
+}
+
+// redactionLabel marks imported tracker content as redacted only when
+// redaction is actually configured; the label used to be unconditional and
+// claimed redaction on instances that never enabled it.
+func redactionLabel(cfg Config) string {
+	if !redactionOn(cfg) {
+		return ""
+	}
+	return "（自动脱敏）"
+}
+
+// redactionMeta tells the outbound path that imported content already went
+// through redaction. With redaction off the flag must stay unset, or turning
+// redaction on later would skip the text because it is marked as done.
+func redactionMeta(cfg Config) map[string]any {
+	if !redactionOn(cfg) {
+		return nil
+	}
+	return map[string]any{"redaction_done": true}
+}
+
 // redactText removes customer identifiers and secrets from text before it
 // leaves for an external tracker or the customer. It returns the sanitised
 // text and the labels of the rules that matched, for the audit note.
@@ -27,7 +53,7 @@ func (m *Manager) redactText(ctx context.Context, cfg Config, text string) (stri
 	aiOn := cfg.AIRedactionEnabled && cfg.AIProviderID > 0
 	// The built-in rules always run once redaction is on in any form, so the
 	// AI pass can never be the only shield.
-	rulesOn := cfg.RedactionEnabled || aiOn
+	rulesOn := redactionOn(cfg)
 	if !rulesOn {
 		return strings.TrimSpace(text), nil
 	}

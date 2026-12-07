@@ -166,3 +166,36 @@ func contains(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestRedactionGates(t *testing.T) {
+	off := Config{}
+	if redactionOn(off) {
+		t.Fatal("redactionOn() = true with every mode disabled")
+	}
+	if got := redactionLabel(off); got != "" {
+		t.Fatalf("redactionLabel() = %q, want empty", got)
+	}
+	if got := redactionMeta(off); got != nil {
+		t.Fatalf("redactionMeta() = %v, want nil", got)
+	}
+
+	aiWithoutProvider := Config{AIRedactionEnabled: true}
+	if redactionOn(aiWithoutProvider) {
+		t.Fatal("AI redaction without a provider must not count as on")
+	}
+
+	for name, cfg := range map[string]Config{
+		"rules":            {RedactionEnabled: true},
+		"ai with provider": {AIRedactionEnabled: true, AIProviderID: 3},
+	} {
+		if !redactionOn(cfg) {
+			t.Fatalf("%s: redactionOn() = false, want true", name)
+		}
+		if got := redactionLabel(cfg); got != "（自动脱敏）" {
+			t.Fatalf("%s: redactionLabel() = %q", name, got)
+		}
+		if got, _ := redactionMeta(cfg)["redaction_done"].(bool); !got {
+			t.Fatalf("%s: redactionMeta() does not set redaction_done", name)
+		}
+	}
+}

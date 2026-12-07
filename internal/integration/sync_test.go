@@ -130,7 +130,7 @@ func TestGitLabTargetProject(t *testing.T) {
 
 func TestGitLabIssueDescriptionCarriesMarker(t *testing.T) {
 	conv := cmodels.Conversation{UUID: "8f7e7f0e-1111-2222-3333-444455556666", ReferenceNumber: "ABC123"}
-	description := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文")
+	description := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文", false)
 
 	if !hasGitLabConversationMarker(description, conv.UUID) {
 		t.Fatalf("description does not carry the conversation marker:\n%s", description)
@@ -140,6 +140,25 @@ func TestGitLabIssueDescriptionCarriesMarker(t *testing.T) {
 	}
 	if !strings.Contains(description, "/inboxes/all/conversation/"+conv.UUID) {
 		t.Fatalf("description does not link the conversation:\n%s", description)
+	}
+}
+
+// The redaction notice used to be unconditional, so issues claimed customer
+// data was redacted on instances that never enabled redaction.
+func TestGitLabIssueDescriptionRedactionNoticeFollowsConfig(t *testing.T) {
+	conv := cmodels.Conversation{UUID: "8f7e7f0e-1111-2222-3333-444455556666", ReferenceNumber: "ABC123"}
+
+	off := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文", false)
+	if strings.Contains(off, "已脱敏") {
+		t.Fatalf("description claims redaction with redaction off:\n%s", off)
+	}
+	if !strings.Contains(off, "请通过工单系统回复客户") {
+		t.Fatalf("description lost the reply instruction:\n%s", off)
+	}
+
+	on := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文", true)
+	if !strings.Contains(on, "客户联系方式与敏感信息已脱敏") {
+		t.Fatalf("description does not mention redaction with redaction on:\n%s", on)
 	}
 }
 

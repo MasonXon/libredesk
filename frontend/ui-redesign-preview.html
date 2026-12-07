@@ -194,6 +194,7 @@
       color: var(--muted); font-size: 12px;
     }
     .side-status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+    .side-status .side-version { margin-left: auto; color: var(--faint); font-family: var(--font-mono); font-size: 11px; }
 
     .content { min-width: 0; min-height: 0; overflow: hidden; }
     .page { height: 100%; }
@@ -596,7 +597,7 @@
         <button class="side-item" type="button" data-page-target="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
       </nav>
       <div class="side-spacer"></div>
-      <div class="side-status"><span class="dot" aria-hidden="true"></span><span>Available</span></div>
+      <div class="side-status"><span class="dot" aria-hidden="true"></span><span>Available</span><span class="side-version">v0.1.0</span></div>
     </aside>
 
     <main class="content" id="main">

@@ -161,6 +161,7 @@
   "admin.ai.classification.minConfidence.description": "Every result carries a confidence between 0 and 1 showing how sure the model is. Results below this value get the low-confidence handling below.",
   "admin.ai.classification.tag": "Tag",
   "admin.ai.classification.tag.description": "Tag added to every classified conversation.",
+  "admin.ai.classification.tagPlaceholder": "Select a tag",
   "admin.ai.assistants": "Assistants",
   "admin.ai.assistantsHelp": "Assistants reply to conversations you route to them with an automation rule, and hand off to a human when they can't help. Each one has its own persona, instructions and tools, and they all read from the same knowledge base.",
   "admin.ai.baseUrl": "Base URL",

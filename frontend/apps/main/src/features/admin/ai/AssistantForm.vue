@@ -345,11 +345,16 @@
         </FormField>
       </FormGrid>
 
-      <FormField v-slot="{ componentField }" name="classification_tag">
+      <FormField v-slot="{ componentField, handleChange }" name="classification_tag">
         <FormItem>
           <FormLabel>{{ t('admin.ai.classification.tag') }}</FormLabel>
           <FormControl>
-            <Input type="text" v-bind="componentField" />
+            <SelectTagCombobox
+              multiple
+              :model-value="componentField.modelValue ? [componentField.modelValue] : []"
+              :placeholder="t('admin.ai.classification.tagPlaceholder')"
+              @update:model-value="(value) => handleChange(value[value.length - 1] || '')"
+            />
           </FormControl>
           <FormDescription>{{ t('admin.ai.classification.tag.description') }}</FormDescription>
           <FormMessage />
@@ -383,6 +388,7 @@ import {
   TagsInputItemText
 } from '@shared-ui/components/ui/tags-input'
 import { AvatarUpload } from '@shared-ui/components/ui/avatar'
+import SelectTagCombobox from '@/components/combobox/SelectTagCombobox.vue'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
 import {
   Select,

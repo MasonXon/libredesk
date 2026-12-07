@@ -161,6 +161,7 @@
   "admin.ai.classification.minConfidence.description": "模型会给每个结果打 0–1 的置信度，表示它对该分类的把握。低于此值的结果按下面的「低置信度处理」执行。",
   "admin.ai.classification.tag": "标签",
   "admin.ai.classification.tag.description": "分类成功后附加到会话的标签。",
+  "admin.ai.classification.tagPlaceholder": "选择标签",
   "admin.ai.assistants": "助手",
   "admin.ai.assistantsHelp": "助手会回复你通过自动化规则分配给它们的会话，无法解决时转接人工。每个助手都有各自的设定、指令和工具，并共用同一个知识库。",
   "admin.ai.baseUrl": "基础 URL",

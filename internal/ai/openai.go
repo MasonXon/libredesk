@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,6 +90,19 @@ type apiErrorResponse struct {
 		Code  string `json:"code"`
 		Param string `json:"param"`
 	} `json:"error"`
+}
+
+// listModelsResponse is the OpenAI-compatible /models payload. Providers add
+// their own capability fields; only the output-token cap is read when present.
+type listModelsResponse struct {
+	Data []struct {
+		ID                  string `json:"id"`
+		MaxOutputTokens     int    `json:"max_output_tokens"`
+		MaxCompletionTokens int    `json:"max_completion_tokens"`
+		TopProvider         struct {
+			MaxCompletionTokens int `json:"max_completion_tokens"`
+		} `json:"top_provider"`
+	} `json:"data"`
 }
 
 func NewOpenAIClient(cfg models.ProviderConfig, lo *logf.Logger, client *http.Client, loc *time.Location) *OpenAIClient {
@@ -285,6 +299,68 @@ func stripImages(msgs []models.ChatMessage) []models.ChatMessage {
 		out[i].Images = nil
 	}
 	return out
+}
+
+// ListModels fetches the provider's model catalog. Providers that do not
+// implement /models return an error the caller surfaces to the admin.
+func (o *OpenAIClient) ListModels(ctx context.Context) ([]models.ModelInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, overallRequestTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.cfg.BaseURL+"/models", nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating request: %w", err)
+	}
+	if o.cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+o.cfg.APIKey)
+	}
+
+	resp, err := o.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: making HTTP request: %w", ErrProviderUnavailable, err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponseBytes))
+	if err != nil {
+		return nil, fmt.Errorf("reading response body: %w", err)
+	}
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode == http.StatusUnauthorized:
+		o.lo.Error("unauthorized from AI provider (401)", "base_url", o.cfg.BaseURL, "response", string(respBytes))
+		return nil, ErrInvalidAPIKey
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return nil, fmt.Errorf("%w: status %d: %s", ErrRateLimited, resp.StatusCode, string(respBytes))
+	case resp.StatusCode >= 500:
+		return nil, fmt.Errorf("%w: status %d: %s", ErrProviderUnavailable, resp.StatusCode, string(respBytes))
+	default:
+		return nil, fmt.Errorf("provider API error: status %d: %s", resp.StatusCode, string(respBytes))
+	}
+
+	var parsed listModelsResponse
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		return nil, fmt.Errorf("decoding response body: %w", err)
+	}
+
+	modelList := make([]models.ModelInfo, 0, len(parsed.Data))
+	for _, m := range parsed.Data {
+		if strings.TrimSpace(m.ID) == "" {
+			continue
+		}
+		// Only explicit output caps are used; context_length is the input window
+		// and would make the request fail if sent as max tokens.
+		maxTokens := m.MaxCompletionTokens
+		if maxTokens == 0 {
+			maxTokens = m.MaxOutputTokens
+		}
+		if maxTokens == 0 {
+			maxTokens = m.TopProvider.MaxCompletionTokens
+		}
+		modelList = append(modelList, models.ModelInfo{ID: m.ID, MaxTokens: maxTokens})
+	}
+	sort.Slice(modelList, func(i, j int) bool { return modelList[i].ID < modelList[j].ID })
+	return modelList, nil
 }
 
 func (o *OpenAIClient) post(ctx context.Context, path string, body map[string]any) ([]byte, error) {

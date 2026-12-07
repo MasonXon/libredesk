@@ -253,6 +253,64 @@ func (m *Manager) TestProviderByID(providerID int, in models.ProviderConfig) err
 	return m.testProviderConfig(row.Type, in, storedKey)
 }
 
+// ListProviderModels fetches an OpenAI-compatible provider's model catalog; a
+// masked api_key uses the key stored for that provider.
+func (m *Manager) ListProviderModels(providerID int, providerType string, in models.ProviderConfig) ([]models.ModelInfo, error) {
+	if providerType != models.ProviderTypeCompletion && providerType != models.ProviderTypeEmbedding {
+		return nil, envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if strings.TrimSpace(in.BaseURL) == "" {
+		return nil, envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", m.i18n.T("admin.ai.baseUrl")), nil)
+	}
+
+	cfg := in
+	cfg.Provider = "openai"
+	if strings.Contains(cfg.APIKey, stringutil.PasswordDummy) {
+		key, err := m.storedProviderAPIKey(providerID, providerType)
+		if err != nil {
+			return nil, err
+		}
+		cfg.APIKey = key
+	}
+
+	client := NewOpenAIClient(cfg, m.lo, m.providerHTTPClient, m.WorkspaceLocation())
+	modelList, err := client.ListModels(context.Background())
+	if err != nil {
+		return nil, m.testProviderError(err)
+	}
+	return modelList, nil
+}
+
+// storedProviderAPIKey returns the decrypted key of one provider, or of the
+// type's configured provider when providerID is zero.
+func (m *Manager) storedProviderAPIKey(providerID int, providerType string) (string, error) {
+	if providerID <= 0 {
+		cfg, err := m.getProviderConfig(providerType)
+		if err != nil {
+			return "", err
+		}
+		return cfg.APIKey, nil
+	}
+
+	row, err := m.getProviderRow(providerID)
+	if err != nil {
+		return "", err
+	}
+	cfg, err := m.decodeProviderConfig(row.Config)
+	if err != nil {
+		return "", err
+	}
+	if cfg.APIKey == "" {
+		return "", nil
+	}
+	key, err := crypto.Decrypt(cfg.APIKey, m.encryptionKey)
+	if err != nil {
+		m.lo.Error("error decrypting API key", "id", providerID, "error", err)
+		return "", envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return key, nil
+}
+
 // getProviderRow returns the stored row of one provider.
 func (m *Manager) getProviderRow(id int) (models.Provider, error) {
 	var row models.Provider

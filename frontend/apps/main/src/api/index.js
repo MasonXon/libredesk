@@ -513,6 +513,7 @@ const deleteAIProvider = (id) => http.delete(`/api/v1/ai/providers/${id}`)
 const setDefaultAIProvider = (id) => http.put(`/api/v1/ai/providers/${id}/default`)
 const testAIProvider = (id, data) =>
   http.post(`/api/v1/ai/providers/${id}/test`, data, { timeout: AI_TIMEOUT })
+const listAIModels = (data) => http.post('/api/v1/ai/models', data, { timeout: AI_TIMEOUT })
 const getAITools = () => http.get('/api/v1/ai/tools')
 const getAITool = (id) => http.get(`/api/v1/ai/tools/${id}`)
 const createAITool = (data) => http.post('/api/v1/ai/tools', data)
@@ -851,6 +852,7 @@ export default {
   deleteAIProvider,
   setDefaultAIProvider,
   testAIProvider,
+  listAIModels,
   getAITools,
   getAITool,
   createAITool,

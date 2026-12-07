@@ -203,6 +203,30 @@ func handleTestAIConfig(r *fastglue.Request) error {
 	return r.SendEnvelope(true)
 }
 
+// aiModelsReq asks the server to fetch a provider's model catalog with the
+// config currently typed into the form.
+type aiModelsReq struct {
+	ProviderID int                     `json:"provider_id"`
+	Type       string                  `json:"type"`
+	Config     aimodels.ProviderConfig `json:"config"`
+}
+
+// handleListAIModels fetches the models an OpenAI-compatible provider offers.
+func handleListAIModels(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		req aiModelsReq
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
+	}
+	modelList, err := app.ai.ListProviderModels(req.ProviderID, req.Type, req.Config)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(modelList)
+}
+
 // handleGetAIProviders lists the providers of a type.
 func handleGetAIProviders(r *fastglue.Request) error {
 	app := r.Context.(*App)

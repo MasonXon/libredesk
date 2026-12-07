@@ -73,6 +73,13 @@ type ProviderConfig struct {
 	Vision bool `json:"vision"`
 }
 
+// ModelInfo is one model in a provider's catalog. MaxTokens is the model's
+// output cap when the provider advertises one, otherwise zero.
+type ModelInfo struct {
+	ID        string `json:"id"`
+	MaxTokens int    `json:"max_tokens,omitempty"`
+}
+
 // Prompt backs the agent-facing rephrase/summarize actions in the reply box.
 type Prompt struct {
 	ID        int       `db:"id" json:"id"`

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -300,5 +301,60 @@ func TestCompletionRequestsIncludeCurrentTime(t *testing.T) {
 		if !ok || err != nil || at.Before(before) || at.After(after) || strings.Count(messages[0].Content, "Current date and time:") != 1 {
 			t.Fatalf("missing or stale request clock: %q", messages[0].Content)
 		}
+	}
+}
+
+func TestListModelsParsesCatalog(t *testing.T) {
+	var gotPath, gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"data": [
+				{"id": "zeta"},
+				{"id": "beta", "max_completion_tokens": 4096},
+				{"id": "gamma", "max_output_tokens": 2048},
+				{"id": "delta", "top_provider": {"max_completion_tokens": 8192}},
+				{"id": "  "}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	lo := logf.New(logf.Opts{Writer: &bytes.Buffer{}})
+	cfg := models.ProviderConfig{BaseURL: srv.URL, APIKey: "secret"}
+	modelList, err := NewOpenAIClient(cfg, &lo, srv.Client(), time.UTC).ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels returned an error: %v", err)
+	}
+	want := []models.ModelInfo{
+		{ID: "beta", MaxTokens: 4096},
+		{ID: "delta", MaxTokens: 8192},
+		{ID: "gamma", MaxTokens: 2048},
+		{ID: "zeta"},
+	}
+	if !reflect.DeepEqual(modelList, want) {
+		t.Fatalf("models = %#v, want %#v", modelList, want)
+	}
+	if gotPath != "/models" {
+		t.Errorf("path = %q, want /models", gotPath)
+	}
+	if gotAuth != "Bearer secret" {
+		t.Errorf("Authorization = %q, want Bearer secret", gotAuth)
+	}
+}
+
+func TestListModelsUnauthorized(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	lo := logf.New(logf.Opts{Writer: &bytes.Buffer{}})
+	cfg := models.ProviderConfig{BaseURL: srv.URL, APIKey: "bad"}
+	_, err := NewOpenAIClient(cfg, &lo, srv.Client(), time.UTC).ListModels(context.Background())
+	if !errors.Is(err, ErrInvalidAPIKey) {
+		t.Fatalf("error = %v, want ErrInvalidAPIKey", err)
 	}
 }

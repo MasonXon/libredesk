@@ -56,7 +56,7 @@
         v-if="widgetStore.config?.show_powered_by !== false && widgetStore.isChatView"
         class="flex items-center justify-center pb-1.5"
       >
-        <PoweredBy />
+        <PoweredBy :brand-name="widgetStore.config?.brand_name || ''" />
       </div>
       <ConnectionBanner />
     </Tabs>

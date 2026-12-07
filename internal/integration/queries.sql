@@ -64,6 +64,10 @@ RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, iss
 DELETE FROM integration_gitlab_issues
 WHERE conversation_uuid = $1 AND issue_iid = 0 AND claim_token = $2;
 
+-- name: delete-gitlab-issue
+DELETE FROM integration_gitlab_issues
+WHERE conversation_uuid = $1 AND issue_iid = $2;
+
 -- name: update-gitlab-issue-cursor
 UPDATE integration_gitlab_issues
 SET last_note_id = GREATEST(last_note_id, $2), issue_state = $3, updated_at = NOW()

@@ -255,7 +255,7 @@
   "admin.general.allowedFileUploadExtensions.description": "Gebruik `*` om alle bestandstypen toe te staan. Bijvoorbeeld: `jpg, png, pdf`",
   "admin.general.blockAssignAwayReassigning": "Toewijzing aan afwezige agenten en hertoewijzing blokkeren",
   "admin.general.blockAssignAwayReassigning.description": "Agenten die alleen afwezig zijn, kunnen nog steeds gesprekken toegewezen krijgen.",
-  "admin.general.brandName.description": "Shown in outgoing emails. Defaults to the site name.",
+  "admin.general.brandName.description": "Shown in outgoing emails, the login page and the footer. Defaults to the site name.",
   "admin.general.checkUpdates": "Check for updates",
   "admin.general.checkUpdates.description": "Periodically check for new releases and show an update prompt to admins.",
   "admin.general.businessHours.placeholder": "Selecteer openingstijden",

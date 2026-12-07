@@ -204,6 +204,32 @@
           {{ $t('admin.integrations.direction.ambiguous') }}
         </div>
 
+        <FormGrid class="settings-grid">
+          <FormField v-slot="{ componentField, handleChange }" name="sync_comments">
+            <FormItem>
+              <SwitchField
+                :title="$t('admin.integrations.inbound.syncComments')"
+                :description="$t('admin.integrations.inbound.syncComments.description')"
+                :checked="componentField.modelValue"
+                @update:checked="handleChange"
+              />
+              <FormMessage />
+            </FormItem>
+          </FormField>
+
+          <FormField v-slot="{ componentField, handleChange }" name="mail_customer">
+            <FormItem>
+              <SwitchField
+                :title="$t('admin.integrations.mailCustomer')"
+                :description="$t('admin.integrations.mailCustomer.description')"
+                :checked="componentField.modelValue"
+                @update:checked="handleChange"
+              />
+              <FormMessage />
+            </FormItem>
+          </FormField>
+        </FormGrid>
+
         <div v-if="direction === 'inbound'" class="rounded-md border border-border">
           <div class="border-b border-border bg-muted/30 px-4 py-3">
             <h5 class="ui-subheading">{{ $t('admin.integrations.direction.inbound') }}</h5>
@@ -410,18 +436,6 @@
                 </FormItem>
               </FormField>
 
-              <FormField v-slot="{ componentField, handleChange }" name="sync_comments">
-                <FormItem>
-                  <SwitchField
-                    :title="$t('admin.integrations.inbound.syncComments')"
-                    :description="$t('admin.integrations.inbound.syncComments.description')"
-                    :checked="componentField.modelValue"
-                    @update:checked="handleChange"
-                  />
-                  <FormMessage />
-                </FormItem>
-              </FormField>
-
               <FormField v-slot="{ componentField, handleChange }" name="inbound_labels">
                 <FormItem>
                   <FormLabel>{{ $t('admin.integrations.inbound.labels') }}</FormLabel>
@@ -474,17 +488,6 @@
                 </FormItem>
               </FormField>
 
-              <FormField v-slot="{ componentField, handleChange }" name="mail_customer">
-                <FormItem>
-                  <SwitchField
-                    :title="$t('admin.integrations.mailCustomer')"
-                    :description="$t('admin.integrations.mailCustomer.description')"
-                    :checked="componentField.modelValue"
-                    @update:checked="handleChange"
-                  />
-                  <FormMessage />
-                </FormItem>
-              </FormField>
             </FormGrid>
           </div>
         </div>

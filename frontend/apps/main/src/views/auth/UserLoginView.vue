@@ -9,7 +9,7 @@
       <CardContent class="p-6 space-y-5">
         <div class="space-y-1 text-center">
           <CardTitle class="ui-display-heading">
-            {{ appSettingsStore.public_config?.['app.site_name'] || 'libredesk' }}
+            {{ brandName }}
           </CardTitle>
           <p class="text-sm text-muted-foreground">{{ t('auth.signIn') }}</p>
         </div>
@@ -152,6 +152,11 @@ const loginForm = ref({
 })
 const oidcProviders = ref([])
 const appSettingsStore = useAppSettingsStore()
+const brandName = computed(() =>
+  appSettingsStore.public_config?.['app.brand_name'] ||
+  appSettingsStore.public_config?.['app.site_name'] ||
+  'libredesk'
+)
 
 // Demo build has the credentials prefilled.
 const isDemoBuild = import.meta.env.VITE_DEMO_BUILD === 'true'

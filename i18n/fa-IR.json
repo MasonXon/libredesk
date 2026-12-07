@@ -255,7 +255,7 @@
   "admin.general.allowedFileUploadExtensions.description": "از `*` برای مجاز کردن همه انواع فایل استفاده کنید. به عنوان مثال: `jpg, png, pdf`",
   "admin.general.blockAssignAwayReassigning": "جلوگیری از واگذاری گفتگوها به نمایندگان دور و واگذاری مجدد",
   "admin.general.blockAssignAwayReassigning.description": "نمایندگانی که فقط دور هستند، همچنان میتوانند گفتگو دریافت کنند.",
-  "admin.general.brandName.description": "Shown in outgoing emails. Defaults to the site name.",
+  "admin.general.brandName.description": "Shown in outgoing emails, the login page and the footer. Defaults to the site name.",
   "admin.general.checkUpdates": "Check for updates",
   "admin.general.checkUpdates.description": "Periodically check for new releases and show an update prompt to admins.",
   "admin.general.businessHours.placeholder": "انتخاب ساعات کاری",

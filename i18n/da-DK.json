@@ -255,7 +255,7 @@
   "admin.general.allowedFileUploadExtensions.description": "Benyt `*` for at tillade alle filtyper, f.eks. `jpg, png, pdf`",
   "admin.general.blockAssignAwayReassigning": "Bloker tildeling af samtaler til væk-agenter og omfordeling",
   "admin.general.blockAssignAwayReassigning.description": "Agenter, der kun er væk, kan stadig få tildelt samtaler.",
-  "admin.general.brandName.description": "Shown in outgoing emails. Defaults to the site name.",
+  "admin.general.brandName.description": "Shown in outgoing emails, the login page and the footer. Defaults to the site name.",
   "admin.general.checkUpdates": "Check for updates",
   "admin.general.checkUpdates.description": "Periodically check for new releases and show an update prompt to admins.",
   "admin.general.businessHours.placeholder": "Vælg åbningstider",

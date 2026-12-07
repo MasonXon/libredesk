@@ -52,5 +52,6 @@ const submitForm = async (values) => {
   )
   await api.updateSettings('general', updatedValues)
   await settingsStore.fetchSettings('general')
+  await settingsStore.fetchPublicConfig()
 }
 </script>

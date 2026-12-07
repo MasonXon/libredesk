@@ -202,7 +202,7 @@
               v-if="config.show_powered_by !== false"
               class="flex items-center justify-center pb-1.5 shrink-0"
             >
-              <PoweredBy />
+              <PoweredBy :brand-name="config.brand_name || ''" />
             </div>
           </template>
 

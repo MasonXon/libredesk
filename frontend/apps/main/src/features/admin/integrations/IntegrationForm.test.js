@@ -206,6 +206,21 @@ describe('IntegrationForm directions', () => {
     expect(root.textContent).not.toContain('admin.integrations.outbound.trigger')
     expect(root.textContent).not.toContain('admin.integrations.outbound.labels')
     expect(root.textContent).not.toContain('admin.integrations.outbound.target')
+    expect(root.textContent).toContain('admin.integrations.inbound.syncComments')
+    expect(root.textContent).toContain('admin.integrations.mailCustomer')
+  })
+
+  it('keeps comment sync controls available in the outbound direction', () => {
+    const root = mountForm(createForm({
+      sync_direction: 'outbound',
+      redaction_enabled: false,
+      close_on_close: false,
+      sla_warn_mode: 'fixed'
+    }))
+
+    expect(root.textContent).toContain('admin.integrations.direction.outbound')
+    expect(root.textContent).toContain('admin.integrations.inbound.syncComments')
+    expect(root.textContent).toContain('admin.integrations.mailCustomer')
   })
 
   it('switches to the outbound parameter group when the direction changes', async () => {

@@ -7,14 +7,24 @@
         </div>
       </main>
       <footer class="flex justify-center px-4 pb-6">
-        <PoweredBy />
+        <PoweredBy :brand-name="brandName" />
       </footer>
     </div>
   </div>
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import { useAppSettingsStore } from '@/stores/appSettings'
 import PoweredBy from '@shared-ui/components/PoweredBy.vue'
+
+const appSettingsStore = useAppSettingsStore()
+const brandName = computed(
+  () =>
+    appSettingsStore.public_config?.['app.brand_name'] ||
+    appSettingsStore.public_config?.['app.site_name'] ||
+    ''
+)
 </script>
 
 <style scoped>

@@ -255,7 +255,7 @@
   "admin.general.allowedFileUploadExtensions.description": "すべてのファイルタイプを許可するには、`*` を使用します。例: `jpg, png, pdf`",
   "admin.general.blockAssignAwayReassigning": "不在のエージェントへの割り当てと再割り当てをブロックする",
   "admin.general.blockAssignAwayReassigning.description": "ステータスがawayのエージェントにも会話を割り当てることができます。",
-  "admin.general.brandName.description": "Shown in outgoing emails. Defaults to the site name.",
+  "admin.general.brandName.description": "Shown in outgoing emails, the login page and the footer. Defaults to the site name.",
   "admin.general.checkUpdates": "Check for updates",
   "admin.general.checkUpdates.description": "Periodically check for new releases and show an update prompt to admins.",
   "admin.general.businessHours.placeholder": "営業時間を選択",

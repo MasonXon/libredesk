@@ -365,10 +365,12 @@
     .recent-list span { display: block; margin-top: 3px; color: var(--muted); font-family: var(--font-mono); font-size: 12px; font-weight: 400; }
 
     .chat-layout { flex: 1; display: grid; grid-template-columns: 345px minmax(390px, 1fr) 280px; gap: 8px; min-height: 0; padding: 10px; }
+    #page-chat .reports-toolbar { margin: 10px 10px 0; }
+    .chat-toolbar { align-items: baseline; }
+    .chat-title-group { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+    .chat-title-group p { margin: 0; }
+    .title-stat { color: var(--primary-hover); font-size: 13px; font-style: italic; font-weight: 700; opacity: .82; }
     .chat-list { display: flex; flex-direction: column; overflow: hidden; }
-    .chat-list .inbox-page-head { padding: 8px 12px 4px; }
-    .chat-list .inbox-page-head h2 { margin: 0; font-size: 20px; line-height: 1.2; letter-spacing: -.025em; }
-    .chat-list .inbox-page-head .btn { min-height: 30px; }
     .chat-list-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: inherit; text-align: left; }
     .chat-list-item:hover { background: var(--surface-2); }
     .chat-list-item[aria-current="true"] { background: var(--primary-soft); }
@@ -693,12 +695,16 @@
       </section>
 
       <section class="page" id="page-chat" data-page-panel aria-labelledby="chat-title" hidden>
+        <div class="reports-toolbar chat-toolbar">
+          <div class="chat-title-group">
+            <h1 id="chat-title-header">Live chat</h1>
+            <p><strong class="title-stat">3</strong> active conversations · <strong class="title-stat">1</strong> waiting over <strong class="title-stat">1</strong> minute</p>
+          </div>
+          <button class="btn primary" type="button"><svg class="icon sm" aria-hidden="true"><use href="#i-plus"/></svg> Start chat</button>
+        </div>
         <div class="chat-layout">
           <section class="panel chat-list" aria-label="Active chats">
-            <div class="inbox-page-head">
-              <h2>Live chat</h2>
-              <button class="btn primary" type="button"><svg class="icon sm" aria-hidden="true"><use href="#i-plus"/></svg> Start chat</button>
-            </div>
+            <div class="panel-head"><h2>Active</h2><span class="hint">3</span></div>
             <button class="chat-list-item" type="button" aria-current="true"><span class="avatar blue">EW</span><span><strong>Eli Moore</strong><span>Is the team inbox in Standard?</span></span></button>
             <button class="chat-list-item" type="button"><span class="avatar amber">JL</span><span><strong>Eli</strong><span>Can I import contacts?</span></span></button>
             <button class="chat-list-item" type="button"><span class="avatar">SN</span><span><strong>Amara</strong><span>Thanks, that worked.</span></span></button>
@@ -720,7 +726,7 @@
                 <button class="icon-btn" type="button" aria-label="Attach a file"><svg class="icon" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
                 <button class="icon-btn" type="button" aria-label="Use saved reply"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg></button>
                 <span class="spacer"></span><span class="hint">Enter to send</span>
-                <button class="btn primary" type="button"><svg class="icon sm" aria-hidden="true"><use href="#i-send"/></svg> Send message</button>
+                <button class="btn primary" type="button"><svg class="icon sm" aria-hidden="true"><use href="#i-send"/></svg> Send</button>
               </div>
             </div></div>
           </section>

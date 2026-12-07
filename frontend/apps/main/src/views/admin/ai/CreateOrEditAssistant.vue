@@ -61,17 +61,28 @@
                   </Button>
                 </div>
                 <div v-if="classificationPreview" class="space-y-2">
-                  <div class="flex items-center gap-2 text-sm">
-                    <span class="font-medium">{{
-                      t('admin.ai.assistant.preview.categoryLabel')
-                    }}</span>
-                    <code class="rounded-md bg-muted px-1.5 py-0.5">{{
-                      classificationPreview.category || '—'
-                    }}</code>
-                    <span class="text-muted-foreground">
-                      {{ Math.round((classificationPreview.confidence || 0) * 100) }}%
-                    </span>
-                  </div>
+                  <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+                    <dt class="text-muted-foreground">
+                      {{ t('admin.ai.assistant.preview.team') }}
+                    </dt>
+                    <dd>{{ classificationPreview.team_name || '—' }}</dd>
+                    <dt class="text-muted-foreground">
+                      {{ t('admin.ai.assistant.preview.priority') }}
+                    </dt>
+                    <dd>{{ classificationPreview.priority_name || '—' }}</dd>
+                    <dt class="text-muted-foreground">
+                      {{ t('admin.ai.assistant.preview.slaPolicy') }}
+                    </dt>
+                    <dd>{{ classificationPreview.sla_policy_name || '—' }}</dd>
+                    <dt class="text-muted-foreground">
+                      {{ t('admin.ai.assistant.preview.tags') }}
+                    </dt>
+                    <dd>{{ (classificationPreview.tags || []).join('、') || '—' }}</dd>
+                    <dt class="text-muted-foreground">
+                      {{ t('admin.ai.assistant.preview.confidence') }}
+                    </dt>
+                    <dd>{{ Math.round((classificationPreview.confidence || 0) * 100) }}%</dd>
+                  </dl>
                   <p v-if="classificationPreview.reason" class="text-sm text-muted-foreground">
                     {{ classificationPreview.reason }}
                   </p>

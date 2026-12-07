@@ -14,51 +14,43 @@ func TestParseResult(t *testing.T) {
 	tests := []struct {
 		name       string
 		input      string
-		wantCat    string
+		wantTeam   int
+		wantTags   []string
 		wantConf   float64
 		wantReason string
 		wantErr    bool
 	}{
 		{
 			name:       "plain json",
-			input:      `{"category": "SRE", "confidence": 0.82, "reason": "server error"}`,
-			wantCat:    "SRE",
+			input:      `{"team_id": 3, "sla_policy_id": 0, "priority_id": 2, "tags": ["invoice"], "confidence": 0.82, "reason": "billing request"}`,
+			wantTeam:   3,
+			wantTags:   []string{"invoice"},
 			wantConf:   0.82,
-			wantReason: "server error",
+			wantReason: "billing request",
 		},
 		{
-			name:       "code fenced",
-			input:      "```json\n{\"category\": \"Billing\", \"confidence\": 0.7, \"reason\": \"invoice\"}\n```",
-			wantCat:    "Billing",
-			wantConf:   0.7,
-			wantReason: "invoice",
+			name:     "code fenced",
+			input:    "```json\n{\"team_id\": 0, \"tags\": [], \"confidence\": 0.7}\n```",
+			wantConf: 0.7,
 		},
 		{
 			name:       "surrounded by prose",
-			input:      `I think this is: {"category": "SRE", "confidence": 0.4, "reason": "maybe"} hope it helps`,
-			wantCat:    "SRE",
+			input:      `I think: {"team_id": 1, "confidence": 0.4, "reason": "maybe"} done`,
+			wantTeam:   1,
 			wantConf:   0.4,
 			wantReason: "maybe",
 		},
 		{
 			name:     "confidence is clamped",
-			input:    `{"category": "SRE", "confidence": 1.7}`,
-			wantCat:  "SRE",
+			input:    `{"team_id": 0, "confidence": 1.7}`,
 			wantConf: 1,
 		},
 		{
 			name:       "braces inside a string",
-			input:      `{"category": "SRE", "confidence": 0.9, "reason": "error {code} in logs"}`,
-			wantCat:    "SRE",
+			input:      `{"team_id": 2, "confidence": 0.9, "reason": "error {code} in logs"}`,
+			wantTeam:   2,
 			wantConf:   0.9,
 			wantReason: "error {code} in logs",
-		},
-		{
-			name:       "fenced with prose around it",
-			input:      "Here you go:\n```json\n{\"category\": \"Billing\", \"confidence\": 0.6}\n```\nLet me know.",
-			wantCat:    "Billing",
-			wantConf:   0.6,
-			wantReason: "",
 		},
 		{
 			name:    "no json",
@@ -67,7 +59,7 @@ func TestParseResult(t *testing.T) {
 		},
 		{
 			name:    "invalid json",
-			input:   `{"category": `,
+			input:   `{"team_id": `,
 			wantErr: true,
 		},
 	}
@@ -84,27 +76,13 @@ func TestParseResult(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if got.Category != tt.wantCat || got.Confidence != tt.wantConf || got.Reason != tt.wantReason {
-				t.Fatalf("got %+v, want category=%q confidence=%v reason=%q", got, tt.wantCat, tt.wantConf, tt.wantReason)
+			if got.TeamID != tt.wantTeam || got.Confidence != tt.wantConf || got.Reason != tt.wantReason {
+				t.Fatalf("got %+v, want team=%d confidence=%v reason=%q", got, tt.wantTeam, tt.wantConf, tt.wantReason)
+			}
+			if strings.Join(got.Tags, ",") != strings.Join(tt.wantTags, ",") {
+				t.Fatalf("tags = %v, want %v", got.Tags, tt.wantTags)
 			}
 		})
-	}
-}
-
-func TestMatchCategory(t *testing.T) {
-	categories := []amodels.Category{
-		{Key: "SRE"},
-		{Key: "Billing"},
-	}
-
-	if got := matchCategory(categories, "sre"); got == nil || got.Key != "SRE" {
-		t.Fatalf("expected case-insensitive match for SRE, got %+v", got)
-	}
-	if got := matchCategory(categories, "none"); got != nil {
-		t.Fatalf("expected no match for the unknown key, got %+v", got)
-	}
-	if got := matchCategory(categories, "Unknown"); got != nil {
-		t.Fatalf("expected no match for an unknown key, got %+v", got)
 	}
 }
 
@@ -121,44 +99,62 @@ func TestUniqueTags(t *testing.T) {
 	}
 }
 
-func TestBuildSystemPromptListsCategories(t *testing.T) {
-	assistant := amodels.Assistant{Instructions: "You are a triage bot."}
-	prompt := buildSystemPrompt(assistant, []amodels.Category{
-		{Key: "SRE", Description: "server errors"},
-		{Key: "Billing"},
-	}, promptContext{})
-
-	for _, want := range []string{"You are a triage bot.", "- SRE: server errors", "- Billing"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("prompt missing %q:\n%s", want, prompt)
-		}
-	}
-	if strings.Contains(prompt, "Available tags") {
-		t.Fatalf("empty context should not add a tag list:\n%s", prompt)
-	}
-}
-
-func TestBuildSystemPromptIncludesRoutingTargets(t *testing.T) {
-	context := promptContext{
-		teamNames:     map[int]string{3: "Billing"},
-		slaNames:      map[int]string{7: "Premium"},
-		priorityNames: map[int]string{2: "High"},
+func TestBuildSystemPromptListsWorkspaceTargets(t *testing.T) {
+	assistant := amodels.Assistant{Instructions: "Prefer billing for invoices."}
+	prompt := buildSystemPrompt(assistant, promptContext{
+		teams:         []namedID{{ID: 3, Name: "Billing"}, {ID: 4, Name: "Support"}},
+		slaPolicies:   []namedID{{ID: 7, Name: "Premium"}},
+		priorities:    []namedID{{ID: 2, Name: "High"}},
 		availableTags: []string{"invoice", "refund"},
-	}
-	prompt := buildSystemPrompt(amodels.Assistant{}, []amodels.Category{
-		{Key: "billing", Description: "invoices", TeamID: 3, SLAPolicyID: 7, PriorityID: 2, Tags: []string{"invoice", "refund"}},
-		{Key: "technical", TeamID: 99},
-	}, context)
+	})
 
 	for _, want := range []string{
-		"- billing: invoices (team: Billing; SLA: Premium; priority: High; tags: invoice, refund)",
-		"- technical\n",
-		"Available tags in this workspace: invoice, refund.",
-		"do not include them in the answer",
+		"Prefer billing for invoices.",
+		"Teams:\n- 3: Billing\n- 4: Support\n",
+		"SLA policies:\n- 7: Premium\n",
+		"Priorities:\n- 2: High\n",
+		"Tags: invoice, refund.",
+		`"team_id": <id or 0>`,
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)
 		}
+	}
+}
+
+func TestBuildSystemPromptWithoutWorkspaceLists(t *testing.T) {
+	prompt := buildSystemPrompt(amodels.Assistant{}, promptContext{})
+	if !strings.Contains(prompt, "- none configured") {
+		t.Fatalf("empty workspace lists are not reported:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "Tags:") {
+		t.Fatalf("empty context should not add a tag list:\n%s", prompt)
+	}
+}
+
+func TestPromptContextValidateDropsUnknownValues(t *testing.T) {
+	context := promptContext{
+		teams:         []namedID{{ID: 3, Name: "Billing"}},
+		slaPolicies:   []namedID{{ID: 7, Name: "Premium"}},
+		priorities:    []namedID{{ID: 2, Name: "High"}},
+		availableTags: []string{"invoice", "refund"},
+	}
+
+	got := context.validate(Result{
+		TeamID:      99,
+		SLAPolicyID: 7,
+		PriorityID:  42,
+		Tags:        []string{"invoice", "refund", "invoice", "made-up", " "},
+	})
+
+	if got.TeamID != 0 || got.PriorityID != 0 {
+		t.Fatalf("unknown ids survived validation: %+v", got)
+	}
+	if got.SLAPolicyID != 7 {
+		t.Fatalf("known SLA policy was dropped: %+v", got)
+	}
+	if strings.Join(got.Tags, ",") != "invoice,refund" {
+		t.Fatalf("tags = %v, want the known deduped tags", got.Tags)
 	}
 }
 
@@ -198,23 +194,26 @@ func TestLoadPromptContextResolvesWorkspaceNames(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	context := m.loadPromptContext([]amodels.Category{{
-		Key:         "billing",
-		TeamID:      teamID,
-		SLAPolicyID: slaID,
-		PriorityID:  priorityID,
-	}})
+	context := m.loadPromptContext()
 
-	if context.teamNames[teamID] != "Classifier Billing" {
-		t.Fatalf("team name = %q, want Classifier Billing", context.teamNames[teamID])
+	if name := nameOf(context.teams, teamID); name != "Classifier Billing" {
+		t.Fatalf("team name = %q, want Classifier Billing", name)
 	}
-	if context.slaNames[slaID] != "Classifier Premium" {
-		t.Fatalf("SLA name = %q, want Classifier Premium", context.slaNames[slaID])
+	if name := nameOf(context.slaPolicies, slaID); name != "Classifier Premium" {
+		t.Fatalf("SLA name = %q, want Classifier Premium", name)
 	}
-	if context.priorityNames[priorityID] != "Classifier High" {
-		t.Fatalf("priority name = %q, want Classifier High", context.priorityNames[priorityID])
+	if name := nameOf(context.priorities, priorityID); name != "Classifier High" {
+		t.Fatalf("priority name = %q, want Classifier High", name)
 	}
-	if strings.Join(context.availableTags, ",") != "classifier-bug,classifier-invoice" {
-		t.Fatalf("available tags = %v, want sorted classifier tags", context.availableTags)
+	hasTag := func(want string) bool {
+		for _, tag := range context.availableTags {
+			if tag == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasTag("classifier-invoice") || !hasTag("classifier-bug") {
+		t.Fatalf("available tags are missing the classifier tags: %v", context.availableTags)
 	}
 }

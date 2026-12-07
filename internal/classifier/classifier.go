@@ -48,7 +48,6 @@ const (
 	maxClassificationContent = 8000
 
 	// Custom attributes recording the outcome of a classification.
-	attrCategory           = "ai_category"
 	attrConfidence         = "ai_confidence"
 	attrReason             = "ai_reason"
 	attrClassifiedAt       = "ai_classified_at"
@@ -71,11 +70,11 @@ var (
 )
 
 type queries struct {
-	EnsureTag      *sqlx.Stmt `query:"ensure-tag"`
-	TeamNames      *sqlx.Stmt `query:"team-names"`
-	SLAPolicyNames *sqlx.Stmt `query:"sla-policy-names"`
-	PriorityNames  *sqlx.Stmt `query:"priority-names"`
-	TagNames       *sqlx.Stmt `query:"tag-names"`
+	EnsureTag   *sqlx.Stmt `query:"ensure-tag"`
+	Teams       *sqlx.Stmt `query:"all-teams"`
+	SLAPolicies *sqlx.Stmt `query:"all-sla-policies"`
+	Priorities  *sqlx.Stmt `query:"all-priorities"`
+	TagNames    *sqlx.Stmt `query:"tag-names"`
 }
 
 // ConversationStore is the subset of the conversation manager the classifier needs.

@@ -31,10 +31,6 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 	if !assistant.Enabled {
 		return nil
 	}
-	categories := amodels.ParseCategories(assistant.ClassificationCategories)
-	if len(categories) == 0 {
-		return fmt.Errorf("classification assistant %d has no categories", j.assistantID)
-	}
 
 	conv, err := m.convo.GetConversation(0, j.conversationUUID, "")
 	if err != nil {
@@ -68,12 +64,13 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 		}
 	}
 
-	result, err := m.classifyWithModel(ctx, assistant, categories, conv, content)
+	workspace := m.loadPromptContext()
+	result, err := m.classifyWithModel(ctx, assistant, workspace, conv, content)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errRetry, err)
 	}
 
-	return m.apply(assistant, conv, categories, result, latestMessageID)
+	return m.apply(assistant, conv, workspace, result, latestMessageID)
 }
 
 // conversationContent returns the text of the conversation, preferring what the
@@ -147,60 +144,62 @@ func attrInt64(attrs map[string]any, key string) (int64, bool) {
 	return 0, false
 }
 
-// classifyWithModel asks the model to pick a category for the conversation.
-func (m *Manager) classifyWithModel(ctx context.Context, assistant amodels.Assistant, categories []amodels.Category, conv cmodels.Conversation, content string) (Result, error) {
-	promptContext := m.loadPromptContext(categories)
-	raw, err := m.ai.CompletionRaw(ctx, buildSystemPrompt(assistant, categories, promptContext), buildUserPrompt(conv, content))
+// classifyWithModel asks the model to classify the conversation and validates
+// the answer against the workspace lists.
+func (m *Manager) classifyWithModel(ctx context.Context, assistant amodels.Assistant, workspace promptContext, conv cmodels.Conversation, content string) (Result, error) {
+	raw, err := m.ai.CompletionRaw(ctx, buildSystemPrompt(assistant, workspace), buildUserPrompt(conv, content))
 	if err != nil {
 		return Result{}, err
 	}
-	return parseResult(raw)
+	result, err := parseResult(raw)
+	if err != nil {
+		return Result{}, err
+	}
+	return workspace.validate(result), nil
 }
 
 // apply routes the conversation according to the classification result. The
 // ai_classified_at marker is written only after every routing change succeeded,
 // so a partial failure is retried instead of being recorded as classified.
 //
-// A matched category always overrides the SLA policy and priority, and appends
-// its tags: the rule author opted into that by wiring the classifier in. The
-// non-force guard above only skips already classified or already routed
-// conversations.
-func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, categories []amodels.Category, result Result, latestMessageID int64) error {
+// The model's team, SLA policy, priority and tags all come from the workspace
+// lists; validate() has already dropped anything unknown. The non-force guard
+// above only skips already classified or already routed conversations.
+func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, workspace promptContext, result Result, latestMessageID int64) error {
 	actor, err := m.users.GetSystemUser()
 	if err != nil {
 		return err
 	}
 
-	category := matchCategory(categories, result.Category)
-	if category == nil || result.Confidence < minConfidence(assistant) {
+	if result.Confidence < minConfidence(assistant) {
 		return m.applyLowConfidence(assistant, conv, result, latestMessageID)
 	}
 
 	// Team first: it also applies the team SLA policy.
-	if category.TeamID > 0 {
-		if err := m.convo.UpdateConversationTeamAssignee(conv.UUID, category.TeamID, actor); err != nil {
+	if result.TeamID > 0 {
+		if err := m.convo.UpdateConversationTeamAssignee(conv.UUID, result.TeamID, actor); err != nil {
 			return fmt.Errorf("%w: assigning classification team: %v", errRetry, err)
 		}
 	}
 
-	// SLA override: the category policy wins over the team policy.
-	if category.SLAPolicyID > 0 {
+	// SLA override: the model's policy wins over the team policy.
+	if result.SLAPolicyID > 0 {
 		updated, err := m.convo.GetConversation(0, conv.UUID, "")
 		if err != nil {
 			return fmt.Errorf("%w: reading conversation for classification SLA: %v", errRetry, err)
 		}
-		if err := m.convo.ApplySLA(updated, category.SLAPolicyID, actor); err != nil {
+		if err := m.convo.ApplySLA(updated, result.SLAPolicyID, actor); err != nil {
 			return fmt.Errorf("%w: applying classification SLA policy: %v", errRetry, err)
 		}
 	}
 
-	if category.PriorityID > 0 {
-		if err := m.convo.UpdateConversationPriority(conv.UUID, category.PriorityID, "", actor); err != nil {
+	if result.PriorityID > 0 {
+		if err := m.convo.UpdateConversationPriority(conv.UUID, result.PriorityID, "", actor); err != nil {
 			return fmt.Errorf("%w: applying classification priority: %v", errRetry, err)
 		}
 	}
 
-	tags := uniqueTags(append(append([]string{}, category.Tags...), assistant.ClassificationTag))
+	tags := uniqueTags(append(append([]string{}, result.Tags...), assistant.ClassificationTag))
 	if len(tags) > 0 {
 		if err := m.ensureTags(tags); err != nil {
 			return fmt.Errorf("%w: creating classification tags: %v", errRetry, err)
@@ -219,7 +218,6 @@ func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, 
 	}
 
 	if err := m.mergeCustomAttributes(conv, map[string]any{
-		attrCategory:           category.Key,
 		attrConfidence:         result.Confidence,
 		attrReason:             result.Reason,
 		attrClassifiedAt:       time.Now().UTC().Format(time.RFC3339),
@@ -232,13 +230,34 @@ func (m *Manager) apply(assistant amodels.Assistant, conv cmodels.Conversation, 
 
 	m.addPrivateNote(actor, conv, fmt.Sprintf(
 		"AI 分类结果：%s（置信度 %.2f）%s",
-		category.Key,
+		routingSummary(workspace, result, tags),
 		result.Confidence,
 		reasonSuffix(result.Reason),
 	))
 
-	m.lo.Info("classified conversation", "conversation_uuid", conv.UUID, "category", category.Key, "confidence", result.Confidence)
+	m.lo.Info("classified conversation", "conversation_uuid", conv.UUID, "team_id", result.TeamID, "priority_id", result.PriorityID, "confidence", result.Confidence)
 	return nil
+}
+
+// routingSummary renders the applied routing for the private note.
+func routingSummary(workspace promptContext, result Result, tags []string) string {
+	parts := make([]string, 0, 4)
+	if name := nameOf(workspace.teams, result.TeamID); name != "" {
+		parts = append(parts, "团队 "+name)
+	}
+	if name := nameOf(workspace.slaPolicies, result.SLAPolicyID); name != "" {
+		parts = append(parts, "SLA "+name)
+	}
+	if name := nameOf(workspace.priorities, result.PriorityID); name != "" {
+		parts = append(parts, "优先级 "+name)
+	}
+	if len(tags) > 0 {
+		parts = append(parts, "标签 "+strings.Join(tags, "、"))
+	}
+	if len(parts) == 0 {
+		return "未做路由处理"
+	}
+	return strings.Join(parts, "；")
 }
 
 // applyLowConfidence records the attempt and, when configured, routes the
@@ -296,19 +315,6 @@ func (m *Manager) addPrivateNote(actor umodels.User, conv cmodels.Conversation, 
 	if _, err := m.convo.SendPrivateNote(nil, actor.ID, conv.UUID, content, nil); err != nil {
 		m.lo.Error("error adding classification note", "conversation_uuid", conv.UUID, "error", err)
 	}
-}
-
-// matchCategory finds the category matching the model answer.
-func matchCategory(categories []amodels.Category, key string) *amodels.Category {
-	if key == "" || strings.EqualFold(key, unknownCategory) {
-		return nil
-	}
-	for i := range categories {
-		if strings.EqualFold(categories[i].Key, key) {
-			return &categories[i]
-		}
-	}
-	return nil
 }
 
 // uniqueTags trims, drops empties and dedupes tags, keeping order.

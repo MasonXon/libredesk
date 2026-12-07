@@ -5,15 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
-
 	amodels "github.com/abhinavxd/libredesk/internal/aiagent/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 )
-
-// unknownCategory is the key the model answers with when no category fits.
-const unknownCategory = "none"
 
 const (
 	// maxPromptTags bounds the tag list sent as workspace context.
@@ -23,11 +17,15 @@ const (
 	maxPromptTagListChars = 2000
 )
 
-// Result is the parsed classification output.
+// Result is the parsed classification output: the routing the model picked
+// from the workspace lists, plus its confidence and reason.
 type Result struct {
-	Category   string  `json:"category"`
-	Confidence float64 `json:"confidence"`
-	Reason     string  `json:"reason"`
+	TeamID      int      `json:"team_id"`
+	SLAPolicyID int      `json:"sla_policy_id"`
+	PriorityID  int      `json:"priority_id"`
+	Tags        []string `json:"tags"`
+	Confidence  float64  `json:"confidence"`
+	Reason      string   `json:"reason"`
 }
 
 type namedID struct {
@@ -35,39 +33,28 @@ type namedID struct {
 	Name string `db:"name"`
 }
 
-// promptContext carries the instance names behind a category's routing IDs.
-// The model only answers with a category key; the names help it understand what
-// each category is for, and the tag list shows the workspace vocabulary.
+// promptContext is the workspace vocabulary a classification can choose from.
+// The model may only return values listed here.
 type promptContext struct {
-	teamNames     map[int]string
-	slaNames      map[int]string
-	priorityNames map[int]string
+	teams         []namedID
+	slaPolicies   []namedID
+	priorities    []namedID
 	availableTags []string
 }
 
-// loadPromptContext resolves the names referenced by the categories. Lookup
-// failures are logged and skipped: routing context improves the answer but must
-// not fail a classification.
-func (m *Manager) loadPromptContext(categories []amodels.Category) promptContext {
-	teamIDs := []int{}
-	slaIDs := []int{}
-	priorityIDs := []int{}
-	for _, category := range categories {
-		if category.TeamID > 0 {
-			teamIDs = append(teamIDs, category.TeamID)
-		}
-		if category.SLAPolicyID > 0 {
-			slaIDs = append(slaIDs, category.SLAPolicyID)
-		}
-		if category.PriorityID > 0 {
-			priorityIDs = append(priorityIDs, category.PriorityID)
-		}
+// loadPromptContext reads the teams, SLA policies, priorities and tags of the
+// workspace. Lookup failures are logged and skipped: routing context improves
+// the answer but must not fail a classification.
+func (m *Manager) loadPromptContext() promptContext {
+	var context promptContext
+	if err := m.q.Teams.Select(&context.teams); err != nil {
+		m.lo.Warn("error loading teams for classification prompt", "error", err)
 	}
-
-	context := promptContext{
-		teamNames:     m.resolveNames(m.q.TeamNames, teamIDs, "teams"),
-		slaNames:      m.resolveNames(m.q.SLAPolicyNames, slaIDs, "SLA policies"),
-		priorityNames: m.resolveNames(m.q.PriorityNames, priorityIDs, "priorities"),
+	if err := m.q.SLAPolicies.Select(&context.slaPolicies); err != nil {
+		m.lo.Warn("error loading SLA policies for classification prompt", "error", err)
+	}
+	if err := m.q.Priorities.Select(&context.priorities); err != nil {
+		m.lo.Warn("error loading priorities for classification prompt", "error", err)
 	}
 
 	tags := []string{}
@@ -78,49 +65,60 @@ func (m *Manager) loadPromptContext(categories []amodels.Category) promptContext
 	return context
 }
 
-func (m *Manager) resolveNames(stmt *sqlx.Stmt, ids []int, label string) map[int]string {
-	names := map[int]string{}
-	if len(ids) == 0 {
-		return names
-	}
-	rows := []namedID{}
-	if err := stmt.Select(&rows, pq.Array(ids)); err != nil {
-		m.lo.Warn("error loading names for classification prompt", "kind", label, "error", err)
-		return names
-	}
-	for _, row := range rows {
-		names[row.ID] = row.Name
-	}
-	return names
+// validate drops ids and tags the model returned that are not in the workspace,
+// so a hallucinated value never routes a conversation.
+func (c promptContext) validate(result Result) Result {
+	result.TeamID = validID(c.teams, result.TeamID)
+	result.SLAPolicyID = validID(c.slaPolicies, result.SLAPolicyID)
+	result.PriorityID = validID(c.priorities, result.PriorityID)
+	result.Tags = c.knownTags(result.Tags)
+	return result
 }
 
-// describeCategory renders one category with its configured routing targets.
-func (c promptContext) describeCategory(category amodels.Category) string {
-	var sb strings.Builder
-	sb.WriteString("- ")
-	sb.WriteString(category.Key)
-	if description := strings.TrimSpace(category.Description); description != "" {
-		sb.WriteString(": ")
-		sb.WriteString(description)
+func validID(items []namedID, id int) int {
+	for _, item := range items {
+		if item.ID == id {
+			return id
+		}
 	}
+	return 0
+}
 
-	targets := []string{}
-	if name := c.teamNames[category.TeamID]; name != "" {
-		targets = append(targets, "team: "+name)
+func (c promptContext) knownTags(tags []string) []string {
+	known := make(map[string]bool, len(c.availableTags))
+	for _, tag := range c.availableTags {
+		known[tag] = true
 	}
-	if name := c.slaNames[category.SLAPolicyID]; name != "" {
-		targets = append(targets, "SLA: "+name)
+	out := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		tag = strings.TrimSpace(tag)
+		if known[tag] {
+			out = append(out, tag)
+		}
 	}
-	if name := c.priorityNames[category.PriorityID]; name != "" {
-		targets = append(targets, "priority: "+name)
+	return uniqueTags(out)
+}
+
+func nameOf(items []namedID, id int) string {
+	for _, item := range items {
+		if item.ID == id {
+			return item.Name
+		}
 	}
-	if len(category.Tags) > 0 {
-		targets = append(targets, "tags: "+strings.Join(category.Tags, ", "))
+	return ""
+}
+
+// renderList renders one workspace list as "id: name" lines.
+func renderList(title string, items []namedID) string {
+	var sb strings.Builder
+	sb.WriteString(title)
+	sb.WriteString(":\n")
+	if len(items) == 0 {
+		sb.WriteString("- none configured\n")
+		return sb.String()
 	}
-	if len(targets) > 0 {
-		sb.WriteString(" (")
-		sb.WriteString(strings.Join(targets, "; "))
-		sb.WriteString(")")
+	for _, item := range items {
+		fmt.Fprintf(&sb, "- %d: %s\n", item.ID, item.Name)
 	}
 	return sb.String()
 }
@@ -130,7 +128,7 @@ func (c promptContext) availableTagsLine() string {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("Available tags in this workspace: ")
+	sb.WriteString("Tags: ")
 	written := 0
 	for index, tag := range c.availableTags {
 		part := tag
@@ -148,9 +146,9 @@ func (c promptContext) availableTagsLine() string {
 	return sb.String()
 }
 
-// buildSystemPrompt renders the classification instructions, the category list
-// with their routing targets, and the workspace tag vocabulary.
-func buildSystemPrompt(assistant amodels.Assistant, categories []amodels.Category, context promptContext) string {
+// buildSystemPrompt renders the assistant's extra instructions, the workspace
+// lists the model may choose from, and the expected answer format.
+func buildSystemPrompt(assistant amodels.Assistant, context promptContext) string {
 	var sb strings.Builder
 
 	instructions := strings.TrimSpace(assistant.Instructions)
@@ -159,23 +157,21 @@ func buildSystemPrompt(assistant amodels.Assistant, categories []amodels.Categor
 		sb.WriteString("\n\n")
 	}
 
-	sb.WriteString("You classify support conversations. Pick exactly one category key from the list below that best matches the customer's request. If none of them fits, answer with the key \"")
-	sb.WriteString(unknownCategory)
-	sb.WriteString("\".\n\nCategories:\n")
-	for _, category := range categories {
-		sb.WriteString(context.describeCategory(category))
-		sb.WriteString("\n")
-	}
-
+	sb.WriteString("You classify a support conversation and route it to a team, an SLA policy, a priority and a set of tags. Choose only values from the lists below. Omit anything that does not clearly fit: use 0 for an id and an empty list for tags.\n\n")
+	sb.WriteString(renderList("Teams", context.teams))
+	sb.WriteString("\n")
+	sb.WriteString(renderList("SLA policies", context.slaPolicies))
+	sb.WriteString("\n")
+	sb.WriteString(renderList("Priorities", context.priorities))
 	sb.WriteString("\n")
 	if tags := context.availableTagsLine(); tags != "" {
 		sb.WriteString(tags)
 		sb.WriteString("\n")
 	}
-	sb.WriteString("The routing targets in brackets are context for your choice only; do not include them in the answer.\n\n")
+	sb.WriteString("Only use ids from the lists above and tag names from the tag list. Never invent a team, policy, priority or tag.\n\n")
 	sb.WriteString("Answer with a single JSON object and nothing else, in this format:\n")
-	sb.WriteString(`{"category": "<key>", "confidence": <number between 0 and 1>, "reason": "<one short sentence>"}` + "\n")
-	sb.WriteString("Use a confidence below 0.5 when the category is a guess, and never invent a category key.\n")
+	sb.WriteString(`{"team_id": <id or 0>, "sla_policy_id": <id or 0>, "priority_id": <id or 0>, "tags": ["<tag>"], "confidence": <number between 0 and 1>, "reason": "<one short sentence>"}` + "\n")
+	sb.WriteString("Use a confidence below 0.5 when a choice is a guess.\n")
 
 	return sb.String()
 }
@@ -213,7 +209,6 @@ func parseResult(raw string) (Result, error) {
 		return Result{}, fmt.Errorf("decoding classification output: %w", err)
 	}
 
-	result.Category = strings.TrimSpace(result.Category)
 	result.Reason = strings.TrimSpace(result.Reason)
 	if result.Confidence < 0 {
 		result.Confidence = 0

@@ -41,30 +41,6 @@ var (
 // be applied when the assistant does not configure one.
 const DefaultMinConfidence = 0.6
 
-// Category is one target a classification assistant can pick, along with the
-// routing it applies to a conversation.
-type Category struct {
-	Key         string   `json:"key"`
-	Description string   `json:"description"`
-	TeamID      int      `json:"team_id"`
-	SLAPolicyID int      `json:"sla_policy_id"`
-	PriorityID  int      `json:"priority_id"`
-	Tags        []string `json:"tags"`
-}
-
-// ParseCategories decodes a raw category list, returning an empty list for
-// malformed input so callers never operate on a partially parsed list.
-func ParseCategories(raw json.RawMessage) []Category {
-	categories := []Category{}
-	if len(raw) == 0 {
-		return categories
-	}
-	if err := json.Unmarshal(raw, &categories); err != nil {
-		return []Category{}
-	}
-	return categories
-}
-
 // Assistant is one AI assistant: a persona plus the ai_assistant user that carries its identity.
 type Assistant struct {
 	ID               int            `db:"id" json:"id"`
@@ -89,8 +65,8 @@ type Assistant struct {
 
 	// Type is either support or classification.
 	Type string `db:"type" json:"type"`
-	// ClassificationCategories holds the category list of a classification
-	// assistant as a JSON array.
+	// ClassificationCategories is kept for the database column; classifications
+	// now choose from the workspace lists directly, so it is always empty.
 	ClassificationCategories json.RawMessage `db:"classification_categories" json:"classification_categories"`
 	// MinConfidence is the lowest confidence a classification result may have
 	// to be applied.

@@ -274,12 +274,6 @@
     </template>
 
     <template v-if="isClassification">
-      <div class="space-y-2">
-        <div class="text-sm font-medium leading-none">{{ t('admin.ai.assistant.categories') }}</div>
-        <p class="ui-description">{{ t('admin.ai.assistant.categoriesHint') }}</p>
-        <ClassificationCategories v-model="categories" />
-      </div>
-
       <FormGrid compact>
         <FormField v-slot="{ componentField }" name="min_confidence">
           <FormItem>
@@ -389,7 +383,6 @@ import {
   TagsInputItemText
 } from '@shared-ui/components/ui/tags-input'
 import { AvatarUpload } from '@shared-ui/components/ui/avatar'
-import ClassificationCategories from '@/features/admin/ai/ClassificationCategories.vue'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
 import {
   Select,
@@ -432,7 +425,6 @@ const selectedToolIds = ref([])
 const avatarFile = ref(null)
 const avatarPreview = ref('')
 const removeAvatar = ref(false)
-const categories = ref([])
 
 const avatarInitials = computed(
   () => (form.values.name || '').trim().charAt(0).toUpperCase() || 'A'
@@ -537,14 +529,6 @@ watch(
       false
     )
     selectedToolIds.value = [...(values.tool_ids || [])]
-    categories.value = (values.classification_categories || []).map((category) => ({
-      key: category.key || '',
-      description: category.description || '',
-      team_id: category.team_id || 0,
-      sla_policy_id: category.sla_policy_id || 0,
-      priority_id: category.priority_id || 0,
-      tags: [...(category.tags || [])]
-    }))
     avatarFile.value = null
     avatarPreview.value = values.avatar_url || ''
     removeAvatar.value = false
@@ -569,20 +553,6 @@ onMounted(async () => {
 const onSubmit = form.handleSubmit(async (values) => {
   try {
     if (values.type === 'classification') {
-      if (!values.instructions.trim()) {
-        emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-          variant: 'destructive',
-          description: t('validation.classificationInstructionsRequired')
-        })
-        return
-      }
-      if (!categories.value.length) {
-        emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-          variant: 'destructive',
-          description: t('validation.classificationCategoriesRequired')
-        })
-        return
-      }
       if (
         values.low_confidence_action === 'fallback' &&
         (!values.fallback_team_id || values.fallback_team_id === 'none')
@@ -598,17 +568,7 @@ const onSubmit = form.handleSubmit(async (values) => {
     const payload = {
       name: values.name,
       type: values.type || 'support',
-      classification_categories:
-        values.type === 'classification'
-          ? categories.value.map((category) => ({
-              key: category.key.trim(),
-              description: category.description,
-              team_id: Number(category.team_id) || 0,
-              sla_policy_id: Number(category.sla_policy_id) || 0,
-              priority_id: Number(category.priority_id) || 0,
-              tags: category.tags || []
-            }))
-          : [],
+      classification_categories: [],
       description: values.description || '',
       expectation: values.expectation || '',
       tone: values.tone || 'friendly',

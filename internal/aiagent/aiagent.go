@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/json"
-	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -435,8 +434,9 @@ func (m *Manager) validate(a *models.Assistant) error {
 	return m.validateType(a)
 }
 
-// validateType validates the assistant type and its category list, and
-// normalizes the categories into canonical JSON.
+// validateType validates the assistant type and its classifier settings.
+// Classification assistants no longer carry a category list: the model picks
+// from the workspace teams, SLA policies, priorities and tags directly.
 func (m *Manager) validateType(a *models.Assistant) error {
 	if a.Type == "" {
 		a.Type = models.AssistantTypeSupport
@@ -445,21 +445,7 @@ func (m *Manager) validateType(a *models.Assistant) error {
 		return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidValue"), nil)
 	}
 
-	categories, err := normalizeCategories(a.ClassificationCategories)
-	if err != nil {
-		if errors.Is(err, errDuplicateCategoryKey) {
-			return envelope.NewError(envelope.InputError, m.i18n.T("validation.duplicateCategoryKey"), nil)
-		}
-		return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidValue"), nil)
-	}
-
 	if a.Type == models.AssistantTypeClassification {
-		if strings.TrimSpace(a.Instructions) == "" {
-			return envelope.NewError(envelope.InputError, m.i18n.T("validation.classificationInstructionsRequired"), nil)
-		}
-		if len(models.ParseCategories(categories)) == 0 {
-			return envelope.NewError(envelope.InputError, m.i18n.T("validation.classificationCategoriesRequired"), nil)
-		}
 		if a.MinConfidence <= 0 || a.MinConfidence > 1 {
 			a.MinConfidence = models.DefaultMinConfidence
 		}
@@ -471,15 +457,14 @@ func (m *Manager) validateType(a *models.Assistant) error {
 		}
 		a.ClassificationTag = strings.TrimSpace(a.ClassificationTag)
 	} else {
-		// Only classification assistants carry categories and classifier knobs.
-		// FallbackTeamID stays: a support assistant hands off to it.
-		categories = json.RawMessage(`[]`)
+		// Only classification assistants carry classifier knobs. FallbackTeamID
+		// stays: a support assistant hands off to it.
 		a.MinConfidence = 0
 		a.LowConfidenceAction = ""
 		a.ClassificationTag = ""
 	}
 
-	a.ClassificationCategories = categories
+	a.ClassificationCategories = json.RawMessage(`[]`)
 	return nil
 }
 

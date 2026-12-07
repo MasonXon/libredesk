@@ -10,14 +10,19 @@ import (
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 )
 
-// PreviewResult is the outcome of classifying a sample message without touching
-// a conversation.
+// PreviewResult is the routing a sample message would get without touching a
+// conversation.
 type PreviewResult struct {
-	Category        string            `json:"category"`
-	Confidence      float64           `json:"confidence"`
-	Reason          string            `json:"reason"`
-	Matched         bool              `json:"matched"`
-	MatchedCategory *amodels.Category `json:"matched_category,omitempty"`
+	TeamID        int      `json:"team_id"`
+	TeamName      string   `json:"team_name,omitempty"`
+	SLAPolicyID   int      `json:"sla_policy_id"`
+	SLAPolicyName string   `json:"sla_policy_name,omitempty"`
+	PriorityID    int      `json:"priority_id"`
+	PriorityName  string   `json:"priority_name,omitempty"`
+	Tags          []string `json:"tags"`
+	Confidence    float64  `json:"confidence"`
+	Reason        string   `json:"reason"`
+	Matched       bool     `json:"matched"`
 }
 
 // Preview classifies a sample message with the given assistant and reports what
@@ -35,23 +40,23 @@ func (m *Manager) Preview(ctx context.Context, assistantID int, message string) 
 	if assistant.Type != amodels.AssistantTypeClassification {
 		return PreviewResult{}, fmt.Errorf("assistant %d is not a classification assistant", assistantID)
 	}
-	categories := amodels.ParseCategories(assistant.ClassificationCategories)
-	if len(categories) == 0 {
-		return PreviewResult{}, fmt.Errorf("classification assistant %d has no categories", assistantID)
-	}
-
-	result, err := m.classifyWithModel(ctx, assistant, categories, cmodels.Conversation{}, message)
+	workspace := m.loadPromptContext()
+	result, err := m.classifyWithModel(ctx, assistant, workspace, cmodels.Conversation{}, message)
 	if err != nil {
 		return PreviewResult{}, err
 	}
 
-	category := matchCategory(categories, result.Category)
 	return PreviewResult{
-		Category:        result.Category,
-		Confidence:      result.Confidence,
-		Reason:          result.Reason,
-		Matched:         category != nil && result.Confidence >= minConfidence(assistant),
-		MatchedCategory: category,
+		TeamID:        result.TeamID,
+		TeamName:      nameOf(workspace.teams, result.TeamID),
+		SLAPolicyID:   result.SLAPolicyID,
+		SLAPolicyName: nameOf(workspace.slaPolicies, result.SLAPolicyID),
+		PriorityID:    result.PriorityID,
+		PriorityName:  nameOf(workspace.priorities, result.PriorityID),
+		Tags:          result.Tags,
+		Confidence:    result.Confidence,
+		Reason:        result.Reason,
+		Matched:       result.Confidence >= minConfidence(assistant),
 	}, nil
 }
 

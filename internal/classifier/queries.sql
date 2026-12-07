@@ -1,14 +1,14 @@
 -- name: ensure-tag
 INSERT INTO tags (name) VALUES ($1) ON CONFLICT (name) DO NOTHING;
 
--- name: team-names
-SELECT id, name FROM teams WHERE id = ANY($1);
+-- name: all-teams
+SELECT id, name FROM teams ORDER BY name;
 
--- name: sla-policy-names
-SELECT id, name FROM sla_policies WHERE id = ANY($1);
+-- name: all-sla-policies
+SELECT id, name FROM sla_policies ORDER BY name;
 
--- name: priority-names
-SELECT id, name FROM conversation_priorities WHERE id = ANY($1);
+-- name: all-priorities
+SELECT id, name FROM conversation_priorities ORDER BY name;
 
 -- name: tag-names
 SELECT name FROM tags ORDER BY name LIMIT $1;

@@ -512,20 +512,11 @@
                 <FormItem>
                   <FormLabel>{{ $t('admin.integrations.outbound.trigger.tags') }}</FormLabel>
                   <FormControl>
-                    <TagsInput
-                      :modelValue="componentField.modelValue || []"
-                      @update:modelValue="handleChange"
-                    >
-                      <TagsInputItem
-                        v-for="item in componentField.modelValue || []"
-                        :key="item"
-                        :value="item"
-                      >
-                        <TagsInputItemText />
-                        <TagsInputItemDelete />
-                      </TagsInputItem>
-                      <TagsInputInput placeholder="support" />
-                    </TagsInput>
+                    <SelectTagCombobox
+                      multiple
+                      :model-value="componentField.modelValue || []"
+                      @update:model-value="handleChange"
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -917,6 +908,7 @@ import {
   TagsInputItemText
 } from '@shared-ui/components/ui/tags-input'
 import CopyButton from '@/components/button/CopyButton.vue'
+import SelectTagCombobox from '@/components/combobox/SelectTagCombobox.vue'
 
 const props = defineProps({
   form: {

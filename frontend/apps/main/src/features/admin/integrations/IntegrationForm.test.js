@@ -87,6 +87,9 @@ vi.mock('@shared-ui/components/ui/tags-input', () => {
 vi.mock('@/components/button/CopyButton.vue', () => ({
   default: { setup: () => () => null }
 }))
+vi.mock('@/components/combobox/SelectTagCombobox.vue', () => ({
+  default: { setup: () => () => h('div') }
+}))
 
 import IntegrationForm from './IntegrationForm.vue'
 

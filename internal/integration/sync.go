@@ -468,6 +468,10 @@ func (m *Manager) syncGitLabNotes(ctx context.Context, cfg Config, gl *gitlabCli
 	lastNoteID := mapping.LastNoteID
 	notes, err := gitlabNotesForImport(ctx, cfg, gl, mapping.IssueIID)
 	if err != nil {
+		if httpStatus(err) == http.StatusNotFound {
+			m.removeStaleGitLabMapping(ctx, gl, mapping)
+			return
+		}
 		m.lo.Error("error listing GitLab notes", "issue_iid", mapping.IssueIID, "error", err)
 		return
 	}
@@ -496,6 +500,10 @@ func (m *Manager) syncGitLabNotes(ctx context.Context, cfg Config, gl *gitlabCli
 	issue, err := gl.getIssue(ctx, mapping.IssueIID)
 	if err != nil {
 		m.lo.Error("error fetching GitLab issue state", "issue_iid", mapping.IssueIID, "error", err)
+		if httpStatus(err) == http.StatusNotFound {
+			m.removeStaleGitLabMapping(ctx, gl, mapping)
+			return
+		}
 	} else {
 		issueFetched = true
 		issueState = issue.State
@@ -522,6 +530,39 @@ func (m *Manager) syncGitLabNotes(ctx context.Context, cfg Config, gl *gitlabCli
 	}
 	if err := m.updateGitLabCursor(mapping.ID, lastNoteID, cursorState); err != nil {
 		m.lo.Error("error updating GitLab issue cursor", "issue_iid", mapping.IssueIID, "error", err)
+	}
+}
+
+// gitLabProjectReachable distinguishes a deleted issue from a project the token
+// can no longer read. Without this probe a 404 on the issue endpoint could be
+// mistaken for a deleted issue and unlink a valid mapping.
+func (m *Manager) gitLabProjectReachable(ctx context.Context, gl *gitlabClient) error {
+	return gl.ping(ctx)
+}
+
+// removeStaleGitLabMapping unlinks a deleted issue and clears the stale URL from
+// the conversation, so the next pass can create a fresh issue for the ticket.
+func (m *Manager) removeStaleGitLabMapping(ctx context.Context, gl *gitlabClient, mapping models.GitLabIssue) {
+	if err := m.gitLabProjectReachable(ctx, gl); err != nil {
+		m.lo.Debug("keeping GitLab mapping while project access is uncertain",
+			"project", gl.project, "issue_iid", mapping.IssueIID, "error", err)
+		return
+	}
+	if err := m.deleteGitLabIssue(mapping.ConversationUUID, mapping.IssueIID); err != nil {
+		m.lo.Error("error removing stale GitLab issue mapping", "issue_iid", mapping.IssueIID, "error", err)
+		return
+	}
+	conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, "")
+	if err != nil {
+		return
+	}
+	attrs := conversationCustomAttributes(conv)
+	if attrs["gitlab_issue"] == nil {
+		return
+	}
+	delete(attrs, "gitlab_issue")
+	if err := m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs); err != nil {
+		m.lo.Error("error clearing stale GitLab issue URL", "conversation_uuid", conv.UUID, "error", err)
 	}
 }
 

@@ -255,7 +255,7 @@
   "admin.general.allowedFileUploadExtensions.description": "Usa `*` para permitir todos los tipos de archivo. Por ejemplo: `jpg, png, pdf`",
   "admin.general.blockAssignAwayReassigning": "Bloquear la asignación de conversaciones a agentes ausentes y la reasignación",
   "admin.general.blockAssignAwayReassigning.description": "Los agentes que solo están ausentes pueden seguir teniendo conversaciones asignadas.",
-  "admin.general.brandName.description": "Shown in outgoing emails. Defaults to the site name.",
+  "admin.general.brandName.description": "Shown in outgoing emails, the login page and the footer. Defaults to the site name.",
   "admin.general.checkUpdates": "Check for updates",
   "admin.general.checkUpdates.description": "Periodically check for new releases and show an update prompt to admins.",
   "admin.general.businessHours.placeholder": "Seleccionar horario de atención",

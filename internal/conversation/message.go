@@ -683,6 +683,9 @@ func (m *Manager) QueueReply(media []mmodels.Media, inboxID, senderID, contactID
 	var (
 		message = models.Message{}
 	)
+	if metaMap == nil {
+		metaMap = map[string]interface{}{}
+	}
 
 	inboxRecord, err := m.inboxStore.GetDBRecord(inboxID)
 	if err != nil {

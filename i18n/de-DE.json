@@ -255,7 +255,7 @@
   "admin.general.allowedFileUploadExtensions.description": "Verwenden Sie `*`, um alle Dateitypen zu erlauben. Beispiel: `jpg, png, pdf`",
   "admin.general.blockAssignAwayReassigning": "Zuweisung von Unterhaltungen an abwesende Agenten und Neuzuweisung verhindern",
   "admin.general.blockAssignAwayReassigning.description": "Agenten, die nur abwesend sind, können weiterhin Unterhaltungen zugewiesen bekommen.",
-  "admin.general.brandName.description": "Shown in outgoing emails. Defaults to the site name.",
+  "admin.general.brandName.description": "Shown in outgoing emails, the login page and the footer. Defaults to the site name.",
   "admin.general.checkUpdates": "Check for updates",
   "admin.general.checkUpdates.description": "Periodically check for new releases and show an update prompt to admins.",
   "admin.general.businessHours.placeholder": "Geschäftszeiten auswählen",

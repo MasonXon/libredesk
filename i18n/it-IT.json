@@ -255,7 +255,7 @@
   "admin.general.allowedFileUploadExtensions.description": "Usa `*` per consentire tutti i tipi di file. Per esempio: `jpg, png, pdf`",
   "admin.general.blockAssignAwayReassigning": "Impedisci l'assegnazione ad agenti assenti e la riassegnazione",
   "admin.general.blockAssignAwayReassigning.description": "Gli agenti con stato solo 'assente' possono comunque ricevere conversazioni assegnate.",
-  "admin.general.brandName.description": "Shown in outgoing emails. Defaults to the site name.",
+  "admin.general.brandName.description": "Shown in outgoing emails, the login page and the footer. Defaults to the site name.",
   "admin.general.checkUpdates": "Check for updates",
   "admin.general.checkUpdates.description": "Periodically check for new releases and show an update prompt to admins.",
   "admin.general.businessHours.placeholder": "Seleziona orario lavorativo",

@@ -20,6 +20,7 @@ type queries struct {
 	ClaimGitLabIssue             *sqlx.Stmt `query:"claim-gitlab-issue"`
 	TakeGitLabClaim              *sqlx.Stmt `query:"take-gitlab-claim"`
 	DeleteGitLabClaim            *sqlx.Stmt `query:"delete-gitlab-claim"`
+	DeleteGitLabIssue            *sqlx.Stmt `query:"delete-gitlab-issue"`
 	UpdateGitLabIssueCursor      *sqlx.Stmt `query:"update-gitlab-issue-cursor"`
 	UpdateGitLabMappedStatus     *sqlx.Stmt `query:"update-gitlab-mapped-status"`
 
@@ -113,6 +114,13 @@ func (m *Manager) insertGitLabIssue(
 		return nil, err
 	}
 	return &issue, nil
+}
+
+// deleteGitLabIssue removes a stale issue mapping without touching a pending
+// claim, so a different conversation's claim can never be deleted by IID.
+func (m *Manager) deleteGitLabIssue(conversationUUID string, iid int) error {
+	_, err := m.q.DeleteGitLabIssue.Exec(conversationUUID, iid)
+	return err
 }
 
 // updateGitLabCursor persists how far the issue notes were consumed.

@@ -232,11 +232,11 @@
     .panel-head .hint { color: var(--muted); font-size: 12px; }
 
     .inbox-layout {
-      display: grid; grid-template-columns: 360px minmax(400px, 1fr) 280px;
+      display: grid; grid-template-columns: 345px minmax(400px, 1fr) 280px;
       flex: 1; gap: 8px; min-height: 0; padding: 10px;
     }
     .list-panel, .thread-panel, .context-panel { min-width: 0; min-height: 0; }
-    .inbox-layout.context-collapsed { grid-template-columns: 360px minmax(400px, 1fr); }
+    .inbox-layout.context-collapsed { grid-template-columns: 345px minmax(400px, 1fr); }
     .inbox-page-head { flex: none; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 4px; }
     .inbox-page-head .icon-btn { width: 28px; height: 28px; }
     .inbox-page-head + .list-toolbar { border-radius: 0; }
@@ -473,7 +473,7 @@
     .tooltip.show { opacity: 1; transform: translateY(0); }
 
     @media (max-width: 1180px) {
-      .inbox-layout { grid-template-columns: 340px minmax(360px, 1fr); }
+      .inbox-layout { grid-template-columns: 330px minmax(360px, 1fr); }
       .context-panel { display: none; }
       .chat-layout { grid-template-columns: 210px minmax(380px, 1fr); }
       .assistant-panel { display: none; }

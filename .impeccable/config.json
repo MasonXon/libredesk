@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "frontend/apps/main/src/features/admin/templates/defaults.js"
+        ],
+        "createdAt": "2026-12-07T09:25:16.008Z",
+        "reason": "Claude design decision: the flagged left border is a blockquote citation in notification email HTML, not a UI side-tab accent; it is repeated across four message templates and matches the existing quote-block style."
+      }
+    ]
+  }
+}

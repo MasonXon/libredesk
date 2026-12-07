@@ -239,6 +239,7 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 		ownVerification    bool
 		uid                imap.UID
 		extractedMessageID string
+		filtered           bool
 	}
 	var messages []msgData
 
@@ -280,6 +281,7 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 			ownVerification    bool
 			uid                imap.UID
 			extractedMessageID string
+			filtered           bool
 		)
 		// Process all fetch items for the current message.
 		for {
@@ -315,6 +317,10 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 
 				// Extract Message-Id from raw headers as fallback for problematic Message IDs
 				extractedMessageID = extractMessageIDFromHeaders(envelope)
+
+				if verificationToken == "" && !autoReply && !isLoop && !isReplyMessage(envelope) {
+					filtered, _ = e.matchFilters(envelope)
+				}
 			}
 
 			// Envelope.
@@ -332,7 +338,7 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 			continue
 		}
 
-		messages = append(messages, msgData{env: env, seqNum: msg.SeqNum, uid: uid, autoReply: autoReply, isLoop: isLoop, verificationToken: verificationToken, ownVerification: ownVerification, extractedMessageID: extractedMessageID})
+		messages = append(messages, msgData{env: env, seqNum: msg.SeqNum, uid: uid, autoReply: autoReply, isLoop: isLoop, verificationToken: verificationToken, ownVerification: ownVerification, extractedMessageID: extractedMessageID, filtered: filtered})
 	}
 
 	// Now process each collected message.
@@ -367,6 +373,11 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 		// Skip if this message is a loop prevention message.
 		if msgData.isLoop {
 			e.lo.Debug("skipping message with loop prevention header", "subject", msgData.env.Subject, "message_id", msgData.env.MessageID)
+			continue
+		}
+
+		if msgData.filtered {
+			e.lo.Debug("skipping message matching inbox filter", "subject", msgData.env.Subject, "message_id", msgData.env.MessageID)
 			continue
 		}
 		// Process the envelope.
@@ -832,4 +843,10 @@ func extractConversationUUIDFromRecipient(envelope *enmime.Envelope) string {
 		}
 	}
 	return ""
+}
+
+func isReplyMessage(env *enmime.Envelope) bool {
+	return strings.TrimSpace(env.GetHeader("In-Reply-To")) != "" ||
+		strings.TrimSpace(env.GetHeader("References")) != "" ||
+		extractConversationUUIDFromRecipient(env) != ""
 }

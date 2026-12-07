@@ -26,6 +26,24 @@ const (
 	AliasVerificationFailed      = "failed"
 )
 
+// Email filter fields.
+const (
+	EmailFilterFieldFrom    = "from"
+	EmailFilterFieldTo      = "to"
+	EmailFilterFieldCc      = "cc"
+	EmailFilterFieldSubject = "subject"
+	EmailFilterFieldHeader  = "header"
+)
+
+// Email filter operators.
+const (
+	EmailFilterOperatorContains = "contains"
+	EmailFilterOperatorEquals   = "equals"
+	EmailFilterOperatorDomain   = "domain"
+	EmailFilterOperatorRegex    = "regex"
+	EmailFilterOperatorExists   = "exists"
+)
+
 // Inbox represents a inbox record in DB.
 type Inbox struct {
 	ID                 int             `db:"id" json:"id"`
@@ -82,6 +100,21 @@ func (a EmailAliases) Value() (driver.Value, error) {
 	return data, err
 }
 
+// EmailFilter is a single rule that drops matching incoming email.
+type EmailFilter struct {
+	Enabled  bool   `json:"enabled"`
+	Field    string `json:"field"`
+	Header   string `json:"header"`
+	Operator string `json:"operator"`
+	Value    string `json:"value"`
+}
+
+// Filters holds the email inbox's incoming message filters.
+type Filters struct {
+	Enabled bool          `json:"enabled"`
+	Rules   []EmailFilter `json:"rules,omitempty"`
+}
+
 // Config holds the email inbox configuration with multiple SMTP servers and IMAP clients.
 type Config struct {
 	AuthType             string       `json:"auth_type"` // AuthTypePassword or AuthTypeOAuth2
@@ -92,6 +125,7 @@ type Config struct {
 	FromNameTemplate     string       `json:"from_name_template"`
 	ReplyTo              string       `json:"reply_to"`
 	EnablePlusAddressing bool         `json:"enable_plus_addressing"`
+	Filters              Filters      `json:"filters"`
 }
 
 // OAuthConfig holds OAuth 2.0 authentication details.

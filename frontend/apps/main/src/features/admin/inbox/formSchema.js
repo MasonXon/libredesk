@@ -21,6 +21,28 @@ const createImapSchema = (t) => z.object({
   })
 })
 
+const EMAIL_FILTER_FIELDS = ['from', 'to', 'cc', 'subject', 'header']
+const EMAIL_FILTER_OPERATORS = ['contains', 'equals', 'domain', 'regex', 'exists']
+
+const createFilterRuleSchema = (t) => z.object({
+  enabled: z.boolean().optional().default(true),
+  field: z.enum(EMAIL_FILTER_FIELDS),
+  header: z.string().optional().default(''),
+  operator: z.enum(EMAIL_FILTER_OPERATORS),
+  value: z.string().optional().default('')
+}).superRefine((rule, ctx) => {
+  if (!rule.enabled) return
+  if (rule.field === 'header' && !rule.header.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['header'], message: t('admin.inbox.filters.error.missingHeader') })
+  }
+  if (rule.operator !== 'exists' && !rule.value.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: t('admin.inbox.filters.error.missingValue') })
+  }
+  if (rule.operator === 'domain' && /[\s@/]/.test(rule.value)) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: t('admin.inbox.filters.error.invalidDomain') })
+  }
+})
+
 // imap is validated only while IMAP is on; a send-only inbox is saved with none.
 export const createFormSchema = (t) => z.object({
   name: z.string().min(1, t('globals.messages.required')),
@@ -46,6 +68,10 @@ export const createFormSchema = (t) => z.object({
   csat_enabled: z.boolean().optional(),
   prompt_tags_on_reply: z.boolean().optional(),
   enable_plus_addressing: z.boolean().optional(),
+  filters: z.object({
+    enabled: z.boolean().optional().default(false),
+    rules: z.array(createFilterRuleSchema(t)).max(100).nullish().transform((value) => value ?? [])
+  }).optional().default({ enabled: false, rules: [] }),
   auth_type: z.enum([AUTH_TYPE_PASSWORD, AUTH_TYPE_OAUTH2]),
   oauth: z.object({
     access_token: z.string().optional(),

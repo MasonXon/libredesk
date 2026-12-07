@@ -67,9 +67,8 @@
         <div :class="RECIPIENT_ROW_CLASS">
           <label :for="`${recipientId}-to`" :class="RECIPIENT_LABEL_CLASS">{{ $t('globals.terms.to') }}</label>
           <div class="flex min-w-0 items-center gap-2">
-            <Input
+            <EmailRecipientInput
               :id="`${recipientId}-to`"
-              type="text"
               :placeholder="t('replyBox.emailAddresess')"
               v-model="to"
               :class="RECIPIENT_INPUT_CLASS"
@@ -100,10 +99,9 @@
         <div v-if="showCc" :class="RECIPIENT_ROW_CLASS">
           <label :for="`${recipientId}-cc`" :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.cc') }}</label>
           <div class="flex min-w-0 items-center gap-2">
-            <Input
+            <EmailRecipientInput
               ref="ccInputRef"
               :id="`${recipientId}-cc`"
-              type="text"
               :placeholder="t('replyBox.emailAddresess')"
               v-model="cc"
               :class="RECIPIENT_INPUT_CLASS"
@@ -124,10 +122,9 @@
         <div v-if="showBcc" :class="RECIPIENT_ROW_CLASS">
           <label :for="`${recipientId}-bcc`" :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.bcc') }}</label>
           <div class="flex min-w-0 items-center gap-2">
-            <Input
+            <EmailRecipientInput
               ref="bccInputRef"
               :id="`${recipientId}-bcc`"
-              type="text"
               :placeholder="t('replyBox.emailAddresess')"
               v-model="bcc"
               :class="RECIPIENT_INPUT_CLASS"
@@ -233,7 +230,7 @@ import { hasInlineImage, hasPendingInlineUpload } from '@main/composables/useInl
 import { useConversationStore } from '@main/stores/conversation'
 import { WHATSAPP_CHANNEL } from '@main/features/conversation/whatsappTemplate'
 import { useIsComposerCramped } from '@main/composables/useIsComposerCramped'
-import { Input } from '@shared-ui/components/ui/input'
+import EmailRecipientInput from '@/features/conversation/EmailRecipientInput.vue'
 import { Button } from '@shared-ui/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@shared-ui/components/ui/tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@shared-ui/components/ui/select'

@@ -323,7 +323,7 @@ import BubbleAttachmentPreview from '@main/features/conversation/message/attachm
 import MessageEnvelope from './MessageEnvelope.vue'
 import CSATResponseDisplay from './CSATResponseDisplay.vue'
 import api from '@main/api'
-import { containsQuoteMarkers } from '@shared-ui/utils/quotedContent.js'
+import { containsQuoteMarkers, isQuoteOnly } from '@shared-ui/utils/quotedContent.js'
 import { getMessageDeliveryStatus } from './messageDeliveryStatus.js'
 import { delayedLoading } from '@main/utils/delayed-loading'
 
@@ -493,7 +493,9 @@ const retryMessage = (msg) => {
   api.retryMessage(convStore.current.uuid, msg.uuid)
 }
 
-const showQuotedText = ref(false)
+// A quote-only reply would otherwise render as a blank bubble hiding its
+// inline images, so those start expanded.
+const showQuotedText = ref(isQuoteOnly(sanitizedContent.value))
 const hasQuotedContent = computed(
   () => !isOutgoing.value && containsQuoteMarkers(sanitizedContent.value)
 )

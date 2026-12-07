@@ -116,13 +116,19 @@
                 </div>
               </div>
 
-              <!-- Subject -->
-              <p
-                v-if="showSubject && conversation.subject"
-                class="text-xs text-muted-foreground truncate"
-              >
-                {{ conversation.subject }}
-              </p>
+              <!-- Ticket ID + subject -->
+              <div class="flex items-baseline gap-1.5 min-w-0">
+                <span
+                  class="text-xs text-muted-foreground tabular-nums shrink-0"
+                  :title="t('globals.terms.referenceNumber')"
+                >#{{ conversation.reference_number }}</span>
+                <p
+                  v-if="showSubject && conversation.subject"
+                  class="text-xs text-muted-foreground truncate"
+                >
+                  {{ conversation.subject }}
+                </p>
+              </div>
             </div>
 
             <!-- Message preview + unread count -->

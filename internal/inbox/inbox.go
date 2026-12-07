@@ -427,6 +427,7 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 			SMTP                 []map[string]any  `json:"smtp"`
 			ReplyTo              string            `json:"reply_to"`
 			EnablePlusAddressing bool              `json:"enable_plus_addressing"`
+			Filters              imodels.Filters   `json:"filters"`
 		}
 		var updateCfg struct {
 			AuthType             string            `json:"auth_type"`
@@ -435,6 +436,7 @@ func (m *Manager) Update(id int, inbox imodels.Inbox) (imodels.Inbox, error) {
 			SMTP                 []map[string]any  `json:"smtp"`
 			ReplyTo              string            `json:"reply_to"`
 			EnablePlusAddressing bool              `json:"enable_plus_addressing"`
+			Filters              imodels.Filters   `json:"filters"`
 		}
 
 		if err := json.Unmarshal(current.Config, &currentCfg); err != nil {

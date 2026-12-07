@@ -226,3 +226,60 @@ it('removes a previously verified sender when reverification fails', async () =>
   )
   expect(fetchInboxes).toHaveBeenCalledWith(true)
 })
+
+it('submits and restores filters', async () => {
+  const filters = {
+    enabled: true,
+    rules: [
+      {
+        enabled: true,
+        field: 'from',
+        header: '',
+        operator: 'contains',
+        value: 'spam.example'
+      }
+    ]
+  }
+  const data = {
+    id: 1,
+    channel: 'email',
+    aliases: [],
+    config: { imap: [{ read_interval: '10m' }], smtp: [{}], filters }
+  }
+  vi.useFakeTimers()
+  getInbox.mockResolvedValue({ data: { data } })
+  updateInbox.mockResolvedValue({ data: { data } })
+  app = createApp(EditInbox, { id: '1' })
+  app.config.globalProperties.$t = (key) => key
+  app.mount(document.createElement('div'))
+  await settle()
+
+  expect(form.props.initialValues.filters).toEqual(filters)
+  await form.props.submitForm({ imap: {}, smtp: {}, filters })
+  await settle()
+  expect(updateInbox.mock.calls[0][1].config.filters).toEqual(filters)
+})
+
+it('normalizes null filter rules from old inbox configs', async () => {
+  getInbox.mockResolvedValue({
+    data: {
+      data: {
+        id: 1,
+        channel: 'email',
+        aliases: [],
+        config: {
+          imap: [{ read_interval: '10m' }],
+          smtp: [{}],
+          filters: { enabled: false, rules: null }
+        }
+      }
+    }
+  })
+  vi.useFakeTimers()
+  app = createApp(EditInbox, { id: '1' })
+  app.config.globalProperties.$t = (key) => key
+  app.mount(document.createElement('div'))
+  await settle()
+
+  expect(form.props.initialValues.filters).toEqual({ enabled: false, rules: [] })
+})

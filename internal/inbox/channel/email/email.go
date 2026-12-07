@@ -45,6 +45,8 @@ type Email struct {
 	fromNameTemplate          string
 	replyTo                   string
 	enablePlusAddressing      bool
+	filters                   models.Filters
+	filterMatchers            []filterMatcher
 	messageStore              inbox.MessageStore
 	userStore                 inbox.UserStore
 	wg                        sync.WaitGroup
@@ -128,6 +130,8 @@ func New(store inbox.MessageStore, userStore inbox.UserStore, opts Opts) (*Email
 		oauth:                     opts.Config.OAuth,
 		authType:                  opts.Config.AuthType,
 		enablePlusAddressing:      opts.Config.EnablePlusAddressing,
+		filters:                   opts.Config.Filters,
+		filterMatchers:            compileFilterMatchers(opts.Config.Filters, opts.Lo),
 		tokenRefreshCallback:      opts.TokenRefreshCallback,
 		aliasVerificationCallback: opts.AliasVerificationCallback,
 		aliasExpiryCallback:       opts.AliasExpiryCallback,
@@ -230,6 +234,7 @@ func (e *Email) getCurrentConfig() models.Config {
 		OAuth:                oauth,
 		AuthType:             e.authType,
 		EnablePlusAddressing: e.enablePlusAddressing,
+		Filters:              e.filters,
 	}
 }
 

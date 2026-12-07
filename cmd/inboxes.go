@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -760,6 +761,41 @@ func validateEmailConfig(app *App, configJSON json.RawMessage) error {
 		}
 	}
 
+	if len(cfg.Filters.Rules) > 100 {
+		return envelope.NewError(envelope.InputError, app.i18n.Ts("admin.inbox.filters.error.tooMany", "max", "100"), nil)
+	}
+	for _, rule := range cfg.Filters.Rules {
+		if !rule.Enabled {
+			continue
+		}
+		switch rule.Field {
+		case imodels.EmailFilterFieldFrom, imodels.EmailFilterFieldTo, imodels.EmailFilterFieldCc, imodels.EmailFilterFieldSubject, imodels.EmailFilterFieldHeader:
+		default:
+			return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		switch rule.Operator {
+		case imodels.EmailFilterOperatorContains, imodels.EmailFilterOperatorEquals, imodels.EmailFilterOperatorDomain, imodels.EmailFilterOperatorRegex, imodels.EmailFilterOperatorExists:
+		default:
+			return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		if rule.Field == imodels.EmailFilterFieldHeader && strings.TrimSpace(rule.Header) == "" {
+			return envelope.NewError(envelope.InputError, app.i18n.T("admin.inbox.filters.error.missingHeader"), nil)
+		}
+		if rule.Operator != imodels.EmailFilterOperatorExists && strings.TrimSpace(rule.Value) == "" {
+			return envelope.NewError(envelope.InputError, app.i18n.T("admin.inbox.filters.error.missingValue"), nil)
+		}
+		if rule.Operator == imodels.EmailFilterOperatorDomain {
+			if strings.IndexFunc(rule.Value, unicode.IsSpace) >= 0 || strings.ContainsAny(rule.Value, "@/") {
+				return envelope.NewError(envelope.InputError, app.i18n.T("admin.inbox.filters.error.invalidDomain"), nil)
+			}
+		}
+		if rule.Operator == imodels.EmailFilterOperatorRegex {
+			if _, err := regexp.Compile(rule.Value); err != nil {
+				return envelope.NewError(envelope.InputError, app.i18n.T("admin.inbox.filters.error.invalidRegex"), nil)
+			}
+		}
+	}
+
 	return nil
 }
 
@@ -827,5 +863,9 @@ func trimEmailConfig(cfg *imodels.Config) {
 		cfg.OAuth.Provider = strings.TrimSpace(cfg.OAuth.Provider)
 		cfg.OAuth.ClientID = strings.TrimSpace(cfg.OAuth.ClientID)
 		cfg.OAuth.TenantID = strings.TrimSpace(cfg.OAuth.TenantID)
+	}
+
+	for i := range cfg.Filters.Rules {
+		cfg.Filters.Rules[i].Header = strings.TrimSpace(cfg.Filters.Rules[i].Header)
 	}
 }

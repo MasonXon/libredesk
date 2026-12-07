@@ -2,6 +2,7 @@ import { h } from 'vue'
 import { RouterLink } from 'vue-router'
 import dropdown from './dataTableDropdown.vue'
 import TableDate from '@main/components/table/TableDate.vue'
+import { Checkbox } from '@shared-ui/components/ui/checkbox'
 
 export const createOutgoingEmailTableColumns = (t) => [
   {
@@ -29,13 +30,11 @@ export const createOutgoingEmailTableColumns = (t) => [
     cell: ({ row }) => {
       const isDefault = row.getValue('is_default')
 
-      return h('div', null, [
-        h('input', {
-          type: 'checkbox',
-          checked: isDefault,
-          disabled: true
-        })
-      ])
+      return h(Checkbox, {
+        checked: !!isDefault,
+        disabled: true,
+        'aria-label': t('globals.terms.default')
+      })
     }
   },
   {

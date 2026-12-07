@@ -1333,6 +1333,7 @@ func initIntegration(
 	statuses *status.Manager,
 	slaManager *sla.Manager,
 	aiManager *ai.Manager,
+	mediaStore *media.Manager,
 	webhook *webhook.Manager,
 	i18n *i18n.I18n,
 ) *integration.Manager {
@@ -1345,6 +1346,7 @@ func initIntegration(
 		Statuses:      statuses,
 		SLA:           slaManager,
 		AI:            aiManager,
+		Media:         mediaStore,
 		Webhook:       webhook,
 		QueueSize:     ko.Int("integration.queue_size"),
 		EncryptionKey: ko.MustString("app.encryption_key"),

@@ -72,7 +72,32 @@
           :value="section.id"
           class="accordion-item"
         >
-          <AccordionTrigger class="accordion-trigger">{{ section.label }}</AccordionTrigger>
+          <AccordionTrigger class="accordion-trigger">
+            {{ section.label }}
+            <template #actions>
+              <Tooltip v-if="section.id === 'actions' && canClassify">
+                <TooltipTrigger as-child>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    class="mr-2 h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+                    :aria-label="t('actions.aiClassify')"
+                    :disabled="isClassifying"
+                    @click="classifyConversation"
+                  >
+                    <Loader2
+                      v-if="isClassifying"
+                      class="h-4 w-4 animate-spin"
+                      aria-hidden="true"
+                    />
+                    <Sparkles v-else class="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{{ t('actions.aiClassify') }}</TooltipContent>
+              </Tooltip>
+            </template>
+          </AccordionTrigger>
 
           <AccordionContent v-if="section.id === 'actions'" class="accordion-content--actions">
             <div>
@@ -195,6 +220,7 @@ import { Button } from '@shared-ui/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { useConversationStore } from '@/stores/conversation'
 import { useUserStore } from '@/stores/user'
+import { useAIAssistantStore } from '@/stores/aiAssistant'
 import { COPILOT_NAME } from '@/constants/copilot'
 import {
   Accordion,
@@ -223,6 +249,7 @@ import SelectAgentCombobox from '@main/components/combobox/SelectAgentCombobox.v
 import SelectTeamCombobox from '@main/components/combobox/SelectTeamCombobox.vue'
 import SelectTagCombobox from '@main/components/combobox/SelectTagCombobox.vue'
 import { TAG_ACTION } from '@/constants/conversation'
+import { permissions as perms } from '@/constants/permissions.js'
 import api from '@/api'
 
 const SIDEBAR_TAB_CLASS = 'h-full rounded-none border-b-2 border-transparent px-0 text-xs font-normal focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:font-medium data-[state=active]:shadow-none'
@@ -231,6 +258,7 @@ const customAttributeStore = useCustomAttributeStore()
 const emitter = useEmitter()
 const conversationStore = useConversationStore()
 const userStore = useUserStore()
+const aiAssistantStore = useAIAssistantStore()
 const accordionState = useStorage('conversation-sidebar-accordion', [])
 const activeTab = useStorage('conversation-sidebar-tab', 'details')
 const copilotPointerOpened = ref(false)
@@ -321,6 +349,34 @@ const onTagsChange = (newTags) => {
   conversationStore.updateConversationTags(conv.uuid, TAG_ACTION.SET, newTags)
 }
 
+const isClassifying = ref(false)
+const canClassify = computed(
+  () =>
+    userStore.can(perms.CONVERSATIONS_UPDATE_TEAM_ASSIGNEE) &&
+    userStore.can(perms.CONVERSATIONS_UPDATE_PRIORITY) &&
+    userStore.can(perms.CONVERSATIONS_UPDATE_TAGS) &&
+    aiAssistantStore.classificationAssistants.length > 0
+)
+
+const classifyConversation = async () => {
+  const conversation = conversationStore.current
+  if (!conversation || isClassifying.value) return
+  try {
+    isClassifying.value = true
+    await api.classifyConversation(conversation.uuid)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('conversation.reclassifyQueued')
+    })
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    isClassifying.value = false
+  }
+}
+
 const isSuggestingTags = ref(false)
 const tagSuggestions = ref([])
 
@@ -364,7 +420,10 @@ const onPaletteAction = (action) => {
   if (action === CONVERSATION_ACTIONS.SUGGEST_TAGS) suggestTags()
 }
 
-onMounted(() => emitter.on(EMITTER_EVENTS.CONVERSATION_ACTION, onPaletteAction))
+onMounted(() => {
+  emitter.on(EMITTER_EVENTS.CONVERSATION_ACTION, onPaletteAction)
+  aiAssistantStore.loadAssistants()
+})
 onUnmounted(() => emitter.off(EMITTER_EVENTS.CONVERSATION_ACTION, onPaletteAction))
 
 const applySuggestedTag = (tag) => {

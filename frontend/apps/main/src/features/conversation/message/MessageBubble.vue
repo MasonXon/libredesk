@@ -74,7 +74,7 @@
               >
                 <div
                   v-if="message.content_type === 'text' && sanitizedContent"
-                  class="mb-1 native-html whitespace-pre-wrap"
+                  class="native-html whitespace-pre-wrap"
                   :class="{ 'mb-3': message.attachments.length > 0 }"
                 >
                   {{ sanitizedContent }}
@@ -92,7 +92,7 @@
                     :allowedSchemas="allowedSchemas"
                     :rewriteExternalLinks="rewriteMessageLink"
                     :allowed-css-properties="extendedCssProperties"
-                    class="mb-1 native-html break-words"
+                    class="native-html break-words"
                     :class="{ 'mb-3': message.attachments.length > 0 }"
                   />
                 </div>
@@ -500,6 +500,15 @@ const onMessageContentClick = (event) => {
 .message-bubble :deep(.native-html *) {
   font-size: 13px !important;
   line-height: 1.6 !important;
+}
+
+/* Mail bodies carry paragraph margins; drop the outer ones so both paddings read equal. */
+.message-bubble :deep(.native-html > :first-child) {
+  margin-top: 0 !important;
+}
+
+.message-bubble :deep(.native-html > :last-child) {
+  margin-bottom: 0 !important;
 }
 
 .message-bubble :deep(.native-html pre) {

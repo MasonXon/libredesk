@@ -78,26 +78,14 @@
           <Avatar class="size-8 shrink-0 border">
             <AvatarImage :src="contact.avatar_url || ''" />
             <AvatarFallback class="text-[11px] font-medium">
-              {{ getInitials(contact.first_name, contact.last_name) }}
+              {{ formatPersonInitials(contact) }}
             </AvatarFallback>
           </Avatar>
 
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5">
-              <span class="truncate text-[13px] font-semibold text-ink">
-                {{ formatPersonName(contact) }}
-              </span>
-              <span
-                v-if="contact.type"
-                class="shrink-0 rounded-full border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground"
-              >
-                {{
-                  contact.type === 'visitor'
-                    ? $t('contact.type.visitor')
-                    : $t('contact.type.contact')
-                }}
-              </span>
-            </div>
+            <p class="truncate text-[13px] font-semibold text-ink">
+              {{ formatPersonName(contact) }}
+            </p>
             <p class="truncate text-xs text-muted-foreground">{{ contact.email }}</p>
           </div>
 
@@ -165,7 +153,7 @@ import { useDebounceFn } from '@vueuse/core'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { useEmitter } from '@main/composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import { formatPersonName } from '@shared-ui/utils/string'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 import CreateContactDialog from './CreateContactDialog.vue'
 import api from '@main/api'
 
@@ -234,10 +222,6 @@ const fetchContacts = async () => {
   } finally {
     if (requestId === fetchRequestId) loading.value = false
   }
-}
-
-const getInitials = (firstName, lastName) => {
-  return `${firstName?.[0] || ''}${lastName?.[0] || ''}`.toUpperCase()
 }
 
 const onContactCreated = (contact) => {

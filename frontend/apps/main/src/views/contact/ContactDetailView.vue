@@ -6,7 +6,7 @@
         @upload="onUpload"
         @remove="onRemove"
         :src="contact.avatar_url || ''"
-        :initials="getInitials"
+        :initials="contact ? formatPersonInitials(contact) : ''"
         :label="t('globals.messages.upload')"
       />
 
@@ -255,7 +255,7 @@ import { createFormSchema } from '@/features/contact/formSchema.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { EMITTER_EVENTS, CONTACT_ACTIONS } from '@/constants/emitterEvents'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import { formatPersonName } from '@shared-ui/utils/string'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 import { downloadBlobResponse, parseBlobError } from '@shared-ui/utils/file'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 
@@ -325,11 +325,6 @@ async function fetchContact() {
   }
 }
 
-const getInitials = computed(() => {
-  if (!contact.value) return ''
-  const { first_name = '', last_name = '' } = contact.value
-  return `${first_name.charAt(0).toUpperCase()}${last_name.charAt(0).toUpperCase()}`
-})
 
 const closeDetail = () => {
   router.push({ name: 'contacts' })

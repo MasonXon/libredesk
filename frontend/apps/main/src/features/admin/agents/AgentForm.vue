@@ -6,7 +6,7 @@
         <Avatar class="w-20 h-20">
           <AvatarImage :src="props.initialValues.avatar_url || ''" :alt="Avatar" />
           <AvatarFallback>
-            {{ getInitials(props.initialValues.first_name, props.initialValues.last_name) }}
+            {{ formatPersonInitials(props.initialValues) }}
           </AvatarFallback>
         </Avatar>
 
@@ -331,7 +331,7 @@ import { useEmitter } from '@main/composables/useEmitter.js'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { format } from 'date-fns'
 import api from '@main/api/index.js'
-import { formatPersonName } from '@shared-ui/utils/string'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 
 const props = defineProps({
   initialValues: {
@@ -421,13 +421,6 @@ const onSubmit = form.handleSubmit((values) => {
   }
   props.submitForm(values)
 })
-
-const getInitials = (firstName, lastName) => {
-  if (!firstName && !lastName) return ''
-  if (!firstName) return lastName.charAt(0).toUpperCase()
-  if (!lastName) return firstName.charAt(0).toUpperCase()
-  return `${firstName.charAt(0).toUpperCase()}${lastName.charAt(0).toUpperCase()}`
-}
 
 const generateAPIKey = async () => {
   if (!props.initialValues?.id) return

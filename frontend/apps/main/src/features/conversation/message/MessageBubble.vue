@@ -1,40 +1,34 @@
 <template>
-  <article
-    class="group flex gap-2.5 text-left"
-    :class="{ 'flex-row-reverse': isOutgoing }"
-  >
-    <Avatar class="mt-0.5 size-7 shrink-0 rounded-[7px]">
-      <AvatarImage :src="getAvatar" />
-      <AvatarFallback class="rounded-[7px] font-mono text-xs font-medium">
-        {{ avatarFallback }}
-      </AvatarFallback>
-    </Avatar>
+  <article class="group text-left">
+    <!-- Timestamp, aligned to the bubble edge -->
+    <div class="mb-2.5 flex items-baseline gap-2" :class="isOutgoing ? 'justify-end pr-[58px]' : 'pl-[38px]'">
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <time
+            :datetime="message.created_at"
+            class="shrink-0 font-mono text-xs text-muted-foreground"
+          >
+            {{ formatMessageTimestamp(message.created_at) }}
+          </time>
+        </TooltipTrigger>
+        <TooltipContent>
+          <p>{{ formatFullTimestamp(message.created_at) }}</p>
+        </TooltipContent>
+      </Tooltip>
+    </div>
 
-    <div
-      class="min-w-0 flex-1"
-      :class="{ 'flex justify-end': isOutgoing, 'pr-[38px]': !isOutgoing, 'pl-[38px]': isOutgoing }"
-    >
+    <div class="flex gap-2.5" :class="{ 'flex-row-reverse': isOutgoing }">
+      <Avatar class="size-7 shrink-0 rounded-[7px]">
+        <AvatarImage :src="getAvatar" />
+        <AvatarFallback class="rounded-[7px] font-mono text-xs font-medium">
+          {{ avatarFallback }}
+        </AvatarFallback>
+      </Avatar>
+
       <div
-        class="flex max-w-full flex-col"
+        class="flex min-w-0 flex-1 flex-col"
         :class="isOutgoing ? 'items-end pr-5' : 'items-start'"
       >
-        <!-- Timestamp, aligned to the bubble edge -->
-        <div class="mb-2.5 flex items-baseline gap-2">
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <time
-                :datetime="message.created_at"
-                class="shrink-0 font-mono text-xs text-muted-foreground"
-              >
-                {{ formatMessageTimestamp(message.created_at) }}
-              </time>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>{{ formatFullTimestamp(message.created_at) }}</p>
-            </TooltipContent>
-          </Tooltip>
-        </div>
-
         <!-- Message Bubble -->
         <div class="relative max-w-full">
           <div

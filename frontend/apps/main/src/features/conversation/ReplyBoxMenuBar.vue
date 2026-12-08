@@ -115,7 +115,7 @@
     <div class="ml-auto flex items-center gap-2">
       <label
         v-if="canTogglePrivate"
-        class="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-xs text-muted-foreground"
+        class="mr-3 flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-xs text-muted-foreground"
       >
         <Checkbox
           :checked="isPrivate"
@@ -127,9 +127,11 @@
         class="hidden shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground xl:inline-flex"
         :title="$t('editor.hint.newLineSend')"
       >
-        <kbd class="rounded border border-border bg-surface-2 px-1 py-0.5">Ctrl</kbd>
+        <kbd class="inline-flex h-[22px] items-center rounded border border-border bg-surface-2 px-1">Ctrl</kbd>
         <span>+</span>
-        <kbd class="rounded border border-border bg-surface-2 px-1 py-0.5">↵</kbd>
+        <kbd class="inline-flex h-[22px] items-center justify-center rounded border border-border bg-surface-2 px-1">
+          <CornerDownLeft class="size-3" aria-hidden="true" />
+        </kbd>
         <span>{{ $t('globals.messages.send') }}</span>
       </span>
       <div class="flex items-center rounded-md shadow-sm">
@@ -177,7 +179,7 @@ import { Button } from '@shared-ui/components/ui/button'
 import { Toggle } from '@shared-ui/components/ui/toggle'
 import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
-import { Paperclip, Smile, Zap, ChevronDownIcon, Sparkles, Loader2 } from 'lucide-vue-next'
+import { Paperclip, Smile, Zap, ChevronDownIcon, Sparkles, Loader2, CornerDownLeft } from 'lucide-vue-next'
 import {
   DropdownMenu,
   DropdownMenuTrigger,

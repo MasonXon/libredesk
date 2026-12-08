@@ -1,15 +1,13 @@
 <template>
   <!-- Set fixed width only when not in fullscreen. -->
   <div class="flex flex-col h-full" :class="{ 'max-h-[600px]': !isFullscreen }">
-    <!-- Recipient summary and editor actions -->
+    <!-- Recipient summary -->
     <div
-      class="flex items-center justify-between gap-2"
+      v-if="showRecipientSummary"
+      class="flex items-center gap-2"
       :class="isFullscreen ? 'border-b border-border pb-3' : 'mb-2'"
     >
-      <div
-        v-if="showRecipientSummary"
-        class="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground"
-      >
+      <div class="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
         <span class="shrink-0">{{ $t('globals.terms.to') }}</span>
         <template v-if="recipientsExpanded">
           <RecipientChips v-model="to" @change="validateEmails">
@@ -26,37 +24,6 @@
           <span class="truncate font-mono">{{ to || $t('replyBox.emailAddresess') }}</span>
           <ChevronDown class="size-3.5 shrink-0" />
         </button>
-        <template v-if="recipientsExpanded">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            :class="RECIPIENT_TOGGLE_CLASS"
-            :aria-label="t('globals.terms.collapse')"
-            @click="recipientsExpanded = false"
-          >
-            <ChevronUp class="size-3.5" />
-          </Button>
-        </template>
-      </div>
-      <div class="ml-auto flex shrink-0 items-center">
-        <Button
-          v-if="!isFullscreen"
-          type="button"
-          class="text-muted-foreground"
-          variant="ghost"
-          :aria-label="t('globals.terms.collapse')"
-          @click="emit('minimize')"
-        >
-          <Minus class="translate-y-1" />
-        </Button>
-        <Button
-          class="text-muted-foreground max-md:h-11 max-md:w-11 max-md:p-0"
-          variant="ghost"
-          @click="toggleFullscreen"
-        >
-          <component :is="isFullscreen ? Minimize2 : Maximize2" />
-        </Button>
       </div>
     </div>
 
@@ -127,7 +94,7 @@
     </div>
 
     <!-- Main tiptap editor -->
-    <div class="flex-grow flex flex-col overflow-hidden">
+    <div class="flex-grow flex flex-col overflow-hidden" @focusin="recipientsExpanded = false">
       <Editor
         ref="editorRef"
         v-model:htmlContent="htmlContent"
@@ -200,7 +167,7 @@ import { ref, computed, nextTick, watch, useId } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
-import { ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, X } from 'lucide-vue-next'
+import { ChevronDown, X } from 'lucide-vue-next'
 import Editor from '@main/components/editor/ConversationEditor.vue'
 import { hasInlineImage, hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
 import { useConversationStore } from '@main/stores/conversation'
@@ -411,10 +378,6 @@ const hideRecipientField = (field) => {
     bcc.value = ''
   }
   validateEmails()
-}
-
-const toggleFullscreen = () => {
-  emit('toggleFullscreen')
 }
 
 const enableSend = computed(() => {

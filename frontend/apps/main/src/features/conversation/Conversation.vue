@@ -24,17 +24,6 @@
       <div
         class="col-start-2 row-span-2 row-start-1 flex min-w-0 flex-wrap items-center justify-end gap-1.5 self-center max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-3 max-sm:justify-start"
       >
-        <Button
-          type="button"
-          variant="ghost"
-          :class="MOBILE_ICON_BUTTON_CLASS"
-          :aria-label="t('copilot.details')"
-          :aria-expanded="detailsOpen"
-          @click="emitter.emit(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE)"
-        >
-          <PanelRightClose v-if="detailsOpen" class="w-4 h-4" aria-hidden="true" />
-          <PanelRight v-else class="w-4 h-4" aria-hidden="true" />
-        </Button>
         <Tooltip v-if="isSnoozed && snoozedUntilLabel">
           <TooltipTrigger as-child>
             <span class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
@@ -47,17 +36,13 @@
           </TooltipContent>
         </Tooltip>
         <DropdownMenu>
-          <DropdownMenuTrigger>
-            <div
-              v-if="conversationStore.current?.status"
-              class="flex h-11 lg:h-8 items-center cursor-pointer"
-            >
-              <span
-                class="max-w-[9rem] truncate rounded-md border border-border bg-surface px-1.5 py-0.5 text-xs font-semibold text-muted-foreground"
-              >
-                {{ conversationStore.current?.status }}
-              </span>
-            </div>
+          <DropdownMenuTrigger
+            v-if="conversationStore.current?.status"
+            class="flex h-11 max-w-[11rem] cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-8"
+          >
+            <span class="size-1.5 shrink-0 rounded-full" :class="statusDotClass" aria-hidden="true" />
+            <span class="truncate">{{ conversationStore.current?.status }}</span>
+            <ChevronDown class="size-3 shrink-0 opacity-60" aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             <DropdownMenuItem
@@ -102,6 +87,16 @@
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <button
+          type="button"
+          class="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-8 lg:w-8"
+          :aria-label="t('copilot.details')"
+          :aria-expanded="detailsOpen"
+          @click="emitter.emit(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE)"
+        >
+          <PanelRightClose v-if="detailsOpen" class="w-4 h-4" aria-hidden="true" />
+          <PanelRightDashed v-else class="w-4 h-4" aria-hidden="true" />
+        </button>
       </div>
     </div>
 
@@ -126,8 +121,9 @@ import { useAIAssistantStore } from '@main/stores/aiAssistant'
 import {
   Clock,
   MoreHorizontal,
+  ChevronDown,
   ChevronLeft,
-  PanelRight,
+  PanelRightDashed,
   PanelRightClose
 } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
@@ -196,6 +192,16 @@ const goBackToList = () => {
   if (window.history.state?.back?.split('?')[0] === target.path) router.back()
   else router.push(target)
 }
+
+const STATUS_DOT_CLASSES = {
+  open: 'bg-success',
+  snoozed: 'bg-warning',
+  resolved: 'bg-primary',
+  closed: 'bg-border-strong'
+}
+const statusDotClass = computed(
+  () => STATUS_DOT_CLASSES[String(conversationStore.current?.status || '').toLowerCase()] || 'bg-muted-foreground'
+)
 
 const isSnoozed = computed(
   () => conversationStore.current?.status === CONVERSATION_DEFAULT_STATUSES.SNOOZED

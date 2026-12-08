@@ -41,16 +41,6 @@
       </div>
       <div class="flex shrink-0 items-center gap-1">
         <slot name="actions" />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          class="h-11 w-11 text-muted-foreground hover:text-foreground focus-visible:text-foreground lg:h-7 lg:w-7 [&_svg]:size-3.5"
-          :aria-label="t('globals.terms.collapse')"
-          @click="emitter.emit(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE)"
-        >
-          <ViewVerticalIcon aria-hidden="true" />
-        </Button>
       </div>
     </div>
 
@@ -129,21 +119,16 @@
 
 <script setup>
 import { computed, ref, onMounted } from 'vue'
-import { ViewVerticalIcon } from '@radix-icons/vue'
-import { Button } from '@shared-ui/components/ui/button'
 import CopyButton from '@/components/button/CopyButton.vue'
 import { ShieldCheck, ShieldQuestion } from 'lucide-vue-next'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import countries from '@shared-ui/constants/countries.js'
-import { useEmitter } from '@/composables/useEmitter'
-import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
 import { useConversationStore } from '@/stores/conversation'
 import { useUserStore } from '@/stores/user'
 import { useI18n } from 'vue-i18n'
 import { formatPersonName } from '@shared-ui/utils/string'
 import api from '@/api'
 const conversationStore = useConversationStore()
-const emitter = useEmitter()
 const conversation = computed(() => conversationStore.current)
 const { t } = useI18n()
 const userStore = useUserStore()

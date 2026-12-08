@@ -150,32 +150,6 @@
             v-if="isOutgoing"
             class="absolute left-full top-1/2 ml-1 flex -translate-y-1/2 flex-col items-center gap-1"
           >
-            <!-- Delete note menu (private notes, appears on hover) -->
-            <div
-              v-if="canDeleteNote"
-              class="flex shrink-0 transition-opacity duration-200 can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-within:!opacity-100"
-            >
-              <DropdownMenu>
-                <DropdownMenuTrigger as-child>
-                  <Button
-                    variant="ghost"
-                    class="-my-1 size-4 p-0 text-muted-foreground [&_svg]:size-3"
-                    :aria-label="t('conversation.deletePrivateNote')"
-                  >
-                    <MoreHorizontal />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    class="text-destructive focus:text-destructive"
-                    @click="alertOpen = true"
-                  >
-                    <Trash2 class="mr-2 h-4 w-4" />
-                    {{ t('conversation.deletePrivateNote') }}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
             <Lock :size="12" v-if="isPrivateMessage" class="text-muted-foreground" />
             <Tooltip v-if="deliveryStatus">
               <TooltipTrigger :aria-label="deliveryStatusLabel">
@@ -256,16 +230,8 @@ import {
   Check,
   CheckCheck,
   CircleAlert,
-  Maximize2,
-  Trash2,
-  MoreHorizontal
+  Maximize2
 } from 'lucide-vue-next'
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem
-} from '@shared-ui/components/ui/dropdown-menu'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -276,7 +242,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@shared-ui/components/ui/alert-dialog'
-import { Button } from '@shared-ui/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import { formatMessageTimestamp, formatFullTimestamp } from '@shared-ui/utils/datetime.js'
@@ -454,12 +419,6 @@ const bubbleClasses = computed(() => ({
 
 const isPrivateMessage = computed(() => isOutgoing.value && props.message.private)
 const isDeleted = computed(() => !!props.message.meta?.deleted_at)
-const canDeleteNote = computed(
-  () =>
-    isPrivateMessage.value &&
-    !isDeleted.value &&
-    (props.message.sender_id === userStore.userID || userStore.hasAdminRole)
-)
 const deliveryStatus = computed(() =>
   getMessageDeliveryStatus(props.message, props.direction, convStore.current)
 )

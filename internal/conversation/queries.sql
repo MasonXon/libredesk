@@ -92,6 +92,10 @@ SELECT
             '1970-01-01'::TIMESTAMPTZ
         )
         AND (meta IS NULL OR NOT COALESCE((meta->>'continuity_email')::boolean, false))
+        -- Only customer replies are unread for an agent; activities, private
+        -- notes and the team's own replies are not messages waiting to be read.
+        AND type = 'incoming'
+        AND private = false
         LIMIT 10
     ) t
     ) as unread_message_count,

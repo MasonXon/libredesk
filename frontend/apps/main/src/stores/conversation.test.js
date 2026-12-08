@@ -437,11 +437,11 @@ describe('conversation read state', () => {
   })
 
   it.each([
-    { sender_type: 'agent', sender_id: 8 },
-    { sender_type: 'contact', sender_id: 7 },
-    { sender_type: 'agent', sender_id: 0 },
-    { sender_type: 'agent' }
-  ])('keeps unread updates for messages that cannot be identified as the sender own message (%j)', sender => {
+    { sender: { sender_type: 'contact', sender_id: 7 }, unread: 3 },
+    { sender: { sender_type: 'agent', sender_id: 8 }, unread: 2 },
+    { sender: { sender_type: 'agent', sender_id: 0 }, unread: 2 },
+    { sender: { sender_type: 'agent' }, unread: 2 }
+  ])('counts only customer replies as unread (%j)', ({ sender, unread }) => {
     const store = setup()
     const client = new WebSocketClient()
     client.socket = {}
@@ -449,7 +449,7 @@ describe('conversation read state', () => {
     client.handleMessage({ target: client.socket, data: JSON.stringify({
       type: 'new_message', data: { ...reply, ...sender, conversation_uuid: 'conversation-a' }
     }) })
-    expect(store.conversations.data[0].unread_message_count).toBe(3)
+    expect(store.conversations.data[0].unread_message_count).toBe(unread)
   })
 
   it('preserves a read event received before the conversation enters the list', () => {

@@ -57,7 +57,7 @@ const form = useForm({
 watch(
   () => props.open,
   (val) => {
-    if (!val) form.resetForm({ values: DEFAULT_VALUES })
+    if (val) form.resetForm({ values: DEFAULT_VALUES })
   }
 )
 

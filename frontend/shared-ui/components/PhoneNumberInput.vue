@@ -12,7 +12,7 @@
               v-bind="fieldBinding(componentField, handleChange, meta)"
               :items="allCountries"
               :placeholder="t('globals.terms.country')"
-              button-class="h-[38px] w-[68px] justify-between gap-1 rounded-r-none border-r-0 bg-surface-2 px-2"
+              button-class="h-[38px] w-auto min-w-[72px] justify-between gap-1 whitespace-nowrap rounded-r-none border-r-0 bg-surface-2 px-2"
             >
               <template #item="{ item }">
                 <div class="flex items-center gap-2">
@@ -25,9 +25,9 @@
               </template>
 
               <template #selected="{ selected }">
-                <span class="flex min-w-0 items-center gap-1">
-                  <span class="text-sm leading-none">{{ selected?.emoji || '🌐' }}</span>
-                  <span class="text-[13px] tabular-nums">
+                <span class="flex items-center gap-1">
+                  <span class="shrink-0 text-xs leading-none">{{ selected?.emoji || '🌐' }}</span>
+                  <span class="shrink-0 text-xs tabular-nums">
                     {{ selected?.calling_code || '+86' }}
                   </span>
                 </span>

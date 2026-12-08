@@ -28,26 +28,6 @@
         </button>
         <template v-if="recipientsExpanded">
           <Button
-            v-if="!showCc"
-            type="button"
-            size="sm"
-            variant="ghost"
-            :class="RECIPIENT_TOGGLE_CLASS"
-            @click="showRecipientField('cc')"
-          >
-            {{ $t('replyBox.cc') }}
-          </Button>
-          <Button
-            v-if="!showBcc"
-            type="button"
-            size="sm"
-            variant="ghost"
-            :class="RECIPIENT_TOGGLE_CLASS"
-            @click="showRecipientField('bcc')"
-          >
-            {{ $t('replyBox.bcc') }}
-          </Button>
-          <Button
             type="button"
             size="sm"
             variant="ghost"
@@ -419,11 +399,6 @@ const addRecipient = ({ field, email }) => {
   if (field === 'cc') showCc.value = true
   if (field === 'bcc') showBcc.value = true
   validateEmails()
-}
-
-const showRecipientField = (field) => {
-  if (field === 'cc') showCc.value = true
-  else showBcc.value = true
 }
 
 // A hidden field must stay empty, its address would still be sent otherwise.

@@ -65,6 +65,17 @@ const ARRAY_FIELDS = new Set([
 
 const EMPTY_TRIGGER = { tags: [], statuses: [], priorities: [] }
 const EMPTY_STATUS_MAP = []
+const DEFAULT_RULE_SLA_WARN_MODE = 'fixed'
+const DEFAULT_RULE_SLA_WARN_BEFORE = '30m'
+
+const slaWarnBeforeSchema = (t) =>
+  z
+    .string()
+    .trim()
+    .refine((value) => value === '' || (isGoDuration(value) && durationInSeconds(value) > 0), {
+      message: t('validation.invalidDuration')
+    })
+    .default('')
 
 const redactionRuleSchema = z.object({
   pattern: z.string().default(''),
@@ -72,18 +83,21 @@ const redactionRuleSchema = z.object({
   enabled: z.boolean().default(true)
 })
 
-const outboundRuleSchema = z.object({
-  id: z.string().default(''),
-  trigger: z
-    .object({
-      tags: z.array(z.string()).default([]),
-      statuses: z.array(z.string()).default([]),
-      priorities: z.array(z.string()).default([])
-    })
-    .default(EMPTY_TRIGGER),
-  target: z.string().trim().default(''),
-  labels: z.array(z.string()).default([])
-})
+const outboundRuleSchema = (t) =>
+  z.object({
+    id: z.string().default(''),
+    trigger: z
+      .object({
+        tags: z.array(z.string()).default([]),
+        statuses: z.array(z.string()).default([]),
+        priorities: z.array(z.string()).default([])
+      })
+      .default(EMPTY_TRIGGER),
+    target: z.string().trim().default(''),
+    labels: z.array(z.string()).default([]),
+    sla_warn_before: slaWarnBeforeSchema(t).default(DEFAULT_RULE_SLA_WARN_BEFORE),
+    sla_warn_mode: z.enum(['fixed', 'auto']).default(DEFAULT_RULE_SLA_WARN_MODE)
+  })
 
 export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuses = [] } = {}) => {
   return z
@@ -145,7 +159,7 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
           priorities: z.array(z.string()).default([])
         })
         .default(EMPTY_TRIGGER),
-      outbound_rules: z.array(outboundRuleSchema).default([]),
+      outbound_rules: z.array(outboundRuleSchema(t)).default([]),
       outbound_project: z.string().trim().default(''),
       outbound_repository: z.string().trim().default(''),
       repositories: z.array(z.string()).default([]),
@@ -370,7 +384,15 @@ const legacyOutboundRules = (values) => {
   if (!target && !values.trigger?.tags?.length && !values.trigger?.statuses?.length && !values.trigger?.priorities?.length) {
     return []
   }
-  return [{ trigger: values.trigger, target, labels: values.labels }]
+  return [
+    {
+      trigger: values.trigger,
+      target,
+      labels: values.labels,
+      sla_warn_mode: values.sla_warn_mode,
+      sla_warn_before: values.sla_warn_before
+    }
+  ]
 }
 
 export const buildIntegrationPayload = (values, provider) => {
@@ -383,13 +405,20 @@ export const buildIntegrationPayload = (values, provider) => {
     id: rule.id || '',
     trigger: rule.trigger || EMPTY_TRIGGER,
     target: rule.target,
-    labels: rule.labels || []
+    labels: rule.labels || [],
+    sla_warn_mode: rule.sla_warn_mode,
+    sla_warn_before: rule.sla_warn_before
   }))
   if (submittedRules.length === 0) {
     const legacy = legacyOutboundRules(values)
     if (legacy.length > 0) {
       payload.outbound_rules = legacy.map((rule) => ({ id: '', ...rule }))
     }
+  }
+  const firstRule = payload.outbound_rules[0]
+  if (firstRule) {
+    payload.sla_warn_mode = firstRule.sla_warn_mode
+    payload.sla_warn_before = firstRule.sla_warn_before
   }
   payload.inbound_enabled = values.sync_direction === 'inbound'
   payload.outbound_enabled = values.sync_direction === 'outbound'

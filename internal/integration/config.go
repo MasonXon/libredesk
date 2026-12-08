@@ -104,6 +104,9 @@ type outboundRule struct {
 	Trigger triggerConfig `json:"trigger"`
 	Target  string        `json:"target"`
 	Labels  []string      `json:"labels,omitempty"`
+
+	SLAWarnMode   string `json:"sla_warn_mode,omitempty"`
+	SLAWarnBefore string `json:"sla_warn_before,omitempty"`
 }
 
 // statusRule maps an issue state and label to a conversation status. Rules are
@@ -299,6 +302,15 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		return Config{}, fmt.Errorf("invalid integration provider: %s", row.Provider)
 	}
 
+	for index := range cfg.OutboundRules {
+		if cfg.OutboundRules[index].SLAWarnMode == "" {
+			cfg.OutboundRules[index].SLAWarnMode = row.SLAWarnMode
+		}
+		if cfg.OutboundRules[index].SLAWarnBefore == "" {
+			cfg.OutboundRules[index].SLAWarnBefore = row.SLAWarnBefore
+		}
+	}
+
 	if cfg.SyncInterval < minSyncInterval {
 		cfg.SyncInterval = minSyncInterval
 	}
@@ -346,6 +358,7 @@ func (cfg Config) outboundRulesEffective() []outboundRule {
 		return cfg.OutboundRules
 	}
 	legacy := outboundRule{Trigger: cfg.Trigger}
+	legacy.SLAWarnMode = cmp.Or(cfg.SLAWarnMode, slaWarnModeFixed)
 	switch cfg.Provider {
 	case providerGitLab:
 		legacy.Target = cfg.gitLabOutboundProject()
@@ -388,6 +401,8 @@ func (cfg Config) forRule(rule outboundRule) Config {
 	ruleCfg := cfg
 	ruleCfg.RuleID = rule.ID
 	ruleCfg.Trigger = rule.Trigger
+	ruleCfg.SLAWarnMode = cmp.Or(rule.SLAWarnMode, cfg.SLAWarnMode)
+	ruleCfg.SLAWarnBefore = parseDurationOr(rule.SLAWarnBefore, cfg.SLAWarnBefore)
 	switch cfg.Provider {
 	case providerGitLab:
 		ruleCfg.GitLabLabels = nonNil(rule.Labels)
@@ -397,6 +412,18 @@ func (cfg Config) forRule(rule outboundRule) Config {
 		ruleCfg.GitHubOutboundRepository = rule.Target
 	}
 	return ruleCfg
+}
+
+// ruleConfigForMapping selects the rule that created an issue mapping so SLA
+// notices use that rule's lead time. Legacy mappings carry an empty rule id,
+// which matches the single synthesized legacy rule.
+func (cfg Config) ruleConfigForMapping(ruleID string) Config {
+	for _, rule := range cfg.outboundRulesEffective() {
+		if rule.ID == ruleID {
+			return cfg.forRule(rule)
+		}
+	}
+	return cfg
 }
 
 func (cfg Config) gitHubOutboundRepository() string {

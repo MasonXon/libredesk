@@ -240,3 +240,53 @@ func TestSyncSLAForGitHubConversationPostsAComment(t *testing.T) {
 		t.Fatalf("comment body = %q", comments[0])
 	}
 }
+
+func TestRuleConfigForMappingUsesRuleSLAForGitHubNotice(t *testing.T) {
+	m, _, conversationUUID := newStoreFixture(t, "github_rule_sla")
+
+	comments := []string{}
+	gh := &githubClient{c: &jsonClient{
+		client: integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Body string `json:"body"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("decoding comment: %v", err)
+			}
+			comments = append(comments, payload.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":1}`))
+		})),
+		baseURL: gitHubAPIBaseURL,
+	}}
+
+	cfg := Config{
+		GitHubOutboundEnabled: true,
+		Provider:              providerGitHub,
+		SLAWarnMode:           slaWarnModeFixed,
+		SLAWarnBefore:         30 * time.Minute,
+		OutboundRules: []outboundRule{
+			{
+				ID:            "rule-a",
+				SLAWarnMode:   slaWarnModeFixed,
+				SLAWarnBefore: "20m",
+			},
+			{
+				ID:            "rule-b",
+				SLAWarnMode:   slaWarnModeFixed,
+				SLAWarnBefore: "5m",
+			},
+		},
+	}
+	conv := cmodels.Conversation{
+		UUID:               conversationUUID,
+		FirstResponseDueAt: null.TimeFrom(time.Now().Add(10 * time.Minute)),
+	}
+	mapping := models.GitHubIssue{Repo: "acme/widgets", IssueNumber: 5, RuleID: "rule-b"}
+
+	m.syncSLAForGitHubConversation(context.Background(), cfg.ruleConfigForMapping(mapping.RuleID), gh, conv, mapping)
+
+	if len(comments) != 1 {
+		t.Fatalf("comments = %d, want one warning for the 5m rule", len(comments))
+	}
+}

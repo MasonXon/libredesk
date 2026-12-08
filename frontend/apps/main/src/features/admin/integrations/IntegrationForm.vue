@@ -492,31 +492,30 @@
           </div>
         </div>
 
-        <div v-else class="rounded-md border border-border">
+        <div v-else>
           <div class="border-b border-border bg-muted/30 px-4 py-3">
             <h5 class="ui-subheading">{{ $t('admin.integrations.direction.outbound') }}</h5>
             <p class="mt-1 text-sm text-muted-foreground">
               {{ $t('admin.integrations.direction.outbound.description') }}
             </p>
           </div>
-          <div class="p-4">
-            <div class="mb-4 space-y-1">
-              <Label>{{ $t('admin.integrations.outbound.rules') }}</Label>
-              <p class="text-sm text-muted-foreground">
-                {{ $t('admin.integrations.outbound.rules.description') }}
-              </p>
-            </div>
+          <div class="mb-4 space-y-1">
+            <Label>{{ $t('admin.integrations.outbound.rules') }}</Label>
+            <p class="text-sm text-muted-foreground">
+              {{ $t('admin.integrations.outbound.rules.description') }}
+            </p>
+          </div>
 
-            <div class="space-y-4">
-              <div
-                v-for="(rule, index) in outboundRules"
-                :key="index"
-                data-testid="outbound-rule"
-                class="rounded-md border border-border bg-muted/20 p-4"
-              >
+          <div class="space-y-4" data-testid="outbound-rule-list">
+            <div
+              v-for="(rule, index) in outboundRules"
+              :key="index"
+              data-testid="outbound-rule"
+              class="rounded-md border border-border p-4"
+            >
                 <div class="mb-4 flex items-center justify-between">
                   <Label>
-                    {{ $t('admin.integrations.outbound.rules.card', { number: index + 1 }) }}
+                    {{ $t('admin.integrations.rules.card', { number: index + 1 }) }}
                   </Label>
                   <Button
                     type="button"
@@ -525,10 +524,13 @@
                     data-testid="remove-outbound-rule"
                     @click="removeOutboundRule(index)"
                   >
-                    {{ $t('admin.integrations.outbound.rules.remove') }}
+                    {{ $t('admin.integrations.rules.remove') }}
                   </Button>
                 </div>
 
+                <p class="text-sm font-medium">
+                  {{ $t('admin.integrations.rules.trigger') }}
+                </p>
                 <FormGrid class="settings-grid">
                   <FormField
                     v-slot="{ componentField, handleChange }"
@@ -602,7 +604,12 @@
                       <FormMessage />
                     </FormItem>
                   </FormField>
+                </FormGrid>
 
+                <p class="mt-4 border-t border-border pt-4 text-sm font-medium">
+                  {{ $t('admin.integrations.rules.actions') }}
+                </p>
+                <FormGrid class="settings-grid">
                   <FormField
                     v-slot="{ componentField, handleChange }"
                     :name="`outbound_rules[${index}].labels`"
@@ -648,64 +655,58 @@
                       <FormMessage />
                     </FormItem>
                   </FormField>
-                </FormGrid>
-              </div>
 
-              <Button
-                type="button"
-                variant="outline"
-                data-testid="add-outbound-rule"
-                @click="addOutboundRule"
-              >
-                {{ $t('admin.integrations.outbound.rules.add') }}
-              </Button>
+                  <FormField
+                    v-slot="{ componentField }"
+                    :name="`outbound_rules[${index}].sla_warn_mode`"
+                  >
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.outbound.slaWarnMode') }}</FormLabel>
+                      <FormControl>
+                        <Select v-bind="componentField">
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              <SelectItem value="fixed">
+                                {{ $t('admin.integrations.outbound.slaWarnMode.fixed') }}
+                              </SelectItem>
+                              <SelectItem value="auto">
+                                {{ $t('admin.integrations.outbound.slaWarnMode.auto') }}
+                              </SelectItem>
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+
+                  <FormField
+                    v-if="outboundRules[index].sla_warn_mode === 'fixed'"
+                    v-slot="{ componentField }"
+                    :name="`outbound_rules[${index}].sla_warn_before`"
+                  >
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.outbound.slaWarnBefore') }}</FormLabel>
+                      <FormControl>
+                        <Input type="text" placeholder="30m" v-bind="componentField" />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+                </FormGrid>
             </div>
 
-            <FormGrid class="settings-grid mt-4">
-              <FormField v-slot="{ componentField }" name="sla_warn_mode">
-                <FormItem>
-                  <FormLabel>{{ $t('admin.integrations.slaWarnMode') }}</FormLabel>
-                  <FormControl>
-                    <Select v-bind="componentField">
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="fixed">
-                            {{ $t('admin.integrations.slaWarnMode.fixed') }}
-                          </SelectItem>
-                          <SelectItem value="auto">
-                            {{ $t('admin.integrations.slaWarnMode.auto') }}
-                          </SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </FormControl>
-                  <FormDescription>
-                    {{ $t('admin.integrations.slaWarnMode.description') }}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
-
-              <FormField
-                v-if="slaWarnMode === 'fixed'"
-                v-slot="{ componentField }"
-                name="sla_warn_before"
-              >
-                <FormItem>
-                  <FormLabel>{{ $t('admin.integrations.slaWarnBefore') }}</FormLabel>
-                  <FormControl>
-                    <Input type="text" placeholder="30m" v-bind="componentField" />
-                  </FormControl>
-                  <FormDescription>
-                    {{ $t('admin.integrations.slaWarnBefore.description') }}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
-            </FormGrid>
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="add-outbound-rule"
+              @click="addOutboundRule"
+            >
+              {{ $t('admin.integrations.rules.add') }}
+            </Button>
           </div>
         </div>
 
@@ -1136,7 +1137,6 @@ const anyIssueState = '__any__'
 const resetRulesDialogOpen = ref(false)
 
 const direction = computed(() => props.form.values.sync_direction || 'inbound')
-const slaWarnMode = computed(() => props.form.values.sla_warn_mode || 'fixed')
 const statusMapRows = computed(() => props.form.values.status_map || [])
 const redactionRules = computed(() => props.form.values.redaction_rules || [])
 const outboundRules = computed(() => props.form.values.outbound_rules || [])
@@ -1189,7 +1189,13 @@ const removeRedactionRule = (index) => {
 const addOutboundRule = () => {
   props.form.setFieldValue('outbound_rules', [
     ...outboundRules.value,
-    { trigger: { tags: [], statuses: [], priorities: [] }, target: '', labels: [] }
+    {
+      trigger: { tags: [], statuses: [], priorities: [] },
+      target: '',
+      labels: [],
+      sla_warn_mode: 'fixed',
+      sla_warn_before: '30m'
+    }
   ])
 }
 

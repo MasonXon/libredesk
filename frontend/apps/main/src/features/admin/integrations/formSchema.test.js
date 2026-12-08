@@ -297,13 +297,17 @@ describe('Integrations outbound rules', () => {
         id: 'rule-a',
         trigger: { tags: ['vip'], statuses: [], priorities: [] },
         target: 'group/a',
-        labels: ['bug']
+        labels: ['bug'],
+        sla_warn_mode: 'fixed',
+        sla_warn_before: '10m'
       },
       {
         id: 'rule-b',
         trigger: { tags: [], statuses: ['Open'], priorities: [] },
         target: 'group/b',
-        labels: []
+        labels: [],
+        sla_warn_mode: 'auto',
+        sla_warn_before: '20m'
       }
     ]
   }
@@ -323,6 +327,38 @@ describe('Integrations outbound rules', () => {
     )
   })
 
+  test('defaults new rules to a fixed 30m SLA lead time', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
+    const result = schema.safeParse({
+      ...outboundForm,
+      outbound_rules: [{
+        id: 'rule-c',
+        trigger: { tags: ['vip'], statuses: [], priorities: [] },
+        target: 'group/c',
+        labels: []
+      }]
+    })
+    expect(result.success).toBe(true)
+    expect(result.data.outbound_rules[0].sla_warn_mode).toBe('fixed')
+    expect(result.data.outbound_rules[0].sla_warn_before).toBe('30m')
+  })
+
+  test('validates each rule SLA mode and lead time', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
+    const invalid = schema.safeParse({
+      ...outboundForm,
+      outbound_rules: [{
+        ...outboundForm.outbound_rules[0],
+        sla_warn_mode: 'unknown',
+        sla_warn_before: '0s'
+      }]
+    })
+    expect(invalid.success).toBe(false)
+    expect(issuePaths(invalid)).toEqual(
+      expect.arrayContaining(['outbound_rules'])
+    )
+  })
+
   test('allows an outbound target outside the shared scope', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
     const result = schema.safeParse({
@@ -334,7 +370,9 @@ describe('Integrations outbound rules', () => {
           id: 'rule-b',
           trigger: { tags: ['vip'], statuses: [], priorities: [] },
           target: 'group/b',
-          labels: []
+          labels: [],
+          sla_warn_mode: 'fixed',
+          sla_warn_before: '30m'
         }
       ]
     })
@@ -347,22 +385,36 @@ describe('Integrations outbound rules', () => {
     expect(buildIntegrationPayload(parsed, 'gitlab').outbound_rules).toEqual(
       outboundForm.outbound_rules
     )
+    const payload = buildIntegrationPayload(parsed, 'gitlab')
+    expect(payload.outbound_rules[0]).toMatchObject({
+      sla_warn_mode: 'fixed',
+      sla_warn_before: '10m'
+    })
+    expect(payload.sla_warn_mode).toBe('fixed')
+    expect(payload.sla_warn_before).toBe('10m')
 
     const legacy = schema.parse({
       ...outboundForm,
       outbound_rules: [],
       trigger: { tags: ['support'], statuses: [], priorities: [] },
       outbound_project: 'group/a',
-      labels: ['support']
+      labels: ['support'],
+      sla_warn_mode: 'auto',
+      sla_warn_before: '15m'
     })
-    expect(buildIntegrationPayload(legacy, 'gitlab').outbound_rules).toEqual([
+    const legacyPayload = buildIntegrationPayload(legacy, 'gitlab')
+    expect(legacyPayload.outbound_rules).toEqual([
       {
         id: '',
         trigger: { tags: ['support'], statuses: [], priorities: [] },
         target: 'group/a',
-        labels: ['support']
+        labels: ['support'],
+        sla_warn_mode: 'auto',
+        sla_warn_before: '15m'
       }
     ])
+    expect(legacyPayload.sla_warn_mode).toBe('auto')
+    expect(legacyPayload.sla_warn_before).toBe('15m')
   })
 })
 

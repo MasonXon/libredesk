@@ -41,7 +41,7 @@
             class="flex h-11 max-w-[11rem] cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-8"
           >
             <span class="size-1.5 shrink-0 rounded-full" :class="statusDotClass" aria-hidden="true" />
-            <span class="truncate">{{ conversationStore.current?.status }}</span>
+            <span class="truncate">{{ localizeStatus(t, conversationStore.current?.status) }}</span>
             <ChevronDown class="size-3 shrink-0 opacity-60" aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent>
@@ -50,7 +50,7 @@
               :key="status.value"
               @click="handleUpdateStatus(status.label)"
             >
-              {{ status.label }}
+              {{ localizeStatus(t, status.label) }}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -147,7 +147,11 @@ import { WHATSAPP_CHANNEL } from '@main/features/conversation/whatsappTemplate'
 import { EMITTER_EVENTS, CONVERSATION_ACTIONS } from '@main/constants/emitterEvents.js'
 import { useCommandPalette } from '@main/features/command/useCommandPalette'
 import { SNOOZE_COMMAND } from '@main/features/command/providers/useConversationCommands'
-import { CONVERSATION_DEFAULT_STATUSES } from '@main/constants/conversation'
+import {
+  CONVERSATION_DEFAULT_STATUSES,
+  CONVERSATION_STATUS_DOT_CLASSES
+} from '@main/constants/conversation'
+import { localizeStatus } from '@main/utils/conversationLabels'
 import { useEmitter } from '@main/composables/useEmitter'
 import { useI18n } from 'vue-i18n'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
@@ -193,14 +197,8 @@ const goBackToList = () => {
   else router.push(target)
 }
 
-const STATUS_DOT_CLASSES = {
-  open: 'bg-success',
-  snoozed: 'bg-warning',
-  resolved: 'bg-primary',
-  closed: 'bg-border-strong'
-}
 const statusDotClass = computed(
-  () => STATUS_DOT_CLASSES[String(conversationStore.current?.status || '').toLowerCase()] || 'bg-muted-foreground'
+  () => CONVERSATION_STATUS_DOT_CLASSES[String(conversationStore.current?.status || '').toLowerCase()] || 'bg-muted-foreground'
 )
 
 const isSnoozed = computed(

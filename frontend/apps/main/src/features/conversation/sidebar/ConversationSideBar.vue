@@ -31,10 +31,24 @@
           </Tooltip>
         </template>
         <div class="grid gap-[7px]">
-          <div v-if="conversationStore.current?.status" class="flex justify-between gap-3 text-[13px]">
-            <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.status') }}</span>
-            <span class="min-w-0 text-right font-semibold">{{ conversationStore.current.status }}</span>
-          </div>
+          <DropdownMenu v-if="conversationStore.current?.status">
+            <DropdownMenuTrigger :class="KV_ROW_CLASS">
+              <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.status') }}</span>
+              <span class="flex min-w-0 items-center gap-1.5 font-semibold">
+                <span class="truncate">{{ localizeStatus(t, conversationStore.current.status) }}</span>
+                <ChevronDown class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </span>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                v-for="status in conversationStore.statusOptions"
+                :key="status.value"
+                @click="handleUpdateStatus(status.label)"
+              >
+                {{ localizeStatus(t, status.label) }}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           <SelectAgentCombobox
             v-model="conversationStore.current.assigned_user_id"
@@ -81,7 +95,9 @@
               <button type="button" :class="KV_ROW_CLASS">
                 <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.priority') }}</span>
                 <span class="flex min-w-0 items-center gap-1 font-semibold">
-                  <span class="truncate">{{ selected?.label || t('globals.terms.none') }}</span>
+                  <span class="truncate">{{
+                    selected?.label ? localizePriority(t, selected.label) : t('globals.terms.none')
+                  }}</span>
                   <ChevronsUpDown class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                 </span>
               </button>
@@ -120,6 +136,21 @@
             </span>
           </div>
         </div>
+
+        <div v-if="firstReplyProgress" class="mt-3">
+          <div class="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+            <span>{{ t('conversation.sidebar.firstResponse') }}</span>
+            <span>{{ t('conversation.sidebar.slaTarget', { value: firstReplyProgress.total }) }}</span>
+          </div>
+          <div class="mt-[7px] h-1.5 overflow-hidden rounded-full bg-surface-3">
+            <div
+              class="h-full rounded-full transition-[width] duration-500"
+              :class="firstReplyProgress.tone"
+              :style="{ width: `${firstReplyProgress.percent}%` }"
+            />
+          </div>
+          <p class="mt-1.5 text-xs text-muted-foreground">{{ firstReplyProgress.note }}</p>
+        </div>
       </SidebarGroup>
 
       <SidebarGroup :title="$t('globals.terms.tag', 2)">
@@ -130,27 +161,7 @@
             keep-open-on-select
             :model-value="conversationStore.current.tags || []"
             @update:modelValue="onTagsChange"
-          >
-            <template #action>
-              <Tooltip>
-                <TooltipTrigger as-child>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    class="h-7 w-7 text-muted-foreground"
-                    :aria-label="t('conversation.sidebar.suggestTags')"
-                    :disabled="isSuggestingTags"
-                    @click="suggestTags"
-                  >
-                    <Loader2 v-if="isSuggestingTags" class="animate-spin" aria-hidden="true" />
-                    <Sparkles v-else aria-hidden="true" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{{ t('conversation.sidebar.suggestTags') }}</TooltipContent>
-              </Tooltip>
-            </template>
-          </SelectTagCombobox>
+          />
           <div v-if="tagSuggestions.length" class="mt-2 flex flex-wrap items-center gap-1">
             <Button
               v-for="suggestion in tagSuggestions"
@@ -213,8 +224,14 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { Sparkles, Loader2, Plus, ChevronsUpDown } from 'lucide-vue-next'
+import { Sparkles, Loader2, Plus, ChevronsUpDown, ChevronDown } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@shared-ui/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { useConversationStore } from '@/stores/conversation'
 import { useUserStore } from '@/stores/user'
@@ -229,6 +246,7 @@ import SidebarGroup from '@/features/conversation/sidebar/SidebarGroup.vue'
 import SlaBadge from '@/features/sla/SlaBadge.vue'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { formatMessageTimestamp } from '@shared-ui/utils/datetime.js'
+import { localizeStatus, localizePriority } from '@main/utils/conversationLabels'
 import { EMITTER_EVENTS, CONVERSATION_ACTIONS } from '@/constants/emitterEvents.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { useI18n } from 'vue-i18n'
@@ -242,8 +260,10 @@ import SelectComboBox from '@main/components/combobox/SelectCombobox.vue'
 import SelectAgentCombobox from '@main/components/combobox/SelectAgentCombobox.vue'
 import SelectTeamCombobox from '@main/components/combobox/SelectTeamCombobox.vue'
 import SelectTagCombobox from '@main/components/combobox/SelectTagCombobox.vue'
-import { TAG_ACTION } from '@/constants/conversation'
+import { TAG_ACTION, CONVERSATION_DEFAULT_STATUSES } from '@/constants/conversation'
 import { permissions as perms } from '@/constants/permissions.js'
+import { useCommandPalette } from '@main/features/command/useCommandPalette'
+import { SNOOZE_COMMAND } from '@main/features/command/providers/useConversationCommands'
 import api from '@/api'
 
 const SIDEBAR_TAB_CLASS = 'h-full rounded-none border-b-2 border-transparent px-0 text-xs font-normal focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:font-medium data-[state=active]:shadow-none'
@@ -260,6 +280,16 @@ const { t, locale } = useI18n()
 customAttributeStore.fetchCustomAttributes()
 
 const canReadNotes = computed(() => userStore.can('contact_notes:read'))
+
+const palette = useCommandPalette()
+
+const handleUpdateStatus = (status) => {
+  if (status === CONVERSATION_DEFAULT_STATUSES.SNOOZED) {
+    palette.openPalette({ parent: SNOOZE_COMMAND })
+    return
+  }
+  conversationStore.updateStatus(conversationStore.current.uuid, status)
+}
 
 const initiatedAt = computed(() =>
   conversationStore.current?.created_at
@@ -294,6 +324,41 @@ const slaTargets = computed(() => {
       ...target,
       time: formatMessageTimestamp(target.actualAt || target.dueAt, locale.value)
     }))
+})
+
+const formatDuration = (minutes) => {
+  const total = Math.max(1, Math.round(minutes))
+  const hours = Math.floor(total / 60)
+  const rest = total % 60
+  if (!hours) return `${rest}m`
+  return rest ? `${hours}h ${rest}m` : `${hours}h`
+}
+
+const firstReplyProgress = computed(() => {
+  const conversation = conversationStore.current || {}
+  if (!conversation.created_at || !conversation.first_response_deadline_at) return null
+  const created = new Date(conversation.created_at)
+  const due = new Date(conversation.first_response_deadline_at)
+  const targetMinutes = (due - created) / 60000
+  if (targetMinutes <= 0) return null
+
+  const repliedAt = conversation.first_reply_at ? new Date(conversation.first_reply_at) : new Date()
+  const elapsedMinutes = Math.max(0, (repliedAt - created) / 60000)
+  const remainingMinutes = targetMinutes - elapsedMinutes
+  const met = !!conversation.first_reply_at
+  const overdueMinutes = met ? (repliedAt - due) / 60000 : -remainingMinutes
+  const overdue = overdueMinutes > 0
+
+  return {
+    total: formatDuration(targetMinutes),
+    percent: Math.min(100, Math.round((elapsedMinutes / targetMinutes) * 100)),
+    tone: overdue ? 'bg-destructive' : met ? 'bg-success' : 'bg-warning',
+    note: overdue
+      ? `${t('sla.overdueBy')} ${formatDuration(overdueMinutes)}`
+      : met
+        ? t('sla.met')
+        : t('conversation.sidebar.slaRemaining', { value: formatDuration(remainingMinutes) })
+  }
 })
 
 const onTagsChange = (newTags) => {

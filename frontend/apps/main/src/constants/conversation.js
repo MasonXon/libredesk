@@ -19,6 +19,13 @@ export const CONVERSATION_DEFAULT_STATUSES = {
 
 export const CONVERSATION_DEFAULT_STATUSES_LIST = Object.values(CONVERSATION_DEFAULT_STATUSES);
 
+export const CONVERSATION_STATUS_DOT_CLASSES = {
+  open: 'bg-success',
+  snoozed: 'bg-warning',
+  resolved: 'bg-primary',
+  closed: 'bg-border-strong'
+}
+
 export const MACRO_CONTEXT = {
   REPLY: 'reply',
   NEW_CONVERSATION: 'new-conversation'

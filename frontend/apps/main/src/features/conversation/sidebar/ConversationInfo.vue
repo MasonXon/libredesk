@@ -93,7 +93,8 @@ const customAttributeStore = useCustomAttributeStore()
 const conversationStore = useConversationStore()
 const conversation = computed(() => conversationStore.current)
 
-customAttributeStore.fetchCustomAttributes()
+// Names and options are edited in admin, so re-read them each time the sidebar opens.
+customAttributeStore.refreshCustomAttributes()
 
 const feedbackExpanded = ref(false)
 const isFeedbackLong = computed(() => (conversation.value?.csat_feedback?.length || 0) > 160)

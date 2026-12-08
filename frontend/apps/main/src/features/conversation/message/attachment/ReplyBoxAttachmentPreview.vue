@@ -1,40 +1,36 @@
 <template>
   <div class="flex flex-wrap">
-    <TransitionGroup name="attachment-list" tag="div" class="flex flex-wrap gap-2">
+    <TransitionGroup name="attachment-list" tag="div" class="flex flex-wrap gap-1.5">
       <div
         v-for="attachment in allAttachments"
         :key="attachment.uuid || attachment.tempId"
-        class="flex items-center bg-background border rounded-md transition-colors duration-150 hover:bg-accent/50 group px-2 gap-2"
+        class="group flex h-6 max-w-[16rem] items-center gap-1.5 rounded-md border border-border bg-surface-2 px-1.5 transition-colors duration-150 hover:bg-surface-3"
       >
-        <div class="flex items-center space-x-1 py-1">
-          <DotLoader v-if="attachment.loading"/>
-          <PaperclipIcon v-else size="16" />
+        <DotLoader v-if="attachment.loading" class="shrink-0" />
+        <PaperclipIcon v-else size="12" class="shrink-0 text-muted-foreground" />
 
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <div
-                class="max-w-[12rem] overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium text-foreground"
-              >
-                {{ getAttachmentName(attachment.filename) }}
-                <span class="text-xs text-muted-foreground ml-1">
-                  {{ formatBytes(attachment.size) }}
-                </span>
-              </div>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p class="text-sm">{{ attachment.filename }}</p>
-            </TooltipContent>
-          </Tooltip>
-        </div>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <div class="min-w-0 truncate text-[11px] font-medium leading-none text-ink">
+              {{ getAttachmentName(attachment.filename) }}
+              <span class="ml-1 text-[10px] font-normal text-muted-foreground">
+                {{ formatBytes(attachment.size) }}
+              </span>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p class="text-sm">{{ attachment.filename }}</p>
+          </TooltipContent>
+        </Tooltip>
 
         <button
           v-if="!attachment.loading"
           type="button"
           @click.prevent="onDelete(attachment.uuid)"
-          class="text-muted-foreground hover:text-destructive focus:outline-none rounded-md transition-colors duration-150"
+          class="shrink-0 text-muted-foreground transition-colors duration-150 hover:text-destructive focus:outline-none"
           title="Remove attachment"
         >
-          <X size="14" />
+          <X size="12" />
         </button>
       </div>
     </TransitionGroup>

@@ -188,7 +188,7 @@
         <TooltipTrigger as-child>
           <time
             :datetime="message.created_at"
-            class="shrink-0 font-mono text-[11px] italic text-muted-foreground opacity-70"
+            class="shrink-0 font-mono text-[11px] text-muted-foreground opacity-70"
           >
             {{ formatMessageTimestamp(message.created_at, locale) }}
           </time>

@@ -1,8 +1,8 @@
 <template>
-  <div class="flex items-center justify-center gap-3">
-    <div class="h-px w-32 bg-border"></div>
-    <span class="font-mono text-xs text-muted-foreground">{{ label }}</span>
-    <div class="h-px w-32 bg-border"></div>
+  <div class="flex w-full items-center justify-center gap-3">
+    <div class="h-px max-w-[300px] flex-1 bg-border"></div>
+    <span class="shrink-0 font-mono text-xs text-muted-foreground">{{ label }}</span>
+    <div class="h-px max-w-[300px] flex-1 bg-border"></div>
   </div>
 </template>
 

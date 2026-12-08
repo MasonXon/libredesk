@@ -346,9 +346,9 @@
     .composer-box:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
     .composer textarea { display: block; width: 100%; min-height: 40px; resize: vertical; padding: 8px 10px 3px; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 13px; }
     .composer textarea::placeholder { color: var(--muted); }
-    .composer-foot { display: flex; align-items: center; gap: 2px; padding: 6px 7px; background: var(--surface); }
-    .composer-foot .icon-btn { width: 28px; height: 28px; }
-    .composer-foot .icon { width: 15px; height: 15px; }
+    .composer-foot { display: flex; align-items: center; gap: 2px; padding: 6px 8px; background: var(--surface); }
+    .composer-foot .icon-btn { width: 26px; height: 26px; flex: none; border-radius: 6px; }
+    .composer-foot .icon { width: 14px; height: 14px; }
     .composer-foot .btn.primary { min-height: 28px; padding: 0 10px; }
     .composer-foot .spacer { flex: 1; }
     .composer-foot .hint { margin-right: 8px; color: var(--muted); font-family: var(--font-mono); font-size: 12px; }
@@ -684,7 +684,7 @@
                 <button class="icon-btn" type="button" aria-label="Attach a file"><svg class="icon" aria-hidden="true"><use href="#i-paperclip"/></svg></button>
                 <button class="icon-btn" type="button" aria-label="Insert saved reply"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg></button>
                 <button class="icon-btn" type="button" aria-label="Forward conversation"><svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></button>
-                <span class="spacer"></span><span class="hint">⌘ ↵ to send</span>
+                <span class="spacer"></span><span class="hint">Enter to send</span>
                 <button class="btn primary" type="button"><svg class="icon sm" aria-hidden="true"><use href="#i-send"/></svg> Send</button>
               </div>
             </div></div>

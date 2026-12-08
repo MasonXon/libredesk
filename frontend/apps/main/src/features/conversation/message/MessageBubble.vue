@@ -23,7 +23,7 @@
             </div>
             <template v-else>
               <!-- Source marker (e.g. GitLab comment) -->
-              <div v-if="message.meta?.source_label" class="mb-1 text-xs italic text-muted-foreground">
+              <div v-if="message.meta?.source_label" :class="SOURCE_LABEL_CLASS">
                 {{ message.meta.source_label }}
                 <a
                   v-if="safeSourceURL"
@@ -34,6 +34,10 @@
                 >
                   {{ safeSourceURL }}
                 </a>
+              </div>
+              <!-- Older syncs baked the same marker into the body text. -->
+              <div v-else-if="inlineSourceLabel" :class="SOURCE_LABEL_CLASS">
+                {{ inlineSourceLabel }}
               </div>
 
               <!-- Message Content -->
@@ -347,6 +351,11 @@ const safeSourceURL = computed(() => {
   return allowedSchemas.includes(scheme) ? href : ''
 })
 
+// Older GitLab/GitHub syncs put "X \u5728 GitLab \u8bc4\u8bba\uff1a" at the top of the body
+// instead of meta.source_label, so lift it out before rendering the text.
+const SOURCE_LABEL_CLASS = 'mb-0.5 text-[11px] italic leading-snug text-muted-foreground'
+const INLINE_SOURCE_LABEL = /^(.{1,120}?(?:\u5728\s*GitLab|\u5728\s*GitHub)\s*\u8bc4\u8bba\s*[:\uff1a])[ \t]*\r?\n+/
+
 const BLANK_TEXT = /^[\s\u00a0]*$/
 
 const isBlankNode = (node) => {
@@ -384,11 +393,48 @@ const trimHtmlEdges = (html) => {
   return doc.body.innerHTML
 }
 
+const INLINE_SOURCE_TEXT = /^(.{1,120}?(?:\u5728\s*GitLab|\u5728\s*GitHub)\s*\u8bc4\u8bba\s*[:\uff1a])\s*$/
+
+// In HTML bodies the label is the first line, followed by the <br>s that
+// separated it from the comment itself.
+const splitInlineSourceHtml = (html) => {
+  const doc = new DOMParser().parseFromString(String(html), 'text/html')
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+  let lead = null
+  while (walker.nextNode()) {
+    if (!BLANK_TEXT.test(walker.currentNode.textContent)) {
+      lead = walker.currentNode
+      break
+    }
+  }
+  const match = lead?.textContent.match(INLINE_SOURCE_TEXT)
+  if (!match) return null
+  const body = lead.parentNode
+  lead.remove()
+  while (
+    body.firstChild &&
+    (body.firstChild.nodeName === 'BR' || BLANK_TEXT.test(body.firstChild.textContent))
+  ) {
+    body.firstChild.remove()
+  }
+  return { label: match[1], body: doc.body.innerHTML }
+}
+
+const inlineSource = computed(() => {
+  if (props.message.meta?.source_label) return null
+  const content = props.message.content || ''
+  if (props.message.content_type !== 'text') return splitInlineSourceHtml(content)
+  const text = content.trimStart()
+  const match = text.match(INLINE_SOURCE_LABEL)
+  return match ? { label: match[1], body: text.slice(match[0].length) } : null
+})
+const inlineSourceLabel = computed(() => inlineSource.value?.label || '')
+
 const sanitizedContent = computed(() => {
   if (props.message.meta?.is_csat) {
     return t('globals.messages.pleaseRateConversation')
   }
-  const content = props.message.content || ''
+  const content = inlineSource.value?.body ?? props.message.content ?? ''
   if (props.message.content_type === 'text') return content.replace(/^[\s\u00a0]+|[\s\u00a0]+$/g, '')
   const html = content
     .replace(STRIKE_OPEN_TAG, '<span style="text-decoration: line-through">')

@@ -38,7 +38,8 @@
         <DropdownMenu>
           <DropdownMenuTrigger
             v-if="conversationStore.current?.status"
-            class="flex h-11 max-w-[11rem] cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-8"
+            class="flex h-11 max-w-[11rem] cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-7"
+            :class="statusPillClass"
           >
             <span class="size-1.5 shrink-0 rounded-full" :class="statusDotClass" aria-hidden="true" />
             <span class="truncate">{{ localizeStatus(t, conversationStore.current?.status) }}</span>
@@ -149,7 +150,8 @@ import { useCommandPalette } from '@main/features/command/useCommandPalette'
 import { SNOOZE_COMMAND } from '@main/features/command/providers/useConversationCommands'
 import {
   CONVERSATION_DEFAULT_STATUSES,
-  CONVERSATION_STATUS_DOT_CLASSES
+  CONVERSATION_STATUS_DOT_CLASSES,
+  CONVERSATION_STATUS_PILL_CLASSES
 } from '@main/constants/conversation'
 import { localizeStatus } from '@main/utils/conversationLabels'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -197,8 +199,13 @@ const goBackToList = () => {
   else router.push(target)
 }
 
+const statusKey = computed(() => String(conversationStore.current?.status || '').toLowerCase())
+
 const statusDotClass = computed(
-  () => CONVERSATION_STATUS_DOT_CLASSES[String(conversationStore.current?.status || '').toLowerCase()] || 'bg-muted-foreground'
+  () => CONVERSATION_STATUS_DOT_CLASSES[statusKey.value] || 'bg-muted-foreground'
+)
+const statusPillClass = computed(
+  () => CONVERSATION_STATUS_PILL_CLASSES[statusKey.value] || 'border-border bg-surface-2 text-ink-soft'
 )
 
 const isSnoozed = computed(

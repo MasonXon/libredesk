@@ -1,9 +1,9 @@
 <template>
   <Tabs v-model="activeTab" class="flex h-full min-h-0 flex-col" @keydown.capture="copilotPointerOpened = false">
-    <div class="flex shrink-0 items-center border-b border-border px-3.5 py-2.5">
-      <TabsList class="h-full w-full justify-start gap-6 rounded-none bg-transparent p-0">
-        <TabsTrigger value="details" :class="SIDEBAR_TAB_CLASS">{{ $t('copilot.details') }}</TabsTrigger>
-        <TabsTrigger value="copilot" :class="SIDEBAR_TAB_CLASS" @pointerdown="copilotPointerOpened = activeTab !== 'copilot'">{{ COPILOT_NAME }}</TabsTrigger>
+    <div class="flex min-h-[46px] shrink-0 items-center gap-[5px] border-b border-border px-[9px] py-[7px]">
+      <TabsList class="h-auto w-full justify-start gap-[5px] rounded-none bg-transparent p-0">
+        <TabsTrigger value="details" :class="sidebarTabClass('details')">{{ $t('copilot.details') }}</TabsTrigger>
+        <TabsTrigger value="copilot" :class="sidebarTabClass('copilot')" @pointerdown="copilotPointerOpened = activeTab !== 'copilot'">{{ COPILOT_NAME }}</TabsTrigger>
       </TabsList>
     </div>
 
@@ -314,7 +314,16 @@ import { useCommandPalette } from '@main/features/command/useCommandPalette'
 import { SNOOZE_COMMAND } from '@main/features/command/providers/useConversationCommands'
 import api from '@/api'
 
-const SIDEBAR_TAB_CLASS = 'h-full rounded-none border-b-2 border-transparent px-0 text-xs font-normal focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:font-medium data-[state=active]:shadow-none'
+// Same pill treatment as the inbox filter chips.
+const SIDEBAR_TAB_CLASS =
+  'inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 data-[state=active]:border-primary-border data-[state=active]:bg-primary-soft data-[state=active]:text-primary-hover data-[state=active]:shadow-none'
+const SIDEBAR_TAB_IDLE_CLASS =
+  'border-transparent text-muted-foreground can-hover:hover:bg-surface-2 can-hover:hover:text-ink'
+
+const sidebarTabClass = (value) => [
+  SIDEBAR_TAB_CLASS,
+  activeTab.value === value ? '' : SIDEBAR_TAB_IDLE_CLASS
+]
 const KV_ROW_CLASS = 'flex w-full items-center justify-between gap-3 text-left text-[13px]'
 
 const customAttributeStore = useCustomAttributeStore()

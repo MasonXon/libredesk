@@ -26,6 +26,13 @@ export const CONVERSATION_STATUS_DOT_CLASSES = {
   closed: 'bg-border-strong'
 }
 
+export const CONVERSATION_STATUS_PILL_CLASSES = {
+  open: 'border-success/30 bg-success-soft text-success',
+  snoozed: 'border-warning/40 bg-warning-soft text-warning',
+  resolved: 'border-primary-border bg-primary-soft text-primary-hover',
+  closed: 'border-border bg-surface-2 text-muted-foreground'
+}
+
 export const MACRO_CONTEXT = {
   REPLY: 'reply',
   NEW_CONVERSATION: 'new-conversation'

@@ -94,8 +94,8 @@
           :aria-expanded="detailsOpen"
           @click="emitter.emit(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE)"
         >
-          <PanelRightClose v-if="detailsOpen" class="w-4 h-4" aria-hidden="true" />
-          <PanelRightDashed v-else class="w-4 h-4" aria-hidden="true" />
+          <PanelRightClose v-if="detailsOpen" :stroke-width="1.5" class="w-4 h-4" aria-hidden="true" />
+          <PanelRightDashed v-else :stroke-width="1.5" class="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
     </div>

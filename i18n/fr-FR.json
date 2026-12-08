@@ -804,6 +804,7 @@
   "conversation.deletePrivateNoteConfirmation": "Cela supprimera définitivement la note. Elle ne pourra pas être récupérée.",
   "conversation.downloadTranscript": "Télécharger la transcription",
   "conversation.error.agentAwayReassigning": "Cet agent est absent et ne prend pas de conversations. Attribuez-la à un autre agent.",
+  "conversation.error.classificationAssistantAssignee": "Cet assistant de classification ne peut pas recevoir de conversations. Sélectionnez un autre agent.",
   "conversation.filters.tooManyGroups": "Limite de groupes de filtres dépassée. Une vue ne peut avoir plus de {max} groupes. Supprimez des groupes et réessayez.",
   "conversation.hideQuotedText": "Masquer le texte cité",
   "conversation.mentions": "Mes mentions",

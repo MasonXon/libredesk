@@ -456,6 +456,7 @@ type queries struct {
 	FilterAuthorizedListUUIDs          *sqlx.Stmt `query:"filter-authorized-list-uuids"`
 	GetConversationUUIDsByContact      *sqlx.Stmt `query:"get-conversation-uuids-by-contact"`
 	GetConversationUUIDsByContactInbox *sqlx.Stmt `query:"get-conversation-uuids-by-contact-inbox"`
+	IsClassificationAssistant          *sqlx.Stmt `query:"is-classification-assistant"`
 }
 
 // CreateConversation creates a new conversation. If maxConversations > 0, the insert is
@@ -903,11 +904,21 @@ func (c *Manager) UpdateConversationUserAssignee(uuid string, assigneeID int, ac
 	return c.afterUserAssignedHooks(uuid, assigneeID, actor, amodels.PreviousValues(previousConversation))
 }
 
-// ValidateUserAssignee rejects agents who are disabled, or away and reassigning while the general setting blocks them.
+// ValidateUserAssignee rejects classification assistants, agents who are disabled, or away and reassigning while the general setting blocks them.
 func (c *Manager) ValidateUserAssignee(assigneeID int) error {
 	assignee, err := c.userStore.GetAgentCachedOrLoad(assigneeID)
 	if err != nil {
 		return err
+	}
+	if assignee.Type == umodels.UserTypeAIAssistant {
+		var isClassification bool
+		if err := c.q.IsClassificationAssistant.QueryRow(assigneeID).Scan(&isClassification); err != nil {
+			c.lo.Error("error checking assistant type for assignee", "assignee_id", assigneeID, "error", err)
+			return err
+		}
+		if isClassification {
+			return envelope.NewError(envelope.InputError, c.i18n.T("conversation.error.classificationAssistantAssignee"), nil)
+		}
 	}
 	if !assignee.Enabled {
 		return envelope.NewError(envelope.InputError, c.i18n.T("conversation.assigneeDisabled"), nil)

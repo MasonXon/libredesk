@@ -322,6 +322,38 @@ func TestAwayReassigningAssigneeFollowsBlockSetting(t *testing.T) {
 	})
 }
 
+func TestValidateUserAssigneeAssistantTypes(t *testing.T) {
+	db := testutil.NewDB(t, "classification_assignee")
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t)}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+
+	var supportID, classificationID int
+	for id, name := range map[*int]string{&supportID: "Support", &classificationID: "Classifier"} {
+		if err := db.Get(id, `INSERT INTO users (type, first_name, last_name, enabled) VALUES ('ai_assistant', $1, '', true) RETURNING id`, name); err != nil {
+			t.Fatalf("inserting %s assistant user: %v", name, err)
+		}
+	}
+	db.MustExec(`INSERT INTO ai_assistants (user_id, type) VALUES ($1, 'support'), ($2, 'classification')`, supportID, classificationID)
+
+	for name, tt := range map[string]struct {
+		id      int
+		wantErr bool
+	}{
+		"support assistant is assignable":      {supportID, false},
+		"classification assistant is rejected": {classificationID, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m.userStore = replyUserStore{agent: umodels.User{ID: tt.id, Type: umodels.UserTypeAIAssistant, Enabled: true}}
+			if err := m.ValidateUserAssignee(tt.id); (err != nil) != tt.wantErr {
+				t.Fatalf("ValidateUserAssignee() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestUnassignOpenUnassignsEachOpenConversation(t *testing.T) {
 	db := testutil.NewDB(t, "unassign_open")
 	lo := logf.New(logf.Opts{Level: logf.FatalLevel})

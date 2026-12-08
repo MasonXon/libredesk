@@ -804,6 +804,7 @@
   "conversation.deletePrivateNoteConfirmation": "این کار یادداشت را به طور دائم حذف میکند و قابل بازیابی نیست.",
   "conversation.downloadTranscript": "بارگیری رونوشت",
   "conversation.error.agentAwayReassigning": "این نماینده دور است و گفتگوهایی را نمیپذیرد. آن را به نماینده دیگری واگذار کنید.",
+  "conversation.error.classificationAssistantAssignee": "نمی‌توان گفتگویی به این دستیار دسته‌بندی واگذار کرد. نماینده دیگری انتخاب کنید.",
   "conversation.filters.tooManyGroups": "گروههای فیلتر زیادی وجود دارد. یک نما حداکثر میتواند {max} گروه داشته باشد. گروههای اضافی را حذف کرده و دوباره ذخیره کنید.",
   "conversation.hideQuotedText": "مخفی کردن متن نقل‌قول‌شده",
   "conversation.mentions": "اشاره‌ها",

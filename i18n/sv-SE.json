@@ -804,6 +804,7 @@
   "conversation.deletePrivateNoteConfirmation": "Anteckningen raderas permanent. Den kan inte återställas.",
   "conversation.downloadTranscript": "Ladda ned utskrift",
   "conversation.error.agentAwayReassigning": "Den här agenten är borta och tar inte emot konversationer. Tilldela den till en annan agent.",
+  "conversation.error.classificationAssistantAssignee": "Den här klassificeringsassistenten kan inte tilldelas konversationer. Välj en annan agent.",
   "conversation.filters.tooManyGroups": "För många filtergrupper. En vy kan ha högst {max}. Ta bort de extra grupperna och spara igen.",
   "conversation.hideQuotedText": "Dölj citerad text",
   "conversation.mentions": "Omnämnanden",

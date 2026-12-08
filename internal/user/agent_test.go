@@ -126,6 +126,34 @@ func TestGetAgentsCompactFilters(t *testing.T) {
 	}
 }
 
+func TestGetAgentsCompactExcludesClassificationAssistants(t *testing.T) {
+	mgr, db := newTestManager(t)
+	var supportID, classificationID int
+	if err := db.Get(&supportID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('ai_assistant', 'support@example.com', 'Support', '') RETURNING id`); err != nil {
+		t.Fatalf("inserting support assistant: %v", err)
+	}
+	if err := db.Get(&classificationID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('ai_assistant', 'classifier@example.com', 'Classifier', '') RETURNING id`); err != nil {
+		t.Fatalf("inserting classification assistant: %v", err)
+	}
+	db.MustExec(`INSERT INTO ai_assistants (user_id, type) VALUES ($1, 'support'), ($2, 'classification')`, supportID, classificationID)
+
+	agents, err := mgr.GetAgentsCompact("", "", false, 1, 30)
+	if err != nil {
+		t.Fatalf("GetAgentsCompact: %v", err)
+	}
+	if len(agents) != 1 || agents[0].ID != supportID {
+		t.Fatalf("GetAgentsCompact = %+v, want only the support assistant", agents)
+	}
+
+	byIDs, err := mgr.GetAgentsCompactByIDs([]int{supportID, classificationID})
+	if err != nil {
+		t.Fatalf("GetAgentsCompactByIDs: %v", err)
+	}
+	if len(byIDs) != 1 || byIDs[0].ID != supportID {
+		t.Fatalf("GetAgentsCompactByIDs = %+v, want only the support assistant", byIDs)
+	}
+}
+
 func TestGetAgentsCompactNullableNames(t *testing.T) {
 	mgr, db := newTestManager(t)
 	db.MustExec(`INSERT INTO users (type, email, first_name) VALUES

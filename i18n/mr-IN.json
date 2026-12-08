@@ -804,6 +804,7 @@
   "conversation.deletePrivateNoteConfirmation": "यामुळे ही नोट कायमची हटवली जाईल. ती परत मिळवता येत नाही.",
   "conversation.downloadTranscript": "ट्रान्सक्रिप्ट डाउनलोड करा",
   "conversation.error.agentAwayReassigning": "हा एजंट अनुपलब्ध आहे आणि संभाषणे घेत नाही. दुसऱ्या एजंटला नेमा.",
+  "conversation.error.classificationAssistantAssignee": "हा वर्गीकरण सहाय्यक संभाषणांना नियुक्त करू शकत नाही. दुसरा एजंट निवडा.",
   "conversation.filters.tooManyGroups": "खूप फिल्टर गट आहेत. एका व्ह्यूमध्ये जास्तीत जास्त {max} असू शकतात. अतिरिक्त गट काढा आणि पुन्हा जतन करा.",
   "conversation.hideQuotedText": "कोट केलेला मजकूर लपवा",
   "conversation.mentions": "उल्लेख",

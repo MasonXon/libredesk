@@ -1002,6 +1002,7 @@
   "conversation.deletePrivateNoteConfirmation": "此操作将永久删除该备注，且无法恢复。",
   "conversation.downloadTranscript": "下载脚本",
   "conversation.error.agentAwayReassigning": "该客服当前离岗，不接收对话。请分配给其他客服。",
+  "conversation.error.classificationAssistantAssignee": "该分类助手不能作为客服分配对话。请选择其他客服。",
   "conversation.filters.tooManyGroups": "筛选组过多。一个视图最多可有 {max} 个筛选组。请删除多余的组后重新保存。",
   "conversation.hideQuotedText": "隐藏引用文本",
   "conversation.mentions": "提及",

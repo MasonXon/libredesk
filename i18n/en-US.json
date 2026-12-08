@@ -1002,6 +1002,7 @@
   "conversation.deletePrivateNoteConfirmation": "This permanently deletes the note. It can't be recovered.",
   "conversation.downloadTranscript": "Download transcript",
   "conversation.error.agentAwayReassigning": "This agent is away and not taking conversations. Assign it to another agent.",
+  "conversation.error.classificationAssistantAssignee": "This classification assistant cannot be assigned conversations. Select another agent.",
   "conversation.filters.tooManyGroups": "Too many filter groups. A view can have at most {max}. Remove the extra groups and save again.",
   "conversation.hideQuotedText": "Hide quoted text",
   "conversation.mentions": "Mentions",

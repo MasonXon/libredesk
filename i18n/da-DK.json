@@ -804,6 +804,7 @@
   "conversation.deletePrivateNoteConfirmation": "Dette sletter noten permanent. Den kan ikke gendannes.",
   "conversation.downloadTranscript": "Download transskription",
   "conversation.error.agentAwayReassigning": "Denne agent er væk og tager ikke imod samtaler. Tildel samtalen til en anden agent.",
+  "conversation.error.classificationAssistantAssignee": "Denne klassificeringsassistent kan ikke tildeles samtaler. Vælg en anden agent.",
   "conversation.filters.tooManyGroups": "For mange filtergrupper. En visning kan højst have {max}. Fjern de ekstra grupper og gem igen.",
   "conversation.hideQuotedText": "Skjul citeret tekst",
   "conversation.mentions": "Omtaler",

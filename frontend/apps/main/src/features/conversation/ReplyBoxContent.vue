@@ -12,40 +12,9 @@
       >
         <span class="shrink-0">{{ $t('globals.terms.to') }}</span>
         <template v-if="recipientsExpanded">
-          <EmailRecipientInput
-            v-if="showRecipientInput"
-            ref="toInputRef"
-            :id="`${recipientId}-to`"
-            :placeholder="t('replyBox.emailAddresess')"
-            v-model="to"
-            class="min-h-7 min-w-0 flex-1 rounded-md border-input bg-card px-2 py-0.5 text-xs shadow-none"
-            @blur="onToBlur"
-          />
-          <div v-else class="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-            <span
-              v-for="email in toList"
-              :key="email"
-              class="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-ink"
-            >
-              {{ email }}
-              <button
-                type="button"
-                class="text-muted-foreground transition-colors hover:text-foreground"
-                :aria-label="t('globals.terms.remove')"
-                @click="removeRecipient(email)"
-              >
-                <X class="size-3" />
-              </button>
-            </span>
-            <button
-              type="button"
-              class="flex size-5 shrink-0 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
-              :aria-label="t('globals.messages.add')"
-              @click="startAddingRecipient"
-            >
-              <Plus class="size-3" />
-            </button>
-          </div>
+          <RecipientChips v-model="to" @change="validateEmails">
+            <RecipientPicker field="to" @select="addRecipient" />
+          </RecipientChips>
         </template>
         <button
           v-else
@@ -131,16 +100,11 @@
           </div>
         </div>
         <div v-if="showCc" :class="RECIPIENT_ROW_CLASS">
-          <label :for="`${recipientId}-cc`" :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.cc') }}</label>
+          <label :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.cc') }}</label>
           <div class="flex min-w-0 items-center gap-2">
-            <EmailRecipientInput
-              ref="ccInputRef"
-              :id="`${recipientId}-cc`"
-              :placeholder="t('replyBox.emailAddresess')"
-              v-model="cc"
-              :class="RECIPIENT_INPUT_CLASS"
-              @blur="validateEmails"
-            />
+            <RecipientChips v-model="cc" @change="validateEmails">
+              <RecipientPicker field="cc" @select="addRecipient" />
+            </RecipientChips>
             <Button
               type="button"
               size="sm"
@@ -154,16 +118,11 @@
           </div>
         </div>
         <div v-if="showBcc" :class="RECIPIENT_ROW_CLASS">
-          <label :for="`${recipientId}-bcc`" :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.bcc') }}</label>
+          <label :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.bcc') }}</label>
           <div class="flex min-w-0 items-center gap-2">
-            <EmailRecipientInput
-              ref="bccInputRef"
-              :id="`${recipientId}-bcc`"
-              :placeholder="t('replyBox.emailAddresess')"
-              v-model="bcc"
-              :class="RECIPIENT_INPUT_CLASS"
-              @blur="validateEmails"
-            />
+            <RecipientChips v-model="bcc" @change="validateEmails">
+              <RecipientPicker field="bcc" @select="addRecipient" />
+            </RecipientChips>
             <Button
               type="button"
               size="sm"
@@ -261,13 +220,14 @@ import { ref, computed, nextTick, watch, useId } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
-import { ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, Plus, X } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, X } from 'lucide-vue-next'
 import Editor from '@main/components/editor/ConversationEditor.vue'
 import { hasInlineImage, hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
 import { useConversationStore } from '@main/stores/conversation'
 import { WHATSAPP_CHANNEL } from '@main/features/conversation/whatsappTemplate'
 import { useIsComposerCramped } from '@main/composables/useIsComposerCramped'
-import EmailRecipientInput from '@/features/conversation/EmailRecipientInput.vue'
+import RecipientChips from '@/features/conversation/RecipientChips.vue'
+import RecipientPicker from '@/features/conversation/RecipientPicker.vue'
 import { Button } from '@shared-ui/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@shared-ui/components/ui/select'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -441,50 +401,33 @@ const { t } = useI18n()
 const recipientId = useId()
 const insertContent = ref(null)
 const editorRef = ref(null)
-const toInputRef = ref(null)
-const ccInputRef = ref(null)
-const bccInputRef = ref(null)
-
-const toList = computed(() =>
-  to.value
+const splitRecipients = (value) =>
+  value
     .split(',')
     .map((email) => email.trim())
     .filter(Boolean)
-)
-const addingRecipient = ref(false)
-// With no recipient yet there is nothing to show as a chip, so start on the input.
-const showRecipientInput = computed(() => addingRecipient.value || toList.value.length === 0)
 
 const expandRecipients = () => {
   recipientsExpanded.value = true
 }
 
-const startAddingRecipient = async () => {
-  addingRecipient.value = true
-  await nextTick()
-  toInputRef.value?.focus()
-}
-
-const onToBlur = () => {
-  validateEmails()
-  addingRecipient.value = false
-}
-
-const removeRecipient = (email) => {
-  to.value = toList.value.filter((recipient) => recipient !== email).join(', ')
+const addRecipient = ({ field, email }) => {
+  const target = field === 'cc' ? cc : field === 'bcc' ? bcc : to
+  const recipients = splitRecipients(target.value)
+  if (recipients.includes(email)) return
+  target.value = [...recipients, email].join(', ')
+  if (field === 'cc') showCc.value = true
+  if (field === 'bcc') showBcc.value = true
   validateEmails()
 }
 
-const showRecipientField = async (field) => {
+const showRecipientField = (field) => {
   if (field === 'cc') showCc.value = true
   else showBcc.value = true
-  await nextTick()
-  const input = field === 'cc' ? ccInputRef.value : bccInputRef.value
-  input?.$el?.focus()
 }
 
 // A hidden field must stay empty, its address would still be sent otherwise.
-const hideRecipientField = async (field) => {
+const hideRecipientField = (field) => {
   if (field === 'cc') {
     showCc.value = false
     cc.value = ''
@@ -492,7 +435,6 @@ const hideRecipientField = async (field) => {
     showBcc.value = false
     bcc.value = ''
   }
-  await nextTick()
   validateEmails()
 }
 

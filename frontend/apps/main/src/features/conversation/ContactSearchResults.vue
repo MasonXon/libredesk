@@ -2,7 +2,8 @@
   <div
     v-if="results.length"
     @mousedown.prevent
-    class="absolute w-full z-50 mt-1 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+    class="mt-1 w-full rounded-md border bg-popover p-1 text-popover-foreground"
+    :class="inline ? 'relative shadow-sm' : 'absolute z-50 shadow-md'"
   >
     <ul class="max-h-60 overflow-y-auto" role="listbox">
       <li
@@ -27,7 +28,8 @@
 <script setup>
 defineProps({
   results: { type: Array, required: true },
-  highlightedIndex: { type: Number, required: true }
+  highlightedIndex: { type: Number, required: true },
+  inline: { type: Boolean, default: false }
 })
 const emit = defineEmits(['select'])
 </script>

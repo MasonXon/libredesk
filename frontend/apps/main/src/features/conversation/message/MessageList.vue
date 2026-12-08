@@ -345,8 +345,9 @@ const messageRows = computed(() => {
       groupWithPrev,
       groupWithNext,
       spacingClass: getSpacingClass(index, groupWithPrev),
+      // Only mark where a later day's messages begin, never above the first group.
       showDaySeparator:
-        index === 0 ||
+        index > 0 &&
         !isSameDay(new Date(messages[index - 1].created_at), new Date(message.created_at))
     }
   })

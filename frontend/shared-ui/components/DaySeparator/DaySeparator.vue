@@ -1,8 +1,8 @@
 <template>
-  <div class="flex items-center gap-3">
-    <div class="h-px flex-1 bg-border"></div>
+  <div class="flex items-center justify-center gap-3">
+    <div class="h-px w-24 bg-border"></div>
     <span class="font-mono text-xs text-muted-foreground">{{ label }}</span>
-    <div class="h-px flex-1 bg-border"></div>
+    <div class="h-px w-24 bg-border"></div>
   </div>
 </template>
 
@@ -10,6 +10,9 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isToday, isYesterday, format } from 'date-fns'
+import { enUS, zhCN } from 'date-fns/locale'
+
+const DATE_LOCALES = { en: enUS, 'en-US': enUS, zh: zhCN, 'zh-CN': zhCN }
 
 const props = defineProps({
   date: {
@@ -18,12 +21,14 @@ const props = defineProps({
   }
 })
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+const dateLocale = computed(() => DATE_LOCALES[locale.value] || enUS)
 
 const label = computed(() => {
   const date = new Date(props.date)
   if (isToday(date)) return t('globals.terms.today')
   if (isYesterday(date)) return t('globals.terms.yesterday')
-  return format(date, 'd MMM yyyy')
+  return format(date, 'PPP', { locale: dateLocale.value })
 })
 </script>

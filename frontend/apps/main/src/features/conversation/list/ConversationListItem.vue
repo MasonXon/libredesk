@@ -45,8 +45,8 @@
             </p>
             <span
               v-if="showContactPill"
-              class="inline-flex min-h-5 max-w-[88px] shrink-0 items-center justify-center truncate rounded-full border border-border bg-surface px-[7px] text-[11px] font-semibold leading-5 text-ink-soft"
-              :class="isCurrent ? 'border-primary-border bg-primary-soft text-primary-hover' : ''"
+              class="max-w-[88px] shrink-0 truncate text-[11px] leading-5"
+              :class="isCurrent ? 'text-primary-hover' : 'text-muted-foreground'"
               :title="contactFullName"
             >
               {{ contactFullName }}
@@ -75,8 +75,11 @@
               {{ conversation.unread_message_count > 9 ? '9+' : conversation.unread_message_count }}
             </span>
             <span
-              class="max-w-[150px] truncate"
-              :class="hasOwner ? 'text-ink-soft' : 'text-muted-foreground'"
+              class="inline-flex min-h-5 max-w-[150px] shrink-0 items-center justify-center truncate rounded-full border border-border bg-surface px-[7px] text-[11px] font-semibold leading-5"
+              :class="[
+                hasOwner ? 'text-ink-soft' : 'text-muted-foreground',
+                isCurrent && hasOwner ? 'border-primary-border bg-primary-soft text-primary-hover' : ''
+              ]"
               :title="ownerLabel"
             >
               {{ ownerLabel }}

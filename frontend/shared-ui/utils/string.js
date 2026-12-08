@@ -36,9 +36,9 @@ export const isGoHourMinuteDuration = (value) => {
   return regex.test(value)
 }
 
-const template = document.createElement('template')
 export function getTextFromHTML (htmlString) {
   try {
+    const template = document.createElement('template')
     template.innerHTML = htmlString
     const text = template.content.textContent || template.content.innerText || ''
     template.innerHTML = ''
@@ -47,6 +47,17 @@ export function getTextFromHTML (htmlString) {
     console.error('Error converting HTML to text:', error)
     return ''
   }
+}
+
+export function formatPersonName (person = {}, { contact = false } = {}) {
+  const firstName = person.first_name || ''
+  const lastName = person.last_name || ''
+  const locale = typeof window !== 'undefined' ? window.__APP_LANG__ || '' : ''
+  const isContact = contact || person.type === 'contact' || person.sender_type === 'contact'
+  if (!isContact && String(locale).startsWith('zh')) {
+    return `${lastName}${firstName}`
+  }
+  return [firstName, lastName].filter(Boolean).join(' ')
 }
 
 export function getInitials (firstName = '', lastName = '') {

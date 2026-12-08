@@ -37,12 +37,12 @@
         class="flex min-w-0 items-center gap-2 hover:underline cursor-pointer"
       >
         <span class="min-w-0 font-medium [overflow-wrap:anywhere]">
-          {{ conversation?.contact?.first_name + ' ' + conversation?.contact?.last_name }}
+          {{ formatPersonName(conversation?.contact, { contact: true }) }}
         </span>
         <ExternalLink size="16" class="text-muted-foreground flex-shrink-0" />
       </router-link>
       <span v-else class="min-w-0 font-medium [overflow-wrap:anywhere]">
-        {{ conversation?.contact?.first_name + ' ' + conversation?.contact?.last_name }}
+        {{ formatPersonName(conversation?.contact, { contact: true }) }}
       </span>
     </div>
     <div class="flex gap-2 items-center">
@@ -158,6 +158,7 @@ import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
 import { useConversationStore } from '@/stores/conversation'
 import { useUserStore } from '@/stores/user'
 import { useI18n } from 'vue-i18n'
+import { formatPersonName } from '@shared-ui/utils/string'
 import api from '@/api'
 const conversationStore = useConversationStore()
 const emitter = useEmitter()

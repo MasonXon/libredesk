@@ -239,7 +239,7 @@ import ReplyBoxAttachmentPreview from '@/features/conversation/message/attachmen
 import MacroActionsPreview from '@/features/conversation/MacroActionsPreview.vue'
 import ReplyBoxMenuBar from '@/features/conversation/ReplyBoxMenuBar.vue'
 import { useI18n } from 'vue-i18n'
-import { validateEmail } from '@shared-ui/utils/string'
+import { validateEmail, formatPersonName } from '@shared-ui/utils/string'
 import { useMacroStore } from '@main/stores/macro'
 import api from '@main/api'
 import {
@@ -275,7 +275,7 @@ const fetchSuggestions = async (query) => {
     .map((u) => ({
       id: u.id,
       type: 'agent',
-      label: `${u.first_name} ${u.last_name}`.trim(),
+      label: formatPersonName(u),
       avatar_url: u.avatar_url
     }))
 

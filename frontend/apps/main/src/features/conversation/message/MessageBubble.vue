@@ -315,6 +315,7 @@ import { Button } from '@shared-ui/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import { formatMessageTimestamp, formatFullTimestamp } from '@shared-ui/utils/datetime.js'
+import { formatPersonName } from '@shared-ui/utils/string'
 import { Avatar, AvatarFallback, AvatarImage } from '@shared-ui/components/ui/avatar'
 import { Letter } from 'vue-letter'
 import { allowedCssProperties } from 'lettersanitizer'
@@ -412,10 +413,8 @@ watch(
 )
 
 const getFullName = computed(() => {
-  const author = props.message.author ?? {}
-  const firstName = author.first_name ?? 'User'
-  const lastName = author.last_name ?? ''
-  return `${firstName} ${lastName}`.trim()
+  const author = props.message.author ?? { first_name: 'User', last_name: '' }
+  return formatPersonName(author) || 'User'
 })
 
 const getAvatar = computed(() => {

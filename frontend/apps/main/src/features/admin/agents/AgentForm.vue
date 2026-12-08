@@ -13,7 +13,7 @@
         <div class="space-y-4 flex-2">
           <div class="flex items-center gap-3">
             <h3 class="ui-heading">
-              {{ props.initialValues.first_name }} {{ props.initialValues.last_name }}
+              {{ formatPersonName(props.initialValues) }}
             </h3>
             <Badge :class="['px-2 rounded-full text-xs font-medium', availabilityStatus.color]">
               {{ availabilityStatus.text }}
@@ -331,6 +331,7 @@ import { useEmitter } from '@main/composables/useEmitter.js'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { format } from 'date-fns'
 import api from '@main/api/index.js'
+import { formatPersonName } from '@shared-ui/utils/string'
 
 const props = defineProps({
   initialValues: {

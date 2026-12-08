@@ -22,6 +22,7 @@ async function initApp () {
   const config = (await api.getConfig()).data.data
   const emitter = mitt()
   const lang = config['app.lang'] || 'en-US'
+  window.__APP_LANG__ = lang
   let remoteMessages = {}
   try {
     remoteMessages = (await api.getLanguage(lang)).data || {}

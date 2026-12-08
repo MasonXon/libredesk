@@ -86,7 +86,7 @@ func (m *Manager) reconcileGitHub(ctx context.Context, cfg Config) {
 		}
 		if cfg.GitHubOutboundEnabled {
 			if conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, ""); err == nil {
-				m.syncSLAForGitHubConversation(ctx, cfg, gh, conv, mapping)
+				m.syncSLAForGitHubConversation(ctx, cfg.ruleConfigForMapping(mapping.RuleID), gh, conv, mapping)
 			}
 		}
 		unlock()
@@ -109,7 +109,7 @@ func (m *Manager) syncGitHubConversation(ctx context.Context, cfg Config, gh *gi
 		m.syncGitHubOutbound(ctx, cfg, gh, mapping)
 		if cfg.GitHubOutboundEnabled {
 			if conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, ""); err == nil {
-				m.syncSLAForGitHubConversation(ctx, cfg, gh, conv, mapping)
+				m.syncSLAForGitHubConversation(ctx, cfg.ruleConfigForMapping(mapping.RuleID), gh, conv, mapping)
 			}
 		}
 		unlock()

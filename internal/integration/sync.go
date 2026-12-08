@@ -67,7 +67,8 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 				if mapping.IssueIID == 0 || !slices.Contains(cfg.GitLabProjects, mapping.Project) {
 					continue
 				}
-				m.syncSLAForConversation(ctx, cfg, newGitLabClient(cfg, mapping.Project), conv, mapping)
+				mappingCfg := cfg.ruleConfigForMapping(mapping.RuleID)
+				m.syncSLAForConversation(ctx, mappingCfg, newGitLabClient(mappingCfg, mapping.Project), conv, mapping)
 			}
 		}
 	}
@@ -134,7 +135,7 @@ func (m *Manager) reconcileGitLabProject(ctx context.Context, cfg Config, gl *gi
 		m.syncGitLabNotes(ctx, cfg, gl, mapping)
 		if cfg.GitLabOutboundEnabled {
 			if conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, ""); err == nil {
-				m.syncSLAForConversation(ctx, cfg, gl, conv, mapping)
+				m.syncSLAForConversation(ctx, cfg.ruleConfigForMapping(mapping.RuleID), gl, conv, mapping)
 			}
 		}
 		unlock()

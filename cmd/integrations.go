@@ -335,10 +335,12 @@ type integrationTrigger struct {
 }
 
 type integrationOutboundRule struct {
-	ID      string              `json:"id"`
-	Trigger *integrationTrigger `json:"trigger"`
-	Target  string              `json:"target"`
-	Labels  []string            `json:"labels"`
+	ID            string              `json:"id"`
+	Trigger       *integrationTrigger `json:"trigger"`
+	Target        string              `json:"target"`
+	Labels        []string            `json:"labels"`
+	SLAWarnMode   string              `json:"sla_warn_mode"`
+	SLAWarnBefore string              `json:"sla_warn_before"`
 }
 
 type integrationStatusRule struct {
@@ -400,10 +402,12 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 				id = newRuleID()
 			}
 			rules = append(rules, map[string]any{
-				"id":      id,
-				"trigger": normalizedTriggerMap(trigger),
-				"target":  strings.TrimSpace(rule.Target),
-				"labels":  nonNilStrings(rule.Labels),
+				"id":              id,
+				"trigger":         normalizedTriggerMap(trigger),
+				"target":          strings.TrimSpace(rule.Target),
+				"labels":          nonNilStrings(rule.Labels),
+				"sla_warn_mode":   strings.TrimSpace(rule.SLAWarnMode),
+				"sla_warn_before": strings.TrimSpace(rule.SLAWarnBefore),
 			})
 		}
 		providerConfig["outbound_rules"] = rules
@@ -663,6 +667,12 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		outboundRules[index].Trigger.Statuses = nonNilStrings(outboundRules[index].Trigger.Statuses)
 		outboundRules[index].Trigger.Priorities = nonNilStrings(outboundRules[index].Trigger.Priorities)
 		outboundRules[index].Labels = nonNilStrings(outboundRules[index].Labels)
+		if outboundRules[index].SLAWarnMode == "" {
+			outboundRules[index].SLAWarnMode = row.SLAWarnMode
+		}
+		if outboundRules[index].SLAWarnBefore == "" {
+			outboundRules[index].SLAWarnBefore = row.SLAWarnBefore
+		}
 	}
 	root := strings.TrimRight(app.consts.Load().(*constants).AppBaseURL, "/")
 	redactionRules := cfg.RedactionRules

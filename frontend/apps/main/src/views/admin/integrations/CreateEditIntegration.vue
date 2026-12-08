@@ -232,6 +232,10 @@ onMounted(async () => {
       {
         ...integration,
         api_token: '',
+        outbound_rules: integration.outbound_rules.map((rule) => ({
+          ...rule,
+          sla_warn_before: rule.sla_warn_before || integration.sla_warn_before || '30m'
+        })),
         // The API reports "off" for a disabled instance; the mode only runs
         // while redaction is enabled.
         redaction_mode: integration.redaction_mode === 'off' ? 'terms' : integration.redaction_mode

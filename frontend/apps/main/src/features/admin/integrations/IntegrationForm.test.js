@@ -1,10 +1,24 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, reactive } from 'vue'
+import { createI18n } from 'vue-i18n'
 
 const formFieldCalls = vi.hoisted(() => ({ handleChange: vi.fn(), values: {} }))
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
+const translations = {
+  'admin.integrations.rules.card': '规则 {number}',
+  'admin.integrations.rules.trigger': () => '触发条件',
+  'admin.integrations.rules.actions': () => '执行动作',
+  'admin.integrations.outbound.slaWarnMode': () => 'SLA 提醒时间来源',
+  'admin.integrations.outbound.slaWarnMode.fixed': () => '固定提前量',
+  'admin.integrations.outbound.slaWarnMode.auto': () => '跟随 SLA 策略',
+  'admin.integrations.outbound.slaWarnBefore': () => 'SLA 提前提醒'
+}
+const i18n = createI18n({
+  legacy: false,
+  locale: 'zh-CN',
+  messages: { 'zh-CN': translations }
+})
 vi.mock('@shared-ui/components/FormGrid.vue', () => ({
   default: {
     setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.())
@@ -156,7 +170,7 @@ const mountForm = (form, props = {}) => {
     directionAmbiguous: false,
     ...props
   })
-  app.config.globalProperties.$t = (key) => key
+  app.use(i18n)
   const root = document.createElement('div')
   app.mount(root)
   return root
@@ -173,6 +187,47 @@ afterEach(() => {
 })
 
 describe('IntegrationForm layout', () => {
+  it('renders a localized rule title in zh-CN', () => {
+    const root = mountForm(createForm({
+      sync_direction: 'outbound',
+      outbound_rules: [{
+        trigger: { tags: ['vip'], statuses: [], priorities: [] },
+        target: 'group/project',
+        labels: [],
+        sla_warn_mode: 'fixed',
+        sla_warn_before: '30m'
+      }],
+      redaction_enabled: false,
+      close_on_close: false
+    }))
+
+    expect(root.textContent).toContain('规则 1')
+  })
+
+  it('keeps outbound rules directly inside the sync section without a middle border', () => {
+    const root = mountForm(createForm({
+      sync_direction: 'outbound',
+      outbound_rules: [{
+        trigger: { tags: ['vip'], statuses: [], priorities: [] },
+        target: 'group/project',
+        labels: [],
+        sla_warn_mode: 'fixed',
+        sla_warn_before: '30m'
+      }],
+      redaction_enabled: false,
+      close_on_close: false
+    }))
+
+    const ruleList = root.querySelector('[data-testid="outbound-rule-list"]')
+    expect(ruleList).not.toBeNull()
+    expect(ruleList.classList.contains('border')).toBe(false)
+    expect(ruleList.closest('section').classList.contains('border')).toBe(true)
+    for (let element = ruleList.parentElement; element && element !== ruleList.closest('section'); element = element.parentElement) {
+      expect(element.classList.contains('border')).toBe(false)
+    }
+    expect(ruleList.querySelector('[data-testid="outbound-rule"]').classList.contains('border')).toBe(true)
+  })
+
   it('renders exactly the connection, sync and redaction sections', () => {
     const root = mountForm(createForm({
       sync_direction: 'inbound',
@@ -240,7 +295,6 @@ describe('IntegrationForm directions', () => {
     expect(root.textContent).toContain('admin.integrations.direction.outbound')
     expect(root.textContent).toContain('admin.integrations.outbound.rules')
     expect(root.querySelector('[data-testid="add-outbound-rule"]')).not.toBeNull()
-    expect(root.textContent).toContain('admin.integrations.slaWarnMode')
     expect(root.textContent).not.toContain('admin.integrations.inboxId')
     expect(root.textContent).not.toContain('admin.integrations.inbound.labels')
     expect(root.textContent).not.toContain('admin.integrations.sync.projects')
@@ -249,7 +303,7 @@ describe('IntegrationForm directions', () => {
   it('renders outbound rule targets as free text without the shared scope', () => {
     const root = mountForm(createForm({
       sync_direction: 'outbound',
-      outbound_rules: [{ trigger: { tags: [], statuses: [], priorities: [] }, target: 'group/project', labels: [] }],
+      outbound_rules: [{ trigger: { tags: [], statuses: [], priorities: [] }, target: 'group/project', labels: [], sla_warn_mode: 'fixed', sla_warn_before: '30m' }],
       redaction_enabled: false,
       close_on_close: false,
       sla_warn_mode: 'fixed'
@@ -264,7 +318,7 @@ describe('IntegrationForm directions', () => {
     const root = mountForm(
       createForm({
         sync_direction: 'outbound',
-        outbound_rules: [{ trigger: { tags: [], statuses: [], priorities: [] }, target: 'owner/repo', labels: [] }],
+        outbound_rules: [{ trigger: { tags: [], statuses: [], priorities: [] }, target: 'owner/repo', labels: [], sla_warn_mode: 'fixed', sla_warn_before: '30m' }],
         redaction_enabled: false,
         close_on_close: false,
         sla_warn_mode: 'fixed'
@@ -322,8 +376,8 @@ describe('IntegrationForm outbound rules', () => {
     close_on_close: false,
     sla_warn_mode: 'fixed',
     outbound_rules: [
-      { trigger: { tags: ['vip'], statuses: [], priorities: [] }, target: 'group/a', labels: ['bug'] },
-      { trigger: { tags: [], statuses: ['Open'], priorities: [] }, target: 'group/b', labels: [] }
+      { trigger: { tags: ['vip'], statuses: [], priorities: [] }, target: 'group/a', labels: ['bug'], sla_warn_mode: 'fixed', sla_warn_before: '30m' },
+      { trigger: { tags: [], statuses: ['Open'], priorities: [] }, target: 'group/b', labels: [], sla_warn_mode: 'fixed', sla_warn_before: '30m' }
     ]
   }
 
@@ -332,6 +386,10 @@ describe('IntegrationForm outbound rules', () => {
     expect(root.querySelectorAll('[data-testid="outbound-rule"]')).toHaveLength(2)
     expect(root.textContent).toContain('admin.integrations.outbound.trigger.tags')
     expect(root.textContent).toContain('admin.integrations.outbound.target')
+    expect(root.textContent).toContain('触发条件')
+    expect(root.textContent).toContain('执行动作')
+    expect(root.textContent).toContain('SLA 提醒时间来源')
+    expect(root.textContent).toContain('SLA 提前提醒')
   })
 
   it('adds and removes rules through the form', () => {
@@ -341,7 +399,13 @@ describe('IntegrationForm outbound rules', () => {
     root.querySelector('[data-testid="add-outbound-rule"]').click()
     expect(form.setFieldValue).toHaveBeenCalledWith('outbound_rules', [
       ...outboundValues.outbound_rules,
-      { trigger: { tags: [], statuses: [], priorities: [] }, target: '', labels: [] }
+      {
+        trigger: { tags: [], statuses: [], priorities: [] },
+        target: '',
+        labels: [],
+        sla_warn_mode: 'fixed',
+        sla_warn_before: '30m'
+      }
     ])
 
     form.setFieldValue.mockClear()

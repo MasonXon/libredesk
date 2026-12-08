@@ -258,6 +258,79 @@ func TestConfigFromModelDisablesIncompleteInstance(t *testing.T) {
 	}
 }
 
+func TestConfigFromModelReadsRuleSLA(t *testing.T) {
+	m := &Manager{}
+	cfg, err := m.configFromModel(models.Integration{
+		Provider:      providerGitLab,
+		Enabled:       true,
+		APIToken:      "token",
+		SLAWarnMode:   slaWarnModeAuto,
+		SLAWarnBefore: "45m",
+		Config: json.RawMessage(`{
+			"projects":["team/project"],
+			"outbound_rules":[
+				{"id":"rule-a","trigger":{"tags":["vip"]},"target":"team/a","sla_warn_mode":"fixed","sla_warn_before":"10m"},
+				{"id":"rule-b","trigger":{"tags":["urgent"]},"target":"team/b"},
+				{"id":"rule-c","trigger":{"tags":["normal"]},"target":"team/c","sla_warn_mode":"auto"}
+			]
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel: %v", err)
+	}
+	if cfg.OutboundRules[0].SLAWarnMode != slaWarnModeFixed || cfg.OutboundRules[0].SLAWarnBefore != "10m" {
+		t.Fatalf("rule-a SLA = %+v", cfg.OutboundRules[0])
+	}
+	if cfg.OutboundRules[1].SLAWarnMode != slaWarnModeAuto || cfg.OutboundRules[1].SLAWarnBefore != "45m" {
+		t.Fatalf("rule-b SLA should fall back to the integration values: %+v", cfg.OutboundRules[1])
+	}
+	if cfg.OutboundRules[2].SLAWarnMode != slaWarnModeAuto || cfg.OutboundRules[2].SLAWarnBefore != "45m" {
+		t.Fatalf("rule-c SLA = %+v", cfg.OutboundRules[2])
+	}
+
+	ruleCfg := cfg.forRule(cfg.OutboundRules[0])
+	if ruleCfg.SLAWarnMode != slaWarnModeFixed || ruleCfg.SLAWarnBefore != 10*time.Minute {
+		t.Fatalf("rule-a effective SLA = %q/%v", ruleCfg.SLAWarnMode, ruleCfg.SLAWarnBefore)
+	}
+	ruleCfg = cfg.forRule(cfg.OutboundRules[1])
+	if ruleCfg.SLAWarnMode != slaWarnModeAuto || ruleCfg.SLAWarnBefore != 45*time.Minute {
+		t.Fatalf("rule-b effective SLA = %q/%v", ruleCfg.SLAWarnMode, ruleCfg.SLAWarnBefore)
+	}
+	emptyRule := outboundRule{ID: "empty"}
+	cfg.SLAWarnBefore = 60 * time.Minute
+	ruleCfg = cfg.forRule(emptyRule)
+	if ruleCfg.SLAWarnMode != slaWarnModeAuto || ruleCfg.SLAWarnBefore != 60*time.Minute {
+		t.Fatalf("empty rule effective SLA = %q/%v", ruleCfg.SLAWarnMode, ruleCfg.SLAWarnBefore)
+	}
+}
+
+func TestRuleConfigForMappingSelectsRuleSLA(t *testing.T) {
+	m := &Manager{}
+	cfg, err := m.configFromModel(models.Integration{
+		Provider:      providerGitLab,
+		Enabled:       true,
+		APIToken:      "token",
+		SLAWarnMode:   slaWarnModeFixed,
+		SLAWarnBefore: "45m",
+		Config: json.RawMessage(`{
+			"projects":["team/project"],
+			"outbound_rules":[
+				{"id":"rule-a","trigger":{"tags":["vip"]},"target":"team/a","sla_warn_mode":"fixed","sla_warn_before":"10m"},
+				{"id":"rule-b","trigger":{"tags":["urgent"]},"target":"team/b","sla_warn_mode":"fixed","sla_warn_before":"20m"}
+			]
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel: %v", err)
+	}
+	if got := cfg.ruleConfigForMapping("rule-b").SLAWarnBefore; got != 20*time.Minute {
+		t.Fatalf("rule-b mapping SLA = %v", got)
+	}
+	if got := cfg.ruleConfigForMapping("").SLAWarnBefore; got != 45*time.Minute {
+		t.Fatalf("legacy mapping SLA = %v", got)
+	}
+}
+
 func TestConfigFromModelReadsGapFillSettings(t *testing.T) {
 	m := &Manager{}
 	cfg, err := m.configFromModel(models.Integration{

@@ -471,6 +471,62 @@ func TestIntegrationDetailDerivesNewFields(t *testing.T) {
 	}
 }
 
+func TestIntegrationRuleSLARoundTrip(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	app := &App{lo: &lo}
+	app.consts.Store(&constants{AppBaseURL: "https://desk.example.com"})
+
+	row, err := integrationRequest{
+		Provider:        "gitlab",
+		SyncDirection:   syncDirectionOutbound,
+		SLAWarnMode:     "fixed",
+		SLAWarnBefore:   "30m",
+		Projects:        []string{"team/project"},
+		OutboundProject: "team/project",
+		OutboundRules: []integrationOutboundRule{
+			{
+				ID:            "rule-a",
+				Trigger:       &integrationTrigger{Tags: []string{"vip"}},
+				Target:        "team/a",
+				SLAWarnMode:   "fixed",
+				SLAWarnBefore: "10m",
+			},
+			{
+				ID:            "rule-b",
+				Trigger:       &integrationTrigger{Tags: []string{"urgent"}},
+				Target:        "team/b",
+				SLAWarnMode:   "auto",
+				SLAWarnBefore: "20m",
+			},
+		},
+	}.toModel("gitlab", nil)
+	if err != nil {
+		t.Fatalf("toModel: %v", err)
+	}
+	if row.SLAWarnMode != "fixed" || row.SLAWarnBefore != "30m" {
+		t.Fatalf("top-level SLA = %q/%q", row.SLAWarnMode, row.SLAWarnBefore)
+	}
+
+	detail := integrationDetailFrom(app, row)
+	if len(detail.OutboundRules) != 2 {
+		t.Fatalf("outbound rules = %+v", detail.OutboundRules)
+	}
+	if detail.OutboundRules[0].SLAWarnMode != "fixed" || detail.OutboundRules[0].SLAWarnBefore != "10m" {
+		t.Fatalf("rule-a SLA = %+v", detail.OutboundRules[0])
+	}
+	if detail.OutboundRules[1].SLAWarnMode != "auto" || detail.OutboundRules[1].SLAWarnBefore != "20m" {
+		t.Fatalf("rule-b SLA = %+v", detail.OutboundRules[1])
+	}
+
+	row.Config = json.RawMessage(`{"outbound_rules":[{"id":"rule-old","trigger":{"tags":["vip"]},"target":"team/a"}]}`)
+	row.SLAWarnMode = "auto"
+	row.SLAWarnBefore = "45m"
+	detail = integrationDetailFrom(app, row)
+	if detail.OutboundRules[0].SLAWarnMode != "auto" || detail.OutboundRules[0].SLAWarnBefore != "45m" {
+		t.Fatalf("legacy rule SLA = %+v", detail.OutboundRules[0])
+	}
+}
+
 func TestIntegrationToModelWritesRedactionRules(t *testing.T) {
 	row, err := integrationRequest{
 		BaseURL:  "https://gitlab.example.com",

@@ -11,15 +11,42 @@
         class="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground"
       >
         <span class="shrink-0">{{ $t('globals.terms.to') }}</span>
-        <EmailRecipientInput
-          v-if="recipientsExpanded"
-          ref="toInputRef"
-          :id="`${recipientId}-to`"
-          :placeholder="t('replyBox.emailAddresess')"
-          v-model="to"
-          class="min-h-7 min-w-0 flex-1 rounded-md border-input bg-card px-2 py-0.5 text-xs shadow-none"
-          @blur="validateEmails"
-        />
+        <template v-if="recipientsExpanded">
+          <EmailRecipientInput
+            v-if="showRecipientInput"
+            ref="toInputRef"
+            :id="`${recipientId}-to`"
+            :placeholder="t('replyBox.emailAddresess')"
+            v-model="to"
+            class="min-h-7 min-w-0 flex-1 rounded-md border-input bg-card px-2 py-0.5 text-xs shadow-none"
+            @blur="onToBlur"
+          />
+          <div v-else class="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            <span
+              v-for="email in toList"
+              :key="email"
+              class="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-ink"
+            >
+              {{ email }}
+              <button
+                type="button"
+                class="text-muted-foreground transition-colors hover:text-foreground"
+                :aria-label="t('globals.terms.remove')"
+                @click="removeRecipient(email)"
+              >
+                <X class="size-3" />
+              </button>
+            </span>
+            <button
+              type="button"
+              class="flex size-5 shrink-0 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+              :aria-label="t('globals.messages.add')"
+              @click="startAddingRecipient"
+            >
+              <Plus class="size-3" />
+            </button>
+          </div>
+        </template>
         <button
           v-else
           type="button"
@@ -234,7 +261,7 @@ import { ref, computed, nextTick, watch, useId } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
-import { ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, X } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, Plus, X } from 'lucide-vue-next'
 import Editor from '@main/components/editor/ConversationEditor.vue'
 import { hasInlineImage, hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
 import { useConversationStore } from '@main/stores/conversation'
@@ -418,10 +445,34 @@ const toInputRef = ref(null)
 const ccInputRef = ref(null)
 const bccInputRef = ref(null)
 
-const expandRecipients = async () => {
+const toList = computed(() =>
+  to.value
+    .split(',')
+    .map((email) => email.trim())
+    .filter(Boolean)
+)
+const addingRecipient = ref(false)
+// With no recipient yet there is nothing to show as a chip, so start on the input.
+const showRecipientInput = computed(() => addingRecipient.value || toList.value.length === 0)
+
+const expandRecipients = () => {
   recipientsExpanded.value = true
+}
+
+const startAddingRecipient = async () => {
+  addingRecipient.value = true
   await nextTick()
   toInputRef.value?.focus()
+}
+
+const onToBlur = () => {
+  validateEmails()
+  addingRecipient.value = false
+}
+
+const removeRecipient = (email) => {
+  to.value = toList.value.filter((recipient) => recipient !== email).join(', ')
+  validateEmails()
 }
 
 const showRecipientField = async (field) => {

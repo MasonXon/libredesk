@@ -421,15 +421,53 @@ const safeSourceURL = computed(() => {
   return allowedSchemas.includes(scheme) ? href : ''
 })
 
+const BLANK_TEXT = /^[\s\u00a0]*$/
+
+const isBlankNode = (node) => {
+  if (node.nodeType === Node.TEXT_NODE) return BLANK_TEXT.test(node.textContent)
+  if (node.nodeType !== Node.ELEMENT_NODE) return false
+  if (node.tagName === 'BR') return true
+  const embedded = node.querySelector('img, video, audio, iframe, table, hr')
+  return !embedded && BLANK_TEXT.test(node.textContent)
+}
+
+// Mail clients wrap bodies in empty line breaks; dropping them keeps bubbles tight to their text.
+const trimBlankEdges = (parent) => {
+  while (parent.firstChild && isBlankNode(parent.firstChild)) parent.firstChild.remove()
+  while (parent.lastChild && isBlankNode(parent.lastChild)) parent.lastChild.remove()
+  if (parent.firstElementChild) trimBlankEdges(parent.firstElementChild)
+  if (parent.lastElementChild && parent.lastElementChild !== parent.firstElementChild) {
+    trimBlankEdges(parent.lastElementChild)
+  }
+}
+
+const trimTextEdges = (body) => {
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+  const nodes = []
+  while (walker.nextNode()) nodes.push(walker.currentNode)
+  const first = nodes[0]
+  const last = nodes[nodes.length - 1]
+  if (first) first.textContent = first.textContent.replace(/^[\s\u00a0]+/, '')
+  if (last) last.textContent = last.textContent.replace(/[\s\u00a0]+$/, '')
+}
+
+const trimHtmlEdges = (html) => {
+  const doc = new DOMParser().parseFromString(String(html), 'text/html')
+  trimBlankEdges(doc.body)
+  trimTextEdges(doc.body)
+  return doc.body.innerHTML
+}
+
 const sanitizedContent = computed(() => {
   if (props.message.meta?.is_csat) {
     return t('globals.messages.pleaseRateConversation')
   }
   const content = props.message.content || ''
-  if (props.message.content_type === 'text') return content
-  return content
+  if (props.message.content_type === 'text') return content.replace(/^[\s\u00a0]+|[\s\u00a0]+$/g, '')
+  const html = content
     .replace(STRIKE_OPEN_TAG, '<span style="text-decoration: line-through">')
     .replace(STRIKE_CLOSE_TAG, '</span>')
+  return trimHtmlEdges(html)
 })
 
 const nonInlineAttachments = computed(() =>

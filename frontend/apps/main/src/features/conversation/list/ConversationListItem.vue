@@ -48,7 +48,9 @@
               :class="
                 isCurrent
                   ? 'bg-primary text-primary-foreground'
-                  : ['bg-surface-3', hasOwner ? 'text-ink-soft' : 'text-muted-foreground']
+                  : hasOwner
+                    ? 'bg-surface-3 text-ink-soft'
+                    : 'bg-warning-soft text-warning'
               "
               :title="ownerLabel"
             >

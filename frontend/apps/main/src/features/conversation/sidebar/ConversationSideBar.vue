@@ -8,203 +8,197 @@
     </div>
 
     <TabsContent value="details" class="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <ConversationSideBarContact>
-        <template #actions>
-          <Tooltip>
+      <ConversationSideBarContact />
+
+      <SidebarGroup :title="$t('globals.terms.conversation', 2)">
+        <template #action>
+          <Tooltip v-if="canClassify">
             <TooltipTrigger as-child>
               <Button
-                ref="sectionEditorButton"
                 type="button"
                 variant="ghost"
                 size="icon"
-                class="h-11 w-11 shrink-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground lg:h-7 lg:w-7 [&_svg]:size-3.5"
-                :aria-label="t('globals.messages.reorderSections')"
-                :aria-pressed="editingSections"
-                @click="toggleSectionEditor"
+                class="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+                :aria-label="t('actions.aiClassify')"
+                :disabled="isClassifying"
+                @click="classifyConversation"
               >
-                <Pencil aria-hidden="true" />
+                <Loader2 v-if="isClassifying" class="h-4 w-4 animate-spin" aria-hidden="true" />
+                <Sparkles v-else class="h-4 w-4" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{{ t('globals.messages.reorderSections') }}</TooltipContent>
+            <TooltipContent>{{ t('actions.aiClassify') }}</TooltipContent>
           </Tooltip>
         </template>
-      </ConversationSideBarContact>
-      <div v-if="editingSections" class="space-y-3 border-b border-border p-3.5">
-        <Draggable
-          v-model="editableSections"
-          item-key="id"
-          handle=".drag-handle"
-          :animation="reducedMotion === 'reduce' ? 0 : 200"
-          :force-fallback="true"
-          fallback-on-body
-          :fallback-tolerance="3"
-          ghost-class="drag-ghost"
-          tag="ol"
-          class="space-y-1"
-        >
-          <template #item="{ element: section, index }">
-              <li class="group/reorder flex items-center gap-2 rounded-md border border-border bg-background p-2">
-              <span class="drag-handle cursor-move text-muted-foreground" aria-hidden="true">
-                <GripVertical class="size-4" />
-              </span>
-              <span class="min-w-0 flex-1 text-sm">{{ section.label }}</span>
-              <ReorderButtons
-                :index="index"
-                :length="editableSections.length"
-                @move="moveSection(index, $event)"
-              />
-            </li>
-          </template>
-        </Draggable>
-        <div class="flex justify-end gap-2">
-          <Button type="button" variant="outline" size="sm" @click="closeSectionEditor">
-            {{ t('globals.messages.cancel') }}
-          </Button>
-          <Button type="button" size="sm" @click="saveSectionOrder">
-            {{ t('globals.messages.save') }}
-          </Button>
+        <div class="grid gap-[7px]">
+          <div v-if="conversationStore.current?.status" class="flex justify-between gap-3 text-[13px]">
+            <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.status') }}</span>
+            <span class="min-w-0 text-right font-semibold">{{ conversationStore.current.status }}</span>
+          </div>
+
+          <SelectAgentCombobox
+            v-model="conversationStore.current.assigned_user_id"
+            include-none
+            current-user-first
+            block-away-reassigning
+            @select="selectAgent"
+          >
+            <template #trigger="{ selected }">
+              <button type="button" :class="KV_ROW_CLASS">
+                <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.assignee') }}</span>
+                <span class="flex min-w-0 items-center gap-1 font-semibold">
+                  <span class="truncate">{{ selected?.label || t('globals.terms.unassigned') }}</span>
+                  <ChevronsUpDown class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </span>
+              </button>
+            </template>
+          </SelectAgentCombobox>
+
+          <SelectTeamCombobox
+            :model-value="conversationStore.current.assigned_team_id"
+            include-none
+            @select="selectTeam"
+          >
+            <template #trigger="{ selected }">
+              <button type="button" :class="KV_ROW_CLASS">
+                <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.team') }}</span>
+                <span class="flex min-w-0 items-center gap-1 font-semibold">
+                  <span class="truncate">{{ selected?.label || t('globals.terms.none') }}</span>
+                  <ChevronsUpDown class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </span>
+              </button>
+            </template>
+          </SelectTeamCombobox>
+
+          <SelectComboBox
+            v-model="conversationStore.current.priority_id"
+            :items="priorityOptions"
+            :placeholder="t('placeholders.selectPriority')"
+            type="priority"
+            @select="selectPriority"
+          >
+            <template #trigger="{ selected }">
+              <button type="button" :class="KV_ROW_CLASS">
+                <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.priority') }}</span>
+                <span class="flex min-w-0 items-center gap-1 font-semibold">
+                  <span class="truncate">{{ selected?.label || t('globals.terms.none') }}</span>
+                  <ChevronsUpDown class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </span>
+              </button>
+            </template>
+          </SelectComboBox>
+
+          <div class="flex justify-between gap-3 text-[13px]">
+            <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.channel') }}</span>
+            <span class="min-w-0 text-right font-semibold">
+              {{ conversationStore.current?.inbox_name || conversationStore.current?.inbox_channel }}
+            </span>
+          </div>
         </div>
-      </div>
-      <Accordion v-show="!editingSections" type="multiple" collapsible v-model="accordionState">
-        <AccordionItem
-          v-for="section in visibleSections"
-          :key="section.id"
-          :value="section.id"
-          class="accordion-item"
-        >
-          <AccordionTrigger class="accordion-trigger">
-            {{ section.label }}
-            <template #actions>
-              <Tooltip v-if="section.id === 'actions' && canClassify">
+      </SidebarGroup>
+
+      <SidebarGroup v-if="slaTargets.length" :title="t('conversation.sidebar.responseTarget')">
+        <div class="grid gap-[7px]">
+          <div
+            v-for="target in slaTargets"
+            :key="target.key"
+            class="flex items-center justify-between gap-3 text-[13px]"
+          >
+            <span class="shrink-0 text-muted-foreground">{{ target.label }}</span>
+            <span class="flex min-w-0 items-center justify-end gap-1.5">
+              <span class="truncate font-semibold">{{ target.time }}</span>
+              <SlaBadge
+                compact
+                :due-at="target.dueAt"
+                :actual-at="target.actualAt"
+                :key="`${target.key}-${target.dueAt}-${target.actualAt}`"
+              />
+            </span>
+          </div>
+        </div>
+      </SidebarGroup>
+
+      <SidebarGroup :title="$t('globals.terms.tag', 2)">
+        <div v-if="conversationStore.current">
+          <SelectTagCombobox
+            multiple
+            compact
+            keep-open-on-select
+            :model-value="conversationStore.current.tags || []"
+            @update:modelValue="onTagsChange"
+          >
+            <template #action>
+              <Tooltip>
                 <TooltipTrigger as-child>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
-                    class="mr-2 h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
-                    :aria-label="t('actions.aiClassify')"
-                    :disabled="isClassifying"
-                    @click="classifyConversation"
+                    class="h-7 w-7 text-muted-foreground"
+                    :aria-label="t('conversation.sidebar.suggestTags')"
+                    :disabled="isSuggestingTags"
+                    @click="suggestTags"
                   >
-                    <Loader2
-                      v-if="isClassifying"
-                      class="h-4 w-4 animate-spin"
-                      aria-hidden="true"
-                    />
-                    <Sparkles v-else class="h-4 w-4" aria-hidden="true" />
+                    <Loader2 v-if="isSuggestingTags" class="animate-spin" aria-hidden="true" />
+                    <Sparkles v-else aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>{{ t('actions.aiClassify') }}</TooltipContent>
+                <TooltipContent>{{ t('conversation.sidebar.suggestTags') }}</TooltipContent>
               </Tooltip>
             </template>
-          </AccordionTrigger>
+          </SelectTagCombobox>
+          <div v-if="tagSuggestions.length" class="mt-2 flex flex-wrap items-center gap-1">
+            <Button
+              v-for="suggestion in tagSuggestions"
+              :key="suggestion"
+              type="button"
+              variant="secondary"
+              size="xs"
+              class="max-w-full gap-1 px-2 text-xs"
+              @click="applySuggestedTag(suggestion)"
+            >
+              <Plus class="h-3 w-3" aria-hidden="true" />
+              <span class="truncate">{{ suggestion }}</span>
+            </Button>
+          </div>
+        </div>
+      </SidebarGroup>
 
-          <AccordionContent v-if="section.id === 'actions'" class="accordion-content--actions">
-            <div>
-              <SelectAgentCombobox
-                v-model="conversationStore.current.assigned_user_id"
-                include-none
-                current-user-first
-                block-away-reassigning
-                @select="selectAgent"
-              />
-            </div>
+      <SidebarGroup :title="t('conversation.sidebar.previousConvo')">
+        <PreviousConversations />
+      </SidebarGroup>
 
-            <div>
-              <SelectTeamCombobox
-                :model-value="conversationStore.current.assigned_team_id"
-                include-none
-                @select="selectTeam"
-              />
-            </div>
+      <ContextLinks />
 
-            <div>
-              <SelectComboBox
-                v-model="conversationStore.current.priority_id"
-                :items="priorityOptions"
-                :placeholder="t('placeholders.selectPriority')"
-                @select="selectPriority"
-                type="priority"
-              />
-            </div>
+      <SidebarGroup :title="t('conversation.sidebar.information')">
+        <ConversationInfo />
+      </SidebarGroup>
 
-            <div v-if="conversationStore.current">
-              <SelectTagCombobox
-                multiple
-                compact
-                keep-open-on-select
-                :model-value="conversationStore.current.tags || []"
-                @update:modelValue="onTagsChange"
-              >
-                <template #action>
-                  <Tooltip>
-                    <TooltipTrigger as-child>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        class="h-7 w-7 text-muted-foreground"
-                        :aria-label="t('conversation.sidebar.suggestTags')"
-                        :disabled="isSuggestingTags"
-                        @click="suggestTags"
-                      >
-                        <Loader2 v-if="isSuggestingTags" class="animate-spin" aria-hidden="true" />
-                        <Sparkles v-else aria-hidden="true" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{{ t('conversation.sidebar.suggestTags') }}</TooltipContent>
-                  </Tooltip>
-                </template>
-              </SelectTagCombobox>
-              <div v-if="tagSuggestions.length" class="mt-2 flex flex-wrap items-center gap-1">
-                <Button
-                  v-for="suggestion in tagSuggestions"
-                  :key="suggestion"
-                  type="button"
-                  variant="secondary"
-                  size="xs"
-                  class="max-w-full gap-1 px-2 text-xs"
-                  @click="applySuggestedTag(suggestion)"
-                >
-                  <Plus class="h-3 w-3" aria-hidden="true" />
-                  <span class="truncate">{{ suggestion }}</span>
-                </Button>
-              </div>
-            </div>
-          </AccordionContent>
+      <SidebarGroup
+        v-if="customAttributeStore.contactAttributeOptions.length > 0"
+        :title="t('conversation.sidebar.contactAttributes')"
+      >
+        <CustomAttributes
+          :loading="conversationStore.current.loading"
+          :attributes="customAttributeStore.contactAttributeOptions"
+          :customAttributes="conversationStore.current?.contact?.custom_attributes || {}"
+          @update:setattributes="updateContactCustomAttributes"
+        />
+      </SidebarGroup>
 
-          <AccordionContent v-else-if="section.id === 'information'" class="accordion-content">
-            <ConversationInfo />
-          </AccordionContent>
+      <SidebarGroup
+        v-if="conversationStore.current?.contact?.id && canReadNotes"
+        :title="$t('globals.terms.note', 2)"
+      >
+        <ContactNotes :contact-id="conversationStore.current.contact.id" compact />
+      </SidebarGroup>
 
-          <AccordionContent
-            v-else-if="section.id === 'contact_attributes'"
-            class="accordion-content"
-          >
-            <CustomAttributes
-              :loading="conversationStore.current.loading"
-              :attributes="customAttributeStore.contactAttributeOptions"
-              :customAttributes="conversationStore.current?.contact?.custom_attributes || {}"
-              @update:setattributes="updateContactCustomAttributes"
-            />
-          </AccordionContent>
-
-          <AccordionContent v-else-if="section.id === 'page_visits'" class="accordion-content">
-            <ConversationSideBarPageVisits />
-          </AccordionContent>
-
-          <AccordionContent v-else-if="section.id === 'contact_notes'" class="accordion-content">
-            <ContactNotes :contact-id="conversationStore.current.contact.id" compact />
-          </AccordionContent>
-
-          <AccordionContent
-            v-else-if="section.id === 'previous_conversations'"
-            class="accordion-content"
-          >
-            <PreviousConversations />
-          </AccordionContent>
-        </AccordionItem>
-      </Accordion>
+      <SidebarGroup
+        v-if="conversationStore.current?.inbox_channel === 'livechat'"
+        :title="t('conversation.sidebar.lastVisitedPages')"
+      >
+        <ConversationSideBarPageVisits />
+      </SidebarGroup>
     </TabsContent>
 
     <TabsContent value="copilot" class="flex-1 min-h-0 mt-0" :class="{ 'copilot-entry': copilotPointerOpened }">
@@ -214,31 +208,27 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { Sparkles, Loader2, Plus, Pencil, GripVertical } from 'lucide-vue-next'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { Sparkles, Loader2, Plus, ChevronsUpDown } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { useConversationStore } from '@/stores/conversation'
 import { useUserStore } from '@/stores/user'
 import { useAIAssistantStore } from '@/stores/aiAssistant'
 import { COPILOT_NAME } from '@/constants/copilot'
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger
-} from '@shared-ui/components/ui/accordion'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@shared-ui/components/ui/tabs'
 import ConversationInfo from './ConversationInfo.vue'
 import ConversationSideBarContact from '@/features/conversation/sidebar/ConversationSideBarContact.vue'
+import ContextLinks from '@/features/conversation/sidebar/ContextLinks.vue'
 import CopilotPanel from '@/features/conversation/sidebar/CopilotPanel.vue'
+import SidebarGroup from '@/features/conversation/sidebar/SidebarGroup.vue'
+import SlaBadge from '@/features/sla/SlaBadge.vue'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
+import { formatMessageTimestamp } from '@shared-ui/utils/datetime.js'
 import { EMITTER_EVENTS, CONVERSATION_ACTIONS } from '@/constants/emitterEvents.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { useI18n } from 'vue-i18n'
-import { useStorage, usePreferredReducedMotion } from '@vueuse/core'
-import Draggable from 'vuedraggable'
-import ReorderButtons from '@shared-ui/components/ReorderButtons.vue'
+import { useStorage } from '@vueuse/core'
 import CustomAttributes from '@/features/conversation/sidebar/CustomAttributes.vue'
 import { useCustomAttributeStore } from '@/stores/customAttributes'
 import ContactNotes from '@/features/contact/ContactNotes.vue'
@@ -253,99 +243,54 @@ import { permissions as perms } from '@/constants/permissions.js'
 import api from '@/api'
 
 const SIDEBAR_TAB_CLASS = 'h-full rounded-none border-b-2 border-transparent px-0 text-xs font-normal focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:font-medium data-[state=active]:shadow-none'
+const KV_ROW_CLASS = 'flex w-full items-center justify-between gap-3 text-left text-[13px]'
 
 const customAttributeStore = useCustomAttributeStore()
 const emitter = useEmitter()
 const conversationStore = useConversationStore()
 const userStore = useUserStore()
 const aiAssistantStore = useAIAssistantStore()
-const accordionState = useStorage('conversation-sidebar-accordion', [])
 const activeTab = useStorage('conversation-sidebar-tab', 'details')
 const copilotPointerOpened = ref(false)
-const { t } = useI18n()
+const { t, locale } = useI18n()
 customAttributeStore.fetchCustomAttributes()
 
-const sections = computed(() => [
-  { id: 'actions', label: t('globals.terms.action', 2) },
-  { id: 'information', label: t('conversation.sidebar.information') },
-  {
-    id: 'contact_attributes',
-    label: t('conversation.sidebar.contactAttributes'),
-    visible: customAttributeStore.contactAttributeOptions.length > 0
-  },
-  {
-    id: 'page_visits',
-    label: t('conversation.sidebar.lastVisitedPages'),
-    visible: conversationStore.current?.inbox_channel === 'livechat'
-  },
-  {
-    id: 'contact_notes',
-    label: t('globals.terms.note', 2),
-    visible: !!conversationStore.current?.contact?.id,
-    permitted: userStore.can('contact_notes:read')
-  },
-  { id: 'previous_conversations', label: t('globals.terms.conversation', 2) }
-])
-const sectionOrder = useStorage(
-  computed(() => `conversation-sidebar-section-order:${userStore.userID}`),
-  []
-)
-const normalizedOrder = computed(() => {
-  const ids = sections.value.map((section) => section.id)
-  const saved = Array.isArray(sectionOrder.value) ? sectionOrder.value : []
-  return [...new Set([...saved.filter((id) => ids.includes(id)), ...ids])]
+const canReadNotes = computed(() => userStore.can('contact_notes:read'))
+
+const slaTargets = computed(() => {
+  const conversation = conversationStore.current || {}
+  return [
+    {
+      key: 'first',
+      label: t('conversation.sidebar.firstResponse'),
+      dueAt: conversation.first_response_deadline_at,
+      actualAt: conversation.first_reply_at
+    },
+    {
+      key: 'next',
+      label: t('conversation.sidebar.nextResponse'),
+      dueAt: conversation.next_response_deadline_at,
+      actualAt: conversation.next_response_met_at
+    },
+    {
+      key: 'resolution',
+      label: t('conversation.sidebar.resolutionTarget'),
+      dueAt: conversation.resolution_deadline_at,
+      actualAt: conversation.resolved_at
+    }
+  ]
+    .filter((target) => target.dueAt)
+    .map((target) => ({
+      ...target,
+      time: formatMessageTimestamp(target.actualAt || target.dueAt, locale.value)
+    }))
 })
-const visibleSections = computed(() =>
-  normalizedOrder.value
-    .map((id) => sections.value.find((section) => section.id === id))
-    .filter((section) => section.visible !== false && section.permitted !== false)
-)
-const reducedMotion = usePreferredReducedMotion()
-const editingSections = ref(false)
-const sectionEditorButton = ref(null)
-const draftOrder = ref([])
-const editableSections = computed({
-  get: () =>
-    draftOrder.value
-      .map((id) => sections.value.find((section) => section.id === id))
-      .filter((section) => section && section.permitted !== false),
-  set: (reordered) => {
-    const editableIds = new Set(editableSections.value.map((section) => section.id))
-    let index = 0
-    draftOrder.value = draftOrder.value.map((id) =>
-      editableIds.has(id) ? reordered[index++].id : id
-    )
-  }
-})
-
-const toggleSectionEditor = () => {
-  if (!editingSections.value) draftOrder.value = [...normalizedOrder.value]
-  editingSections.value = !editingSections.value
-}
-
-const moveSection = (index, direction) => {
-  const reordered = [...editableSections.value]
-  const [section] = reordered.splice(index, 1)
-  reordered.splice(index + direction, 0, section)
-  editableSections.value = reordered
-}
-
-const closeSectionEditor = async () => {
-  editingSections.value = false
-  await nextTick()
-  sectionEditorButton.value?.$el?.focus()
-}
-
-const saveSectionOrder = () => {
-  sectionOrder.value = [...draftOrder.value]
-  closeSectionEditor()
-}
 
 const onTagsChange = (newTags) => {
   const conv = conversationStore.current
   if (!conv) return
   const current = conv.tags || []
-  if (newTags.length === current.length && newTags.every((t) => current.includes(t))) return
+  if (newTags.length === current.length && newTags.every((tag) => current.includes(tag))) return
   conversationStore.updateConversationTags(conv.uuid, TAG_ACTION.SET, newTags)
 }
 
@@ -515,21 +460,5 @@ const updateContactCustomAttributes = async (attributes) => {
       opacity: 0.95;
     }
   }
-}
-
-:deep(.accordion-item) {
-  @apply border-b border-border last:border-b-0;
-}
-
-:deep(.accordion-trigger) {
-  @apply rounded-none px-3 py-2.5 text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground can-hover:hover:bg-accent/30 hover:no-underline;
-}
-
-:deep(.accordion-content) {
-  @apply px-3 py-2.5;
-}
-
-:deep(.accordion-content--actions) {
-  @apply space-y-2.5 px-3 py-2.5;
 }
 </style>

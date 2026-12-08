@@ -1,20 +1,6 @@
 <template>
   <div class="space-y-3">
     <dl :class="INFO_GRID_CLASS">
-      <template v-if="conversation.inbox_name">
-        <dt class="sidebar-label">{{ $t('globals.terms.inbox', 1) }}</dt>
-        <dd :class="INFO_VALUE_CLASS">
-          <div class="flex items-start justify-end gap-1.5">
-            <component
-              :is="channelIcon"
-              class="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <span class="min-w-0">{{ conversation.inbox_name }}</span>
-          </div>
-        </dd>
-      </template>
-
       <template v-if="conversation.subject">
         <dt class="sidebar-label">{{ $t('globals.terms.subject') }}</dt>
         <dd :class="INFO_VALUE_CLASS">{{ conversation.subject }}</dd>
@@ -26,45 +12,6 @@
       <dt class="sidebar-label">{{ $t('globals.terms.initiatedAt') }}</dt>
       <dd :class="INFO_VALUE_CLASS">
         {{ conversation.created_at ? format(conversation.created_at, 'PPpp') : '-' }}
-      </dd>
-
-      <dt class="sidebar-label flex flex-wrap items-center gap-1.5">
-        <span>{{ $t('globals.terms.firstReplyAt') }}</span>
-        <SlaBadge
-          v-if="conversation.first_response_deadline_at"
-          :dueAt="conversation.first_response_deadline_at"
-          :actualAt="conversation.first_reply_at"
-          :key="`${conversation.uuid}-${conversation.first_response_deadline_at}-${conversation.first_reply_at}`"
-        />
-      </dt>
-      <dd :class="INFO_VALUE_CLASS">
-        {{ conversation.first_reply_at ? format(conversation.first_reply_at, 'PPpp') : '-' }}
-      </dd>
-
-      <dt class="sidebar-label flex flex-wrap items-center gap-1.5">
-        <span>{{ $t('globals.terms.resolvedAt') }}</span>
-        <SlaBadge
-          v-if="conversation.resolution_deadline_at"
-          :dueAt="conversation.resolution_deadline_at"
-          :actualAt="conversation.resolved_at"
-          :key="`${conversation.uuid}-${conversation.resolution_deadline_at}-${conversation.resolved_at}`"
-        />
-      </dt>
-      <dd :class="INFO_VALUE_CLASS">
-        {{ conversation.resolved_at ? format(conversation.resolved_at, 'PPpp') : '-' }}
-      </dd>
-
-      <dt class="sidebar-label flex flex-wrap items-center gap-1.5">
-        <span>{{ $t('globals.terms.lastReplyAt') }}</span>
-        <SlaBadge
-          v-if="conversation.next_response_deadline_at"
-          :dueAt="conversation.next_response_deadline_at"
-          :actualAt="conversation.next_response_met_at"
-          :key="`${conversation.uuid}-${conversation.next_response_deadline_at}-${conversation.next_response_met_at}`"
-        />
-      </dt>
-      <dd :class="INFO_VALUE_CLASS">
-        {{ conversation.last_reply_at ? format(conversation.last_reply_at, 'PPpp') : '-' }}
       </dd>
 
       <template v-if="conversation.closed_at">
@@ -131,9 +78,6 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { format } from 'date-fns'
-import { Mail } from 'lucide-vue-next'
-import { CHANNEL_ICONS } from '@main/constants/channelIcons.js'
-import SlaBadge from '@/features/sla/SlaBadge.vue'
 import { useConversationStore } from '@main/stores/conversation'
 import CustomAttributes from '@/features/conversation/sidebar/CustomAttributes.vue'
 import { useCustomAttributeStore } from '@main/stores/customAttributes'
@@ -154,7 +98,6 @@ const customAttributeStore = useCustomAttributeStore()
 const conversationStore = useConversationStore()
 const conversation = computed(() => conversationStore.current)
 
-const channelIcon = computed(() => CHANNEL_ICONS[conversation.value?.inbox_channel] || Mail)
 customAttributeStore.fetchCustomAttributes()
 
 const feedbackExpanded = ref(false)

@@ -157,10 +157,10 @@ func TestGitHubIssueWebhookDoesNotApplyOpenedStatusToAdoptedConversation(t *test
 
 func seedGitHubStatusMapping(t *testing.T, m *Manager, db *sqlx.DB, conversationUUID, state, mappedStatus string) {
 	t.Helper()
-	if err := m.insertGitHubIssue("acme/widgets", 3, conversationUUID, "https://github.com/acme/widgets/issues/3", state, 0, 0); err != nil {
+	if err := m.insertGitHubIssue("acme/widgets", "rule-a", 3, conversationUUID, "https://github.com/acme/widgets/issues/3", state, 0, 0); err != nil {
 		t.Fatalf("seeding the mapping: %v", err)
 	}
-	db.MustExec(`UPDATE integration_github_issues SET mapped_status = $1 WHERE repo = 'acme/widgets' AND issue_number = 3`, mappedStatus)
+	db.MustExec(`UPDATE integration_github_issues SET mapped_status = $1 WHERE repo = 'acme/widgets' AND rule_id = 'rule-a' AND issue_number = 3`, mappedStatus)
 }
 
 func TestGitHubIssueWebhookLabeledAppliesStatusMapping(t *testing.T) {

@@ -57,3 +57,41 @@ func TestGitHubOutboundAttrsClearOnlyOneRepository(t *testing.T) {
 		t.Fatalf("legacy github_repo = %q, want acme/b", current)
 	}
 }
+
+func TestGitHubRuleOutboundAttrsKeepRuleIssuesSeparate(t *testing.T) {
+	attrs := map[string]any{}
+	firstKey := githubOutboundAttrKey("acme/a", "rule-a")
+	secondKey := githubOutboundAttrKey("acme/a", "rule-b")
+	setGitHubPendingAttr(attrs, firstKey)
+	setGitHubPendingAttr(attrs, secondKey)
+	if !githubPendingAttr(attrs, "acme/a", "rule-a") || !githubPendingAttr(attrs, "acme/a", "rule-b") {
+		t.Fatalf("pending markers = %v, want both rules", githubPendingAttrs(attrs))
+	}
+
+	writeRuleGitHubIssueAttr(attrs, "acme/a", "rule-a", "https://github.com/acme/a/issues/1", 1)
+	clearGitHubPendingAttr(attrs, firstKey)
+	writeRuleGitHubIssueAttr(attrs, "acme/a", "rule-b", "https://github.com/acme/a/issues/2", 2)
+	clearGitHubPendingAttr(attrs, secondKey)
+
+	if got := githubRuleIssueAttrs(attrs); got[firstKey] != "https://github.com/acme/a/issues/1" || got[secondKey] != "https://github.com/acme/a/issues/2" {
+		t.Fatalf("rule issues = %v", got)
+	}
+	if url, number := firstRuleGitHubIssueAttr(attrs, "rule-b"); url != "https://github.com/acme/a/issues/2" || number != 2 {
+		t.Fatalf("rule-b issue = %q#%d", url, number)
+	}
+	if current, _ := attrs["github_repo"].(string); current != "acme/a" {
+		t.Fatalf("legacy github_repo = %q, want acme/a", current)
+	}
+	if url, _ := attrs["github_issue"].(string); url != "https://github.com/acme/a/issues/1" {
+		t.Fatalf("legacy github_issue = %q", url)
+	}
+	if repo, number := firstGitHubIssueAttr(attrs); repo != "acme/a" || number != 1 {
+		t.Fatalf("first attr = %q#%d", repo, number)
+	}
+	if issues := githubIssueAttrs(attrs); issues[firstKey] != "" || issues[secondKey] != "" {
+		t.Fatalf("legacy issues carry a rule key: %v", issues)
+	}
+	if len(githubPendingAttrs(attrs)) != 0 {
+		t.Fatalf("pending markers = %v, want none", githubPendingAttrs(attrs))
+	}
+}

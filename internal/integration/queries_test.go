@@ -2,6 +2,8 @@ package integration
 
 import (
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -47,6 +49,50 @@ func requireContains(t *testing.T, stmt, want string) {
 	}
 }
 
+func TestRuleMappingQueriesUseEveryArgument(t *testing.T) {
+	tests := []struct {
+		name  string
+		count int
+	}{
+		{name: "get-gitlab-issue-by-conversation", count: 3},
+		{name: "insert-gitlab-issue", count: 9},
+		{name: "claim-gitlab-issue", count: 5},
+		{name: "take-gitlab-claim", count: 6},
+		{name: "delete-gitlab-claim", count: 4},
+		{name: "get-github-issue", count: 2},
+		{name: "insert-github-issue", count: 8},
+		{name: "claim-github-issue", count: 6},
+		{name: "take-github-claim", count: 7},
+		{name: "update-github-issue-state", count: 5},
+		{name: "update-github-mapped-status", count: 4},
+		{name: "update-github-issue-cursors", count: 6},
+		{name: "update-github-issue-conversation", count: 5},
+		{name: "refresh-github-claim", count: 4},
+		{name: "delete-github-issue", count: 4},
+	}
+
+	placeholder := regexp.MustCompile(`\$(\d+)`)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			stmt := sqlStatement(t, tc.name)
+			numbers := placeholder.FindAllStringSubmatch(stmt, -1)
+			seen := make(map[string]bool, tc.count)
+			for _, match := range numbers {
+				seen[match[1]] = true
+			}
+			for index := 1; index <= tc.count; index++ {
+				number := strconv.Itoa(index)
+				if !seen[number] {
+					t.Fatalf("statement is missing $%s:\n%s", number, stmt)
+				}
+			}
+			if len(seen) != tc.count {
+				t.Fatalf("statement has %d distinct placeholders, want %d:\n%s", len(seen), tc.count, stmt)
+			}
+		})
+	}
+}
+
 func TestInsertGitLabIssueKeepsCursorAndFencesClaim(t *testing.T) {
 	stmt := sqlStatement(t, "insert-gitlab-issue")
 
@@ -56,7 +102,7 @@ func TestInsertGitLabIssueKeepsCursorAndFencesClaim(t *testing.T) {
 
 	// Only the attempt that owns the pending claim may turn it into a mapping.
 	requireContains(t, stmt, "integration_gitlab_issues.issue_iid = 0")
-	requireContains(t, stmt, "integration_gitlab_issues.claim_token IS NOT DISTINCT FROM NULLIF($8, '')")
+	requireContains(t, stmt, "integration_gitlab_issues.claim_token IS NOT DISTINCT FROM NULLIF($9, '')")
 
 	// The claim itself is released once the mapping exists.
 	requireContains(t, stmt, "claim_token = NULL")
@@ -64,12 +110,12 @@ func TestInsertGitLabIssueKeepsCursorAndFencesClaim(t *testing.T) {
 
 func TestGitHubMappingWritesAreFencedByClaimToken(t *testing.T) {
 	link := sqlStatement(t, "update-github-issue-conversation")
-	requireContains(t, link, "claim_token IS NOT DISTINCT FROM NULLIF($4, '')")
+	requireContains(t, link, "claim_token IS NOT DISTINCT FROM NULLIF($5, '')")
 
 	del := sqlStatement(t, "delete-github-issue")
-	requireContains(t, del, "claim_token = $3")
+	requireContains(t, del, "claim_token = $4")
 
 	refresh := sqlStatement(t, "refresh-github-claim")
 	requireContains(t, refresh, "conversation_uuid IS NULL")
-	requireContains(t, refresh, "claim_token = $3")
+	requireContains(t, refresh, "claim_token = $4")
 }

@@ -309,7 +309,7 @@ func TestGitLabIssueWebhookClosesMappedIssue(t *testing.T) {
 	m.statuses = fakeWebhookStatusStore{statuses: []smodels.Status{{ID: 4, Name: "Closed"}}}
 
 	const project = "team/project"
-	if _, err := m.insertGitLabIssue(1, conversationUUID, project, 7, "https://gitlab.test/team/project/-/issues/7", "opened", 0, ""); err != nil {
+	if _, err := m.insertGitLabIssue(1, conversationUUID, "", project, 7, "https://gitlab.test/team/project/-/issues/7", "opened", 0, ""); err != nil {
 		t.Fatalf("seeding the mapping: %v", err)
 	}
 
@@ -415,7 +415,7 @@ func TestGitLabIssueWebhookUpdateAppliesStatusMappingOnce(t *testing.T) {
 	}}
 
 	const project = "team/project"
-	if _, err := m.insertGitLabIssue(1, conversationUUID, project, 7, "https://gitlab.test/team/project/-/issues/7", "opened", 0, ""); err != nil {
+	if _, err := m.insertGitLabIssue(1, conversationUUID, "", project, 7, "https://gitlab.test/team/project/-/issues/7", "opened", 0, ""); err != nil {
 		t.Fatalf("seeding the mapping: %v", err)
 	}
 	db.MustExec(`UPDATE integration_gitlab_issues SET mapped_status = 'Open' WHERE project = $1 AND issue_iid = 7`, project)
@@ -457,7 +457,7 @@ func TestGitLabIssueWebhookMappedStatusEmptyOnlyRecords(t *testing.T) {
 	}}
 
 	const project = "team/project"
-	if _, err := m.insertGitLabIssue(1, conversationUUID, project, 7, "https://gitlab.test/team/project/-/issues/7", "opened", 0, ""); err != nil {
+	if _, err := m.insertGitLabIssue(1, conversationUUID, "", project, 7, "https://gitlab.test/team/project/-/issues/7", "opened", 0, ""); err != nil {
 		t.Fatalf("seeding the mapping: %v", err)
 	}
 
@@ -495,7 +495,7 @@ func TestGitLabIssueWebhookReopenAppliesStatusMapping(t *testing.T) {
 	}}
 
 	const project = "team/project"
-	if _, err := m.insertGitLabIssue(1, conversationUUID, project, 7, "https://gitlab.test/team/project/-/issues/7", "closed", 0, ""); err != nil {
+	if _, err := m.insertGitLabIssue(1, conversationUUID, "", project, 7, "https://gitlab.test/team/project/-/issues/7", "closed", 0, ""); err != nil {
 		t.Fatalf("seeding the mapping: %v", err)
 	}
 	db.MustExec(`UPDATE integration_gitlab_issues SET mapped_status = 'Resolved' WHERE project = $1 AND issue_iid = 7`, project)
@@ -527,7 +527,7 @@ func TestGitLabIssueWebhookReopenThenClose(t *testing.T) {
 	}}
 
 	const project = "team/project"
-	if _, err := m.insertGitLabIssue(1, conversationUUID, project, 7, "https://gitlab.test/team/project/-/issues/7", "closed", 0, ""); err != nil {
+	if _, err := m.insertGitLabIssue(1, conversationUUID, "", project, 7, "https://gitlab.test/team/project/-/issues/7", "closed", 0, ""); err != nil {
 		t.Fatalf("seeding the mapping: %v", err)
 	}
 	db.MustExec(`UPDATE integration_gitlab_issues SET mapped_status = 'Closed' WHERE project = $1 AND issue_iid = 7`, project)
@@ -578,7 +578,7 @@ func TestGitLabClosedRuleTakesPrecedenceOverCloseOnClose(t *testing.T) {
 	}}
 
 	const project = "team/project"
-	if _, err := m.insertGitLabIssue(1, conversationUUID, project, 7, "https://gitlab.test/team/project/-/issues/7", "opened", 0, ""); err != nil {
+	if _, err := m.insertGitLabIssue(1, conversationUUID, "", project, 7, "https://gitlab.test/team/project/-/issues/7", "opened", 0, ""); err != nil {
 		t.Fatalf("seeding the mapping: %v", err)
 	}
 	db.MustExec(`UPDATE integration_gitlab_issues SET mapped_status = 'Open' WHERE project = $1 AND issue_iid = 7`, project)

@@ -287,6 +287,85 @@ describe('Integrations Form Schema', () => {
   })
 })
 
+describe('Integrations outbound rules', () => {
+  const outboundForm = {
+    ...baseForm,
+    projects: ['group/a', 'group/b'],
+    api_token: 'token',
+    outbound_rules: [
+      {
+        id: 'rule-a',
+        trigger: { tags: ['vip'], statuses: [], priorities: [] },
+        target: 'group/a',
+        labels: ['bug']
+      },
+      {
+        id: 'rule-b',
+        trigger: { tags: [], statuses: ['Open'], priorities: [] },
+        target: 'group/b',
+        labels: []
+      }
+    ]
+  }
+
+  test('validates each rule trigger and target', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
+    const result = schema.safeParse({
+      ...outboundForm,
+      outbound_rules: [
+        { ...outboundForm.outbound_rules[0], trigger: { tags: [], statuses: [], priorities: [] }, target: '' },
+        { ...outboundForm.outbound_rules[1], target: 'group/outside' }
+      ]
+    })
+    expect(result.success).toBe(false)
+    expect(issuePaths(result)).toEqual(
+      expect.arrayContaining(['outbound_rules', 'outbound_rules'])
+    )
+  })
+
+  test('allows an outbound target outside the shared scope', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
+    const result = schema.safeParse({
+      ...baseForm,
+      projects: ['group/a'],
+      api_token: 'token',
+      outbound_rules: [
+        {
+          id: 'rule-b',
+          trigger: { tags: ['vip'], statuses: [], priorities: [] },
+          target: 'group/b',
+          labels: []
+        }
+      ]
+    })
+    expect(result.success).toBe(true)
+  })
+
+  test('sends the rules and keeps a legacy rule only when the list is empty', () => {
+    const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
+    const parsed = schema.parse(outboundForm)
+    expect(buildIntegrationPayload(parsed, 'gitlab').outbound_rules).toEqual(
+      outboundForm.outbound_rules
+    )
+
+    const legacy = schema.parse({
+      ...outboundForm,
+      outbound_rules: [],
+      trigger: { tags: ['support'], statuses: [], priorities: [] },
+      outbound_project: 'group/a',
+      labels: ['support']
+    })
+    expect(buildIntegrationPayload(legacy, 'gitlab').outbound_rules).toEqual([
+      {
+        id: '',
+        trigger: { tags: ['support'], statuses: [], priorities: [] },
+        target: 'group/a',
+        labels: ['support']
+      }
+    ])
+  })
+})
+
 describe('Integrations Form Schema gap fill', () => {
   test('rejects a zero SLA warning lead time but accepts an empty one', () => {
     const schema = createFormSchema(mockT, { provider: 'gitlab', isNew: false })

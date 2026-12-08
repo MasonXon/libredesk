@@ -161,7 +161,7 @@ func (m *Manager) importGitLabIssue(ctx context.Context, cfg Config, gl *gitlabC
 			m.lo.Error("error initialising GitLab note cursor", "project", project, "issue_iid", issue.IID, "error", err)
 			return
 		}
-		linked, err := m.insertGitLabIssue(cfg.ID, conversationUUID, project, issue.IID, issue.WebURL, issue.State, lastNoteID, "")
+		linked, err := m.insertGitLabIssue(cfg.ID, conversationUUID, cfg.RuleID, project, issue.IID, issue.WebURL, issue.State, lastNoteID, "")
 		if err != nil {
 			m.lo.Error("error storing GitLab issue mapping", "conversation_uuid", conversationUUID, "issue_iid", issue.IID, "error", err)
 			return
@@ -240,7 +240,7 @@ func (m *Manager) importGitLabIssue(ctx context.Context, cfg Config, gl *gitlabC
 		return
 	}
 
-	linked, err := m.insertGitLabIssue(cfg.ID, conversationUUID, project, issue.IID, issue.WebURL, issue.State, 0, "")
+	linked, err := m.insertGitLabIssue(cfg.ID, conversationUUID, cfg.RuleID, project, issue.IID, issue.WebURL, issue.State, 0, "")
 	if err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			m.lo.Warn("GitLab issue is already mapped to another conversation, removing the new conversation",

@@ -42,6 +42,7 @@ const DIRECTION_FIELDS = [
   'opened_status',
   'status_map',
   'trigger',
+  'outbound_rules',
   'labels',
   'sla_warn_mode',
   'sla_warn_before'
@@ -69,6 +70,19 @@ const redactionRuleSchema = z.object({
   pattern: z.string().default(''),
   replacement: z.string().default(''),
   enabled: z.boolean().default(true)
+})
+
+const outboundRuleSchema = z.object({
+  id: z.string().default(''),
+  trigger: z
+    .object({
+      tags: z.array(z.string()).default([]),
+      statuses: z.array(z.string()).default([]),
+      priorities: z.array(z.string()).default([])
+    })
+    .default(EMPTY_TRIGGER),
+  target: z.string().trim().default(''),
+  labels: z.array(z.string()).default([])
 })
 
 export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuses = [] } = {}) => {
@@ -131,6 +145,7 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
           priorities: z.array(z.string()).default([])
         })
         .default(EMPTY_TRIGGER),
+      outbound_rules: z.array(outboundRuleSchema).default([]),
       outbound_project: z.string().trim().default(''),
       outbound_repository: z.string().trim().default(''),
       repositories: z.array(z.string()).default([]),
@@ -223,7 +238,7 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
             message: requiredMessage(t, 'admin.integrations.sync.projects')
           })
         }
-        validateOutboundTarget(values, 'outbound_project', ctx, t)
+      validateOutboundRules(values, 'gitlab', ctx, t)
         return
       }
 
@@ -234,7 +249,7 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
           message: requiredMessage(t, 'admin.integrations.sync.repositories')
         })
       }
-      validateOutboundTarget(values, 'outbound_repository', ctx, t)
+      validateOutboundRules(values, 'github', ctx, t)
     })
 }
 
@@ -319,34 +334,62 @@ const validateRedactionRules = (rules, ctx, t) => {
   }
 }
 
-const validateOutboundTarget = (values, field, ctx, t) => {
+const validateOutboundRules = (values, provider, ctx, t) => {
   if (values.sync_direction !== 'outbound') return
 
-  const trigger = values.trigger || EMPTY_TRIGGER
-  const hasTrigger = [trigger.tags, trigger.statuses, trigger.priorities].some(
-    (dimension) => (dimension || []).length > 0
-  )
-  if (!hasTrigger) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['trigger'],
-      message: t('admin.integrations.outbound.trigger.required')
-    })
-  }
+  const targetField = provider === 'gitlab' ? 'outbound_project' : 'outbound_repository'
+  const rules = values.outbound_rules.length
+    ? values.outbound_rules
+    : legacyOutboundRules(values)
+  if (rules.length === 0) return
+  for (const [index, rule] of rules.entries()) {
+    const trigger = rule.trigger || EMPTY_TRIGGER
+    const hasTrigger = [trigger.tags, trigger.statuses, trigger.priorities].some(
+      (dimension) => (dimension || []).length > 0
+    )
+    if (!hasTrigger) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: values.outbound_rules.length ? ['outbound_rules', index, 'trigger'] : ['trigger'],
+        message: t('admin.integrations.outbound.rules.triggerRequired')
+      })
+    }
 
-  if (!values[field]) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: [field],
-      message: t('admin.integrations.outbound.target.required')
-    })
+    if (!rule.target) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: values.outbound_rules.length ? ['outbound_rules', index, 'target'] : [targetField],
+        message: t('admin.integrations.outbound.rules.targetRequired')
+      })
+    }
   }
+}
+
+const legacyOutboundRules = (values) => {
+  const target = values.outbound_project || values.outbound_repository
+  if (!target && !values.trigger?.tags?.length && !values.trigger?.statuses?.length && !values.trigger?.priorities?.length) {
+    return []
+  }
+  return [{ trigger: values.trigger, target, labels: values.labels }]
 }
 
 export const buildIntegrationPayload = (values, provider) => {
   const payload = { provider }
   for (const field of [...SHARED_FIELDS, ...DIRECTION_FIELDS, ...PROVIDER_FIELDS[provider]]) {
     payload[field] = values[field] ?? (ARRAY_FIELDS.has(field) ? [] : null)
+  }
+  const submittedRules = values.outbound_rules || []
+  payload.outbound_rules = submittedRules.map((rule) => ({
+    id: rule.id || '',
+    trigger: rule.trigger || EMPTY_TRIGGER,
+    target: rule.target,
+    labels: rule.labels || []
+  }))
+  if (submittedRules.length === 0) {
+    const legacy = legacyOutboundRules(values)
+    if (legacy.length > 0) {
+      payload.outbound_rules = legacy.map((rule) => ({ id: '', ...rule }))
+    }
   }
   payload.inbound_enabled = values.sync_direction === 'inbound'
   payload.outbound_enabled = values.sync_direction === 'outbound'

@@ -33,12 +33,14 @@ type Config struct {
 	Provider string
 	Name     string
 
-	RootURL      string
-	SyncInterval time.Duration
-	Enabled      bool
-	InboxID      int
-	Trigger      triggerConfig
-	StatusMap    []statusRule
+	RootURL       string
+	SyncInterval  time.Duration
+	Enabled       bool
+	InboxID       int
+	Trigger       triggerConfig
+	StatusMap     []statusRule
+	RuleID        string
+	OutboundRules []outboundRule
 
 	MailCustomer  bool
 	CloseOnClose  bool
@@ -96,6 +98,14 @@ type triggerConfig struct {
 	Priorities []string `json:"priorities,omitempty"`
 }
 
+// outboundRule is one independent push target inside an integration.
+type outboundRule struct {
+	ID      string        `json:"id,omitempty"`
+	Trigger triggerConfig `json:"trigger"`
+	Target  string        `json:"target"`
+	Labels  []string      `json:"labels,omitempty"`
+}
+
 // statusRule maps an issue state and label to a conversation status. Rules are
 // evaluated in order and the first match wins.
 type statusRule struct {
@@ -128,6 +138,7 @@ type gitlabConfig struct {
 	OutboundProject string         `json:"outbound_project,omitempty"`
 	StatusMap       []statusRule   `json:"status_map,omitempty"`
 	Trigger         *triggerConfig `json:"trigger,omitempty"`
+	OutboundRules   []outboundRule `json:"outbound_rules,omitempty"`
 	// RedactionPrompt replaces the built-in AI redaction prompt.
 	RedactionPrompt string `json:"redaction_prompt,omitempty"`
 	// The field has no omitempty so an explicit empty list stays empty instead
@@ -151,6 +162,7 @@ type githubConfig struct {
 	OutboundRepository string          `json:"outbound_repository,omitempty"`
 	StatusMap          []statusRule    `json:"status_map,omitempty"`
 	Trigger            *triggerConfig  `json:"trigger,omitempty"`
+	OutboundRules      []outboundRule  `json:"outbound_rules,omitempty"`
 	RedactionPrompt    string          `json:"redaction_prompt,omitempty"`
 	RedactionRules     []RedactionRule `json:"redaction_rules"`
 	TLSInsecure        bool            `json:"tls_insecure"`
@@ -253,6 +265,7 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.OpenedStatus = providerCfg.OpenedStatus
 		cfg.StatusMap = providerCfg.StatusMap
 		cfg.Trigger = triggerFromConfig(providerCfg.Trigger, providerCfg.TriggerTag)
+		cfg.OutboundRules = providerCfg.OutboundRules
 		cfg.RedactionPrompt = providerCfg.RedactionPrompt
 		cfg.RedactionRules = providerCfg.RedactionRules
 	case providerGitHub:
@@ -279,6 +292,7 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.OpenedStatus = providerCfg.OpenedStatus
 		cfg.StatusMap = providerCfg.StatusMap
 		cfg.Trigger = triggerFromConfig(providerCfg.Trigger, providerCfg.TriggerTag)
+		cfg.OutboundRules = providerCfg.OutboundRules
 		cfg.RedactionPrompt = providerCfg.RedactionPrompt
 		cfg.RedactionRules = providerCfg.RedactionRules
 	default:
@@ -324,6 +338,65 @@ func (cfg Config) gitLabOutboundProject() string {
 		return cfg.GitLabProjects[0]
 	}
 	return ""
+}
+
+// The empty legacy rule id matches mappings written before outbound rules.
+func (cfg Config) outboundRulesEffective() []outboundRule {
+	if len(cfg.OutboundRules) > 0 {
+		return cfg.OutboundRules
+	}
+	legacy := outboundRule{Trigger: cfg.Trigger}
+	switch cfg.Provider {
+	case providerGitLab:
+		legacy.Target = cfg.gitLabOutboundProject()
+		legacy.Labels = cfg.GitLabLabels
+	case providerGitHub:
+		legacy.Target = cfg.gitHubOutboundRepository()
+		legacy.Labels = cfg.GitHubLabels
+	}
+	legacy.Labels = nonNil(legacy.Labels)
+	return []outboundRule{legacy}
+}
+
+// Validation runs before config is flattened, so it reads provider rules here.
+func (cfg gitlabConfig) outboundRulesEffective() []outboundRule {
+	if len(cfg.OutboundRules) > 0 {
+		return cfg.OutboundRules
+	}
+	trigger := triggerFromConfig(cfg.Trigger, cfg.TriggerTag)
+	return []outboundRule{{
+		Trigger: trigger,
+		Target:  strings.TrimSpace(cfg.OutboundProject),
+		Labels:  nonNil(cfg.Labels),
+	}}
+}
+
+func (cfg githubConfig) outboundRulesEffective() []outboundRule {
+	if len(cfg.OutboundRules) > 0 {
+		return cfg.OutboundRules
+	}
+	trigger := triggerFromConfig(cfg.Trigger, cfg.TriggerTag)
+	return []outboundRule{{
+		Trigger: trigger,
+		Target:  strings.TrimSpace(cfg.OutboundRepository),
+		Labels:  nonNil(cfg.Labels),
+	}}
+}
+
+// Status mapping and redaction stay instance-level while the target narrows.
+func (cfg Config) forRule(rule outboundRule) Config {
+	ruleCfg := cfg
+	ruleCfg.RuleID = rule.ID
+	ruleCfg.Trigger = rule.Trigger
+	switch cfg.Provider {
+	case providerGitLab:
+		ruleCfg.GitLabLabels = nonNil(rule.Labels)
+		ruleCfg.GitLabOutboundProject = rule.Target
+	case providerGitHub:
+		ruleCfg.GitHubLabels = nonNil(rule.Labels)
+		ruleCfg.GitHubOutboundRepository = rule.Target
+	}
+	return ruleCfg
 }
 
 func (cfg Config) gitHubOutboundRepository() string {

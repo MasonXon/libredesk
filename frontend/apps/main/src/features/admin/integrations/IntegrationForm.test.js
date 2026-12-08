@@ -238,27 +238,24 @@ describe('IntegrationForm directions', () => {
     await settle()
 
     expect(root.textContent).toContain('admin.integrations.direction.outbound')
-    expect(root.textContent).toContain('admin.integrations.outbound.trigger')
-    expect(root.textContent).toContain('admin.integrations.outbound.trigger.tags')
-    expect(root.textContent).toContain('admin.integrations.outbound.trigger.statuses')
-    expect(root.textContent).toContain('admin.integrations.outbound.trigger.priorities')
-    expect(root.textContent).toContain('admin.integrations.outbound.target')
-    expect(root.textContent).toContain('admin.integrations.outbound.labels')
+    expect(root.textContent).toContain('admin.integrations.outbound.rules')
+    expect(root.querySelector('[data-testid="add-outbound-rule"]')).not.toBeNull()
     expect(root.textContent).toContain('admin.integrations.slaWarnMode')
     expect(root.textContent).not.toContain('admin.integrations.inboxId')
     expect(root.textContent).not.toContain('admin.integrations.inbound.labels')
     expect(root.textContent).not.toContain('admin.integrations.sync.projects')
   })
 
-  it('renders the outbound target as free text without the shared scope', () => {
+  it('renders outbound rule targets as free text without the shared scope', () => {
     const root = mountForm(createForm({
       sync_direction: 'outbound',
+      outbound_rules: [{ trigger: { tags: [], statuses: [], priorities: [] }, target: 'group/project', labels: [] }],
       redaction_enabled: false,
       close_on_close: false,
       sla_warn_mode: 'fixed'
     }))
 
-    expect(root.textContent).toContain('admin.integrations.outbound.target')
+    expect(root.querySelectorAll('[data-testid="outbound-rule"]')).toHaveLength(1)
     expect(root.textContent).not.toContain('admin.integrations.sync.projects')
     expect(root.querySelector('input[placeholder="group/project"]')).not.toBeNull()
   })
@@ -267,6 +264,7 @@ describe('IntegrationForm directions', () => {
     const root = mountForm(
       createForm({
         sync_direction: 'outbound',
+        outbound_rules: [{ trigger: { tags: [], statuses: [], priorities: [] }, target: 'owner/repo', labels: [] }],
         redaction_enabled: false,
         close_on_close: false,
         sla_warn_mode: 'fixed'
@@ -314,6 +312,41 @@ describe('IntegrationForm directions', () => {
 
     expect(root.textContent).toContain('admin.integrations.github.baseURL')
     expect(root.textContent).toContain('admin.integrations.mailCustomer')
+  })
+})
+
+describe('IntegrationForm outbound rules', () => {
+  const outboundValues = {
+    sync_direction: 'outbound',
+    redaction_enabled: false,
+    close_on_close: false,
+    sla_warn_mode: 'fixed',
+    outbound_rules: [
+      { trigger: { tags: ['vip'], statuses: [], priorities: [] }, target: 'group/a', labels: ['bug'] },
+      { trigger: { tags: [], statuses: ['Open'], priorities: [] }, target: 'group/b', labels: [] }
+    ]
+  }
+
+  it('renders one card per outbound rule', () => {
+    const root = mountForm(createForm(outboundValues))
+    expect(root.querySelectorAll('[data-testid="outbound-rule"]')).toHaveLength(2)
+    expect(root.textContent).toContain('admin.integrations.outbound.trigger.tags')
+    expect(root.textContent).toContain('admin.integrations.outbound.target')
+  })
+
+  it('adds and removes rules through the form', () => {
+    const form = createForm(outboundValues)
+    const root = mountForm(form)
+
+    root.querySelector('[data-testid="add-outbound-rule"]').click()
+    expect(form.setFieldValue).toHaveBeenCalledWith('outbound_rules', [
+      ...outboundValues.outbound_rules,
+      { trigger: { tags: [], statuses: [], priorities: [] }, target: '', labels: [] }
+    ])
+
+    form.setFieldValue.mockClear()
+    root.querySelectorAll('[data-testid="remove-outbound-rule"]')[0].click()
+    expect(form.setFieldValue).toHaveBeenCalledWith('outbound_rules', [outboundValues.outbound_rules[1]])
   })
 })
 

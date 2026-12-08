@@ -69,10 +69,10 @@
       <div class="relative min-h-full">
         <Spinner v-if="isLoading" />
         <div
-          class="space-y-4"
+          class="space-y-2.5"
           :class="{ 'opacity-50 transition-opacity duration-300': isLoading }"
         >
-          <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div class="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
             <div
               v-for="key in ['open', 'awaiting_response', 'unassigned', 'pending']"
               :key="key"
@@ -87,7 +87,7 @@
             </div>
           </div>
 
-          <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+          <section class="rounded-xl border border-border bg-card p-4">
             <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {{ $t('report.agentStatus') }}
             </h2>
@@ -110,8 +110,8 @@
             </div>
           </section>
 
-          <div class="grid gap-4 xl:grid-cols-2">
-            <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+          <div class="grid gap-2.5 xl:grid-cols-2">
+            <section class="rounded-xl border border-border bg-card p-4">
               <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 {{ $t('report.csat.cardTitle') }}
               </h2>
@@ -133,7 +133,7 @@
               </div>
             </section>
 
-            <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+            <section class="rounded-xl border border-border bg-card p-4">
               <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 {{ $t('report.messages.cardTitle') }}
               </h2>
@@ -166,7 +166,7 @@
             </section>
           </div>
 
-          <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+          <section class="rounded-xl border border-border bg-card p-4">
             <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {{ $t('report.sla.cardTitle') }}
             </h2>
@@ -263,7 +263,7 @@
             </div>
           </section>
 
-          <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+          <section class="rounded-xl border border-border bg-card p-4">
             <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {{ $t('report.tags.cardTitle') }}
             </h2>
@@ -302,7 +302,7 @@
             </div>
           </section>
 
-          <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+          <section class="rounded-xl border border-border bg-card p-4">
             <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {{ $t('report.chart.title') }}
             </h2>

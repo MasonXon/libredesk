@@ -31,7 +31,7 @@
 
     <div
       v-if="$slots.actions || actionLabel"
-      class="flex min-w-0 max-w-full shrink-0 flex-wrap items-center justify-end gap-2"
+      class="flex min-h-8 min-w-0 max-w-full shrink-0 flex-wrap items-center justify-end gap-2"
     >
       <slot name="actions" />
       <Button

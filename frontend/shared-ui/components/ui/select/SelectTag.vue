@@ -13,7 +13,7 @@
       class="min-w-0"
       :class="
         compact
-          ? `max-w-[calc(100%-4rem)] min-h-[18px] gap-1 rounded-[5px] border px-1.5 py-px text-[11px] leading-none ${tagToneClass(tagValue)}`
+          ? `max-w-[calc(100%-4rem)] min-h-[18px] gap-1 rounded-xl border px-1.5 py-px text-[11px] leading-none ${tagToneClass(tagValue)}`
           : ''
       "
     >

@@ -44,7 +44,7 @@
               {{ titleText }}
             </p>
             <span
-              class="inline-flex min-h-5 max-w-[96px] shrink-0 items-center justify-center truncate rounded-[5px] px-[7px] text-[11px] font-semibold leading-5"
+              class="inline-flex min-h-5 max-w-[96px] shrink-0 items-center justify-center truncate rounded-xl px-[7px] text-[11px] font-semibold leading-5"
               :class="
                 isCurrent
                   ? 'bg-primary text-primary-foreground'

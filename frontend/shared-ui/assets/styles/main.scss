@@ -423,7 +423,7 @@
 
 // Scrollbar start
 * {
-  scrollbar-width: auto;
+  scrollbar-width: thin;
   scrollbar-color: hsl(var(--border)) transparent;
 }
 
@@ -442,8 +442,8 @@
   }
 
   *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 4px;
+    height: 4px;
   }
 
   *::-webkit-scrollbar-track {
@@ -451,8 +451,8 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background: hsl(var(--border));
-    border-radius: 3px;
+    background: hsl(var(--border-strong));
+    border-radius: 2px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
@@ -468,17 +468,6 @@
   }
 }
 // Scrollbar end
-
-// Keeps an element scrollable without showing the bar.
-.no-scrollbar {
-  scrollbar-width: none;
-
-  &::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-}
 
 .show-quoted-text {
   blockquote {

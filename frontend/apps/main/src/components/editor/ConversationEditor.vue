@@ -120,5 +120,10 @@ defineExpose({ focus, extractMentions })
 /* The composer starts shorter than the article editor and grows with the draft. */
 :deep(.tiptap.ProseMirror) {
   min-height: 48px;
+  font-size: 13px;
+}
+
+:deep(.tiptap p.is-editor-empty:first-child::before) {
+  font-size: 13px;
 }
 </style>

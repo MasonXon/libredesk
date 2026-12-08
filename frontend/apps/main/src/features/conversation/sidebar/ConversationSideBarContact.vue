@@ -28,7 +28,7 @@
         {{ conversation.contact.email }}
       </span>
       <span v-else class="truncate text-[13px] text-muted-foreground">
-        {{ t('conversation.sidebar.notAvailable') }}
+        {{ t('conversation.sidebar.emailNotAvailable') }}
       </span>
       <CopyButton
         v-if="conversation?.contact?.email"
@@ -60,7 +60,7 @@ const userStore = useUserStore()
 
 const phoneNumber = computed(() => {
   const countryCodeValue = conversation.value?.contact?.phone_number_country_code || ''
-  const number = conversation.value?.contact?.phone_number || t('conversation.sidebar.notAvailable')
+  const number = conversation.value?.contact?.phone_number || t('conversation.sidebar.phoneNotAvailable')
   if (!countryCodeValue) return number
 
   const country = countries.find((c) => c.iso_2 === countryCodeValue)

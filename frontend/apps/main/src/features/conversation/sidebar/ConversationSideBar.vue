@@ -7,7 +7,7 @@
       </TabsList>
     </div>
 
-    <TabsContent value="details" class="no-scrollbar mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain">
+    <TabsContent value="details" class="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <ConversationSideBarContact />
 
       <SidebarGroup :title="$t('globals.terms.conversation', 2)">
@@ -206,19 +206,40 @@
 
       <SidebarGroup :title="t('conversation.sidebar.previousConvo')">
         <template #action>
+          <div v-if="historySearchOpen" class="relative min-w-0 flex-1">
+            <Search
+              class="pointer-events-none absolute left-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              ref="historySearchInput"
+              v-model="historySearchTerm"
+              :placeholder="t('conversation.search')"
+              class="h-6 pl-6 pr-6 text-[13px]"
+              @keydown.esc="closeHistorySearch"
+            />
+            <button
+              type="button"
+              class="absolute right-1 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+              :aria-label="t('globals.messages.close')"
+              @click="closeHistorySearch"
+            >
+              <X class="size-3" aria-hidden="true" />
+            </button>
+          </div>
           <Button
-            v-if="(conversationStore.current?.previous_conversations?.length || 0) > 0"
+            v-else-if="(conversationStore.current?.previous_conversations?.length || 0) > 0"
             type="button"
             variant="ghost"
             size="icon"
             class="h-6 w-6 text-muted-foreground hover:text-foreground"
             :aria-label="t('conversation.search')"
-            @click="historyPanel?.openSearch()"
+            @click="openHistorySearch"
           >
             <Search class="size-3.5" aria-hidden="true" />
           </Button>
         </template>
-        <PreviousConversations ref="historyPanel" />
+        <PreviousConversations :search-term="historySearchTerm" />
       </SidebarGroup>
 
       <SidebarGroup
@@ -249,9 +270,10 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { Search, Sparkles, Loader2, Plus, ChevronsUpDown, ChevronDown } from 'lucide-vue-next'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { Search, X, Sparkles, Loader2, Plus, ChevronsUpDown, ChevronDown } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
+import { Input } from '@shared-ui/components/ui/input'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -303,7 +325,19 @@ const aiAssistantStore = useAIAssistantStore()
 const activeTab = useStorage('conversation-sidebar-tab', 'details')
 const copilotPointerOpened = ref(false)
 const notesPanel = ref(null)
-const historyPanel = ref(null)
+const historySearchOpen = ref(false)
+const historySearchTerm = ref('')
+const historySearchInput = ref(null)
+
+const openHistorySearch = () => {
+  historySearchOpen.value = true
+  nextTick(() => historySearchInput.value?.$el?.focus())
+}
+
+const closeHistorySearch = () => {
+  historySearchOpen.value = false
+  historySearchTerm.value = ''
+}
 const { t, locale } = useI18n()
 customAttributeStore.fetchCustomAttributes()
 

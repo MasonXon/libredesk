@@ -138,25 +138,6 @@
         </Collapsible>
       </template>
 
-      <template v-else-if="section === 'contacts'">
-        <p class="app-nav-label">{{ t('globals.terms.contact', 2) }}</p>
-        <router-link
-          v-for="item in contactNavItems"
-          :key="item.titleKey"
-          :to="item.href"
-          class="app-nav-item"
-          :aria-current="isPathActive(item.href) ? 'page' : undefined"
-        >
-          <component
-            :is="navIconMap[item.icon]"
-            v-if="item.icon"
-            class="size-[18px] shrink-0"
-            aria-hidden="true"
-          />
-          <span class="truncate">{{ t(item.allLabelKey || item.titleKey) }}</span>
-        </router-link>
-      </template>
-
       <template v-else-if="section === 'admin'">
         <div v-for="item in filteredAdminNavItems" :key="item.titleKey">
           <Collapsible
@@ -269,11 +250,7 @@ import { useSidebar } from '@shared-ui/components/ui/sidebar'
 import BetaBadge from '@main/components/BetaBadge.vue'
 import { navIconMap } from '@main/constants/navIcons'
 import { permissions } from '@main/constants/permissions'
-import {
-  accountNavItems,
-  adminNavItems,
-  contactNavItems
-} from '@main/constants/navigation'
+import { accountNavItems, adminNavItems } from '@main/constants/navigation'
 import { filterNavItems } from '@main/utils/nav-permissions'
 import { useInboxNavigation } from '@main/composables/useInboxNavigation'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -316,7 +293,8 @@ const hasInboxExtras = computed(() =>
 const section = computed(() => {
   if (props.forceSection) return props.forceSection
   if (route.path.startsWith('/inboxes')) return hasInboxExtras.value ? 'inbox' : null
-  if (route.path.startsWith('/contacts')) return 'contacts'
+  // Contacts has a single view; the primary nav item is the only entry.
+  if (route.path.startsWith('/contacts')) return null
   // Settings navigation lives in the settings page's own column, not the app sidebar.
   if (route.path.startsWith('/admin')) return null
   // Reports has a single view; the primary nav item is the only entry.

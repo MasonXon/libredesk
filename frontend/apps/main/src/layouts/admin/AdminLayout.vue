@@ -7,7 +7,7 @@
         :aria-label="$t('globals.terms.settings')"
       >
         <div class="shrink-0 border-b border-border px-3.5 py-2.5">
-          <h2 class="text-[15px] font-semibold tracking-[-0.01em]">
+          <h2 class="text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">
             {{ $t('globals.terms.settings') }}
           </h2>
         </div>
@@ -17,15 +17,16 @@
       </aside>
 
       <div class="admin-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
-        <div class="admin-content min-h-full">
+        <div class="admin-content h-full min-h-full">
           <div class="flex min-h-full flex-col">
-            <div
-              class="flex flex-grow flex-col items-center justify-center"
-              v-if="$route.name === 'admin'"
-            >
-              <div>{{ $t('admin.empty') }}</div>
+            <div class="flex flex-grow flex-col" v-if="$route.name === 'admin'">
+              <div
+                class="flex min-h-32 w-full flex-grow items-center justify-center rounded-xl border border-border bg-card px-6"
+              >
+                <p class="text-sm text-muted-foreground">{{ $t('admin.empty') }}</p>
+              </div>
             </div>
-            <div class="flex flex-grow flex-col">
+            <div v-else class="flex flex-grow flex-col">
               <router-view />
             </div>
           </div>

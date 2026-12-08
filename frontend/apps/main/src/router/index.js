@@ -36,7 +36,7 @@ const routes = [
         path: 'contacts',
         name: 'contacts',
         component: () => import('@main/views/contact/ContactsView.vue'),
-        meta: { titleKey: 'contact.allContacts' }
+        meta: { titleKey: 'contact.allContacts', hidePageHeader: true }
       },
       {
         path: 'contacts/:id',
@@ -205,7 +205,7 @@ const routes = [
         path: '/admin',
         name: 'admin',
         component: () => import('@main/layouts/admin/AdminLayout.vue'),
-        meta: { titleKey: 'globals.terms.admin', hidePageHeader: true },
+        meta: { titleKey: 'globals.terms.settings', hidePageHeader: true },
         children: [
           {
             path: 'custom-attributes',

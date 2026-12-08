@@ -30,26 +30,24 @@
           </template>
           <Separator orientation="vertical" class="mx-1 hidden h-6 sm:block" />
           <div class="flex flex-wrap items-center gap-1">
-            <Button
+            <button
               v-for="option in rangeOptions"
               :key="option"
-              size="sm"
-              class="h-8"
-              :variant="!isCustom && range === option ? 'default' : 'outline'"
+              type="button"
+              :class="[CHIP_CLASS, !isCustom && range === option ? CHIP_ACTIVE_CLASS : CHIP_IDLE_CLASS]"
               :disabled="isLoading"
               @click="selectRange(option)"
             >
               {{ $t('globals.messages.nDays', { days: option }) }}
-            </Button>
-            <Button
-              size="sm"
-              class="h-8"
-              :variant="isCustom ? 'default' : 'outline'"
+            </button>
+            <button
+              type="button"
+              :class="[CHIP_CLASS, isCustom ? CHIP_ACTIVE_CLASS : CHIP_IDLE_CLASS]"
               :disabled="isLoading"
               @click="enableCustom"
             >
               {{ $t('globals.terms.custom') }}
-            </Button>
+            </button>
             <Input
               v-if="isCustom"
               v-model="customDays"
@@ -57,7 +55,7 @@
               type="number"
               min="1"
               max="365"
-              class="h-8 w-20"
+              class="h-[26px] w-20"
               :disabled="isLoading"
               @blur="applyCustom"
               @keyup.enter="applyCustom"
@@ -333,6 +331,12 @@ import { Input } from '@shared-ui/components/ui/input'
 import { Separator } from '@shared-ui/components/ui/separator'
 import { useI18n } from 'vue-i18n'
 import api from '@main/api'
+
+const CHIP_CLASS =
+  'inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50'
+const CHIP_ACTIVE_CLASS = 'border-primary-border bg-primary-soft text-primary-hover'
+const CHIP_IDLE_CLASS =
+  'border-transparent text-muted-foreground can-hover:hover:bg-surface-2 can-hover:hover:text-ink'
 
 const emitter = useEmitter()
 const { t } = useI18n()

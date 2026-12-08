@@ -1,11 +1,12 @@
 <template>
-  <div class="min-h-full flex flex-col">
+  <div class="flex min-h-full flex-col">
     <!-- Main Content Area -->
-    <div class="flex flex-wrap gap-4 pb-4">
-      <div class="flex flex-wrap items-center gap-3 mb-4 w-full">
+    <div class="pb-4">
+      <div class="mb-2.5 flex w-full flex-wrap items-center gap-2.5">
         <!-- Search Input -->
         <SearchInput
-          class="min-w-0 flex-1 max-w-sm"
+          class="min-w-0 max-w-sm flex-1"
+          input-class="h-8"
           v-model="searchTerm"
           :placeholder="$t('globals.messages.searchByNameEmailOrPhone')"
           :clear-label="$t('globals.messages.clearSearch')"
@@ -19,10 +20,10 @@
               type="button"
               variant="outline"
               size="icon"
-              class="size-9"
+              class="size-8"
               :aria-label="$t('globals.messages.sortBy')"
             >
-              <ArrowDownWideNarrow size="18" class="text-muted-foreground cursor-pointer" />
+              <ArrowDownWideNarrow size="16" class="text-muted-foreground cursor-pointer" />
             </Button>
           </PopoverTrigger>
           <PopoverContent class="w-[200px] p-4 flex flex-col gap-4">
@@ -52,76 +53,76 @@
           </PopoverContent>
         </Popover>
 
-        <Button
-          v-if="userStore.can('contacts:write')"
-          type="button"
-          size="sm"
-          class="flex items-center h-8 ml-auto"
-          @click="showCreateDialog = true"
-        >
-          {{ $t('contact.new') }}
-        </Button>
       </div>
 
       <!-- Loading State -->
-      <div v-if="loading" class="flex flex-col gap-4 w-full">
-        <Card v-for="i in perPage" :key="i" class="p-4 flex-shrink-0">
-          <div class="flex items-center gap-4">
-            <Skeleton class="h-10 w-10 rounded-full" />
-            <div class="space-y-2">
-              <Skeleton class="h-3 w-[160px]" />
-              <Skeleton class="h-3 w-[140px]" />
-            </div>
+      <div
+        v-if="loading"
+        class="w-full divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
+      >
+        <div v-for="i in perPage" :key="i" class="flex items-center gap-3 px-4 py-3">
+          <Skeleton class="size-8 rounded-full" />
+          <div class="space-y-1.5">
+            <Skeleton class="h-3 w-[160px]" />
+            <Skeleton class="h-3 w-[140px]" />
           </div>
-        </Card>
+        </div>
       </div>
 
       <!-- Loaded State -->
       <template v-else>
-        <router-link
-          v-for="contact in contacts"
-          :key="contact.id"
-          :to="{ name: 'contact-detail', params: { id: contact.id } }"
-          class="block w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <div
+          v-if="contacts.length"
+          class="w-full divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
         >
-          <Card class="p-4 w-full transition-colors duration-150 hover:bg-accent/50">
-            <div class="flex items-center gap-4">
-              <Avatar class="h-10 w-10 border">
-                <AvatarImage :src="contact.avatar_url || ''" />
-                <AvatarFallback class="text-sm font-medium">
-                  {{ getInitials(contact.first_name, contact.last_name) }}
-                </AvatarFallback>
-              </Avatar>
+          <router-link
+            v-for="contact in contacts"
+            :key="contact.id"
+            :to="{ name: 'contact-detail', params: { id: contact.id } }"
+            class="flex items-center gap-3 px-4 py-3 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring can-hover:hover:bg-surface-2"
+          >
+            <Avatar class="size-8 shrink-0 border">
+              <AvatarImage :src="contact.avatar_url || ''" />
+              <AvatarFallback class="text-[11px] font-medium">
+                {{ getInitials(contact.first_name, contact.last_name) }}
+              </AvatarFallback>
+            </Avatar>
 
-              <div class="space-y-1 overflow-hidden flex-1">
-                <div class="flex items-center gap-2">
-                  <h4 class="ui-subheading truncate">
-                    {{ contact.first_name }} {{ contact.last_name }}
-                  </h4>
-                  <Badge v-if="contact.type" variant="secondary" class="text-xs px-1.5 py-0">
-                    {{
-                      contact.type === 'visitor'
-                        ? $t('contact.type.visitor')
-                        : $t('contact.type.contact')
-                    }}
-                  </Badge>
-                </div>
-                <p class="text-xs text-muted-foreground truncate">
-                  {{ contact.email }}
-                </p>
-                <div
-                  v-if="contact.external_user_id"
-                  class="flex items-center gap-1 text-xs text-muted-foreground"
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2">
+                <h4 class="truncate text-[13px] font-semibold text-ink">
+                  {{ contact.first_name }} {{ contact.last_name }}
+                </h4>
+                <span
+                  v-if="contact.type"
+                  class="shrink-0 rounded-full border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground"
                 >
-                  <IdCardIcon size="12" class="flex-shrink-0" />
-                  <span class="truncate">{{ contact.external_user_id }}</span>
-                </div>
+                  {{
+                    contact.type === 'visitor'
+                      ? $t('contact.type.visitor')
+                      : $t('contact.type.contact')
+                  }}
+                </span>
               </div>
+              <p class="truncate text-xs text-muted-foreground">
+                {{ contact.email }}
+              </p>
             </div>
-          </Card>
-        </router-link>
-        <div v-if="contacts.length === 0" class="flex items-center justify-center w-full h-32">
-          <p class="text-lg text-muted-foreground">{{ $t('contact.noContactsFound') }}</p>
+
+            <div
+              v-if="contact.external_user_id"
+              class="flex max-w-[180px] shrink-0 items-center gap-1 text-xs text-muted-foreground"
+            >
+              <IdCardIcon size="12" class="shrink-0" />
+              <span class="truncate">{{ contact.external_user_id }}</span>
+            </div>
+          </router-link>
+        </div>
+        <div
+          v-else
+          class="flex h-32 w-full items-center justify-center rounded-xl border border-border bg-card"
+        >
+          <p class="text-sm text-muted-foreground">{{ $t('contact.noContactsFound') }}</p>
         </div>
       </template>
     </div>
@@ -135,10 +136,8 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Card } from '@shared-ui/components/ui/card'
 import { Skeleton } from '@shared-ui/components/ui/skeleton'
 import { Avatar, AvatarImage, AvatarFallback } from '@shared-ui/components/ui/avatar'
-import { Badge } from '@shared-ui/components/ui/badge'
 import {
   Select,
   SelectContent,
@@ -156,7 +155,6 @@ import { useEmitter } from '@main/composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import PaginationBar from '@main/components/pagination/PaginationBar.vue'
 import CreateContactDialog from './CreateContactDialog.vue'
-import { useUserStore } from '@main/stores/user'
 import api from '@main/api'
 
 const contacts = ref([])
@@ -171,8 +169,13 @@ const total = ref(0)
 const showCreateDialog = ref(false)
 const emitter = useEmitter()
 const router = useRouter()
-const userStore = useUserStore()
 let fetchRequestId = 0
+
+const openCreateDialog = () => {
+  showCreateDialog.value = true
+}
+
+defineExpose({ openCreateDialog })
 
 const fetchContactsDebounced = useDebounceFn(() => {
   if (page.value === 1) {

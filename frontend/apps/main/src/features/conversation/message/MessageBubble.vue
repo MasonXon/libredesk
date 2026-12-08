@@ -16,10 +16,7 @@
     >
       <div class="flex max-w-full flex-col" :class="isOutgoing ? 'items-end' : 'items-start'">
         <!-- Timestamp, aligned to the bubble edge -->
-        <div
-          class="mb-1.5 flex items-baseline gap-2"
-          :class="{ 'flex-row-reverse': isOutgoing }"
-        >
+        <div class="mb-1.5 flex items-baseline gap-2">
           <Tooltip>
             <TooltipTrigger as-child>
               <time
@@ -33,29 +30,6 @@
               <p>{{ formatFullTimestamp(message.created_at) }}</p>
             </TooltipContent>
           </Tooltip>
-
-          <!-- Delete note menu (private notes, appears on hover) -->
-          <div
-            v-if="canDeleteNote"
-            class="flex-shrink-0 transition-opacity duration-200 can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-within:!opacity-100"
-          >
-            <DropdownMenu>
-              <DropdownMenuTrigger as-child>
-                <Button variant="ghost" class="size-6 p-0 text-muted-foreground">
-                  <MoreHorizontal class="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  class="text-destructive focus:text-destructive"
-                  @click="alertOpen = true"
-                >
-                  <Trash2 class="mr-2 h-4 w-4" />
-                  {{ t('conversation.deletePrivateNote') }}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
         </div>
 
         <!-- Message Bubble -->
@@ -167,6 +141,32 @@
 
               <!-- Status Icons (outgoing only) -->
               <div v-if="isOutgoing" class="flex items-center space-x-2 mt-2 self-end">
+                <!-- Delete note menu (private notes, appears on hover) -->
+                <div
+                  v-if="canDeleteNote"
+                  class="flex shrink-0 transition-opacity duration-200 can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-within:!opacity-100"
+                >
+                  <DropdownMenu>
+                    <DropdownMenuTrigger as-child>
+                      <Button
+                        variant="ghost"
+                        class="-my-1 size-4 p-0 text-muted-foreground [&_svg]:size-3"
+                        :aria-label="t('conversation.deletePrivateNote')"
+                      >
+                        <MoreHorizontal />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        class="text-destructive focus:text-destructive"
+                        @click="alertOpen = true"
+                      >
+                        <Trash2 class="mr-2 h-4 w-4" />
+                        {{ t('conversation.deletePrivateNote') }}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
                 <Lock :size="12" v-if="isPrivateMessage" class="text-muted-foreground" />
                 <Tooltip v-if="deliveryStatus">
                   <TooltipTrigger :aria-label="deliveryStatusLabel">

@@ -28,7 +28,8 @@ module.exports = {
     },
     extend: {
       fontFamily: {
-        sans: ['Geist', ...defaultTheme.fontFamily.sans]
+        sans: ['Manrope', ...defaultTheme.fontFamily.sans],
+        mono: ['IBM Plex Mono', ...defaultTheme.fontFamily.mono]
       },
       height: {
         screen: '100dvh'
@@ -37,7 +38,20 @@ module.exports = {
         screen: '100dvh'
       },
       colors: {
+        canvas: 'hsl(var(--canvas))',
+        surface: {
+          DEFAULT: 'hsl(var(--surface))',
+          2: 'hsl(var(--surface-2))',
+          3: 'hsl(var(--surface-3))'
+        },
+        ink: {
+          DEFAULT: 'hsl(var(--ink))',
+          soft: 'hsl(var(--ink-soft))'
+        },
+        faint: 'hsl(var(--faint))',
+        'text-muted': 'hsl(var(--text-muted))',
         border: 'hsl(var(--border))',
+        'border-strong': 'hsl(var(--border-strong))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
         background: 'hsl(var(--background))',
@@ -55,6 +69,10 @@ module.exports = {
         },
         primary: {
           DEFAULT: 'hsl(var(--primary))',
+          hover: 'hsl(var(--primary-hover))',
+          soft: 'hsl(var(--primary-soft))',
+          border: 'hsl(var(--primary-border))',
+          ink: 'hsl(var(--primary-ink))',
           foreground: 'hsl(var(--primary-foreground))'
         },
         secondary: {
@@ -81,6 +99,9 @@ module.exports = {
         },
         accent: {
           DEFAULT: 'hsl(var(--accent))',
+          soft: 'hsl(var(--accent-soft))',
+          border: 'hsl(var(--accent-border))',
+          ink: 'hsl(var(--accent-ink))',
           foreground: 'hsl(var(--accent-foreground))'
         },
         popover: {
@@ -91,14 +112,18 @@ module.exports = {
           DEFAULT: 'hsl(var(--card))',
           foreground: 'hsl(var(--card-foreground))'
         },
-        private: 'hsl(var(--private))',
-        canvas: 'hsl(var(--canvas))'
+        private: 'hsl(var(--private))'
       },
       borderRadius: {
-        xl: 'calc(var(--radius) + 4px)',
-        lg: 'var(--radius)',
-        md: 'calc(var(--radius) - 2px)',
-        sm: 'calc(var(--radius) - 4px)'
+        sm: '6px',
+        DEFAULT: '8px',
+        lg: '12px',
+        xl: '12px',
+        md: '8px'
+      },
+      boxShadow: {
+        sm: '0 1px 2px hsl(220 24% 11% / 0.05)',
+        md: '0 4px 16px hsl(220 24% 11% / 0.07)'
       },
       transitionTimingFunction: {
         out: 'cubic-bezier(0.23, 1, 0.32, 1)',

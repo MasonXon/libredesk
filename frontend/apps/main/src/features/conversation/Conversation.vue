@@ -1,7 +1,7 @@
 <template>
   <div class="flex h-full min-h-0 flex-col">
     <!-- Header -->
-    <div class="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+    <div class="flex min-h-[46px] shrink-0 items-center justify-between gap-3 border-b border-border px-3 py-2">
       <div class="flex items-center gap-1 min-w-0">
         <Button
           v-if="isMobile"
@@ -12,7 +12,7 @@
         >
           <ChevronLeft class="w-4 h-4" />
         </Button>
-        <span class="truncate text-sm font-semibold" :title="conversationStore.currentContactName">
+        <span class="inline-flex max-w-[200px] items-center justify-center truncate rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-soft" :title="conversationStore.currentContactName">
           {{ conversationStore.currentContactName }}
         </span>
       </div>
@@ -46,7 +46,7 @@
               class="flex h-11 lg:h-8 items-center cursor-pointer"
             >
               <span
-                class="rounded-md bg-primary px-2.5 py-1 text-xs lg:text-sm font-medium text-primary-foreground"
+                class="rounded-md bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary-hover"
               >
                 {{ conversationStore.current?.status }}
               </span>

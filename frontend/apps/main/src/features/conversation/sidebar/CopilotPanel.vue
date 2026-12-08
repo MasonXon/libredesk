@@ -2,7 +2,7 @@
   <div class="flex flex-col h-full min-h-0">
     <div
       v-if="assistants.length || messages.length"
-      class="flex min-w-0 items-center justify-between gap-2 border-b border-border px-3 py-2"
+      class="flex min-w-0 items-center justify-between gap-2 border-b border-border px-3.5 py-2.5"
     >
       <Select
         v-if="assistants.length"
@@ -10,7 +10,7 @@
         @update:model-value="persistAssistant"
       >
         <SelectTrigger
-          class="h-7 min-w-0 w-auto max-w-full gap-1.5 border-0 px-2 py-1 text-xs sm:text-xs shadow-none text-muted-foreground"
+          class="h-7 min-w-0 w-auto max-w-full gap-1.5 rounded-lg border-0 px-2 py-1 text-xs font-semibold text-ink-soft shadow-none"
         >
           <SelectValue class="min-w-0 truncate" :placeholder="COPILOT_NAME" />
         </SelectTrigger>
@@ -45,7 +45,7 @@
         <TooltipContent>{{ $t('copilot.clearChat') }}</TooltipContent>
       </Tooltip>
     </div>
-    <div ref="scrollRef" class="flex-1 overflow-y-auto p-4 space-y-4 min-h-0">
+    <div ref="scrollRef" class="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-3.5">
       <div v-if="isHydrating" class="h-full flex items-center justify-center text-muted-foreground">
         <DotLoader />
         <span class="sr-only">{{ $t('globals.terms.loading') }}</span>
@@ -58,8 +58,8 @@
           <JunoIcon class="size-8 text-primary" />
         </div>
         <div class="space-y-1">
-          <p class="ui-heading">{{ COPILOT_NAME }}</p>
-          <p class="ui-description">
+          <p class="text-[15px] font-semibold tracking-tight">{{ COPILOT_NAME }}</p>
+          <p class="text-[13px] text-text-muted">
             {{ $t('copilot.emptyState', { name: COPILOT_NAME }) }}
           </p>
         </div>
@@ -68,9 +68,9 @@
             v-for="preset in presets"
             :key="preset"
             type="button"
-            variant="outline"
+            variant="ghost"
             size="default"
-            class="h-auto min-h-9 w-full justify-start whitespace-normal text-left font-normal"
+            class="h-auto min-h-9 w-full justify-start whitespace-normal rounded-lg border border-border bg-surface px-2.5 py-2 text-left text-[13px] font-medium text-ink hover:border-primary-border hover:bg-primary-soft"
             @click="send(preset)"
           >
             {{ preset }}
@@ -92,7 +92,7 @@
         >
           <div
             v-if="msg.approval"
-            class="w-full space-y-3 rounded-lg border border-border bg-card p-3 text-card-foreground"
+            class="w-full space-y-3 rounded-lg border border-border bg-surface-2 p-3 text-ink"
             role="group"
             aria-live="polite"
             :aria-label="$t('ai.toolApprovalTitle')"
@@ -121,11 +121,11 @@
           </div>
           <div
             v-else
-            class="rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere]"
+          class="rounded-lg px-3 py-2 text-[13px] leading-relaxed [overflow-wrap:anywhere]"
             :class="
               msg.isUser
-                ? 'bg-primary text-primary-foreground whitespace-pre-wrap'
-                : 'bg-muted text-foreground'
+              ? 'border border-primary bg-primary text-primary-ink whitespace-pre-wrap'
+              : 'border border-border bg-surface-2 text-ink-soft'
             "
           >
             <Letter v-if="!msg.isUser" :html="msg.content" class="native-html" />
@@ -195,13 +195,13 @@
 
     <form class="border-t border-border p-3" @submit.prevent="send">
       <div
-        class="rounded-lg border border-input bg-background shadow-sm transition-colors focus-within:ring-1 focus-within:ring-ring"
+        class="overflow-hidden rounded-lg border border-border bg-surface transition-colors focus-within:border-primary focus-within:shadow-[0_0_0_3px_hsl(var(--primary-soft))]"
       >
         <Textarea
           v-model="input"
           :placeholder="$t('copilot.placeholder')"
           rows="2"
-          class="min-h-[44px] resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
+          class="min-h-[44px] resize-none border-0 bg-transparent text-[13px] shadow-none focus-visible:ring-0"
           @keydown.enter.exact.prevent="send"
         />
       </div>

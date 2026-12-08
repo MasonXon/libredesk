@@ -1,13 +1,13 @@
 <template>
   <div class="overflow-y-auto">
     <div
-      class="p-4 md:p-6 w-full md:w-[calc(100%-3rem)]"
+      class="w-full p-2.5 md:p-3"
       :class="{ 'opacity-50 transition-opacity duration-300': isLoading }"
     >
       <Spinner v-if="isLoading" />
 
-      <div class="space-y-6">
-        <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <div class="space-y-3">
+        <div class="flex min-h-9 flex-col gap-2 md:flex-row md:items-center md:justify-between">
           <div class="flex items-center gap-3">
             <span class="text-sm text-muted-foreground">
               {{ $t('globals.terms.lastUpdated') }}: {{ lastUpdateFormatted }}
@@ -79,8 +79,8 @@
         <div :class="REPORT_ROW_CLASS">
           <!-- CSAT Card -->
           <div class="flex-1 box p-5">
-            <p class="ui-heading mb-4">{{ $t('report.csat.cardTitle') }}</p>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-6">
+            <p class="mb-3 text-[15px] font-semibold tracking-tight">{{ $t('report.csat.cardTitle') }}</p>
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div class="metric-item">
                 <span class="metric-value">{{ formatRating(csatData.average_rating) }}</span>
                 <span class="metric-label">{{ $t('report.csat.avgRating') }}</span>
@@ -100,8 +100,8 @@
 
           <!-- Message Volume Card -->
           <div class="flex-1 box p-5">
-            <p class="ui-heading mb-4">{{ $t('report.messages.cardTitle') }}</p>
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6">
+            <p class="mb-3 text-[15px] font-semibold tracking-tight">{{ $t('report.messages.cardTitle') }}</p>
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4">
               <div class="metric-item">
                 <span class="metric-value">{{
                   formatCompactNumber(messageVolumeData.total_messages || 0)
@@ -132,9 +132,9 @@
 
         <!-- Row 3: SLA Card with Compliance Percentages -->
         <div class="w-full box p-5">
-          <p class="ui-heading mb-4">{{ $t('report.sla.cardTitle') }}</p>
+          <p class="mb-3 text-[15px] font-semibold tracking-tight">{{ $t('report.sla.cardTitle') }}</p>
 
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
             <!-- First Response -->
             <div class="space-y-4">
               <p class="ui-subheading text-center">{{ $t('report.sla.firstResponse') }}</p>
@@ -232,9 +232,9 @@
 
         <!-- Row 4: Tag Distribution -->
         <div class="w-full box p-5">
-          <p class="ui-heading mb-4">{{ $t('report.tags.cardTitle') }}</p>
+          <p class="mb-3 text-[15px] font-semibold tracking-tight">{{ $t('report.tags.cardTitle') }}</p>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
             <!-- Tagged percentage metric -->
             <div class="metric-item justify-center p-4">
               <span class="metric-value">{{ tagDistributionData.tagged_percentage || 0 }}%</span>
@@ -268,7 +268,7 @@
 
         <!-- Row 5: Line Chart -->
         <div class="box w-full p-5">
-          <p class="ui-heading mb-4">{{ $t('report.chart.title') }}</p>
+          <p class="mb-3 text-[15px] font-semibold tracking-tight">{{ $t('report.chart.title') }}</p>
           <LineChart :data="processedLineData" />
         </div>
       </div>
@@ -277,7 +277,7 @@
 </template>
 
 <script setup>
-const REPORT_ROW_CLASS = 'flex flex-col w-full gap-4 md:flex-row'
+const REPORT_ROW_CLASS = 'flex w-full flex-col gap-3 md:flex-row'
 const SLA_COUNT_GRID_CLASS = 'grid grid-cols-2 gap-4 text-center pt-2'
 
 import { ref, computed, watch, onMounted } from 'vue'
@@ -570,11 +570,11 @@ onMounted(loadDashboardData)
 
 <style scoped>
 .metric-value {
-  @apply text-3xl font-bold tracking-tight tabular-nums;
+  @apply text-[32px] font-bold leading-none tracking-tight tabular-nums;
 }
 
 .metric-label {
-  @apply text-xs text-muted-foreground;
+  @apply text-xs text-text-muted;
 }
 
 

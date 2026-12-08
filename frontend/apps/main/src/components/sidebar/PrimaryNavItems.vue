@@ -1,12 +1,17 @@
 <template>
-  <SidebarMenuItem v-for="item in items" :key="item.key">
+  <SidebarMenuItem v-for="item in items" :key="item.key" class="w-full">
     <Tooltip>
       <TooltipTrigger as-child>
-        <SidebarMenuButton asChild :isActive="item.isActive">
+        <SidebarMenuButton
+          asChild
+          :isActive="item.isActive"
+          class="min-h-[34px] rounded-lg text-[13px] font-medium text-ink-soft hover:bg-surface-2 hover:text-ink data-[active=true]:bg-primary-soft data-[active=true]:font-bold data-[active=true]:text-primary-hover"
+        >
           <router-link
             :to="item.to"
             :aria-label="item.label"
             :aria-current="item.isActive ? 'page' : undefined"
+            class="w-full"
           >
             <component :is="item.icon" aria-hidden="true" />
             <span v-if="variant === 'drawer'">{{ item.label }}</span>
@@ -54,7 +59,7 @@ const items = computed(() =>
     {
       key: 'inboxes',
       icon: Inbox,
-      label: t('globals.terms.inbox', 2),
+      label: t('globals.terms.inbox'),
       to: inboxTarget.value,
       isActive: route.path.startsWith('/inboxes'),
       show: true
@@ -70,7 +75,7 @@ const items = computed(() =>
     {
       key: 'reports',
       icon: FileLineChart,
-      label: t('globals.terms.report', 2),
+      label: t('globals.terms.report'),
       to: { name: 'reports' },
       isActive: route.path.startsWith('/reports'),
       show: userStore.hasReportTabPermissions
@@ -78,7 +83,7 @@ const items = computed(() =>
     {
       key: 'admin',
       icon: Shield,
-      label: t('globals.terms.admin'),
+      label: t('globals.terms.admin', 2),
       to: { name: userStore.can('general_settings:manage') ? 'general' : 'admin' },
       isActive: route.path.startsWith('/admin'),
       show: userStore.hasAdminTabPermissions

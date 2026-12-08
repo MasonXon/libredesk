@@ -1,10 +1,12 @@
 <template>
-  <div class="h-full">
-    <div class="flex flex-col space-y-5">
-      <div class="space-y-1">
-        <span class="sub-title">{{ $t('account.publicAvatar') }}</span>
-        <p class="text-muted-foreground text-xs">{{ $t('account.changeAvatar') }}</p>
+  <div class="h-full overflow-y-auto">
+    <div class="mx-auto max-w-2xl space-y-3">
+      <div class="flex min-h-9 items-baseline justify-between gap-3">
+        <h1 class="text-xl font-bold tracking-tight">{{ $t('account.editProfile') }}</h1>
       </div>
+      <div class="rounded-xl border border-border bg-surface p-4 shadow-sm">
+        <h2 class="text-[17px] font-semibold">{{ $t('account.publicAvatar') }}</h2>
+        <p class="mb-4 mt-1.5 text-[13px] text-text-muted">{{ $t('account.changeAvatar') }}</p>
       <AvatarUpload
         :src="userStore.avatar"
         :initials="userStore.getInitials"
@@ -13,15 +15,16 @@
         @upload="onCropped"
         @remove="removeAvatar"
       />
-
-      <Button
-        class="self-start"
-        @click="saveUser"
-        :isLoading="isSaving"
-        :disabled="!pendingFile"
-      >
-        {{ $t('globals.messages.saveChanges') }}
-      </Button>
+        <div class="mt-4 flex justify-end">
+          <Button
+            @click="saveUser"
+            :isLoading="isSaving"
+            :disabled="!pendingFile"
+          >
+            {{ $t('globals.messages.saveChanges') }}
+          </Button>
+        </div>
+      </div>
     </div>
   </div>
 </template>

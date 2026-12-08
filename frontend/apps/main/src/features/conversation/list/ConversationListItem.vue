@@ -4,26 +4,26 @@
       <router-link
         :to="conversationRoute"
         :aria-current="isCurrent ? 'page' : undefined"
-        class="group relative block cursor-pointer px-3 py-3 transition-colors duration-150 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        class="group relative block cursor-pointer px-2.5 py-1.5 transition-colors duration-150 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
         :class="{
-          'bg-accent before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:rounded-r before:bg-primary': isCurrent,
-          'bg-primary/5 can-hover:hover:bg-primary/10': isItemSelected && !isCurrent,
-          'can-hover:hover:bg-accent/40': !isCurrent && !isItemSelected
+          'bg-primary-soft': isCurrent,
+          'bg-primary-soft/60 can-hover:hover:bg-primary-soft': isItemSelected && !isCurrent,
+          'can-hover:hover:bg-surface-2': !isCurrent && !isItemSelected
         }"
       >
-        <div class="flex items-start gap-2">
-          <div class="relative flex-shrink-0 w-10 h-10">
+        <div class="flex items-start gap-2.5">
+          <div class="relative h-7 w-[30px] flex-shrink-0">
             <div
               class="transition-opacity"
               :class="avatarOpacityClass"
               :aria-hidden="showCheckbox"
             >
-              <Avatar class="w-10 h-10 rounded-full">
+              <Avatar class="h-7 w-7 rounded-[7px] bg-surface-3 text-ink-soft">
                 <AvatarImage
                   :src="conversation.contact.avatar_url || ''"
                   class="object-cover"
                 />
-                <AvatarFallback>
+                <AvatarFallback class="font-mono text-xs font-medium">
                   {{ conversation.contact.first_name.substring(0, 2).toUpperCase() }}
                 </AvatarFallback>
               </Avatar>
@@ -43,15 +43,15 @@
           </div>
 
           <!-- Content container -->
-          <div class="flex-1 min-w-0 space-y-1.5">
+          <div class="min-w-0 flex-1">
             <!-- Name + Subject group -->
-            <div class="space-y-0.5">
+            <div class="space-y-0">
               <!-- Contact name + channel + time -->
-              <div class="flex items-baseline justify-between gap-2">
+              <div class="flex h-5 items-center justify-between gap-2">
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <h3
-                      class="ui-subheading truncate min-w-0"
+                      class="min-w-0 truncate text-[13px] font-semibold"
                       :class="isUnread ? 'font-semibold' : 'font-medium'"
                     >
                       {{ contactFullName }}
@@ -64,7 +64,7 @@
                     <TooltipTrigger as-child>
                       <component
                         :is="channelIcon"
-                        class="size-3 shrink-0 text-muted-foreground"
+                      class="size-3 shrink-0 text-text-muted"
                         :size="12"
                         :stroke-width="2"
                         role="img"
@@ -89,7 +89,7 @@
                   <PriorityMarker :priority="conversation.priority" :size="12" />
                   <Tooltip v-if="isAwaitingResponse">
                     <TooltipTrigger as-child>
-                      <span class="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                      <span class="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-xs text-text-muted tabular-nums">
                         <span class="inline-flex size-3 shrink-0 items-center justify-center" aria-hidden="true">
                           <Hourglass class="size-2.5" :size="10" :stroke-width="2.4" />
                         </span>
@@ -102,10 +102,10 @@
                       <p>{{ formatFullTimestamp(conversation.waiting_since) }}</p>
                     </TooltipContent>
                   </Tooltip>
-                  <span v-if="isAwaitingResponse && conversation.last_message_at" class="text-xs text-muted-foreground" aria-hidden="true">·</span>
+                  <span v-if="isAwaitingResponse && conversation.last_message_at" class="text-xs text-text-muted" aria-hidden="true">·</span>
                   <Tooltip v-if="conversation.last_message_at">
                     <TooltipTrigger as-child>
-                      <span class="inline-flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+                      <span class="inline-flex items-center gap-1 text-xs text-text-muted whitespace-nowrap tabular-nums">
                         {{ relativeLastMessageTime }}
                       </span>
                     </TooltipTrigger>
@@ -117,14 +117,14 @@
               </div>
 
               <!-- Ticket ID + subject -->
-              <div class="flex items-baseline gap-1.5 min-w-0">
+              <div class="mt-0.5 flex min-w-0 items-center gap-1.5">
                 <span
-                  class="text-xs text-muted-foreground tabular-nums shrink-0"
+                  class="shrink-0 text-xs text-text-muted tabular-nums"
                   :title="t('globals.terms.referenceNumber')"
                 >#{{ conversation.reference_number }}</span>
                 <p
                   v-if="showSubject && conversation.subject"
-                  class="text-xs text-muted-foreground truncate"
+                  class="inline-flex min-w-0 items-center rounded-full border border-border bg-surface px-1.5 py-px text-[11px] font-semibold text-ink-soft"
                 >
                   {{ conversation.subject }}
                 </p>
@@ -132,16 +132,16 @@
             </div>
 
             <!-- Message preview + unread count -->
-            <div class="flex items-center justify-between gap-2">
+            <div class="mt-0.5 flex items-center justify-between gap-2">
               <p
-                class="text-sm flex-1 min-w-0 truncate"
-                :class="isUnread ? 'text-foreground font-medium' : 'text-muted-foreground'"
+                class="min-w-0 flex-1 truncate text-xs"
+                :class="isUnread ? 'font-medium text-ink' : 'text-text-muted'"
               >
                 <template v-if="isTyping">
-                  <span class="italic text-foreground">{{ $t('globals.terms.typing') }}</span>
+                    <span class="italic text-ink">{{ $t('globals.terms.typing') }}</span>
                 </template>
                 <template v-else-if="hasDraftForConversation && !isCurrent">
-                  <span class="font-medium text-foreground">{{ $t('globals.terms.draft') }}:</span>
+                  <span class="font-medium text-ink">{{ $t('globals.terms.draft') }}:</span>
                   {{ draftPreview }}
                 </template>
                 <template v-else>
@@ -159,8 +159,8 @@
               >
                 <Tooltip v-if="conversation.assigned_user_id || conversation.assigned_team_id">
                   <TooltipTrigger as-child>
-                    <span class="flex size-5 shrink-0 items-center justify-center text-muted-foreground" role="img" :aria-label="ownerLabel">
-                      <Avatar v-if="assignedAgent || (!conversation.assigned_user_id && assignedTeam)" :shape="assignedAgent ? 'circle' : 'square'" class="size-5 text-[9px]">
+                    <span class="flex size-5 shrink-0 items-center justify-center text-text-muted" role="img" :aria-label="ownerLabel">
+                      <Avatar v-if="assignedAgent || (!conversation.assigned_user_id && assignedTeam)" :shape="assignedAgent ? 'circle' : 'square'" class="size-5 rounded-[5px] bg-surface-3 text-[9px]">
                         <AvatarImage v-if="assignedAgent" :src="assignedAgent.avatar_url || ''" class="object-cover" />
                         <AvatarFallback>{{ ownerInitials }}</AvatarFallback>
                       </Avatar>
@@ -169,12 +169,12 @@
                   </TooltipTrigger>
                   <TooltipContent>{{ ownerLabel }}</TooltipContent>
                 </Tooltip>
-                <div
+                  <span
                   v-if="isUnread"
-                  class="flex items-center justify-center w-5 h-5 bg-primary text-primary-foreground text-xs font-medium rounded-full flex-shrink-0"
+                  class="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-medium leading-none text-primary-foreground tabular-nums"
                 >
                   {{ conversation.unread_message_count > 9 ? '9+' : conversation.unread_message_count }}
-                </div>
+                  </span>
               </div>
             </div>
 

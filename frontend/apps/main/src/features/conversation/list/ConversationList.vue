@@ -1,16 +1,16 @@
 <template>
   <div class="flex h-full min-h-0 flex-col">
     <!-- Header -->
-    <div class="flex h-14 shrink-0 items-center gap-3 border-b border-border px-3">
+    <div class="flex min-h-[46px] shrink-0 items-center gap-2 border-b border-border px-2.5">
       <SidebarTrigger class="cursor-pointer" />
-      <h1 class="ui-heading min-w-0 truncate" :title="title">{{ title }}</h1>
+      <h1 class="min-w-0 truncate text-xl font-bold tracking-tight" :title="title">{{ title }}</h1>
     </div>
 
     <!-- Bulk Action Toolbar (when items selected) -->
     <ConversationBulkActionToolbar v-if="hasSelection && canBulkAct" />
 
     <!-- Filters (hidden when bulk selecting) -->
-    <div v-else class="flex shrink-0 items-center justify-between gap-2 border-b border-border p-2">
+    <div v-else class="flex shrink-0 items-center justify-between gap-1 border-b border-border px-2.5 py-1.5">
       <!-- Status dropdown-menu, hidden when a view is selected as views are pre-filtered -->
       <DropdownMenu v-if="!route.params.viewID">
         <DropdownMenuTrigger asChild>
@@ -151,7 +151,7 @@
 </template>
 
 <script setup>
-const FILTER_TRIGGER_CLASS = 'min-w-0 justify-start gap-1.5 px-2 text-xs'
+const FILTER_TRIGGER_CLASS = 'h-7 min-w-0 justify-start gap-1.5 rounded-full px-2.5 text-xs font-semibold text-muted-foreground hover:bg-surface-2 hover:text-ink'
 
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'

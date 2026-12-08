@@ -1,13 +1,20 @@
 <template>
   <AdminSplitLayout>
     <template #content>
-      <LoadingOverlay :loading="isLoading">
-        <GeneralSettingForm
-          :submitForm="submitForm"
-          :initial-values="initialValues"
-          :available-languages="availableLanguages"
-        />
-      </LoadingOverlay>
+      <div class="mx-auto max-w-2xl space-y-3">
+        <div class="flex min-h-9 items-baseline justify-between gap-3">
+          <h1 class="text-xl font-bold tracking-tight">{{ $t('globals.terms.admin', 2) }}</h1>
+        </div>
+        <div class="rounded-xl border border-border bg-surface p-4 shadow-sm">
+          <LoadingOverlay :loading="isLoading">
+            <GeneralSettingForm
+              :submitForm="submitForm"
+              :initial-values="initialValues"
+              :available-languages="availableLanguages"
+            />
+          </LoadingOverlay>
+        </div>
+      </div>
     </template>
     <template #help>
       <p>{{ $t('admin.general.help') }}</p>

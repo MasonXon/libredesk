@@ -115,3 +115,10 @@ defineExpose({ focus, extractMentions })
 </script>
 
 <style lang="scss" src="./editorStyles.scss"></style>
+
+<style scoped lang="scss">
+/* The composer starts shorter than the article editor and grows with the draft. */
+:deep(.tiptap.ProseMirror) {
+  min-height: 48px;
+}
+</style>

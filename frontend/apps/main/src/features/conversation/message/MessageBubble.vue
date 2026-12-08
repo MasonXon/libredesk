@@ -26,7 +26,7 @@
       </Avatar>
 
       <div
-        class="flex min-w-0 flex-1 flex-col"
+        class="flex min-w-0 max-w-[66.667%] flex-1 flex-col"
         :class="isOutgoing ? 'items-end pr-5' : 'items-start'"
       >
         <!-- Message Bubble -->

@@ -563,7 +563,7 @@ const onMessageContentClick = (event) => {
 
 <style scoped lang="scss">
 .message-bubble {
-  width: auto;
+  min-width: 0;
   padding: 10px 12px;
   border-radius: 8px;
   box-shadow: none;

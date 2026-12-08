@@ -36,18 +36,18 @@
         <Tooltip v-if="conversation.created_at">
           <TooltipTrigger as-child>
             <span class="shrink-0 font-mono text-xs font-normal text-muted-foreground">
-              {{ format(new Date(conversation.created_at), 'd MMM yyyy') }}
+              {{ formatDate(new Date(conversation.created_at), locale) }}
             </span>
           </TooltipTrigger>
           <TooltipContent>
             <div class="space-y-1 text-xs">
               <p>
                 {{ $t('globals.terms.createdAt') }}:
-                {{ formatFullTimestamp(new Date(conversation.created_at)) }}
+                {{ formatFullTimestamp(new Date(conversation.created_at), locale) }}
               </p>
               <p v-if="conversation.last_message_at">
                 {{ $t('globals.terms.lastMessageAt') }}:
-                {{ formatFullTimestamp(new Date(conversation.last_message_at)) }}
+                {{ formatFullTimestamp(new Date(conversation.last_message_at), locale) }}
               </p>
             </div>
           </TooltipContent>
@@ -58,10 +58,11 @@
 </template>
 
 <script setup>
-import { format } from 'date-fns'
+import { useI18n } from 'vue-i18n'
 import { useConversationStore } from '@/stores/conversation'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
-import { formatFullTimestamp } from '@shared-ui/utils/datetime.js'
+import { formatDate, formatFullTimestamp } from '@shared-ui/utils/datetime.js'
 
 const conversationStore = useConversationStore()
+const { locale } = useI18n()
 </script>

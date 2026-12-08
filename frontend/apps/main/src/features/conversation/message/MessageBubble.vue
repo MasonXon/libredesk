@@ -186,11 +186,11 @@
             :datetime="message.created_at"
             class="shrink-0 font-mono text-[11px] italic text-muted-foreground opacity-70"
           >
-            {{ formatMessageTimestamp(message.created_at) }}
+            {{ formatMessageTimestamp(message.created_at, locale) }}
           </time>
         </TooltipTrigger>
         <TooltipContent>
-          <p>{{ formatFullTimestamp(message.created_at) }}</p>
+          <p>{{ formatFullTimestamp(message.created_at, locale) }}</p>
         </TooltipContent>
       </Tooltip>
     </div>
@@ -295,7 +295,7 @@ const props = defineProps({
 })
 
 const convStore = useConversationStore()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const userStore = useUserStore()
 
 const alertOpen = ref(false)

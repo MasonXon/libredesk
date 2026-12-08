@@ -30,7 +30,7 @@
               </span>
             </TooltipTrigger>
             <TooltipContent>
-              {{ formatFullTimestamp(new Date(page.time)) }}
+              {{ formatFullTimestamp(new Date(page.time), locale) }}
             </TooltipContent>
           </Tooltip>
         </div>
@@ -52,7 +52,7 @@ import api from '../../../api'
 
 const conversationStore = useConversationStore()
 const conversation = computed(() => conversationStore.current)
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const loaded = ref(false)
 let requestSeq = 0
 

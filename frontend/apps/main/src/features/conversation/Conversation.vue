@@ -165,7 +165,7 @@ const userStore = useUserStore()
 const aiAssistantStore = useAIAssistantStore()
 const emitter = useEmitter()
 const palette = useCommandPalette()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const isMobile = useIsMobile()
@@ -202,7 +202,7 @@ const isSnoozed = computed(
 )
 const snoozedUntilLabel = computed(() =>
   conversationStore.current?.snoozed_until
-    ? formatMessageTimestamp(conversationStore.current.snoozed_until)
+    ? formatMessageTimestamp(conversationStore.current.snoozed_until, locale.value)
     : ''
 )
 

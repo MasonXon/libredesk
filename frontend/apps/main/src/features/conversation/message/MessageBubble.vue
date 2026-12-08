@@ -1,6 +1,6 @@
 <template>
   <article
-    class="group mb-[22px] flex gap-2.5 text-left"
+    class="group flex gap-2.5 text-left"
     :class="{ 'flex-row-reverse': isOutgoing }"
   >
     <Avatar class="mt-0.5 size-7 shrink-0 rounded-[7px]">
@@ -19,7 +19,7 @@
         :class="isOutgoing ? 'items-end pr-5' : 'items-start'"
       >
         <!-- Timestamp, aligned to the bubble edge -->
-        <div class="mb-1.5 flex items-baseline gap-2">
+        <div class="mb-2.5 flex items-baseline gap-2">
           <Tooltip>
             <TooltipTrigger as-child>
               <time

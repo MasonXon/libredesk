@@ -19,7 +19,7 @@
             <DaySeparator
               v-if="row.showDaySeparator"
               :date="row.message.created_at"
-              class="mb-5"
+              class="mb-2.5"
             />
             <div v-if="!row.message.private">
               <MessageBubble
@@ -279,8 +279,8 @@ const canGroup = (a, b) => {
 }
 
 const getSpacingClass = (index, groupWithPrev) => {
-  if (index === 0) return 'pt-3'
-  return groupWithPrev ? 'mt-1' : 'mt-5'
+  if (index === 0) return 'pt-2.5'
+  return groupWithPrev ? 'mt-1' : 'mt-2.5'
 }
 
 const loadMore = async () => {

@@ -4,7 +4,7 @@
       <router-link
         :to="conversationRoute"
         :aria-current="isCurrent ? 'page' : undefined"
-        class="group relative grid cursor-pointer grid-cols-[30px_minmax(0,1fr)_7px] items-start gap-[9px] px-[11px] py-1.5 transition-colors duration-140 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        class="group relative grid h-16 cursor-pointer grid-cols-[30px_minmax(0,1fr)_7px] items-start gap-[9px] px-[11px] pt-3 transition-colors duration-140 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         :class="{
           'bg-primary-soft': isCurrent,
           'bg-primary/5 can-hover:hover:bg-primary/10': isItemSelected && !isCurrent,
@@ -44,45 +44,37 @@
               {{ titleText }}
             </p>
             <span
-              v-if="showContactPill"
-              class="max-w-[88px] shrink-0 truncate text-[11px] leading-5"
-              :class="isCurrent ? 'text-primary-hover' : 'text-muted-foreground'"
-              :title="contactFullName"
-            >
-              {{ contactFullName }}
-            </span>
-          </div>
-
-          <p
-            class="mt-[3px] min-w-0 truncate text-xs leading-[1.5]"
-            :class="isUnread ? 'font-medium text-ink-soft' : 'text-muted-foreground'"
-          >
-            <template v-if="isTyping">
-              <span class="italic text-ink">{{ $t('globals.terms.typing') }}</span>
-            </template>
-            <template v-else-if="hasDraftForConversation && !isCurrent">
-              <span class="font-medium text-ink">{{ $t('globals.terms.draft') }}:</span>
-              {{ draftPreview }}
-            </template>
-            <template v-else>{{ trimmedLastMessage }}</template>
-          </p>
-
-          <div class="mt-[3px] flex min-w-0 items-center justify-end gap-1.5 text-[11px] leading-4">
-            <span
-              v-if="isUnread"
-              class="mr-auto inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-4 text-primary-foreground"
-            >
-              {{ conversation.unread_message_count > 9 ? '9+' : conversation.unread_message_count }}
-            </span>
-            <span
-              class="inline-flex min-h-5 max-w-[150px] shrink-0 items-center justify-center truncate rounded-full border border-border bg-surface px-[7px] text-[11px] font-semibold leading-5"
-              :class="[
-                hasOwner ? 'text-ink-soft' : 'text-muted-foreground',
-                isCurrent && hasOwner ? 'border-primary-border bg-primary-soft text-primary-hover' : ''
-              ]"
+              class="inline-flex min-h-5 max-w-[96px] shrink-0 items-center justify-center truncate rounded-[5px] px-[7px] text-[11px] font-semibold leading-5"
+              :class="
+                isCurrent
+                  ? 'bg-primary text-primary-foreground'
+                  : ['bg-surface-3', hasOwner ? 'text-ink-soft' : 'text-muted-foreground']
+              "
               :title="ownerLabel"
             >
               {{ ownerLabel }}
+            </span>
+          </div>
+
+          <div class="mt-[3px] flex min-w-0 items-center gap-1.5">
+            <p
+              class="min-w-0 flex-1 truncate text-xs leading-[1.5]"
+              :class="isUnread ? 'font-medium text-ink-soft' : 'text-muted-foreground'"
+            >
+              <template v-if="isTyping">
+                <span class="italic text-ink">{{ $t('globals.terms.typing') }}</span>
+              </template>
+              <template v-else-if="hasDraftForConversation && !isCurrent">
+                <span class="font-medium text-ink">{{ $t('globals.terms.draft') }}:</span>
+                {{ draftPreview }}
+              </template>
+              <template v-else>{{ trimmedLastMessage }}</template>
+            </p>
+            <span
+              v-if="isUnread"
+              class="inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-4 text-primary-foreground"
+            >
+              {{ conversation.unread_message_count > 9 ? '9+' : conversation.unread_message_count }}
             </span>
           </div>
         </div>
@@ -229,8 +221,6 @@ const titleText = computed(() =>
     ? props.conversation.subject
     : props.contactFullName
 )
-
-const showContactPill = computed(() => titleText.value !== props.contactFullName)
 
 const isUnread = computed(() => props.conversation.unread_message_count > 0)
 

@@ -5,31 +5,41 @@
 
     <template v-else>
       <!-- Inbox type filters -->
-      <div class="flex min-h-[46px] shrink-0 items-center gap-[5px] border-b border-border px-[9px] py-[7px]">
-        <div v-if="isInboxTypeRoute" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <div
+        class="flex shrink-0 items-center gap-[5px] border-b border-border px-[9px] py-[7px]"
+        :class="hasChips ? 'min-h-[46px]' : 'min-h-[38px]'"
+      >
+        <div v-if="isLivechatList" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <button
+            v-for="chip in livechatChips"
+            :key="chip.key"
+            type="button"
+            :class="[CHIP_CLASS, chip.key === livechatChip ? CHIP_ACTIVE_CLASS : CHIP_IDLE_CLASS]"
+            :aria-pressed="chip.key === livechatChip"
+            @click="selectLivechatChip(chip)"
+          >
+            {{ chip.label }}
+          </button>
+        </div>
+        <div v-else-if="isInboxTypeRoute" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           <button
             v-for="chip in inboxChips"
             :key="chip.type"
             type="button"
-            class="inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors"
-            :class="
-              chip.type === route.params.type
-                ? 'border-primary-border bg-primary-soft text-primary-hover'
-                : 'border-transparent text-muted-foreground can-hover:hover:bg-surface-2 can-hover:hover:text-ink'
-            "
+            :class="[CHIP_CLASS, chip.type === route.params.type ? CHIP_ACTIVE_CLASS : CHIP_IDLE_CLASS]"
             :aria-pressed="chip.type === route.params.type"
             @click="navigateToInboxWithSwipe(chip.type)"
           >
             {{ chip.label }}
           </button>
         </div>
-        <div v-else class="min-w-0 flex-1" />
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
               class="grid size-[26px] shrink-0 place-items-center rounded-md text-muted-foreground transition-colors duration-140 hover:bg-surface-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :class="{ 'ml-auto': !hasChips }"
               :aria-label="t('globals.terms.filter')"
               :title="t('globals.terms.filter')"
             >
@@ -178,6 +188,7 @@ import {
   DropdownMenuTrigger
 } from '@shared-ui/components/ui/dropdown-menu'
 import { useConversationStore } from '@/stores/conversation'
+import { CONVERSATION_LIST_TYPE } from '@/constants/conversation'
 import { useTeamStore } from '@/stores/team'
 import { useBulkActionPermissions } from '@/composables/useBulkActionPermissions'
 import { useInboxNavigation } from '@/composables/useInboxNavigation'
@@ -229,6 +240,48 @@ const inboxChips = computed(() => [
   { type: 'unassigned', label: t('globals.terms.unassigned') },
   { type: 'mentioned', label: t('conversation.mentions') }
 ])
+
+const CHIP_CLASS =
+  'inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors'
+const CHIP_ACTIVE_CLASS = 'border-primary-border bg-primary-soft text-primary-hover'
+const CHIP_IDLE_CLASS =
+  'border-transparent text-muted-foreground can-hover:hover:bg-surface-2 can-hover:hover:text-ink'
+
+const isLivechatList = computed(() => String(route.name).startsWith('livechat'))
+const hasChips = computed(() => isInboxTypeRoute.value || isLivechatList.value)
+
+const livechatChip = ref('all')
+
+// Snoozed chats are paused, not finished, so ongoing covers both open categories.
+const statusFilter = (categories) => {
+  const rules = conversationStore.statuses
+    .filter((status) => categories.includes(status.category))
+    .map((status) => ({
+      model: 'conversation_statuses',
+      field: 'name',
+      operator: 'equals',
+      value: status.name
+    }))
+  return rules.length > 1 ? [{ logic: 'OR', rules }] : rules
+}
+
+const livechatChips = computed(() => [
+  { key: 'all', label: t('globals.messages.all'), filters: [] },
+  {
+    key: 'ongoing',
+    label: t('conversation.filter.ongoing'),
+    filters: statusFilter(['open', 'waiting'])
+  },
+  { key: 'ended', label: t('conversation.filter.ended'), filters: statusFilter(['resolved']) }
+])
+
+const selectLivechatChip = (chip) => {
+  if (livechatChip.value === chip.key) return
+  livechatChip.value = chip.key
+  conversationStore.setListStatus('', false)
+  conversationStore.resetConversations()
+  conversationStore.fetchConversationsList(true, CONVERSATION_LIST_TYPE.LIVECHAT, 0, chip.filters)
+}
 
 const handleStatusChange = (status) => {
   conversationStore.setListStatus(status)

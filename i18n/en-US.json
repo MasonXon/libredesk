@@ -1007,6 +1007,8 @@
   "conversation.hideQuotedText": "Hide quoted text",
   "conversation.mentions": "Mentions",
   "conversation.myInbox": "Mine",
+  "conversation.filter.ended": "Ended",
+  "conversation.filter.ongoing": "Ongoing",
   "conversation.newConversation": "New conversation",
   "conversation.noConversationsFound": "No conversations found",
   "conversation.notMemberOfTeam": "You're not a member of this team, Please refresh the page and try again",

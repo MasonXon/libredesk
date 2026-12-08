@@ -98,10 +98,12 @@ watch(listRouteName, (name, previous) => {
 // [conversationList, conversationDetail]
 const panelSizes = useStorage('inboxPanelSizesPx', [345, 0])
 
-const title = computed(() => t('globals.terms.inbox'))
-
 const isTypeInbox = computed(() => ['inbox', 'inbox-conversation'].includes(route.name))
 const isLivechat = computed(() => String(route.name).startsWith('livechat'))
+
+const title = computed(() =>
+  isLivechat.value ? t('globals.terms.liveChat') : t('globals.terms.inbox')
+)
 const isTeamOrViewInbox = computed(() =>
   ['team-inbox', 'team-inbox-conversation', 'view-inbox', 'view-inbox-conversation'].includes(
     route.name

@@ -10,11 +10,14 @@
       </AvatarFallback>
     </Avatar>
 
-    <div class="min-w-0 flex-1" :class="{ 'flex flex-col items-end': isOutgoing }">
+    <div
+      class="min-w-0 flex-1"
+      :class="{ 'flex flex-col items-end': isOutgoing, 'pr-[38px]': !isOutgoing, 'pl-[38px]': isOutgoing }"
+    >
       <!-- Sender Name -->
       <div
         class="mb-1.5 flex w-full items-baseline gap-2"
-        :class="{ 'flex-row-reverse justify-end': isOutgoing }"
+        :class="{ 'justify-end': isOutgoing }"
       >
         <router-link
           v-if="!isOutgoing"
@@ -100,11 +103,6 @@
                 {{ safeSourceURL }}
               </a>
             </div>
-
-            <!-- Message Envelope -->
-            <MessageEnvelope :message="message" v-if="showEnvelope" />
-
-            <hr class="mb-2 border-muted-foreground/20" v-if="showEnvelope" />
 
             <!-- Message Content -->
             <div
@@ -304,7 +302,6 @@ import { Letter } from 'vue-letter'
 import { allowedCssProperties } from 'lettersanitizer'
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import BubbleAttachmentPreview from '@main/features/conversation/message/attachment/BubbleAttachmentPreview.vue'
-import MessageEnvelope from './MessageEnvelope.vue'
 import CSATResponseDisplay from './CSATResponseDisplay.vue'
 import api from '@main/api'
 import { containsQuoteMarkers, isQuoteOnly } from '@shared-ui/utils/quotedContent.js'
@@ -524,15 +521,6 @@ const onMessageContentClick = (event) => {
   inlineLightboxOpen.value = true
 }
 
-const showEnvelope = computed(() => {
-  return (
-    props.message.meta?.from?.length ||
-    props.message.meta?.to?.length ||
-    props.message.meta?.cc?.length ||
-    props.message.meta?.bcc?.length ||
-    props.message.meta?.subject
-  )
-})
 </script>
 
 <style scoped lang="scss">

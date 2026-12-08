@@ -16,7 +16,10 @@
     >
       <div class="flex max-w-full flex-col" :class="isOutgoing ? 'items-end' : 'items-start'">
         <!-- Timestamp, aligned to the bubble edge -->
-        <div class="mb-1.5 flex items-baseline gap-2">
+        <div
+          class="mb-1.5 flex items-baseline gap-2"
+          :class="{ 'flex-row-reverse': isOutgoing }"
+        >
           <Tooltip>
             <TooltipTrigger as-child>
               <time

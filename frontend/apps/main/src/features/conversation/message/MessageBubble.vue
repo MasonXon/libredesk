@@ -536,6 +536,27 @@ const showEnvelope = computed(() => {
 </script>
 
 <style scoped lang="scss">
+.message-bubble {
+  width: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+/* Email HTML ships its own sizes (plain-text mails use pre + font-size: medium), so normalise it to the thread type scale. */
+.message-bubble :deep(.native-html),
+.message-bubble :deep(.native-html *) {
+  font-size: 13px !important;
+  line-height: 1.6 !important;
+}
+
+.message-bubble :deep(.native-html pre) {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  font-family: inherit !important;
+}
+
 .native-html :deep(img) {
   max-width: 100%;
   height: auto;

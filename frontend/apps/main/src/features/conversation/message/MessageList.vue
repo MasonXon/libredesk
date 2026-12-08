@@ -14,14 +14,14 @@
             v-for="row in messageRows"
             :key="row.message.render_key || row.message.uuid"
             :data-message-uuid="row.message.uuid"
-            :class="[row.spacingClass, { 'my-2': row.message.type === 'activity' }]"
+            :class="row.spacingClass"
           >
             <DaySeparator
               v-if="row.showDaySeparator"
               :date="row.message.created_at"
               class="mb-5"
             />
-            <div v-if="!row.message.private && row.message.type !== 'activity'">
+            <div v-if="!row.message.private">
               <MessageBubble
                 :message="row.message"
                 :direction="row.message.type"
@@ -29,16 +29,13 @@
                 :group-with-next="row.groupWithNext"
               />
             </div>
-            <div v-else-if="row.message.type === 'outgoing' && row.message.private">
+            <div v-else-if="row.message.type === 'outgoing'">
               <MessageBubble
                 :message="row.message"
                 direction="outgoing"
                 :group-with-prev="row.groupWithPrev"
                 :group-with-next="row.groupWithNext"
               />
-            </div>
-            <div v-else-if="row.message.type === 'activity'">
-              <ActivityMessageBubble :message="row.message" />
             </div>
           </div>
         </TransitionGroup>
@@ -82,7 +79,6 @@ import { useRoute } from 'vue-router'
 import { useElementSize } from '@vueuse/core'
 import { useConversationRead } from '@main/composables/useConversationRead'
 import MessageBubble from './MessageBubble.vue'
-import ActivityMessageBubble from './ActivityMessageBubble.vue'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
 import { Loader2 } from 'lucide-vue-next'
@@ -338,7 +334,9 @@ const fillShortThread = () => {
 watch([threadHeight, readReady], fillShortThread, { flush: 'post' })
 
 const messageRows = computed(() => {
-  const messages = conversationStore.conversationMessages
+  const messages = conversationStore.conversationMessages.filter(
+    (message) => message.type !== 'activity'
+  )
   return messages.map((message, index) => {
     const groupWithPrev = canGroup(messages[index - 1], message)
     const groupWithNext = canGroup(message, messages[index + 1])

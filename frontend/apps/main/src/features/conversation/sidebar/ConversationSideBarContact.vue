@@ -5,10 +5,10 @@
       :to="{ name: 'contact-detail', params: { id: conversation.contact_id } }"
       class="block min-w-0 truncate text-base font-bold tracking-[-0.01em] hover:underline"
     >
-      {{ formatPersonName(conversation?.contact, { contact: true }) }}
+      {{ formatPersonName(conversation?.contact) }}
     </router-link>
     <span v-else class="block min-w-0 truncate text-base font-bold tracking-[-0.01em]">
-      {{ formatPersonName(conversation?.contact, { contact: true }) }}
+      {{ formatPersonName(conversation?.contact) }}
     </span>
     <div class="mt-1 flex min-w-0 items-center gap-1.5">
       <Tooltip v-if="isLivechat">

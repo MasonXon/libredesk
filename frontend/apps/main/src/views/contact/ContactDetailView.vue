@@ -1,161 +1,215 @@
 <template>
-  <ContactDetail>
-    <div class="flex flex-col mx-auto items-start">
-      <div class="mb-6" v-if="userStore.can('contacts:read_all')">
-        <CustomBreadcrumb :links="breadcrumbLinks" />
-      </div>
+  <div class="flex h-full min-h-0 flex-col">
+    <div v-if="contact" class="flex shrink-0 items-start gap-3 border-b border-border px-4 py-3">
+      <AvatarUpload
+        compact
+        @upload="onUpload"
+        @remove="onRemove"
+        :src="contact.avatar_url || ''"
+        :initials="getInitials"
+        :label="t('globals.messages.upload')"
+      />
 
-      <div
-        v-if="contact"
-        class="flex justify-center space-y-4 w-full"
-        :class="{ 'loading-fade': formLoading }"
-      >
-        <div class="flex flex-col w-full mt-12">
-          <div class="flex flex-col space-y-2">
-            <AvatarUpload
-              @upload="onUpload"
-              @remove="onRemove"
-              :src="contact.avatar_url || ''"
-              :initials="getInitials"
-              :label="t('globals.messages.upload')"
-            />
-
-            <div class="flex gap-2 justify-start items-center">
-              <h2 class="ui-display-heading">
-                {{ contact.first_name }} {{ contact.last_name }}
-              </h2>
-              <Badge v-if="contact.type" variant="secondary">
-                {{
-                  contact.type === 'visitor'
-                    ? $t('contact.type.visitor')
-                    : $t('contact.type.contact')
-                }}
-              </Badge>
-              <Badge v-if="!contact.enabled" variant="destructive" class="gap-1">
-                <ShieldOffIcon size="12" />
-                {{ t('globals.terms.blocked') }}
-              </Badge>
-              <DropdownMenu v-if="canOpenActionsMenu">
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" class="h-7 w-7">
-                    <MoreVerticalIcon class="h-4 w-4" />
-                    <span class="sr-only">{{ t('globals.terms.openMenu') }}</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" class="w-[200px]">
-                  <DropdownMenuItem
-                    v-if="userStore.can('contacts:block')"
-                    class="cursor-pointer"
-                    @click="showBlockConfirmation = true"
-                  >
-                    <ShieldOffIcon v-if="contact.enabled" class="mr-2" size="15" />
-                    <ShieldCheckIcon v-else class="mr-2" size="15" />
-                    {{ t(contact.enabled ? 'globals.messages.block' : 'globals.messages.unblock') }}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    v-if="userStore.can('contacts:export')"
-                    class="cursor-pointer"
-                    @click="exportContact"
-                  >
-                    <DownloadIcon class="mr-2" size="15" />
-                    {{ t('globals.messages.exportData') }}
-                  </DropdownMenuItem>
-                  <template v-if="userStore.can('contacts:delete')">
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      class="text-destructive cursor-pointer"
-                      @click="showDeleteConfirmation = true"
-                    >
-                      <Trash2Icon class="mr-2" size="15" />
-                      {{ t('contact.deleteContact') }}
-                    </DropdownMenuItem>
-                  </template>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-
-            <div
-              v-if="contact.external_user_id"
-              class="flex items-center gap-1.5 text-xs text-muted-foreground"
-            >
-              <IdCardIcon size="14" class="flex-shrink-0" />
-              {{ contact.external_user_id }}
-            </div>
-
-            <div
-              v-for="identity in contact.channel_identities"
-              :key="identity.channel + identity.identifier"
-              class="flex items-center gap-1.5 text-xs text-muted-foreground"
-            >
-              <WhatsAppIcon
-                v-if="identity.channel === 'whatsapp'"
-                class="size-3.5 flex-shrink-0"
-              />
-              <IdCardIcon v-else size="14" class="flex-shrink-0" />
-              {{ identity.channel === 'whatsapp' ? '+' + identity.identifier : identity.identifier }}
-            </div>
-
-            <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <CalendarIcon size="14" class="flex-shrink-0" />
-              {{ $t('globals.terms.createdOn') }}
-              {{ contact.created_at ? format(new Date(contact.created_at), 'PPP') : 'N/A' }}
-            </div>
-          </div>
-
-          <div class="mt-12 space-y-10">
-            <ContactForm :formLoading="formLoading" :onSubmit="onSubmit" />
-            <ContactNotes :contactId="contact.id" v-if="userStore.can('contact_notes:read')" />
-          </div>
+      <div class="min-w-0 flex-1 pt-0.5">
+        <div class="flex min-w-0 items-center gap-2">
+          <h2 class="truncate text-[15px] font-semibold text-ink">
+            {{ formatPersonName(contact) }}
+          </h2>
+          <span
+            v-if="contact.type"
+            class="shrink-0 rounded-full border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground"
+          >
+            {{
+              contact.type === 'visitor'
+                ? $t('contact.type.visitor')
+                : $t('contact.type.contact')
+            }}
+          </span>
+          <span
+            v-if="!contact.enabled"
+            class="flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold text-destructive"
+          >
+            <ShieldOffIcon size="10" />
+            {{ t('globals.terms.blocked') }}
+          </span>
         </div>
+        <p v-if="subtitle" class="mt-0.5 truncate text-xs text-muted-foreground">
+          {{ subtitle }}
+        </p>
       </div>
 
-      <Spinner v-if="formLoading" />
-
-      <AlertDialog :open="showBlockConfirmation" @update:open="(v) => (showBlockConfirmation = v)">
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {{ contact?.enabled ? t('contact.blockContact') : t('contact.unblockContact') }}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {{ contact?.enabled ? t('contact.blockConfirm') : t('contact.unblockConfirm') }}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{{ t('globals.messages.cancel') }}</AlertDialogCancel>
-            <AlertDialogAction
-              :variant="contact?.enabled ? 'destructive' : 'default'"
-              @click="confirmToggleBlock"
+      <DropdownMenu v-if="canOpenActionsMenu">
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" class="size-8 shrink-0">
+            <MoreVerticalIcon class="size-4" />
+            <span class="sr-only">{{ t('globals.terms.openMenu') }}</span>
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" class="w-[200px]">
+          <DropdownMenuItem
+            v-if="userStore.can('contacts:block')"
+            class="cursor-pointer"
+            @click="showBlockConfirmation = true"
+          >
+            <ShieldOffIcon v-if="contact.enabled" class="mr-2" size="15" />
+            <ShieldCheckIcon v-else class="mr-2" size="15" />
+            {{ t(contact.enabled ? 'globals.messages.block' : 'globals.messages.unblock') }}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            v-if="userStore.can('contacts:export')"
+            class="cursor-pointer"
+            @click="exportContact"
+          >
+            <DownloadIcon class="mr-2" size="15" />
+            {{ t('globals.messages.exportData') }}
+          </DropdownMenuItem>
+          <template v-if="userStore.can('contacts:delete')">
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              class="text-destructive cursor-pointer"
+              @click="showDeleteConfirmation = true"
             >
-              {{ contact?.enabled ? t('globals.messages.block') : t('globals.messages.unblock') }}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+              <Trash2Icon class="mr-2" size="15" />
+              {{ t('contact.deleteContact') }}
+            </DropdownMenuItem>
+          </template>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
-      <AlertDialog
-        :open="showDeleteConfirmation"
-        @update:open="(v) => (showDeleteConfirmation = v)"
+      <Button
+        variant="ghost"
+        size="icon"
+        class="size-8 shrink-0"
+        :aria-label="t('globals.messages.close')"
+        @click="closeDetail"
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{{ t('contact.deleteContact') }}</AlertDialogTitle>
-            <AlertDialogDescription>{{ t('contact.deleteConfirm') }}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{{ t('globals.messages.cancel') }}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" @click="confirmDelete">
-              {{ t('globals.messages.delete') }}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        <X class="size-4" />
+      </Button>
     </div>
-  </ContactDetail>
+
+    <div v-if="contact" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
+      <div class="space-y-6" :class="{ 'loading-fade': formLoading }">
+        <div
+          v-if="externalUserId || identities.length || contact.created_at"
+          class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground"
+        >
+          <span v-if="externalUserId" class="flex min-w-0 items-center gap-1.5">
+            <IdCardIcon size="13" class="shrink-0" />
+            <span class="truncate">{{ externalUserId }}</span>
+          </span>
+          <span
+            v-for="identity in identities"
+            :key="identity.channel + identity.identifier"
+            class="flex items-center gap-1.5"
+          >
+            <WhatsAppIcon v-if="identity.channel === 'whatsapp'" class="size-3.5 shrink-0" />
+            <IdCardIcon v-else size="13" class="shrink-0" />
+            {{ identity.channel === 'whatsapp' ? '+' + identity.identifier : identity.identifier }}
+          </span>
+          <span class="flex items-center gap-1.5">
+            <CalendarIcon size="13" class="shrink-0" />
+            {{ $t('globals.terms.createdOn') }}
+            {{ contact.created_at ? format(new Date(contact.created_at), 'PPP') : 'N/A' }}
+          </span>
+        </div>
+
+        <section>
+          <h3 class="text-[13px] font-semibold text-ink">
+            {{ $t('contact.details') }}
+          </h3>
+          <ContactForm
+            ref="contactFormRef"
+            class="mt-4"
+            :formLoading="formLoading"
+            :onSubmit="onSubmit"
+            :showActions="false"
+          />
+        </section>
+
+        <section v-if="userStore.can('contact_notes:read')" class="space-y-3">
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="text-[13px] font-semibold text-ink">
+              {{ $t('globals.terms.note', 2) }}
+            </h3>
+            <Button
+              v-if="userStore.can('contact_notes:write')"
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="h-7 gap-1 rounded-full bg-primary-soft px-2.5 text-xs font-semibold text-primary-hover can-hover:hover:bg-primary-soft can-hover:hover:text-primary-hover"
+              @click="notesRef?.startAddingNote()"
+            >
+              <PlusIcon size="14" />
+              {{ $t('contact.addNote') }}
+            </Button>
+          </div>
+          <ContactNotes ref="notesRef" compact :contactId="contact.id" />
+        </section>
+      </div>
+    </div>
+
+    <div v-else class="flex min-h-0 flex-1 items-center justify-center">
+      <Spinner :absolute="false" />
+    </div>
+
+    <div
+      v-if="contact && userStore.can('contacts:write')"
+      class="flex shrink-0 items-center justify-end border-t border-border px-4 py-2.5"
+    >
+      <Button
+        type="button"
+        :isLoading="formLoading"
+        :disabled="formLoading"
+        @click="contactFormRef?.submit()"
+      >
+        {{ $t('globals.messages.save') }}
+      </Button>
+    </div>
+
+    <AlertDialog :open="showBlockConfirmation" @update:open="(v) => (showBlockConfirmation = v)">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {{ contact?.enabled ? t('contact.blockContact') : t('contact.unblockContact') }}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {{ contact?.enabled ? t('contact.blockConfirm') : t('contact.unblockConfirm') }}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{{ t('globals.messages.cancel') }}</AlertDialogCancel>
+          <AlertDialogAction
+            :variant="contact?.enabled ? 'destructive' : 'default'"
+            @click="confirmToggleBlock"
+          >
+            {{ contact?.enabled ? t('globals.messages.block') : t('globals.messages.unblock') }}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+    <AlertDialog
+      :open="showDeleteConfirmation"
+      @update:open="(v) => (showDeleteConfirmation = v)"
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{{ t('contact.deleteContact') }}</AlertDialogTitle>
+          <AlertDialogDescription>{{ t('contact.deleteConfirm') }}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{{ t('globals.messages.cancel') }}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" @click="confirmDelete">
+            {{ t('globals.messages.delete') }}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { format } from 'date-fns'
 import { useI18n } from 'vue-i18n'
@@ -163,7 +217,6 @@ import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { AvatarUpload } from '@shared-ui/components/ui/avatar'
 import { Button } from '@shared-ui/components/ui/button'
-import { Badge } from '@shared-ui/components/ui/badge'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -190,9 +243,10 @@ import {
   CalendarIcon,
   DownloadIcon,
   Trash2Icon,
-  MoreVerticalIcon
+  MoreVerticalIcon,
+  PlusIcon,
+  X
 } from 'lucide-vue-next'
-import ContactDetail from '@/layouts/contact/ContactDetail.vue'
 import api from '@/api'
 import ContactForm from '@/features/contact/ContactForm.vue'
 import ContactNotes from '@/features/contact/ContactNotes.vue'
@@ -201,8 +255,8 @@ import { createFormSchema } from '@/features/contact/formSchema.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { EMITTER_EVENTS, CONTACT_ACTIONS } from '@/constants/emitterEvents'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
+import { formatPersonName } from '@shared-ui/utils/string'
 import { downloadBlobResponse, parseBlobError } from '@shared-ui/utils/file'
-import { CustomBreadcrumb } from '@shared-ui/components/ui/breadcrumb'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 
 const { t } = useI18n()
@@ -213,6 +267,8 @@ const formLoading = ref(false)
 const contact = ref(null)
 const showBlockConfirmation = ref(false)
 const showDeleteConfirmation = ref(false)
+const notesRef = ref(null)
+const contactFormRef = ref(null)
 const userStore = useUserStore()
 const contactStore = useContactStore()
 
@@ -227,10 +283,15 @@ const canOpenActionsMenu = computed(
     userStore.can('contacts:delete')
 )
 
-const breadcrumbLinks = [
-  { path: 'contacts', label: t('globals.terms.contact', 2) },
-  { path: '', label: t('contact.editContact') }
-]
+const subtitle = computed(() => {
+  if (!contact.value) return ''
+  if (contact.value.email) return contact.value.email
+  if (contact.value.phone_number) return contact.value.phone_number
+  return ''
+})
+
+const externalUserId = computed(() => contact.value?.external_user_id || '')
+const identities = computed(() => contact.value?.channel_identities || [])
 
 const paletteActions = {
   [CONTACT_ACTIONS.TOGGLE_BLOCK]: () => (showBlockConfirmation.value = true),
@@ -241,13 +302,14 @@ const onPaletteAction = (action) => paletteActions[action]?.()
 
 onMounted(() => {
   emitter.on(EMITTER_EVENTS.CONTACT_ACTION, onPaletteAction)
-  fetchContact()
 })
 
 onUnmounted(() => {
   emitter.off(EMITTER_EVENTS.CONTACT_ACTION, onPaletteAction)
   contactStore.clearCurrent()
 })
+
+watch(() => route.params.id, fetchContact, { immediate: true })
 
 async function fetchContact() {
   formLoading.value = true
@@ -268,6 +330,10 @@ const getInitials = computed(() => {
   const { first_name = '', last_name = '' } = contact.value
   return `${first_name.charAt(0).toUpperCase()}${last_name.charAt(0).toUpperCase()}`
 })
+
+const closeDetail = () => {
+  router.push({ name: 'contacts' })
+}
 
 async function confirmToggleBlock() {
   showBlockConfirmation.value = false
@@ -294,7 +360,7 @@ async function confirmDelete() {
     formLoading.value = true
     await api.deleteContact(contact.value.id)
     emitToast(t('globals.messages.deletedSuccessfully'))
-    router.push({ name: 'contacts' })
+    closeDetail()
   } catch (err) {
     showError(err)
   } finally {

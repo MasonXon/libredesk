@@ -49,12 +49,14 @@ export function getTextFromHTML (htmlString) {
   }
 }
 
-export function formatPersonName (person = {}, { contact = false } = {}) {
+const CJK_NAME = /[぀-ヿ㐀-鿿豈-﫿가-힯]/
+
+export function formatPersonName (person = {}) {
   const firstName = person.first_name || ''
   const lastName = person.last_name || ''
   const locale = typeof window !== 'undefined' ? window.__APP_LANG__ || '' : ''
-  const isContact = contact || person.type === 'contact' || person.sender_type === 'contact'
-  if (!isContact && String(locale).startsWith('zh')) {
+  // Chinese names put the surname (last_name) first. Display order only, values stay as stored.
+  if (String(locale).startsWith('zh') && CJK_NAME.test(`${firstName}${lastName}`)) {
     return `${lastName}${firstName}`
   }
   return [firstName, lastName].filter(Boolean).join(' ')

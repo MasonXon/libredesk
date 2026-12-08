@@ -36,13 +36,15 @@ const routes = [
         path: 'contacts',
         name: 'contacts',
         component: () => import('@main/views/contact/ContactsView.vue'),
-        meta: { titleKey: 'contact.allContacts', hidePageHeader: true }
-      },
-      {
-        path: 'contacts/:id',
-        name: 'contact-detail',
-        component: () => import('@main/views/contact/ContactDetailView.vue'),
-        meta: { titleKey: 'globals.terms.contact', titleCount: 2 }
+        meta: { titleKey: 'contact.allContacts', hidePageHeader: true },
+        children: [
+          {
+            path: ':id',
+            name: 'contact-detail',
+            component: () => import('@main/views/contact/ContactDetailView.vue'),
+            meta: { hidePageHeader: true }
+          }
+        ]
       },
       {
         path: '/reports',

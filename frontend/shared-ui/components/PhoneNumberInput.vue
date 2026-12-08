@@ -5,39 +5,38 @@
         {{ label || t('globals.terms.phoneNumber') }}
         <span v-if="required" class="text-destructive">*</span>
       </FormLabel>
-      <div class="flex items-start">
+      <div class="flex">
         <div class="shrink-0">
           <FormControl>
             <ComboBox
               v-bind="fieldBinding(componentField, handleChange, meta)"
               :items="allCountries"
-              :placeholder="t('globals.terms.select')"
-              button-class="w-auto rounded-r-none border-r-0 bg-transparent"
+              :placeholder="t('globals.terms.country')"
+              button-class="h-[38px] w-[68px] justify-between gap-1 rounded-r-none border-r-0 bg-surface-2 px-2"
             >
               <template #item="{ item }">
                 <div class="flex items-center gap-2">
-                  <div class="w-7 h-7 flex items-center justify-center">
-                    <span v-if="item.emoji">{{ item.emoji }}</span>
-                  </div>
-                  <span class="text-sm">{{ item.label }} ({{ item.calling_code }})</span>
+                  <span class="w-5 text-center">{{ item.emoji }}</span>
+                  <span class="text-sm">{{ item.label }}</span>
+                  <span class="ml-auto text-xs tabular-nums text-muted-foreground">
+                    {{ item.calling_code }}
+                  </span>
                 </div>
               </template>
 
               <template #selected="{ selected }">
-                <div class="flex items-center gap-1">
-                  <span v-if="selected" class="text-lg">{{ selected.emoji }}</span>
-                  <span
-                    v-if="selected && selected.calling_code"
-                    class="text-xs text-muted-foreground"
-                    >({{ selected.calling_code }})</span
-                  >
-                </div>
+                <span class="flex min-w-0 items-center gap-1">
+                  <span class="text-sm leading-none">{{ selected?.emoji || '🌐' }}</span>
+                  <span class="text-[13px] tabular-nums">
+                    {{ selected?.calling_code || '+86' }}
+                  </span>
+                </span>
               </template>
             </ComboBox>
           </FormControl>
         </div>
 
-        <div class="flex-1 min-w-0">
+        <div class="min-w-0 flex-1">
           <FormField
             v-slot="{
               componentField: phoneField,
@@ -51,7 +50,7 @@
                 <Input
                   type="tel"
                   v-bind="fieldBinding(phoneField, handlePhoneChange, phoneMeta)"
-                  :placeholder="placeholder"
+                  :placeholder="placeholder || t('globals.terms.phoneNumber', 1)"
                   class="rounded-l-none"
                   inputmode="tel"
                 />

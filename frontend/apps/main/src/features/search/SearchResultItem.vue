@@ -128,7 +128,7 @@ const timestamp = computed(() =>
   isConversation.value ? props.item.last_message_at || props.item.created_at : props.item.created_at
 )
 const channelIcon = computed(() => CHANNEL_ICONS[props.item.inbox_channel] || Mail)
-const contactName = computed(() => formatPersonName(props.item.contact, { contact: true }))
+const contactName = computed(() => formatPersonName(props.item.contact))
 const senderName = computed(() => formatPersonName(props.item.sender) || contactName.value)
 const assigneeName = computed(() => formatPersonName(props.item.assignee))
 </script>

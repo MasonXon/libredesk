@@ -31,12 +31,16 @@ describe('Contact Form Schema', () => {
         expect(() => schema.parse(form)).toThrow()
     })
 
-    test('first_name too short', () => {
-        expect(() => schema.parse({ ...validForm, first_name: 'J' })).toThrow()
+    test('first_name empty', () => {
+        expect(() => schema.parse({ ...validForm, first_name: '' })).toThrow()
     })
 
     test('first_name at minimum length', () => {
-        expect(() => schema.parse({ ...validForm, first_name: 'Jo' })).not.toThrow()
+        expect(() => schema.parse({ ...validForm, first_name: 'J' })).not.toThrow()
+    })
+
+    test('single CJK given name', () => {
+        expect(() => schema.parse({ ...validForm, first_name: '翔' })).not.toThrow()
     })
 
     test('first_name too long', () => {

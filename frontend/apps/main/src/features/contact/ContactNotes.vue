@@ -63,12 +63,12 @@
               <Avatar :class="compact ? 'h-5 w-5' : 'border shadow-sm'">
                 <AvatarImage :src="note.avatar_url" />
                 <AvatarFallback :class="{ 'text-[10px]': compact }">
-                  {{ getInitials(note.first_name, note.last_name) }}
+                  {{ formatPersonInitials(note) }}
                 </AvatarFallback>
               </Avatar>
               <div v-if="compact" class="flex items-center gap-1.5 min-w-0 text-[13px]">
                 <span class="font-medium text-foreground truncate">
-                  {{ note.first_name }} {{ note.last_name }}
+                  {{ formatPersonName(note) }}
                 </span>
                 <span class="text-muted-foreground">·</span>
                 <span class="text-muted-foreground truncate" :title="formatDate(note.created_at)">
@@ -77,7 +77,7 @@
               </div>
               <div v-else>
                 <p class="text-sm font-medium text-foreground">
-                  {{ note.first_name }} {{ note.last_name }}
+                  {{ formatPersonName(note) }}
                 </p>
                 <p class="text-xs text-muted-foreground flex items-center">
                   <ClockIcon class="h-3 w-3 mr-1 inline-block opacity-70" />
@@ -212,7 +212,7 @@ import { useI18n } from 'vue-i18n'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS, CONTACT_ACTIONS } from '@main/constants/emitterEvents.js'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import { getInitials } from '@shared-ui/utils/string'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 import { useUserStore } from '@main/stores/user'
 import { Letter } from 'vue-letter'
 import api from '@main/api'

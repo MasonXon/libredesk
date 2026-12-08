@@ -5,7 +5,7 @@
   >
     <Avatar class="w-10 h-10 rounded-full shrink-0 mt-0.5">
       <AvatarImage :src="item.contact.avatar_url || ''" class="object-cover" />
-      <AvatarFallback>{{ initials(item.contact.first_name) }}</AvatarFallback>
+      <AvatarFallback>{{ formatPersonInitials(item.contact) || '?' }}</AvatarFallback>
     </Avatar>
 
     <div class="min-w-0 flex-1">
@@ -91,7 +91,7 @@ import { useI18n } from 'vue-i18n'
 import { Avatar, AvatarFallback, AvatarImage } from '@shared-ui/components/ui/avatar'
 import { Badge } from '@shared-ui/components/ui/badge'
 import { getRelativeTime } from '@shared-ui/utils/datetime.js'
-import { formatPersonName } from '@shared-ui/utils/string'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 import PriorityMarker from '@main/features/conversation/PriorityMarker.vue'
 import { CHANNEL_ICONS } from '@main/constants/channelIcons.js'
 import HighlightedText from './HighlightedText.vue'
@@ -105,8 +105,6 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
-
-const initials = (name) => (name || '?').substring(0, 2).toUpperCase()
 
 const isConversation = computed(() => props.type === 'conversations')
 const conversationUUID = computed(() =>

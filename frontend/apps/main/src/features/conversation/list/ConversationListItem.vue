@@ -119,7 +119,7 @@ import { useTeamStore } from '@main/stores/team'
 import { useAppSettingsStore } from '@main/stores/appSettings'
 import { useBulkActionPermissions } from '@/composables/useBulkActionPermissions'
 import { useI18n } from 'vue-i18n'
-import { formatPersonName } from '@shared-ui/utils/string'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 
 const route = useRoute()
 const conversationStore = useConversationStore()
@@ -245,7 +245,7 @@ const avatarOpacityClass = computed(() => {
 
 const avatarInitials = computed(() => {
   const contact = props.conversation.contact || {}
-  const initials = `${contact.first_name?.charAt(0) || ''}${contact.last_name?.charAt(0) || ''}`
+  const initials = formatPersonInitials(contact)
   return (initials || (props.contactFullName || '').trim().slice(0, 2)).toUpperCase()
 })
 

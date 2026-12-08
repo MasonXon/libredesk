@@ -1,6 +1,6 @@
 <template>
   <Tabs v-model="activeTab" class="flex h-full min-h-0 flex-col" @keydown.capture="copilotPointerOpened = false">
-    <div class="flex h-14 shrink-0 items-center border-b border-border px-3">
+    <div class="flex shrink-0 items-center border-b border-border px-3.5 py-2.5">
       <TabsList class="h-full w-full justify-start gap-6 rounded-none bg-transparent p-0">
         <TabsTrigger value="details" :class="SIDEBAR_TAB_CLASS">{{ $t('copilot.details') }}</TabsTrigger>
         <TabsTrigger value="copilot" :class="SIDEBAR_TAB_CLASS" @pointerdown="copilotPointerOpened = activeTab !== 'copilot'">{{ COPILOT_NAME }}</TabsTrigger>
@@ -8,7 +8,7 @@
     </div>
 
     <TabsContent value="details" class="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <ConversationSideBarContact class="border-b border-border p-4">
+      <ConversationSideBarContact class="border-b border-border p-3.5">
         <template #actions>
           <Tooltip>
             <TooltipTrigger as-child>
@@ -29,7 +29,7 @@
           </Tooltip>
         </template>
       </ConversationSideBarContact>
-      <div v-if="editingSections" class="space-y-3 border-b border-border p-4">
+      <div v-if="editingSections" class="space-y-3 border-b border-border p-3.5">
         <Draggable
           v-model="editableSections"
           item-key="id"
@@ -522,14 +522,14 @@ const updateContactCustomAttributes = async (attributes) => {
 }
 
 :deep(.accordion-trigger) {
-  @apply rounded-none px-4 py-3 text-sm font-medium can-hover:hover:bg-accent/40 hover:no-underline;
+  @apply rounded-none px-3.5 py-2.5 text-xs font-bold uppercase tracking-wide text-muted-foreground can-hover:hover:bg-accent/30 hover:no-underline;
 }
 
 :deep(.accordion-content) {
-  @apply p-4;
+  @apply p-3.5;
 }
 
 :deep(.accordion-content--actions) {
-  @apply space-y-3 p-4;
+  @apply space-y-2.5 p-3.5;
 }
 </style>

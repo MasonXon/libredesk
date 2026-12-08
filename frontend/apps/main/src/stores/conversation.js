@@ -12,7 +12,7 @@ import { subscribeToConversation, sendTypingIndicator, subscribeListReplace } fr
 import { playNotificationSound } from '@shared-ui/composables/useNotificationSound'
 import MessageCache from '@main/utils/conversation-message-cache'
 import { getI18n } from '@main/i18n'
-import { CONVERSATION_LIST_TYPE, CONVERSATION_DEFAULT_STATUSES, TAG_ACTION } from '@/constants/conversation'
+import { CONVERSATION_LIST_TYPE, CONVERSATION_DEFAULT_STATUSES, TAG_ACTION, LIVECHAT_CHANNEL_FILTER } from '@/constants/conversation'
 import { useThrottleFn, useStorage } from '@vueuse/core'
 import { useUserStore } from '@/stores/user'
 import { useUsersStore } from '@/stores/users'
@@ -355,6 +355,8 @@ export const useConversationStore = defineStore('conversation', () => {
         return !conv.assigned_user_id && !conv.assigned_team_id
       case CONVERSATION_LIST_TYPE.TEAM_UNASSIGNED:
         return Number(conv.assigned_team_id) === Number(conversations.teamID) && !conv.assigned_user_id
+      case CONVERSATION_LIST_TYPE.LIVECHAT:
+        return conv.inbox_channel === LIVECHAT_CHANNEL_FILTER.value
       default:
         return null
     }
@@ -714,6 +716,15 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   async function makeConversationListRequest (listType, teamID, viewID, filters, page) {
+    if (listType === CONVERSATION_LIST_TYPE.LIVECHAT && !filters.some(
+      (filter) =>
+        filter.model === LIVECHAT_CHANNEL_FILTER.model &&
+        filter.field === LIVECHAT_CHANNEL_FILTER.field &&
+        filter.operator === LIVECHAT_CHANNEL_FILTER.operator &&
+        filter.value === LIVECHAT_CHANNEL_FILTER.value
+    )) {
+      filters = [...filters, LIVECHAT_CHANNEL_FILTER]
+    }
     filters = filters.length > 0 ? JSON.stringify(filters) : []
     switch (listType) {
       case CONVERSATION_LIST_TYPE.ASSIGNED:
@@ -733,6 +744,14 @@ export const useConversationStore = defineStore('conversation', () => {
           filters
         })
       case CONVERSATION_LIST_TYPE.ALL:
+        return await api.getAllConversations({
+          page: page,
+          page_size: CONV_LIST_PAGE_SIZE,
+          order_by: sortFieldMap[conversations.sortField].model + "." + sortFieldMap[conversations.sortField].field,
+          order: sortFieldMap[conversations.sortField].order,
+          filters
+        })
+      case CONVERSATION_LIST_TYPE.LIVECHAT:
         return await api.getAllConversations({
           page: page,
           page_size: CONV_LIST_PAGE_SIZE,

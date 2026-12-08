@@ -81,7 +81,7 @@
         </div>
 
         <div
-          class="flex flex-col justify-end message-bubble"
+          class="message-bubble flex flex-col justify-end !rounded-lg !px-3 !pb-2.5 !pt-2 !shadow-none"
           :class="bubbleClasses"
         >
           <div v-if="isDeleted" class="text-sm italic text-muted-foreground">
@@ -150,10 +150,10 @@
                 class="absolute left-0 right-0 bottom-0 h-24 flex items-end justify-center pointer-events-none"
                 :class="
                   message.private
-                    ? 'bg-gradient-to-t from-private via-private/90 to-transparent'
+                    ? 'bg-gradient-to-t from-warning-soft via-warning-soft/90 to-transparent'
                     : isOutgoing
-                      ? 'bg-gradient-to-t from-secondary via-secondary/90 to-transparent'
-                      : 'bg-gradient-to-t from-background via-background/90 to-transparent'
+                      ? 'bg-gradient-to-t from-primary-soft via-primary-soft/90 to-transparent'
+                      : 'bg-gradient-to-t from-surface-2 via-surface-2/90 to-transparent'
                 "
               >
                 <button
@@ -458,8 +458,10 @@ const nonInlineAttachments = computed(() =>
 )
 
 const bubbleClasses = computed(() => ({
-  'bg-private': isOutgoing.value && props.message.private,
-  'bg-secondary border border-border': isOutgoing.value && !props.message.private,
+  'border-dashed border-warning/40 bg-warning-soft text-warning':
+    isOutgoing.value && props.message.private,
+  'border-primary-border bg-primary-soft text-ink': isOutgoing.value && !props.message.private,
+  'border-border bg-surface-2 text-ink-soft': !isOutgoing.value,
   'opacity-50 animate-pulse': isOutgoing.value && props.message.status === 'pending',
   'border-destructive': isOutgoing.value && props.message.status === 'failed',
   relative: isOutgoing.value,

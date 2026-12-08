@@ -1,41 +1,49 @@
 <template>
-  <div class="overflow-y-auto">
-    <div
-      class="w-full p-2.5 md:p-3"
-      :class="{ 'opacity-50 transition-opacity duration-300': isLoading }"
-    >
-      <Spinner v-if="isLoading" />
-
-      <div class="space-y-3">
-        <div class="flex min-h-9 flex-col gap-2 md:flex-row md:items-center md:justify-between">
-          <div class="flex items-center gap-3">
-            <span class="text-sm text-muted-foreground">
-              {{ $t('globals.terms.lastUpdated') }}: {{ lastUpdateFormatted }}
+  <div class="flex h-full min-h-0 flex-col">
+    <PageTitleBar :title="$t('globals.terms.report', 2)">
+      <template #description>
+        <i18n-t keypath="report.overviewDescription" scope="global">
+          <template #days>
+            <strong class="title-stat">{{ range }}</strong>
+          </template>
+        </i18n-t>
+      </template>
+      <template #actions>
+        <div class="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
+          <span class="whitespace-nowrap text-xs text-muted-foreground">
+            {{ $t('globals.terms.lastUpdated') }}: {{ lastUpdateFormatted }}
+          </span>
+          <template v-if="autoRefreshPaused">
+            <Separator orientation="vertical" class="h-4" />
+            <span class="whitespace-nowrap text-xs text-muted-foreground">
+              {{ $t('report.autoRefreshPaused') }}
             </span>
-            <template v-if="autoRefreshPaused">
-              <Separator orientation="vertical" class="h-4" />
-              <span class="text-sm text-muted-foreground">{{
-                $t('report.autoRefreshPaused')
-              }}</span>
-              <Button size="sm" variant="outline" :disabled="isLoading" @click="manualRefresh">
-                {{ $t('globals.terms.refresh') }}
-              </Button>
-            </template>
-          </div>
+            <Button
+              size="sm"
+              variant="outline"
+              class="h-8"
+              :disabled="isLoading"
+              @click="manualRefresh"
+            >
+              {{ $t('globals.terms.refresh') }}
+            </Button>
+          </template>
+          <Separator orientation="vertical" class="mx-1 hidden h-6 sm:block" />
           <div class="flex flex-wrap items-center gap-1">
             <Button
               v-for="option in rangeOptions"
               :key="option"
               size="sm"
+              class="h-8"
               :variant="!isCustom && range === option ? 'default' : 'outline'"
               :disabled="isLoading"
               @click="selectRange(option)"
             >
               {{ $t('globals.messages.nDays', { days: option }) }}
             </Button>
-            <Separator orientation="vertical" class="h-6 mx-1" />
             <Button
               size="sm"
+              class="h-8"
               :variant="isCustom ? 'default' : 'outline'"
               :disabled="isLoading"
               @click="enableCustom"
@@ -49,227 +57,261 @@
               type="number"
               min="1"
               max="365"
-              class="w-20 h-8"
+              class="h-8 w-20"
               :disabled="isLoading"
               @blur="applyCustom"
               @keyup.enter="applyCustom"
             />
           </div>
         </div>
+      </template>
+    </PageTitleBar>
 
-        <!-- Row 1: Open Conversations and Agent Status -->
-        <div :class="REPORT_ROW_CLASS">
-          <Card
-            class="flex-1"
-            :title="$t('report.openConversations')"
-            :counts="cardCounts"
-            :labels="conversationCountLabels"
-            size="large"
-          />
-          <Card
-            class="flex-1"
-            :title="$t('report.agentStatus')"
-            :counts="agentStatusCounts"
-            :labels="agentStatusLabels"
-            size="large"
-          />
-        </div>
-
-        <!-- Row 2: CSAT and Message Volume -->
-        <div :class="REPORT_ROW_CLASS">
-          <!-- CSAT Card -->
-          <div class="flex-1 box p-5">
-            <p class="mb-3 text-[15px] font-semibold tracking-tight">{{ $t('report.csat.cardTitle') }}</p>
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div class="metric-item">
-                <span class="metric-value">{{ formatRating(csatData.average_rating) }}</span>
-                <span class="metric-label">{{ $t('report.csat.avgRating') }}</span>
-              </div>
-              <div class="metric-item">
-                <span class="metric-value">{{ formatPercent(csatData.response_rate) }}</span>
-                <span class="metric-label">{{ $t('report.csat.responseRate') }}</span>
-              </div>
-              <div class="metric-item">
-                <span class="metric-value">{{
-                  formatCompactNumber(csatData.total_responses || 0)
-                }}</span>
-                <span class="metric-label">{{ $t('report.csat.responses') }}</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Message Volume Card -->
-          <div class="flex-1 box p-5">
-            <p class="mb-3 text-[15px] font-semibold tracking-tight">{{ $t('report.messages.cardTitle') }}</p>
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4">
-              <div class="metric-item">
-                <span class="metric-value">{{
-                  formatCompactNumber(messageVolumeData.total_messages || 0)
-                }}</span>
-                <span class="metric-label">{{ $t('report.messages.total') }}</span>
-              </div>
-              <div class="metric-item">
-                <span class="metric-value">{{
-                  formatCompactNumber(messageVolumeData.incoming_messages || 0)
-                }}</span>
-                <span class="metric-label">{{ $t('report.messages.incoming') }}</span>
-              </div>
-              <div class="metric-item">
-                <span class="metric-value">{{
-                  formatCompactNumber(messageVolumeData.outgoing_messages || 0)
-                }}</span>
-                <span class="metric-label">{{ $t('report.messages.outgoing') }}</span>
-              </div>
-              <div class="metric-item">
-                <span class="metric-value">{{
-                  messageVolumeData.messages_per_conversation || 0
-                }}</span>
-                <span class="metric-label">{{ $t('report.messages.perConversation') }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Row 3: SLA Card with Compliance Percentages -->
-        <div class="w-full box p-5">
-          <p class="mb-3 text-[15px] font-semibold tracking-tight">{{ $t('report.sla.cardTitle') }}</p>
-
-          <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <!-- First Response -->
-            <div class="space-y-4">
-              <p class="ui-subheading text-center">{{ $t('report.sla.firstResponse') }}</p>
-              <div class="metric-item">
-                <span class="metric-value"
-                  >{{ slaCounts.first_response_compliance_percent || 0 }}%</span
-                >
-                <span class="metric-label">{{ $t('report.sla.compliance') }}</span>
-              </div>
-              <div :class="SLA_COUNT_GRID_CLASS">
-                <div>
-                  <span class="text-2xl font-semibold tabular-nums text-success">{{
-                    slaCounts.first_response_met_count || 0
-                  }}</span>
-                  <p class="metric-label">{{ $t('report.sla.met') }}</p>
-                </div>
-                <div>
-                  <span class="text-2xl font-semibold tabular-nums text-destructive">{{
-                    slaCounts.first_response_breached_count || 0
-                  }}</span>
-                  <p class="metric-label">{{ $t('report.sla.breached') }}</p>
-                </div>
-              </div>
-              <div class="text-center pt-2">
-                <span class="text-lg font-medium tabular-nums">{{
-                  formattedSlaCounts.avg_first_response_time_sec
-                }}</span>
-                <p class="metric-label">{{ $t('report.sla.avgFirstResp') }}</p>
-              </div>
-            </div>
-
-            <!-- Next Response -->
-            <div class="space-y-4 border-y py-6 md:border-y-0 md:border-x md:px-8 md:py-0">
-              <p class="ui-subheading text-center">{{ $t('report.sla.nextResponse') }}</p>
-              <div class="metric-item">
-                <span class="metric-value"
-                  >{{ slaCounts.next_response_compliance_percent || 0 }}%</span
-                >
-                <span class="metric-label">{{ $t('report.sla.compliance') }}</span>
-              </div>
-              <div :class="SLA_COUNT_GRID_CLASS">
-                <div>
-                  <span class="text-2xl font-semibold tabular-nums text-success">{{
-                    slaCounts.next_response_met_count || 0
-                  }}</span>
-                  <p class="metric-label">{{ $t('report.sla.met') }}</p>
-                </div>
-                <div>
-                  <span class="text-2xl font-semibold tabular-nums text-destructive">{{
-                    slaCounts.next_response_breached_count || 0
-                  }}</span>
-                  <p class="metric-label">{{ $t('report.sla.breached') }}</p>
-                </div>
-              </div>
-              <div class="text-center pt-2">
-                <span class="text-lg font-medium tabular-nums">{{
-                  formattedSlaCounts.avg_next_response_time_sec
-                }}</span>
-                <p class="metric-label">{{ $t('report.sla.avgNextResp') }}</p>
-              </div>
-            </div>
-
-            <!-- Resolution -->
-            <div class="space-y-4">
-              <p class="ui-subheading text-center">{{ $t('report.sla.resolution') }}</p>
-              <div class="metric-item">
-                <span class="metric-value"
-                  >{{ slaCounts.resolution_compliance_percent || 0 }}%</span
-                >
-                <span class="metric-label">{{ $t('report.sla.compliance') }}</span>
-              </div>
-              <div :class="SLA_COUNT_GRID_CLASS">
-                <div>
-                  <span class="text-2xl font-semibold tabular-nums text-success">{{
-                    slaCounts.resolution_met_count || 0
-                  }}</span>
-                  <p class="metric-label">{{ $t('report.sla.met') }}</p>
-                </div>
-                <div>
-                  <span class="text-2xl font-semibold tabular-nums text-destructive">{{
-                    slaCounts.resolution_breached_count || 0
-                  }}</span>
-                  <p class="metric-label">{{ $t('report.sla.breached') }}</p>
-                </div>
-              </div>
-              <div class="text-center pt-2">
-                <span class="text-lg font-medium tabular-nums">{{
-                  formattedSlaCounts.avg_resolution_time_sec
-                }}</span>
-                <p class="metric-label">{{ $t('report.sla.avgResolution') }}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Row 4: Tag Distribution -->
-        <div class="w-full box p-5">
-          <p class="mb-3 text-[15px] font-semibold tracking-tight">{{ $t('report.tags.cardTitle') }}</p>
-
-          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <!-- Tagged percentage metric -->
-            <div class="metric-item justify-center p-4">
-              <span class="metric-value">{{ tagDistributionData.tagged_percentage || 0 }}%</span>
-              <span class="metric-label mt-2">{{ $t('report.tags.tagged') }}</span>
-              <span class="text-sm text-muted-foreground mt-1">
-                {{ tagDistributionData.tagged_conversations || 0 }} /
-                {{
-                  (tagDistributionData.tagged_conversations || 0) +
-                  (tagDistributionData.untagged_conversations || 0)
-                }}
-              </span>
-            </div>
-
-            <!-- Top tags list -->
-            <div class="space-y-3">
-              <p class="ui-subheading mb-3 text-left">{{ $t('report.tags.topTags') }}</p>
-              <div
-                v-for="tag in (tagDistributionData.top_tags || []).slice(0, 5)"
-                :key="tag.tag_id"
-                class="flex justify-between items-center py-1"
-              >
-                <span class="text-sm">{{ tag.tag_name }}</span>
-                <span class="text-sm font-semibold">{{ formatCompactNumber(tag.count) }}</span>
-              </div>
-              <p v-if="!tagDistributionData.top_tags?.length" class="text-sm text-muted-foreground">
-                {{ $t('report.noTagsFound') }}
+    <div class="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2.5">
+      <div class="relative min-h-full">
+        <Spinner v-if="isLoading" />
+        <div
+          class="space-y-4"
+          :class="{ 'opacity-50 transition-opacity duration-300': isLoading }"
+        >
+          <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div
+              v-for="key in ['open', 'awaiting_response', 'unassigned', 'pending']"
+              :key="key"
+              class="min-w-0 rounded-xl border border-border bg-card p-4"
+            >
+              <p class="truncate text-xs text-muted-foreground">
+                {{ conversationCountLabels[key] }}
+              </p>
+              <p class="mt-2 text-3xl font-bold tracking-tight tabular-nums text-ink">
+                {{ cardCounts[key] ?? 0 }}
               </p>
             </div>
           </div>
-        </div>
 
-        <!-- Row 5: Line Chart -->
-        <div class="box w-full p-5">
-          <p class="mb-3 text-[15px] font-semibold tracking-tight">{{ $t('report.chart.title') }}</p>
-          <LineChart :data="processedLineData" />
+          <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+            <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {{ $t('report.agentStatus') }}
+            </h2>
+            <div class="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <div
+                v-for="key in [
+                  'agents_online',
+                  'agents_offline',
+                  'agents_away',
+                  'agents_reassigning'
+                ]"
+                :key="key"
+                class="min-w-0"
+              >
+                <p class="text-2xl font-bold tabular-nums text-ink">
+                  {{ agentStatusCounts[key] ?? 0 }}
+                </p>
+                <p class="mt-1 text-xs text-muted-foreground">{{ agentStatusLabels[key] }}</p>
+              </div>
+            </div>
+          </section>
+
+          <div class="grid gap-4 xl:grid-cols-2">
+            <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+              <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {{ $t('report.csat.cardTitle') }}
+              </h2>
+              <div class="mt-4 grid grid-cols-1 gap-6 sm:grid-cols-3">
+                <div class="metric-item">
+                  <span class="metric-value">{{ formatRating(csatData.average_rating) }}</span>
+                  <span class="metric-label">{{ $t('report.csat.avgRating') }}</span>
+                </div>
+                <div class="metric-item">
+                  <span class="metric-value">{{ formatPercent(csatData.response_rate) }}</span>
+                  <span class="metric-label">{{ $t('report.csat.responseRate') }}</span>
+                </div>
+                <div class="metric-item">
+                  <span class="metric-value">
+                    {{ formatCompactNumber(csatData.total_responses || 0) }}
+                  </span>
+                  <span class="metric-label">{{ $t('report.csat.responses') }}</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+              <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {{ $t('report.messages.cardTitle') }}
+              </h2>
+              <div class="mt-4 grid grid-cols-2 gap-6 sm:grid-cols-4">
+                <div class="metric-item">
+                  <span class="metric-value">
+                    {{ formatCompactNumber(messageVolumeData.total_messages || 0) }}
+                  </span>
+                  <span class="metric-label">{{ $t('report.messages.total') }}</span>
+                </div>
+                <div class="metric-item">
+                  <span class="metric-value">
+                    {{ formatCompactNumber(messageVolumeData.incoming_messages || 0) }}
+                  </span>
+                  <span class="metric-label">{{ $t('report.messages.incoming') }}</span>
+                </div>
+                <div class="metric-item">
+                  <span class="metric-value">
+                    {{ formatCompactNumber(messageVolumeData.outgoing_messages || 0) }}
+                  </span>
+                  <span class="metric-label">{{ $t('report.messages.outgoing') }}</span>
+                </div>
+                <div class="metric-item">
+                  <span class="metric-value">
+                    {{ messageVolumeData.messages_per_conversation || 0 }}
+                  </span>
+                  <span class="metric-label">{{ $t('report.messages.perConversation') }}</span>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+            <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {{ $t('report.sla.cardTitle') }}
+            </h2>
+            <div class="mt-4 grid grid-cols-1 gap-8 md:grid-cols-3">
+              <div class="space-y-4">
+                <p class="ui-subheading text-center">{{ $t('report.sla.firstResponse') }}</p>
+                <div class="metric-item">
+                  <span class="metric-value"
+                    >{{ slaCounts.first_response_compliance_percent || 0 }}%</span
+                  >
+                  <span class="metric-label">{{ $t('report.sla.compliance') }}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-4 pt-2 text-center">
+                  <div>
+                    <span class="text-2xl font-semibold tabular-nums text-success">{{
+                      slaCounts.first_response_met_count || 0
+                    }}</span>
+                    <p class="metric-label">{{ $t('report.sla.met') }}</p>
+                  </div>
+                  <div>
+                    <span class="text-2xl font-semibold tabular-nums text-destructive">{{
+                      slaCounts.first_response_breached_count || 0
+                    }}</span>
+                    <p class="metric-label">{{ $t('report.sla.breached') }}</p>
+                  </div>
+                </div>
+                <div class="text-center pt-2">
+                  <span class="text-lg font-medium tabular-nums">{{
+                    formattedSlaCounts.avg_first_response_time_sec
+                  }}</span>
+                  <p class="metric-label">{{ $t('report.sla.avgFirstResp') }}</p>
+                </div>
+              </div>
+
+              <div class="space-y-4 border-y border-border py-6 md:border-x md:border-y-0 md:px-8 md:py-0">
+                <p class="ui-subheading text-center">{{ $t('report.sla.nextResponse') }}</p>
+                <div class="metric-item">
+                  <span class="metric-value"
+                    >{{ slaCounts.next_response_compliance_percent || 0 }}%</span
+                  >
+                  <span class="metric-label">{{ $t('report.sla.compliance') }}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-4 pt-2 text-center">
+                  <div>
+                    <span class="text-2xl font-semibold tabular-nums text-success">{{
+                      slaCounts.next_response_met_count || 0
+                    }}</span>
+                    <p class="metric-label">{{ $t('report.sla.met') }}</p>
+                  </div>
+                  <div>
+                    <span class="text-2xl font-semibold tabular-nums text-destructive">{{
+                      slaCounts.next_response_breached_count || 0
+                    }}</span>
+                    <p class="metric-label">{{ $t('report.sla.breached') }}</p>
+                  </div>
+                </div>
+                <div class="text-center pt-2">
+                  <span class="text-lg font-medium tabular-nums">{{
+                    formattedSlaCounts.avg_next_response_time_sec
+                  }}</span>
+                  <p class="metric-label">{{ $t('report.sla.avgNextResp') }}</p>
+                </div>
+              </div>
+
+              <div class="space-y-4">
+                <p class="ui-subheading text-center">{{ $t('report.sla.resolution') }}</p>
+                <div class="metric-item">
+                  <span class="metric-value"
+                    >{{ slaCounts.resolution_compliance_percent || 0 }}%</span
+                  >
+                  <span class="metric-label">{{ $t('report.sla.compliance') }}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-4 pt-2 text-center">
+                  <div>
+                    <span class="text-2xl font-semibold tabular-nums text-success">{{
+                      slaCounts.resolution_met_count || 0
+                    }}</span>
+                    <p class="metric-label">{{ $t('report.sla.met') }}</p>
+                  </div>
+                  <div>
+                    <span class="text-2xl font-semibold tabular-nums text-destructive">{{
+                      slaCounts.resolution_breached_count || 0
+                    }}</span>
+                    <p class="metric-label">{{ $t('report.sla.breached') }}</p>
+                  </div>
+                </div>
+                <div class="text-center pt-2">
+                  <span class="text-lg font-medium tabular-nums">{{
+                    formattedSlaCounts.avg_resolution_time_sec
+                  }}</span>
+                  <p class="metric-label">{{ $t('report.sla.avgResolution') }}</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+            <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {{ $t('report.tags.cardTitle') }}
+            </h2>
+            <div class="mt-4 grid grid-cols-1 gap-6 md:grid-cols-2">
+              <div class="metric-item justify-center rounded-lg bg-muted/30 p-4">
+                <span class="metric-value">{{ tagDistributionData.tagged_percentage || 0 }}%</span>
+                <span class="metric-label mt-2">{{ $t('report.tags.tagged') }}</span>
+                <span class="mt-1 text-sm text-muted-foreground">
+                  {{ tagDistributionData.tagged_conversations || 0 }} /
+                  {{
+                    (tagDistributionData.tagged_conversations || 0) +
+                    (tagDistributionData.untagged_conversations || 0)
+                  }}
+                </span>
+              </div>
+
+              <div class="space-y-3">
+                <p class="ui-subheading mb-3 text-left">{{ $t('report.tags.topTags') }}</p>
+                <div
+                  v-for="tag in (tagDistributionData.top_tags || []).slice(0, 5)"
+                  :key="tag.tag_id"
+                  class="flex items-center justify-between gap-3 border-b border-border py-1 last:border-0"
+                >
+                  <span class="min-w-0 truncate text-sm">{{ tag.tag_name }}</span>
+                  <span class="shrink-0 text-sm font-semibold">{{
+                    formatCompactNumber(tag.count)
+                  }}</span>
+                </div>
+                <p
+                  v-if="!tagDistributionData.top_tags?.length"
+                  class="text-sm text-muted-foreground"
+                >
+                  {{ $t('report.noTagsFound') }}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section class="rounded-xl border border-border bg-card p-4 sm:p-5">
+            <h2 class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {{ $t('report.chart.title') }}
+            </h2>
+            <div class="mt-4">
+              <LineChart :data="processedLineData" />
+            </div>
+          </section>
         </div>
       </div>
     </div>
@@ -277,17 +319,14 @@
 </template>
 
 <script setup>
-const REPORT_ROW_CLASS = 'flex w-full flex-col gap-3 md:flex-row'
-const SLA_COUNT_GRID_CLASS = 'grid grid-cols-2 gap-4 text-center pt-2'
-
 import { ref, computed, watch, onMounted } from 'vue'
 import { useIntervalFn, useDocumentVisibility } from '@vueuse/core'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { formatDuration } from '@shared-ui/utils/datetime.js'
-import Card from '@/features/reports/OverviewCard.vue'
 import LineChart from '@/features/reports/OverviewLineChart.vue'
+import PageTitleBar from '@/components/layout/PageTitleBar.vue'
 import Spinner from '@shared-ui/components/ui/spinner/Spinner.vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'
 import { Input } from '@shared-ui/components/ui/input'
@@ -570,11 +609,11 @@ onMounted(loadDashboardData)
 
 <style scoped>
 .metric-value {
-  @apply text-[32px] font-bold leading-none tracking-tight tabular-nums;
+  @apply text-3xl font-bold tracking-tight tabular-nums;
 }
 
 .metric-label {
-  @apply text-xs text-text-muted;
+  @apply text-xs text-muted-foreground;
 }
 
 

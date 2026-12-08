@@ -142,7 +142,7 @@
 
     <!-- Main Editor non-fullscreen -->
     <div
-      class="bg-card text-card-foreground box m-2 px-2 pt-2 flex flex-col relative"
+      class="relative mx-2 mb-2 flex flex-col rounded-lg border border-border bg-surface px-2 pt-2 text-card-foreground transition-colors focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/20"
       :class="{ '!bg-private': messageType === 'private_note', 'ai-generating': isGenerating }"
       v-if="!isCollapsed && !isEditorFullscreen"
     >

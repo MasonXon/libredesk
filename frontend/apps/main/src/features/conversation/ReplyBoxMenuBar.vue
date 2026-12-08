@@ -1,8 +1,8 @@
 <template>
   <div
-    class="relative flex min-h-14 shrink-0 flex-wrap justify-between gap-y-2"
+    class="relative flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-y-1"
     @keydown.capture="emojiPickerPointerOpened = false"
-    :class="{ 'items-end': isFullscreen, 'items-center': !isFullscreen }"
+    :class="{ 'items-end': isFullscreen }"
   >
     <Transition
       :css="emojiPickerPointerOpened"
@@ -47,7 +47,7 @@
             @click="triggerFileUpload"
             :pressed="false"
           >
-            <Paperclip class="h-4 w-4" />
+            <Paperclip class="h-3.5 w-3.5" />
           </Toggle>
         </TooltipTrigger>
         <TooltipContent>{{ $t('globals.messages.attachFile') }}</TooltipContent>
@@ -62,7 +62,7 @@
             @click="toggleEmojiPicker"
             :pressed="isEmojiPickerVisible"
           >
-            <Smile class="h-4 w-4" />
+            <Smile class="h-3.5 w-3.5" />
           </Toggle>
         </TooltipTrigger>
         <TooltipContent>{{ $t('globals.messages.addEmoji') }}</TooltipContent>
@@ -76,7 +76,7 @@
             @click="openMacroPicker"
             :pressed="false"
           >
-            <Zap class="h-4 w-4" />
+            <Zap class="h-3.5 w-3.5" />
           </Toggle>
         </TooltipTrigger>
         <TooltipContent>{{ $t('actions.applyMacro') }}</TooltipContent>
@@ -90,7 +90,7 @@
             @click="openTemplatePicker"
             :pressed="false"
           >
-            <WhatsAppIcon class="h-4 w-4" />
+            <WhatsAppIcon class="h-3.5 w-3.5" />
           </Toggle>
         </TooltipTrigger>
         <TooltipContent>{{ $t('globals.messages.sendTemplate') }}</TooltipContent>
@@ -105,50 +105,61 @@
             :aria-label="$t('replyBox.generateReply')"
             @click="emit('generateReply')"
           >
-            <Loader2 v-if="isGenerating" class="h-4 w-4 animate-spin" />
-            <Sparkles v-else class="h-4 w-4" />
+            <Loader2 v-if="isGenerating" class="h-3.5 w-3.5 animate-spin" />
+            <Sparkles v-else class="h-3.5 w-3.5" />
           </Toggle>
         </TooltipTrigger>
         <TooltipContent>{{ $t('replyBox.generateReply') }}</TooltipContent>
       </Tooltip>
     </div>
-    <div class="ml-auto flex items-center rounded-md shadow-sm">
-      <Button
-        class="h-8 max-md:h-11 px-4 rounded-r-none"
-        @click="handleSend"
-        :disabled="!enableSend"
-        :isLoading="isSending"
-        v-if="showSendButton"
+    <div class="ml-auto flex items-center gap-2">
+      <span
+        class="hidden shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground xl:inline-flex"
+        :title="$t('editor.hint.newLineSend')"
       >
-        {{ $t('globals.messages.send') }}
-      </Button>
-      <DropdownMenu v-if="showSendButton">
-        <DropdownMenuTrigger as-child>
-          <Button
-            class="h-8 max-md:h-11 px-2 rounded-l-none border-l border-primary-foreground/30 [&[data-state=open]>svg]:rotate-180"
-            :disabled="!enableSend"
-          >
-            <ChevronDownIcon class="text-primary-foreground transition-transform" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuLabel>{{ $t('replyBox.sendAndSetAs') }}</DropdownMenuLabel>
-          <DropdownMenuItem
-            v-for="status in conversationStore.statusOptionsNoSnooze"
-            :key="status.value"
-            @click="handleSendAndSetStatus(status.label)"
-          >
-            {{ status.label }}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+        <kbd class="rounded border border-border bg-surface-2 px-1 py-0.5">Ctrl</kbd>
+        <span>+</span>
+        <kbd class="rounded border border-border bg-surface-2 px-1 py-0.5">↵</kbd>
+        <span>{{ $t('globals.messages.send') }}</span>
+      </span>
+      <div class="flex items-center rounded-md shadow-sm">
+        <Button
+          class="h-7 max-md:h-11 px-3 text-xs rounded-r-none"
+          @click="handleSend"
+          :disabled="!enableSend"
+          :isLoading="isSending"
+          v-if="showSendButton"
+        >
+          {{ $t('globals.messages.send') }}
+        </Button>
+        <DropdownMenu v-if="showSendButton">
+          <DropdownMenuTrigger as-child>
+            <Button
+              class="h-7 max-md:h-11 px-1.5 text-xs rounded-l-none border-l border-primary-foreground/30 [&[data-state=open]>svg]:rotate-180"
+              :disabled="!enableSend"
+            >
+              <ChevronDownIcon class="text-primary-foreground transition-transform" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuLabel>{{ $t('replyBox.sendAndSetAs') }}</DropdownMenuLabel>
+            <DropdownMenuItem
+              v-for="status in conversationStore.statusOptionsNoSnooze"
+              :key="status.value"
+              @click="handleSendAndSetStatus(status.label)"
+            >
+              {{ status.label }}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
 const ICON_BUTTON_CLASS =
-  'border-border/70 bg-background px-2 py-2 text-muted-foreground shadow-none max-md:min-h-11 max-md:min-w-11'
+  'h-7 w-7 border-border/70 bg-background p-0 text-muted-foreground shadow-none max-md:min-h-11 max-md:min-w-11'
 
 import { ref, computed, defineAsyncComponent } from 'vue'
 import { onClickOutside } from '@vueuse/core'

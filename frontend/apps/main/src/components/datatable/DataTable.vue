@@ -10,7 +10,7 @@
 
     <div
       ref="scrollContainer"
-      class="relative overflow-auto rounded-lg border border-border bg-card shadow-sm"
+      class="relative overflow-auto rounded-xl border border-border bg-card shadow-sm"
       :style="{ maxHeight }"
       :aria-busy="loading"
     >

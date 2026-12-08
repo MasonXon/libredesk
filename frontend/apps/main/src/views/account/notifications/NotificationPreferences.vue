@@ -1,83 +1,76 @@
 <template>
   <div class="h-full relative">
-    <div class="flex flex-col space-y-5 max-w-2xl">
-      <div class="space-y-1">
-        <span class="sub-title">{{ $t('globals.terms.notification', 2) }}</span>
+    <Spinner v-if="isLoading" />
+
+    <div v-else class="flex max-w-2xl flex-col rounded-xl border border-border bg-card p-5">
+      <div class="flex items-start justify-between gap-4">
+        <div class="min-w-0 space-y-1">
+          <p class="text-sm font-semibold text-foreground">
+            {{ $t('globals.terms.browserNotification', 2) }}
+          </p>
+          <p v-if="browserPushDescription" class="text-xs text-muted-foreground">
+            {{ browserPushDescription }}
+          </p>
+        </div>
+        <DotLoader
+          v-if="isUpdatingBrowserPush"
+          role="status"
+          :aria-label="$t('globals.terms.loading')"
+        />
+        <Switch
+          v-else
+          class="shrink-0"
+          :checked="pushNotifications.enabled.value"
+          :disabled="
+            !pushNotifications.supported.value ||
+            pushNotifications.permission.value === 'denied' ||
+            !vapidPublicKey
+          "
+          :aria-label="$t('globals.terms.browserNotification', 2)"
+          @update:checked="updateBrowserPush"
+        />
       </div>
 
-      <Spinner v-if="isLoading" />
+      <p v-if="!emailEnabled" class="mt-3 text-xs text-muted-foreground">
+        {{ $t('notification.emailChannelDisabled') }}
+      </p>
 
-      <template v-else>
-        <p v-if="!emailEnabled" class="text-muted-foreground text-xs">
-          {{ $t('notification.emailChannelDisabled') }}
-        </p>
+      <div class="mt-4 border-t border-border">
+        <div
+          class="grid grid-cols-3 items-center gap-2 py-2 text-xs font-medium text-muted-foreground sm:grid-cols-[minmax(0,1fr)_repeat(3,4.5rem)]"
+        >
+          <div class="hidden sm:block" />
+          <div v-for="channel in channels" :key="channel.key" class="text-center">
+            {{ $t(channel.labelKey) }}
+          </div>
+        </div>
 
         <div
-          class="flex items-center justify-between gap-4 border border-border rounded-md px-4 py-3"
+          v-for="row in rows"
+          :key="row.type"
+          class="grid grid-cols-3 items-center gap-y-2 border-t border-border py-3 sm:grid-cols-[minmax(0,1fr)_repeat(3,4.5rem)]"
         >
-          <div class="space-y-1">
-            <p class="text-sm text-foreground">
-              {{ $t('globals.terms.browserNotification', 2) }}
-            </p>
-            <p v-if="browserPushDescription" class="text-xs text-muted-foreground">
-              {{ browserPushDescription }}
-            </p>
+          <div class="col-span-3 min-w-0 sm:col-span-1 sm:pr-4">
+            <p class="text-sm text-foreground">{{ typeLabel(row.type) }}</p>
           </div>
-          <DotLoader
-            v-if="isUpdatingBrowserPush"
-            role="status"
-            :aria-label="$t('globals.terms.loading')"
-          />
-          <Switch
-            v-else
-            :checked="pushNotifications.enabled.value"
-            :disabled="
-              !pushNotifications.supported.value ||
-              pushNotifications.permission.value === 'denied' ||
-              !vapidPublicKey
-            "
-            :aria-label="$t('globals.terms.browserNotification', 2)"
-            @update:checked="updateBrowserPush"
-          />
-        </div>
-
-        <div class="border border-border rounded-md divide-y divide-border">
-          <div
-            class="grid grid-cols-3 items-center px-4 py-2 text-xs font-medium text-muted-foreground sm:grid-cols-[minmax(0,1fr)_repeat(3,5rem)]"
-          >
-            <div class="hidden sm:block" />
-            <div v-for="channel in channels" :key="channel.key" class="text-center">
-              {{ $t(channel.labelKey) }}
-            </div>
-          </div>
-
-          <div
-            v-for="row in rows"
-            :key="row.type"
-            class="grid grid-cols-3 items-center gap-y-3 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_repeat(3,5rem)]"
-          >
-            <div class="col-span-3 min-w-0 sm:col-span-1 sm:pr-4">
-              <p class="text-sm text-foreground">{{ typeLabel(row.type) }}</p>
-            </div>
-            <div v-for="channel in channels" :key="channel.key" class="flex justify-center">
-              <Switch
-                :checked="row[channel.key]"
-                :disabled="
-                  (channel.key === 'email' && !emailEnabled) ||
-                  pendingUpdates.has(preferenceKey(row.type, channel.key))
-                "
-                :aria-label="
-                  $t('notification.channelToggleLabel', {
-                    channel: $t(channel.labelKey),
-                    type: typeLabel(row.type)
-                  })
-                "
-                @update:checked="update(row, channel.key, $event)"
-              />
-            </div>
+          <div v-for="channel in channels" :key="channel.key" class="flex justify-center">
+            <Switch
+              :checked="row[channel.key]"
+              :disabled="
+                (channel.key === 'email' && !emailEnabled) ||
+                pendingUpdates.has(preferenceKey(row.type, channel.key))
+              "
+              :aria-label="
+                $t('notification.channelToggleLabel', {
+                  channel: $t(channel.labelKey),
+                  type: typeLabel(row.type)
+                })
+              "
+              @update:checked="update(row, channel.key, $event)"
+            />
           </div>
         </div>
-      </template>
+      </div>
     </div>
   </div>
 </template>

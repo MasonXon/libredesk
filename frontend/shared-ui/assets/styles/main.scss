@@ -56,10 +56,6 @@
     @apply bg-background text-foreground;
   }
 
-  .text-text-muted {
-    color: hsl(var(--text-muted));
-  }
-
   button,
   a,
   [role='button'] {
@@ -68,8 +64,8 @@
   }
 
   ::selection {
-    background: hsl(var(--foreground) / 0.15);
-    color: hsl(var(--foreground));
+    background: hsl(var(--primary-border));
+    color: hsl(var(--ink));
   }
 
   .bg-primary ::selection,
@@ -161,23 +157,23 @@
   }
   :root {
     --sidebar-background: 0 0% 100%;
-    --sidebar-foreground: 222 24% 15%;
-    --sidebar-primary: 164 100% 24%;
+    --sidebar-foreground: 221 27.5% 15.7%;
+    --sidebar-primary: 164.8 100% 23.9%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 220 20% 97%;
-    --sidebar-accent-foreground: 222 24% 15%;
-    --sidebar-border: 220 15% 90%;
-    --sidebar-ring: 164 100% 24%;
+    --sidebar-accent: 220 21.4% 94.5%;
+    --sidebar-accent-foreground: 221 27.5% 15.7%;
+    --sidebar-border: 220 17.6% 90%;
+    --sidebar-ring: 164.8 100% 23.9%;
   }
   .dark {
-    --sidebar-background: 222 22% 13%;
-    --sidebar-foreground: 222 35% 96%;
-    --sidebar-primary: 159 72% 59%;
-    --sidebar-primary-foreground: 165 41% 8%;
-    --sidebar-accent: 222 18% 20%;
-    --sidebar-accent-foreground: 222 35% 96%;
-    --sidebar-border: 222 17% 24%;
-    --sidebar-ring: 159 72% 59%;
+    --sidebar-background: 221.3 22.9% 13.7%;
+    --sidebar-foreground: 220 36% 95.1%;
+    --sidebar-primary: 159.2 56.2% 58.8%;
+    --sidebar-primary-foreground: 162.4 41.5% 8%;
+    --sidebar-accent: 220.9 20.4% 21.2%;
+    --sidebar-accent-foreground: 220 36% 95.1%;
+    --sidebar-border: 220 19.4% 24.3%;
+    --sidebar-ring: 159.2 56.2% 58.8%;
   }
 
   :root {
@@ -194,126 +190,120 @@
 
   :root,
   .light {
-    --canvas: 220 14% 96%;
-    --surface: 0 0% 100%;
-    --surface-2: 220 20% 98%;
-    --surface-3: 220 18% 95%;
-    --border: 220 15% 90%;
-    --border-strong: 218 15% 82%;
-    --ink: 222 25% 15%;
-    --ink-soft: 222 20% 27%;
-    --text-muted: 218 11% 41%;
-    --faint: 218 11% 41%;
+    --background: 0 0% 100%;
+    --foreground: 221 27.5% 15.7%;
+    --foreground-lighter: 222 19.1% 27.6%;
 
-    --primary: 164 100% 24%;
-    --primary-hover: 164 100% 19%;
-    --primary-soft: 154 34% 93%;
-    --primary-border: 153 42% 73%;
-    --primary-ink: 0 0% 100%;
-    --focus: 164 100% 24%;
+    --card: 0 0% 100%;
+    --card-foreground: 221 27.5% 15.7%;
 
-    --accent: 0 0% 95%;
-    --accent-soft: 29 44% 93%;
-    --accent-border: 28 39% 85%;
-    --accent-ink: 26 47% 29%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 221 27.5% 15.7%;
 
-    --background: var(--canvas);
-    --foreground: var(--ink);
-    --foreground-lighter: var(--text-muted);
+    --primary: 164.8 100% 23.9%;
+    --primary-foreground: 0 0% 100%;
 
-    --card: var(--surface);
-    --card-foreground: var(--ink);
+    --secondary: 220 21.4% 94.5%;
+    --secondary-foreground: 222 19.1% 27.6%;
 
-    --popover: var(--surface);
-    --popover-foreground: var(--ink);
+    --muted: 220 27.3% 97.8%;
+    --muted-foreground: 217.5 11.4% 41.2%;
 
-    --primary-foreground: var(--primary-ink);
+    --accent: 220 21.4% 94.5%;
+    --accent-foreground: 221 27.5% 15.7%;
 
-    --secondary: var(--surface-2);
-    --secondary-foreground: var(--ink-soft);
-
-    --muted: 0 0% 96%;
-    --muted-foreground: var(--text-muted);
-
-    --accent-foreground: var(--accent-ink);
-
-    --destructive: 4 70% 43%;
+    --destructive: 4.2 76.5% 40%;
     --destructive-foreground: 0 0% 100%;
 
-    --success: 150 55% 31%;
+    --success: 155.2 55.4% 30.8%;
     --success-foreground: 0 0% 100%;
 
-    --warning: 36 76% 31%;
-    --warning-foreground: 36 76% 10%;
-    --warning-600: 36 76% 31%;
+    --warning: 36 76.9% 30.6%;
+    --warning-foreground: 0 0% 100%;
+    --warning-600: 36 76.9% 26%;
 
-    --link: 164 100% 24%;
+    --link: 164.8 100% 23.9%;
 
-    --input: var(--border-strong);
-    --ring: var(--focus);
+    --border: 220 17.6% 90%;
+    --input: 217.5 18.2% 82.7%;
+    --ring: 164.8 100% 23.9%;
     --radius: 0.5rem;
-    --private: var(--accent-soft);
+    --private: 36.9 100% 94.9%;
+    --canvas: 220 15.8% 96.3%;
+
+    --surface: 0 0% 100%;
+    --surface-2: 220 27.3% 97.8%;
+    --surface-3: 220 21.4% 94.5%;
+    --border-strong: 217.5 18.2% 82.7%;
+    --ink: 221 27.5% 15.7%;
+    --ink-soft: 222 19.1% 27.6%;
+    --primary-hover: 164.2 100% 18.6%;
+    --primary-soft: 150 31.6% 92.5%;
+    --primary-border: 156 29.4% 73.3%;
+    --accent-border: 28 46.4% 81%;
+    --accent-ink: 27 46.3% 29.2%;
+    --accent-soft: 30 52.6% 92.5%;
+    --success-soft: 147.7 44.8% 94.3%;
+    --warning-soft: 36.9 100% 94.9%;
+    --danger-soft: 7.5 88.9% 96.5%;
   }
 
   .dark {
-    --canvas: 222 24% 11%;
-    --surface: 222 22% 15%;
-    --surface-2: 222 20% 18%;
-    --surface-3: 222 18% 22%;
-    --border: 221 16% 24%;
-    --border-strong: 222 15% 34%;
-    --ink: 222 43% 96%;
-    --ink-soft: 218 25% 88%;
-    --text-muted: 215 16% 71%;
-    --faint: 215 16% 71%;
+    --background: 221.3 22.9% 13.7%;
+    --foreground: 220 36% 95.1%;
+    --foreground-lighter: 220 25% 85.9%;
 
-    --primary: 159 72% 59%;
-    --primary-hover: 159 73% 68%;
-    --primary-soft: 163 46% 15%;
-    --primary-border: 161 39% 30%;
-    --primary-ink: 165 41% 8%;
-    --focus: 159 72% 59%;
+    --card: 221.3 22.9% 13.7%;
+    --card-foreground: 220 36% 95.1%;
 
-    --accent: 150 3% 15%;
-    --accent-soft: 28 22% 19%;
-    --accent-border: 28 24% 28%;
-    --accent-ink: 31 43% 85%;
+    --popover: 222 22.7% 17.3%;
+    --popover-foreground: 220 36% 95.1%;
 
-    --background: var(--canvas);
-    --foreground: var(--ink);
-    --foreground-lighter: var(--text-muted);
+    --primary: 159.2 56.2% 58.8%;
+    --primary-foreground: 162.4 41.5% 8%;
 
-    --card: var(--surface);
-    --card-foreground: var(--ink);
+    --secondary: 222 22.7% 17.3%;
+    --secondary-foreground: 220 36% 95.1%;
 
-    --popover: var(--surface-2);
-    --popover-foreground: var(--ink);
+    --muted: 222 22.7% 17.3%;
+    --muted-foreground: 220 18.1% 70.8%;
 
-    --primary-foreground: var(--primary-ink);
+    --accent: 220.9 20.4% 21.2%;
+    --accent-foreground: 220 36% 95.1%;
 
-    --secondary: var(--surface-2);
-    --secondary-foreground: var(--ink-soft);
+    --destructive: 7.2 100% 73.9%;
+    --destructive-foreground: 6.2 31.2% 18.2%;
 
-    --muted: 150 3% 13%;
-    --muted-foreground: var(--text-muted);
+    --success: 150.6 53.2% 63.1%;
+    --success-foreground: 153.1 33.3% 17.1%;
 
-    --accent-foreground: var(--accent-ink);
+    --warning: 35.5 64% 68.4%;
+    --warning-foreground: 34 34.9% 16.9%;
+    --warning-600: 35.5 64% 72%;
 
-    --destructive: 8 89% 74%;
-    --destructive-foreground: 10 32% 12%;
+    --link: 159.2 56.2% 58.8%;
 
-    --success: 154 59% 62%;
-    --success-foreground: 154 42% 10%;
+    --border: 220 19.4% 24.3%;
+    --input: 220.6 17.9% 33.9%;
+    --ring: 159.2 56.2% 58.8%;
+    --private: 34 34.9% 16.9%;
+    --canvas: 221.5 26% 7%;
 
-    --warning: 36 73% 64%;
-    --warning-foreground: 36 73% 12%;
-    --warning-600: 36 73% 64%;
-
-    --link: 159 72% 59%;
-
-    --input: var(--border-strong);
-    --ring: var(--focus);
-    --private: var(--accent-soft);
+    --surface: 221.3 22.9% 13.7%;
+    --surface-2: 222 22.7% 17.3%;
+    --surface-3: 220.9 20.4% 21.2%;
+    --border-strong: 220.6 17.9% 33.9%;
+    --ink: 220 36% 95.1%;
+    --ink-soft: 220 25% 85.9%;
+    --primary-hover: 158.4 58.8% 67.6%;
+    --primary-soft: 163.8 48.1% 15.1%;
+    --primary-border: 162 39% 30.2%;
+    --accent-border: 27.4 24.1% 28.4%;
+    --accent-ink: 30.9 47.9% 85.7%;
+    --accent-soft: 28.6 22.1% 18.6%;
+    --success-soft: 153.1 33.3% 17.1%;
+    --warning-soft: 34 34.9% 16.9%;
+    --danger-soft: 6.2 31.2% 18.2%;
   }
 }
 
@@ -354,6 +344,34 @@
 }
 
 @layer components {
+  .app-nav-label {
+    @apply px-2.5 py-1 text-xs font-semibold text-muted-foreground;
+  }
+
+  .app-nav-item {
+    @apply flex min-h-[34px] w-full items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium text-ink-soft transition-colors duration-140 hover:bg-surface-2 hover:text-ink;
+  }
+
+  .app-nav-item[aria-current='page'] {
+    @apply bg-primary-soft font-bold text-primary-hover;
+  }
+
+  .app-nav-count {
+    @apply ml-auto min-w-[22px] rounded-full bg-surface-3 px-1.5 py-px text-center font-mono text-xs text-ink-soft;
+  }
+
+  .app-nav-item[aria-current='page'] .app-nav-count {
+    @apply bg-primary text-primary-foreground;
+  }
+
+  .app-nav-sub {
+    @apply flex min-h-7 w-full items-center gap-2 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors duration-140 hover:bg-surface-2 hover:text-ink;
+  }
+
+  .app-nav-sub[aria-current='page'] {
+    @apply bg-primary-soft font-semibold text-primary-hover;
+  }
+
   .ui-heading {
     @apply text-base font-semibold leading-6 text-foreground;
   }
@@ -372,6 +390,10 @@
 
   .ui-display-heading {
     @apply text-2xl font-semibold leading-8 text-foreground;
+  }
+
+  .title-stat {
+    @apply text-[13px] font-bold italic text-primary-hover opacity-80;
   }
 }
 
@@ -392,7 +414,7 @@
 }
 
 .box {
-  @apply border shadow-sm rounded-lg;
+  @apply border shadow-sm rounded-xl;
 }
 
 .loading-fade {

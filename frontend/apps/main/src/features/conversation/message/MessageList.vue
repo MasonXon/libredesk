@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-col relative h-full">
     <div ref="threadEl" class="flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]" @scroll="handleScroll">
-      <div ref="contentEl" class="min-h-full px-4 pb-10 relative">
+      <div ref="contentEl" class="relative min-h-full px-3 pb-8">
         <MessagesSkeleton :count="10" v-if="conversationStore.messages.loading" />
 
         <TransitionGroup
@@ -19,7 +19,7 @@
             <DaySeparator
               v-if="row.showDaySeparator"
               :date="row.message.created_at"
-              class="mb-4"
+              class="mb-5"
             />
             <div v-if="!row.message.private && row.message.type !== 'activity'">
               <MessageBubble
@@ -46,7 +46,7 @@
       </div>
 
       <!-- Typing indicator -->
-      <div v-if="conversationStore.conversation.isTyping" class="px-4 pb-4">
+      <div v-if="conversationStore.conversation.isTyping" class="px-3 pb-3">
         <TypingIndicator />
       </div>
     </div>
@@ -283,8 +283,8 @@ const canGroup = (a, b) => {
 }
 
 const getSpacingClass = (index, groupWithPrev) => {
-  if (index === 0) return 'pt-4'
-  return groupWithPrev ? 'mt-1' : 'mt-4'
+  if (index === 0) return 'pt-3'
+  return groupWithPrev ? 'mt-1' : 'mt-5'
 }
 
 const loadMore = async () => {

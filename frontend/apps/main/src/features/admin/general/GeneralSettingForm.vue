@@ -1,7 +1,9 @@
 <template>
-  <form @submit="onSubmit" novalidate class="space-y-8 w-full">
-    <fieldset class="workspace-fields min-w-0">
-      <legend :class="SECTION_HEADING_CLASS">{{ t('globals.terms.workspace') }}</legend>
+  <form @submit="onSubmit" novalidate class="space-y-4 w-full">
+    <fieldset class="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4">
+      <legend class="sr-only">{{ t('globals.terms.workspace') }}</legend>
+      <h2 class="mb-3 block w-full px-0 text-[17px] font-semibold leading-6 tracking-[-0.01em] text-ink">{{ t('globals.terms.workspace') }}</h2>
+      <p class="mb-4 text-[13px] text-muted-foreground">{{ t('admin.general.help') }}</p>
       <FormGrid class="workspace-grid">
         <FormField v-slot="{ field }" name="site_name">
           <FormItem>
@@ -92,7 +94,7 @@
           </FormItem>
         </FormField>
       </FormGrid>
-      <FormGrid class="workspace-grid mt-5">
+      <FormGrid class="workspace-grid mt-0">
         <FormField v-slot="{ componentField, handleChange }" name="show_conversation_subject">
           <FormItem>
             <SwitchField
@@ -125,8 +127,9 @@
         </FormField>
       </FormGrid>
     </fieldset>
-    <fieldset class="min-w-0">
-      <legend :class="SECTION_HEADING_CLASS">{{ t('globals.terms.branding') }}</legend>
+    <fieldset class="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4">
+      <legend class="sr-only">{{ t('globals.terms.branding') }}</legend>
+      <h2 class="mb-3 block w-full px-0 text-[17px] font-semibold leading-6 tracking-[-0.01em] text-ink">{{ t('globals.terms.branding') }}</h2>
       <FormGrid>
         <FormField v-slot="{ field }" name="logo_url" :value="props.initialValues.logo_url">
           <FormItem>
@@ -163,7 +166,7 @@
           </FormItem>
         </FormField>
       </FormGrid>
-      <FormGrid class="mt-5">
+      <FormGrid class="mt-0">
         <FormField v-slot="{ field }" name="email_footer">
           <FormItem>
             <FormLabel>{{ t('admin.general.emailFooter') }}</FormLabel>
@@ -178,8 +181,9 @@
         </FormField>
       </FormGrid>
     </fieldset>
-    <fieldset class="min-w-0">
-      <legend :class="SECTION_HEADING_CLASS">{{ t('globals.terms.file', 2) }}</legend>
+    <fieldset class="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4">
+      <legend class="sr-only">{{ t('globals.terms.file', 2) }}</legend>
+      <h2 class="mb-3 block w-full px-0 text-[17px] font-semibold leading-6 tracking-[-0.01em] text-ink">{{ t('globals.terms.file', 2) }}</h2>
       <FormGrid>
         <FormField
           v-slot="{ field }"
@@ -221,15 +225,13 @@
         </FormField>
       </FormGrid>
     </fieldset>
-    <div class="flex border-t border-border pt-4">
+    <div class="flex justify-end gap-2 px-1 pb-1 pt-2">
       <Button type="submit" :isLoading="formLoading">{{ submitLabel }}</Button>
     </div>
   </form>
 </template>
 
 <script setup>
-const SECTION_HEADING_CLASS = 'mb-4 ui-heading'
-
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import { watch, ref, onMounted } from 'vue'
 import { Button } from '@shared-ui/components/ui/button/index.js'

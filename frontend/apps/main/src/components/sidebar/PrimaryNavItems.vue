@@ -1,28 +1,27 @@
 <template>
-  <SidebarMenuItem v-for="item in items" :key="item.key" class="w-full">
-    <Tooltip>
-      <TooltipTrigger as-child>
-        <SidebarMenuButton
-          asChild
-          :isActive="item.isActive"
-          class="min-h-[34px] rounded-lg text-[13px] font-medium text-ink-soft hover:bg-surface-2 hover:text-ink data-[active=true]:bg-primary-soft data-[active=true]:font-bold data-[active=true]:text-primary-hover"
-        >
-          <router-link
-            :to="item.to"
-            :aria-label="item.label"
-            :aria-current="item.isActive ? 'page' : undefined"
-            class="w-full"
-          >
-            <component :is="item.icon" aria-hidden="true" />
-            <span v-if="variant === 'drawer'">{{ item.label }}</span>
-          </router-link>
-        </SidebarMenuButton>
-      </TooltipTrigger>
-      <TooltipContent v-if="variant === 'rail'" side="right">
-        <p>{{ item.label }}</p>
-      </TooltipContent>
-    </Tooltip>
-  </SidebarMenuItem>
+  <nav class="flex flex-col gap-1" aria-label="Primary navigation">
+    <p v-if="!collapsed" class="app-nav-label">{{ t('globals.terms.workspace') }}</p>
+
+    <router-link
+      v-for="item in items"
+      :key="item.key"
+      :to="item.to"
+      class="app-nav-item"
+      :class="collapsed && 'justify-center px-0'"
+      :aria-current="item.isActive ? 'page' : undefined"
+      :title="collapsed ? item.label : undefined"
+    >
+      <component :is="item.icon" class="size-[18px] shrink-0" aria-hidden="true" />
+      <span v-if="!collapsed" class="min-w-0 flex-1 truncate">{{ item.label }}</span>
+      <span
+        v-if="!collapsed && item.count > 0"
+        class="app-nav-count"
+        :aria-label="t(item.countLabel || 'globals.terms.conversation', item.count)"
+      >
+        {{ item.count > 99 ? '99+' : item.count }}
+      </span>
+    </router-link>
+  </nav>
 </template>
 
 <script setup>
@@ -30,26 +29,26 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useStorage } from '@vueuse/core'
-import { Inbox, Shield, FileLineChart, BookUser } from 'lucide-vue-next'
-import { SidebarMenuButton, SidebarMenuItem } from '@shared-ui/components/ui/sidebar'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
+import { BookUser, FileLineChart, Inbox, MessageSquare, Settings } from 'lucide-vue-next'
 import { useIsMobile } from '@shared-ui/composables'
 import { useUserStore } from '@main/stores/user'
+import { useConversationStore } from '@main/stores/conversation'
+import { permissions } from '@main/constants/permissions'
 
 defineProps({
-  // 'rail' (desktop icon rail) or 'drawer' (mobile nav drawer).
-  variant: { type: String, default: 'rail' }
+  collapsed: { type: Boolean, default: false }
 })
 
 const route = useRoute()
 const { t } = useI18n()
 const userStore = useUserStore()
+const conversationStore = useConversationStore()
 const isMobile = useIsMobile()
-
 const lastInboxPath = useStorage('lastInboxPath', '')
 
 const inboxTarget = computed(() => {
   if (!lastInboxPath.value) return { name: 'inboxes' }
+  if (lastInboxPath.value.startsWith('/inboxes/livechat')) return { name: 'inboxes' }
   if (!isMobile.value) return lastInboxPath.value
   return lastInboxPath.value.replace(/\/conversation\/[^/]+$/, '') || { name: 'inboxes' }
 })
@@ -57,12 +56,26 @@ const inboxTarget = computed(() => {
 const items = computed(() =>
   [
     {
-      key: 'inboxes',
+      key: 'inbox',
       icon: Inbox,
       label: t('globals.terms.inbox'),
       to: inboxTarget.value,
-      isActive: route.path.startsWith('/inboxes'),
+      isActive: route.path.startsWith('/inboxes') && !route.path.startsWith('/inboxes/livechat'),
+      count: conversationStore.sidebarCounts.all || 0,
+      countLabel: 'conversation.sidebarCounts.all',
       show: true
+    },
+    {
+      key: 'livechat',
+      icon: MessageSquare,
+      label: t('globals.terms.liveChat'),
+      to: { name: 'livechat' },
+      isActive: route.path.startsWith('/inboxes/livechat'),
+      count: conversationStore.conversations.listType === 'livechat'
+        ? conversationStore.conversations.total || 0
+        : 0,
+      countLabel: 'conversation.sidebarCounts.all',
+      show: userStore.can(permissions.CONVERSATIONS_READ_ALL)
     },
     {
       key: 'contacts',
@@ -70,22 +83,27 @@ const items = computed(() =>
       label: t('globals.terms.contact', 2),
       to: { name: 'contacts' },
       isActive: route.path.startsWith('/contacts'),
-      show: userStore.can('contacts:read_all')
+      count: 0,
+      show: userStore.can(permissions.CONTACTS_READ_ALL)
     },
     {
       key: 'reports',
       icon: FileLineChart,
-      label: t('globals.terms.report'),
+      label: t('globals.terms.report', 2),
       to: { name: 'reports' },
       isActive: route.path.startsWith('/reports'),
+      count: 0,
       show: userStore.hasReportTabPermissions
     },
     {
-      key: 'admin',
-      icon: Shield,
-      label: t('globals.terms.admin', 2),
-      to: { name: userStore.can('general_settings:manage') ? 'general' : 'admin' },
+      key: 'settings',
+      icon: Settings,
+      label: t('globals.terms.settings'),
+      to: {
+        name: userStore.can(permissions.GENERAL_SETTINGS_MANAGE) ? 'general' : 'admin'
+      },
       isActive: route.path.startsWith('/admin'),
+      count: 0,
       show: userStore.hasAdminTabPermissions
     }
   ].filter((item) => item.show)

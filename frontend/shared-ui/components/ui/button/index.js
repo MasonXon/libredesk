@@ -3,7 +3,7 @@ import { cva } from 'class-variance-authority'
 export { default as Button } from './Button.vue'
 
 export const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out motion-safe:[&:active:not(:focus-visible)]:scale-[0.97] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-[13px] font-semibold transition-[color,background-color,border-color,box-shadow,transform] duration-[140ms] ease-out motion-safe:[&:active:not(:focus-visible)]:translate-y-px motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
@@ -11,7 +11,7 @@ export const buttonVariants = cva(
         destructive:
           'bg-destructive text-destructive-foreground shadow-sm can-hover:hover:bg-destructive/90',
         outline:
-          'border border-input bg-transparent shadow-sm can-hover:hover:bg-accent can-hover:hover:text-accent-foreground',
+          'border border-border-strong bg-card can-hover:hover:bg-surface-2 can-hover:hover:text-ink',
         secondary:
           'bg-secondary text-secondary-foreground shadow-sm can-hover:hover:bg-secondary/80',
         ghost: 'can-hover:hover:bg-accent can-hover:hover:text-accent-foreground',

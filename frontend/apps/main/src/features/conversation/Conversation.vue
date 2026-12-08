@@ -1,8 +1,10 @@
 <template>
   <div class="flex h-full min-h-0 flex-col">
     <!-- Header -->
-    <div class="flex min-h-[46px] shrink-0 items-center justify-between gap-3 border-b border-border px-3 py-2">
-      <div class="flex items-center gap-1 min-w-0">
+    <div
+      class="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 border-b border-border px-3 py-2.5 max-sm:grid-cols-1"
+    >
+      <div class="flex min-w-0 items-center gap-1">
         <Button
           v-if="isMobile"
           variant="ghost"
@@ -12,11 +14,16 @@
         >
           <ChevronLeft class="w-4 h-4" />
         </Button>
-        <span class="inline-flex max-w-[200px] items-center justify-center truncate rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-soft" :title="conversationStore.currentContactName">
-          {{ conversationStore.currentContactName }}
-        </span>
+        <h2 class="min-w-0 truncate text-base font-semibold tracking-[-0.02em] text-ink" :title="headerTitle">
+          {{ headerTitle }}
+        </h2>
       </div>
-      <div class="flex items-center gap-2 shrink-0">
+      <p class="col-start-1 min-w-0 truncate text-xs text-muted-foreground" :title="headerByline">
+        {{ headerByline }}
+      </p>
+      <div
+        class="col-start-2 row-span-2 row-start-1 flex min-w-0 flex-wrap items-center justify-end gap-1 self-center max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-3 max-sm:justify-start"
+      >
         <Button
           type="button"
           variant="ghost"
@@ -30,9 +37,9 @@
         </Button>
         <Tooltip v-if="isSnoozed && snoozedUntilLabel">
           <TooltipTrigger as-child>
-            <span class="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap">
+            <span class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
               <Clock :size="12" />
-              {{ snoozedUntilLabel }}
+              <span class="truncate">{{ snoozedUntilLabel }}</span>
             </span>
           </TooltipTrigger>
           <TooltipContent>
@@ -46,7 +53,7 @@
               class="flex h-11 lg:h-8 items-center cursor-pointer"
             >
               <span
-                class="rounded-md bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary-hover"
+                class="max-w-[9rem] truncate rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground lg:text-sm"
               >
                 {{ conversationStore.current?.status }}
               </span>
@@ -108,6 +115,8 @@
 </template>
 
 <script setup>
+defineOptions({ name: 'ConversationThread' })
+
 const MOBILE_ICON_BUTTON_CLASS = 'w-11 h-11 lg:w-8 lg:h-8 p-0'
 
 import { computed, ref, onMounted, onUnmounted } from 'vue'
@@ -164,10 +173,25 @@ const canCompose = computed(
   () => userStore.can(perms.MESSAGES_WRITE) || userStore.can(perms.MESSAGES_WRITE_PRIVATE)
 )
 
+const headerTitle = computed(
+  () => conversationStore.current?.subject || conversationStore.currentContactName
+)
+const headerByline = computed(() => {
+  const conversation = conversationStore.current || {}
+  return [
+    conversation.subject ? conversationStore.currentContactName : '',
+    conversation.reference_number ? `#${conversation.reference_number}` : '',
+    conversation.inbox_name || conversation.inbox_channel
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
+
 // Each detail route is `<list route name>-conversation`.
 const goBackToList = () => {
   const listName = String(route.name).replace(/-conversation$/, '')
-  const { uuid, ...params } = route.params
+  const params = { ...route.params }
+  delete params.uuid
   const target = router.resolve({ name: listName, params })
   if (window.history.state?.back?.split('?')[0] === target.path) router.back()
   else router.push(target)

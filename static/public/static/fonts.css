@@ -15,30 +15,6 @@
   src: url('/static/public/static/fonts/Geist-Italic-Variable.woff2') format('woff2');
 }
 
-@font-face {
-  font-family: 'Manrope';
-  font-style: normal;
-  font-weight: 400 800;
-  font-display: swap;
-  src: local('Manrope');
-}
-
-@font-face {
-  font-family: 'IBM Plex Mono';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: local('IBM Plex Mono Regular'), local('IBM Plex Mono');
-}
-
-@font-face {
-  font-family: 'IBM Plex Mono';
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: local('IBM Plex Mono Medium'), local('IBM Plex Mono');
-}
-
 /* Form controls default to the browser UI font, not the page font. */
 button,
 input,

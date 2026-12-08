@@ -28,7 +28,7 @@ module.exports = {
     },
     extend: {
       fontFamily: {
-        sans: ['Manrope', ...defaultTheme.fontFamily.sans],
+        sans: ['Manrope', 'Geist', ...defaultTheme.fontFamily.sans],
         mono: ['IBM Plex Mono', ...defaultTheme.fontFamily.mono]
       },
       height: {
@@ -38,20 +38,7 @@ module.exports = {
         screen: '100dvh'
       },
       colors: {
-        canvas: 'hsl(var(--canvas))',
-        surface: {
-          DEFAULT: 'hsl(var(--surface))',
-          2: 'hsl(var(--surface-2))',
-          3: 'hsl(var(--surface-3))'
-        },
-        ink: {
-          DEFAULT: 'hsl(var(--ink))',
-          soft: 'hsl(var(--ink-soft))'
-        },
-        faint: 'hsl(var(--faint))',
-        'text-muted': 'hsl(var(--text-muted))',
         border: 'hsl(var(--border))',
-        'border-strong': 'hsl(var(--border-strong))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
         background: 'hsl(var(--background))',
@@ -69,10 +56,6 @@ module.exports = {
         },
         primary: {
           DEFAULT: 'hsl(var(--primary))',
-          hover: 'hsl(var(--primary-hover))',
-          soft: 'hsl(var(--primary-soft))',
-          border: 'hsl(var(--primary-border))',
-          ink: 'hsl(var(--primary-ink))',
           foreground: 'hsl(var(--primary-foreground))'
         },
         secondary: {
@@ -99,9 +82,6 @@ module.exports = {
         },
         accent: {
           DEFAULT: 'hsl(var(--accent))',
-          soft: 'hsl(var(--accent-soft))',
-          border: 'hsl(var(--accent-border))',
-          ink: 'hsl(var(--accent-ink))',
           foreground: 'hsl(var(--accent-foreground))'
         },
         popover: {
@@ -112,22 +92,40 @@ module.exports = {
           DEFAULT: 'hsl(var(--card))',
           foreground: 'hsl(var(--card-foreground))'
         },
-        private: 'hsl(var(--private))'
+        private: 'hsl(var(--private))',
+        canvas: 'hsl(var(--canvas))',
+        surface: {
+          DEFAULT: 'hsl(var(--surface))',
+          2: 'hsl(var(--surface-2))',
+          3: 'hsl(var(--surface-3))'
+        },
+        ink: {
+          DEFAULT: 'hsl(var(--ink))',
+          soft: 'hsl(var(--ink-soft))'
+        },
+        'border-strong': 'hsl(var(--border-strong))',
+        'primary-hover': 'hsl(var(--primary-hover))',
+        'primary-soft': 'hsl(var(--primary-soft))',
+        'primary-border': 'hsl(var(--primary-border))',
+        'accent-soft': 'hsl(var(--accent-soft))',
+        'accent-border': 'hsl(var(--accent-border))',
+        'accent-ink': 'hsl(var(--accent-ink))',
+        'success-soft': 'hsl(var(--success-soft))',
+        'warning-soft': 'hsl(var(--warning-soft))',
+        'danger-soft': 'hsl(var(--danger-soft))'
       },
       borderRadius: {
-        sm: '6px',
-        DEFAULT: '8px',
-        lg: '12px',
-        xl: '12px',
-        md: '8px'
-      },
-      boxShadow: {
-        sm: '0 1px 2px hsl(220 24% 11% / 0.05)',
-        md: '0 4px 16px hsl(220 24% 11% / 0.07)'
+        xl: 'calc(var(--radius) + 4px)',
+        lg: 'calc(var(--radius) + 4px)',
+        md: 'var(--radius)',
+        sm: 'calc(var(--radius) - 2px)'
       },
       transitionTimingFunction: {
         out: 'cubic-bezier(0.23, 1, 0.32, 1)',
         drawer: 'cubic-bezier(0.32, 0.72, 0, 1)'
+      },
+      transitionDuration: {
+        140: '140ms'
       },
       keyframes: {
         'dot-flashing': {

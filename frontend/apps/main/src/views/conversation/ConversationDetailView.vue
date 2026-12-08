@@ -16,7 +16,7 @@
       <ResizablePanel
         :order="1"
         :min-size="55"
-        class="min-w-0 overflow-hidden rounded-xl border border-border bg-surface"
+        class="min-w-0 overflow-hidden rounded-xl border border-border bg-card"
       >
         <Conversation :details-open="useDetailsDrawer ? sheetSidebarOpen : sidebarOpen" />
       </ResizablePanel>
@@ -25,7 +25,7 @@
       <ResizableHandle
         v-if="!useDetailsDrawer"
         v-show="sidebarOpen"
-        class="w-2 bg-transparent after:w-2 can-hover:hover:after:bg-border-strong"
+        class="w-2 bg-transparent after:w-2 can-hover:hover:after:bg-border"
         :aria-label="$t('copilot.details')"
         @dragging="resizingSidebar = $event"
         @keydown.capture="onSidebarResizeKey"
@@ -40,10 +40,10 @@
         ref="sidebarPanelRef"
         size-unit="px"
         :default-size="sidebarOpen ? sidebarWidth : 0"
-        :min-size="280"
+        :min-size="240"
         :collapsible="true"
         :collapsed-size="0"
-        class="min-w-0 overflow-hidden rounded-xl border border-border bg-surface data-[state=collapsed]:border-0"
+        class="min-w-0 overflow-hidden rounded-xl border border-border bg-background data-[state=collapsed]:border-0"
         @collapse="onSidebarCollapse"
         @expand="onSidebarExpand"
       >
@@ -93,7 +93,7 @@ const useDetailsDrawer = computed(
 )
 const sidebarPanelRef = ref(null)
 const sidebarOpen = useStorage('conversationSidebarOpen', true)
-const sidebarWidth = useStorage('conversationSidebarWidth', 320)
+const sidebarWidth = useStorage('conversationSidebarWidth', 280)
 const resizingSidebar = ref(false)
 const sheetSidebarOpen = ref(false)
 

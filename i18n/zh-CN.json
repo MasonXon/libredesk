@@ -1006,7 +1006,7 @@
   "conversation.filters.tooManyGroups": "筛选组过多。一个视图最多可有 {max} 个筛选组。请删除多余的组后重新保存。",
   "conversation.hideQuotedText": "隐藏引用文本",
   "conversation.mentions": "提及",
-  "conversation.myInbox": "我的收件箱",
+  "conversation.myInbox": "我的",
   "conversation.newConversation": "新建会话",
   "conversation.noConversationsFound": "未找到会话",
   "conversation.notMemberOfTeam": "您不是该团队的成员，请刷新页面后重试",

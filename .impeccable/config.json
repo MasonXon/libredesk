@@ -15,38 +15,8 @@
       {
         "rule": "overused-font",
         "value": "geist",
-        "files": [
-          "static/public/static/fonts.css"
-        ],
-        "createdAt": "2026-12-08T03:02:41.862Z",
-        "reason": "Intentional: existing shared font assets and preloads are established project identity outside the new main-app redesign; user did not confirm this exception."
-      },
-      {
-        "rule": "overused-font",
-        "value": "geist",
-        "files": [
-          "static/email-templates/base.html"
-        ],
-        "createdAt": "2026-12-08T03:02:41.879Z",
-        "reason": "Intentional: existing email template uses the established shared font stack; outside the new main-app redesign."
-      },
-      {
-        "rule": "overused-font",
-        "value": "helvetica",
-        "files": [
-          "frontend/apps/main/src/features/admin/templates/defaults.js"
-        ],
-        "createdAt": "2026-12-08T03:02:41.895Z",
-        "reason": "Intentional: default outgoing email template uses a compatibility email font stack; not the redesigned app UI."
-      },
-      {
-        "rule": "tight-leading",
-        "value": "*",
-        "files": [
-          "static/email-templates/base.html"
-        ],
-        "createdAt": "2026-12-08T03:02:59.857Z",
-        "reason": "Intentional for compact single-line email header/button headings; body copy already uses 1.6 line-height."
+        "createdAt": "2026-12-08T04:15:44.870Z",
+        "reason": "Geist is the project's existing self-hosted UI font asset, retained as the approved design's fallback; this change introduces no new font choice"
       }
     ]
   }

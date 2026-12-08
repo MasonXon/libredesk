@@ -1,5 +1,5 @@
 <template>
-  <div class="min-w-0 space-y-2 text-sm">
+  <div class="min-w-0 space-y-1.5 text-sm">
     <div class="flex justify-between items-start">
       <div class="relative shrink-0">
         <Avatar class="size-14">

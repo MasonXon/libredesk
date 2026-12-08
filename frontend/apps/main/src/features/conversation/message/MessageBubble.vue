@@ -1,22 +1,5 @@
 <template>
   <article class="group text-left">
-    <!-- Timestamp, aligned to the bubble edge -->
-    <div class="mb-2.5 flex items-baseline gap-2" :class="isOutgoing ? 'justify-end pr-[58px]' : 'pl-[38px]'">
-      <Tooltip>
-        <TooltipTrigger as-child>
-          <time
-            :datetime="message.created_at"
-            class="shrink-0 font-mono text-xs text-muted-foreground"
-          >
-            {{ formatMessageTimestamp(message.created_at) }}
-          </time>
-        </TooltipTrigger>
-        <TooltipContent>
-          <p>{{ formatFullTimestamp(message.created_at) }}</p>
-        </TooltipContent>
-      </Tooltip>
-    </div>
-
     <div class="flex gap-2.5" :class="{ 'flex-row-reverse': isOutgoing }">
       <Avatar class="size-7 shrink-0 rounded-[7px]">
         <AvatarImage :src="getAvatar" />
@@ -193,6 +176,23 @@
           </div>
         </div>
       </div>
+    </div>
+
+    <!-- Timestamp, below the bubble and aligned to its edge -->
+    <div class="mt-1 flex items-baseline gap-2" :class="isOutgoing ? 'justify-end pr-[58px]' : 'pl-[38px]'">
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <time
+            :datetime="message.created_at"
+            class="shrink-0 font-mono text-[11px] text-muted-foreground"
+          >
+            {{ formatMessageTimestamp(message.created_at) }}
+          </time>
+        </TooltipTrigger>
+        <TooltipContent>
+          <p>{{ formatFullTimestamp(message.created_at) }}</p>
+        </TooltipContent>
+      </Tooltip>
     </div>
   </article>
 

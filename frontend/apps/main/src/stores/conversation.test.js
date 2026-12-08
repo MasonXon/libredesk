@@ -8,8 +8,9 @@ import { useNotificationStore } from '@main/stores/notification'
 import { WebSocketClient } from '@main/websocket'
 
 const { api } = vi.hoisted(() => ({ api: {
-  getConversationMessage: vi.fn(), getConversationMessages: vi.fn(), updateAssigneeLastSeen: vi.fn(),
-  markConversationAsUnread: vi.fn(), getConversation: vi.fn(), getAllConversations: vi.fn(), getUsersCompact: vi.fn(),
+  getConversationMessage: vi.fn(), getConversationMessages: vi.fn(), getConversationFirstMessage: vi.fn(),
+  getAllConversations: vi.fn(), updateAssigneeLastSeen: vi.fn(),
+  markConversationAsUnread: vi.fn(), getConversation: vi.fn(), getUsersCompact: vi.fn(),
   updateConversationStatus: vi.fn(), updateAssignee: vi.fn(), removeAssignee: vi.fn(), getSidebarCounts: vi.fn()
 } }))
 vi.mock('@main/api', () => ({ default: api }))
@@ -544,5 +545,85 @@ describe('conversation read state', () => {
     await store.fetchMessages('conversation-a')
     expect(api.getConversationMessages).toHaveBeenCalledWith('conversation-a', { page: 1, page_size: 30 })
     expect(store.conversationMessages.map(message => message.uuid)).toEqual([oldMessage.uuid, reply.uuid])
+  })
+})
+
+describe('customer message hydration', () => {
+  const customerMessage = (overrides = {}) => ({
+    id: 4,
+    type: 'incoming',
+    sender_type: 'contact',
+    content_type: 'text',
+    text_content: 'First line\nSecond line',
+    created_at: '2026-01-01T00:00:01Z',
+    ...overrides
+  })
+
+  const firstPage = (results, totalPages = 1) => ({
+    data: { data: { results, total_pages: totalPages } }
+  })
+
+  it('takes the earliest customer message and ignores activity and agent replies', async () => {
+    const store = useConversationStore()
+    const conversation = { uuid: 'conversation-b' }
+    api.getConversationFirstMessage.mockResolvedValueOnce(firstPage([
+      customerMessage({ id: 9, text_content: 'Later reply', created_at: '2026-01-01T00:00:02Z' }),
+      customerMessage(),
+      customerMessage({ id: 2, type: 'activity', sender_type: 'agent', text_content: 'Assigned to someone', created_at: '2026-01-01T00:00:00Z' })
+    ]))
+
+    await store.hydrateCustomerMessage(conversation)
+
+    expect(conversation.customer_message).toBe('First line Second line')
+  })
+
+  it('drops quoted history from html bodies', async () => {
+    const store = useConversationStore()
+    const conversation = { uuid: 'conversation-c' }
+    api.getConversationFirstMessage.mockResolvedValueOnce(firstPage([
+      customerMessage({ content_type: 'html', text_content: '<p>Cluster is down</p><blockquote>older thread</blockquote>' })
+    ]))
+
+    await store.hydrateCustomerMessage(conversation)
+
+    expect(conversation.customer_message).toBe('Cluster is down')
+  })
+
+  it('looks at the next page when the first page has no customer message', async () => {
+    const store = useConversationStore()
+    const conversation = { uuid: 'conversation-d' }
+    api.getConversationFirstMessage
+      .mockResolvedValueOnce(firstPage([customerMessage({ type: 'outgoing', sender_type: 'agent' })], 2))
+      .mockResolvedValueOnce(firstPage([customerMessage()], 2))
+
+    await store.hydrateCustomerMessage(conversation)
+
+    expect(api.getConversationFirstMessage).toHaveBeenLastCalledWith('conversation-d', { page: 2 })
+    expect(conversation.customer_message).toBe('First line Second line')
+  })
+
+  it('leaves the snippet empty when no page has a customer message', async () => {
+    const store = useConversationStore()
+    const conversation = { uuid: 'conversation-e' }
+    api.getConversationFirstMessage.mockResolvedValueOnce(firstPage([
+      customerMessage({ type: 'outgoing', sender_type: 'agent', text_content: 'Agent reply' })
+    ]))
+
+    await store.hydrateCustomerMessage(conversation)
+
+    expect(conversation.customer_message).toBe('')
+  })
+
+  it('requests each conversation once per page load', async () => {
+    const store = useConversationStore()
+    const conversation = { uuid: 'conversation-f' }
+    api.getConversationFirstMessage.mockResolvedValue(firstPage([customerMessage()]))
+
+    await Promise.all([
+      store.hydrateCustomerMessage(conversation),
+      store.hydrateCustomerMessage(conversation)
+    ])
+
+    expect(api.getConversationFirstMessage).toHaveBeenCalledTimes(1)
   })
 })

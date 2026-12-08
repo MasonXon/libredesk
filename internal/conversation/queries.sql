@@ -72,6 +72,7 @@ SELECT
     conversations.priority_id,
     conversations.assigned_user_id,
     conversations.assigned_team_id,
+    first_customer_message.text_content AS customer_message,
     CASE WHEN assignee.id IS NULL THEN 'null'::json ELSE json_build_object(
         'id', assignee.id,
         'first_name', assignee.first_name,
@@ -135,6 +136,17 @@ SELECT
         ORDER BY se.created_at DESC
         LIMIT 1
     ) nxt_resp_event ON true
+    LEFT JOIN LATERAL (
+        SELECT COALESCE(NULLIF(m.text_content, ''), m.content) AS text_content
+        FROM conversation_messages m
+        WHERE m.conversation_id = conversations.id
+          AND m.type = 'incoming'
+          AND m.sender_type = 'contact'
+          AND m.private = false
+          AND NOT COALESCE((m.meta->>'continuity_email')::boolean, false)
+        ORDER BY m.created_at ASC, m.id ASC
+        LIMIT 1
+    ) first_customer_message ON true
 ORDER BY page.sort_value %[3]s NULLS LAST
 
 -- name: get-conversations-page-base
@@ -177,6 +189,7 @@ SELECT
     conversations.priority_id,
     conversations.assigned_user_id,
     conversations.assigned_team_id,
+    first_customer_message.text_content AS customer_message,
     CASE WHEN assignee.id IS NULL THEN 'null'::json ELSE json_build_object(
         'id', assignee.id,
         'first_name', assignee.first_name,
@@ -213,6 +226,17 @@ LEFT JOIN LATERAL (
     ORDER BY se.created_at DESC
     LIMIT 1
 ) nxt_resp_event ON true
+LEFT JOIN LATERAL (
+    SELECT COALESCE(NULLIF(m.text_content, ''), m.content) AS text_content
+    FROM conversation_messages m
+    WHERE m.conversation_id = conversations.id
+      AND m.type = 'incoming'
+      AND m.sender_type = 'contact'
+      AND m.private = false
+      AND NOT COALESCE((m.meta->>'continuity_email')::boolean, false)
+    ORDER BY m.created_at ASC, m.id ASC
+    LIMIT 1
+) first_customer_message ON true
 WHERE conversations.uuid = $1::uuid;
 
 -- name: get-conversation

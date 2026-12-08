@@ -106,7 +106,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { MailOpen, SquareCheck } from 'lucide-vue-next'
 import {
@@ -122,6 +122,7 @@ import { useTeamStore } from '@main/stores/team'
 import { useAppSettingsStore } from '@main/stores/appSettings'
 import { useBulkActionPermissions } from '@/composables/useBulkActionPermissions'
 import { useI18n } from 'vue-i18n'
+import { formatPersonName } from '@shared-ui/utils/string'
 
 const route = useRoute()
 const conversationStore = useConversationStore()
@@ -169,8 +170,20 @@ const conversationRoute = computed(() => {
   }
 })
 
+watch(
+  () => props.conversation.uuid,
+  (uuid) => {
+    if (uuid) conversationStore.hydrateCustomerMessage(props.conversation)
+  },
+  { immediate: true }
+)
+
 const trimmedLastMessage = computed(() => {
-  const message = props.conversation.last_message || ''
+  const message = String(props.conversation.customer_message || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ')
   return message.length > 120 ? message.slice(0, 120) + '...' : message
 })
 
@@ -181,7 +194,7 @@ const assignedTeam = computed(() => teamStore.teams.find((team) =>
 const hasOwner = computed(() => !!(props.conversation.assigned_user_id || props.conversation.assigned_team_id))
 const ownerLabel = computed(() => {
   if (assignedAgent.value) {
-    return [assignedAgent.value.first_name, assignedAgent.value.last_name].filter(Boolean).join(' ')
+    return formatPersonName(assignedAgent.value)
   }
   if (props.conversation.assigned_user_id) return t('globals.terms.assignee')
   if (props.conversation.assigned_team_id) return assignedTeam.value?.name || t('globals.terms.team', 1)

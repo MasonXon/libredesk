@@ -14,11 +14,11 @@
       <component :is="item.icon" class="size-[18px] shrink-0" aria-hidden="true" />
       <span v-if="!collapsed" class="min-w-0 flex-1 truncate">{{ item.label }}</span>
       <span
-        v-if="!collapsed && item.count > 0"
+        v-if="!collapsed && (item.showCount || item.count > 0)"
         class="app-nav-count"
         :aria-label="t(item.countLabel || 'globals.terms.conversation', item.count)"
       >
-        {{ item.count > 99 ? '99+' : item.count }}
+        {{ item.showCount && item.count === 0 ? '0' : item.count > 99 ? '99+' : item.count }}
       </span>
     </router-link>
   </nav>
@@ -63,6 +63,7 @@ const items = computed(() =>
       isActive: route.path.startsWith('/inboxes') && !route.path.startsWith('/inboxes/livechat'),
       count: conversationStore.sidebarCounts.all || 0,
       countLabel: 'conversation.sidebarCounts.all',
+      showCount: true,
       show: true
     },
     {
@@ -71,10 +72,9 @@ const items = computed(() =>
       label: t('globals.terms.liveChat'),
       to: { name: 'livechat' },
       isActive: route.path.startsWith('/inboxes/livechat'),
-      count: conversationStore.conversations.listType === 'livechat'
-        ? conversationStore.conversations.total || 0
-        : 0,
+      count: conversationStore.sidebarCounts.livechat || 0,
       countLabel: 'conversation.sidebarCounts.all',
+      showCount: true,
       show: userStore.can(permissions.CONVERSATIONS_READ_ALL)
     },
     {

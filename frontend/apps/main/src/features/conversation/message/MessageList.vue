@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-col relative h-full">
     <div ref="threadEl" class="flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]" @scroll="handleScroll">
-      <div ref="contentEl" class="relative min-h-full px-3 pb-8">
+      <div ref="contentEl" class="relative min-h-full px-3 py-2.5">
         <MessagesSkeleton :count="10" v-if="conversationStore.messages.loading" />
 
         <TransitionGroup

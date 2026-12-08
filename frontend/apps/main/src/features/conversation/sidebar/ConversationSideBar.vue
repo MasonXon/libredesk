@@ -8,7 +8,7 @@
     </div>
 
     <TabsContent value="details" class="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <ConversationSideBarContact class="border-b border-border p-3.5">
+      <ConversationSideBarContact>
         <template #actions>
           <Tooltip>
             <TooltipTrigger as-child>
@@ -522,14 +522,14 @@ const updateContactCustomAttributes = async (attributes) => {
 }
 
 :deep(.accordion-trigger) {
-  @apply rounded-none px-3.5 py-2.5 text-xs font-bold uppercase tracking-wide text-muted-foreground can-hover:hover:bg-accent/30 hover:no-underline;
+  @apply rounded-none px-3 py-2.5 text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground can-hover:hover:bg-accent/30 hover:no-underline;
 }
 
 :deep(.accordion-content) {
-  @apply p-3.5;
+  @apply px-3 py-2.5;
 }
 
 :deep(.accordion-content--actions) {
-  @apply space-y-2.5 p-3.5;
+  @apply space-y-2.5 px-3 py-2.5;
 }
 </style>

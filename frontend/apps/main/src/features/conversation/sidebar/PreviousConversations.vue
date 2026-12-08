@@ -8,7 +8,7 @@
   >
     {{ $t('conversation.sidebar.noPreviousConvo') }}
   </div>
-  <div v-else class="space-y-1">
+  <div v-else class="grid gap-2.5">
     <router-link
       v-for="conversation in conversationStore.current?.previous_conversations || []"
       :key="conversation.uuid"
@@ -19,41 +19,25 @@
           uuid: conversation.uuid
         }
       }"
-      class="block p-2 rounded-md"
-      :class="
-        conversation.uuid === conversationStore.current?.uuid
-          ? 'bg-accent'
-          : 'hover:bg-accent/40'
-      "
+      class="block min-w-0 text-[13px] font-semibold hover:text-primary"
+      :class="{ 'text-primary': conversation.uuid === conversationStore.current?.uuid }"
       :aria-current="conversation.uuid === conversationStore.current?.uuid ? 'page' : undefined"
     >
-      <div class="flex flex-wrap items-start justify-between gap-1">
-        <div class="flex flex-col flex-1 min-w-[120px]">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span class="sidebar-value font-medium truncate block">
-                {{ conversation.subject }}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>
-              {{ conversation.subject }}
-            </TooltipContent>
-          </Tooltip>
-          <span class="sidebar-label truncate block">
-            {{ conversation.last_message }}
-          </span>
-        </div>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div class="sidebar-label flex gap-1 items-center flex-shrink-0">
-              <span v-if="conversation.created_at">
-                {{ getRelativeTime(new Date(conversation.created_at)) }}
-              </span>
-              <span>•</span>
-              <span v-if="conversation.last_message_at">
-                {{ getRelativeTime(new Date(conversation.last_message_at)) }}
-              </span>
-            </div>
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <span class="block truncate">{{ conversation.subject }}</span>
+        </TooltipTrigger>
+        <TooltipContent>{{ conversation.subject }}</TooltipContent>
+      </Tooltip>
+      <span class="mt-0.5 flex items-baseline justify-between gap-2">
+        <span class="min-w-0 truncate font-mono text-xs font-normal text-muted-foreground">
+          {{ conversation.last_message }}
+        </span>
+        <Tooltip v-if="conversation.created_at">
+          <TooltipTrigger as-child>
+            <span class="shrink-0 font-mono text-xs font-normal text-muted-foreground">
+              {{ format(new Date(conversation.created_at), 'd MMM yyyy') }}
+            </span>
           </TooltipTrigger>
           <TooltipContent>
             <div class="space-y-1 text-xs">
@@ -68,15 +52,16 @@
             </div>
           </TooltipContent>
         </Tooltip>
-      </div>
+      </span>
     </router-link>
   </div>
 </template>
 
 <script setup>
+import { format } from 'date-fns'
 import { useConversationStore } from '@/stores/conversation'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
-import { formatFullTimestamp, getRelativeTime } from '@shared-ui/utils/datetime.js'
+import { formatFullTimestamp } from '@shared-ui/utils/datetime.js'
 
 const conversationStore = useConversationStore()
 </script>

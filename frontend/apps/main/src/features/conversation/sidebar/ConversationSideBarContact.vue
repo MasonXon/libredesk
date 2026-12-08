@@ -1,21 +1,45 @@
 <template>
-  <div class="min-w-0 space-y-1.5 text-sm">
-    <div class="flex justify-between items-start">
-      <div class="relative shrink-0">
-        <Avatar class="size-14">
-          <AvatarImage :src="conversation?.contact?.avatar_url || ''" />
-          <AvatarFallback>
-            {{ conversation?.contact?.first_name?.toUpperCase().substring(0, 2) }}
-          </AvatarFallback>
-        </Avatar>
-        <StatusDot
-          v-if="isLivechat"
-          :status="contactStatus"
-          size="lg"
-          class="absolute -bottom-[3px] -right-[3px]"
-        />
+  <div class="min-w-0 text-sm">
+    <div class="flex items-start justify-between gap-2 border-b border-border px-3.5 pb-2.5 pt-3">
+      <div class="min-w-0">
+        <router-link
+          v-if="userStore.can('contacts:read') && conversation?.contact_id"
+          :to="{ name: 'contact-detail', params: { id: conversation.contact_id } }"
+          class="block min-w-0 truncate text-base font-bold tracking-[-0.01em] hover:underline"
+        >
+          {{ formatPersonName(conversation?.contact, { contact: true }) }}
+        </router-link>
+        <span v-else class="block min-w-0 truncate text-base font-bold tracking-[-0.01em]">
+          {{ formatPersonName(conversation?.contact, { contact: true }) }}
+        </span>
+        <div class="mt-1 flex min-w-0 items-center gap-1.5">
+          <Tooltip v-if="isLivechat">
+            <TooltipTrigger as-child>
+              <ShieldCheck v-if="isVerified" size="14" class="flex-shrink-0 text-success" />
+              <ShieldQuestion v-else size="14" class="flex-shrink-0 text-warning-600" />
+            </TooltipTrigger>
+            <TooltipContent>{{
+              isVerified ? t('contact.identityVerified') : t('contact.identityNotVerified')
+            }}</TooltipContent>
+          </Tooltip>
+          <span
+            v-if="conversation?.contact?.email"
+            class="min-w-0 truncate font-mono text-xs text-muted-foreground"
+            :title="conversation.contact.email"
+          >
+            {{ conversation.contact.email }}
+          </span>
+          <span v-else class="truncate text-xs text-muted-foreground">
+            {{ t('conversation.sidebar.notAvailable') }}
+          </span>
+          <CopyButton
+            v-if="conversation?.contact?.email"
+            :text="conversation.contact.email"
+            class="h-6 w-6 shrink-0 [&_svg]:h-3.5 [&_svg]:w-3.5"
+          />
+        </div>
       </div>
-      <div class="flex items-center gap-1">
+      <div class="flex shrink-0 items-center gap-1">
         <slot name="actions" />
         <Button
           type="button"
@@ -30,105 +54,76 @@
       </div>
     </div>
 
-    <div class="min-h-6 flex items-center gap-2">
-      <router-link
-        v-if="userStore.can('contacts:read') && conversation?.contact_id"
-        :to="{ name: 'contact-detail', params: { id: conversation.contact_id } }"
-        class="flex min-w-0 items-center gap-2 hover:underline cursor-pointer"
-      >
-        <span class="min-w-0 font-medium [overflow-wrap:anywhere]">
-          {{ formatPersonName(conversation?.contact, { contact: true }) }}
-        </span>
-        <ExternalLink size="16" class="text-muted-foreground flex-shrink-0" />
-      </router-link>
-      <span v-else class="min-w-0 font-medium [overflow-wrap:anywhere]">
-        {{ formatPersonName(conversation?.contact, { contact: true }) }}
-      </span>
-    </div>
-    <div class="flex gap-2 items-center">
-      <Mail size="16" class="text-muted-foreground flex-shrink-0" />
-      <Tooltip v-if="isLivechat">
-        <TooltipTrigger as-child>
-          <ShieldCheck v-if="isVerified" size="14" class="flex-shrink-0 text-success" />
-          <ShieldQuestion v-else size="14" class="flex-shrink-0 text-warning-600" />
-        </TooltipTrigger>
-        <TooltipContent>{{
-          isVerified ? t('contact.identityVerified') : t('contact.identityNotVerified')
-        }}</TooltipContent>
-      </Tooltip>
-      <template v-if="conversation?.contact?.email">
-        <span class="sidebar-value min-w-0 truncate" :title="conversation.contact.email">
-          {{ conversation.contact.email }}
-        </span>
-        <CopyButton
-          :text="conversation.contact.email"
-          class="h-6 w-6 shrink-0 [&_svg]:h-3.5 [&_svg]:w-3.5"
-        />
-      </template>
-      <span v-else class="sidebar-label">
-        {{ t('conversation.sidebar.notAvailable') }}
-      </span>
-    </div>
-    <div class="flex gap-2 items-center">
-      <Phone size="16" class="text-muted-foreground flex-shrink-0" />
-      <span class="sidebar-value min-w-0 [overflow-wrap:anywhere]">
-        {{ phoneNumber }}
-      </span>
-    </div>
-    <div class="flex gap-2 items-center" v-if="conversation?.contact?.external_user_id">
-      <IdCard size="16" class="text-muted-foreground flex-shrink-0" />
-      <span class="sidebar-value min-w-0 [overflow-wrap:anywhere]">
-        {{ conversation.contact.external_user_id }}
-      </span>
-    </div>
-    <div
-      v-for="identity in conversation?.contact?.channel_identities"
-      :key="identity.channel + identity.identifier"
-      class="flex gap-2 items-center"
-    >
-      <WhatsAppIcon
-        v-if="identity.channel === 'whatsapp'"
-        class="size-4 text-muted-foreground flex-shrink-0"
-      />
-      <IdCard v-else size="16" class="text-muted-foreground flex-shrink-0" />
-      <span class="sidebar-value break-all">
-        {{ identity.channel === 'whatsapp' ? '+' + identity.identifier : identity.identifier }}
-      </span>
-    </div>
+    <div class="border-b border-border px-3 py-2.5">
+      <h3 class="mb-2 text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">
+        {{ t('globals.terms.contact') }}
+      </h3>
+      <dl class="grid gap-[7px]">
+        <div class="flex justify-between gap-3 text-[13px]">
+          <dt class="shrink-0 text-muted-foreground">{{ t('globals.terms.phoneNumber') }}</dt>
+          <dd class="min-w-0 text-right font-semibold [overflow-wrap:anywhere]">
+            {{ phoneNumber }}
+          </dd>
+        </div>
+        <div
+          v-if="conversation?.contact?.external_user_id"
+          class="flex justify-between gap-3 text-[13px]"
+        >
+          <dt class="shrink-0 text-muted-foreground">{{ t('globals.terms.contactExternalId') }}</dt>
+          <dd class="min-w-0 text-right font-semibold [overflow-wrap:anywhere]">
+            {{ conversation.contact.external_user_id }}
+          </dd>
+        </div>
+        <div
+          v-for="identity in conversation?.contact?.channel_identities"
+          :key="identity.channel + identity.identifier"
+          class="flex justify-between gap-3 text-[13px]"
+        >
+          <dt class="shrink-0 text-muted-foreground">{{ identity.channel }}</dt>
+          <dd class="min-w-0 text-right font-semibold break-all">
+            {{ identity.channel === 'whatsapp' ? '+' + identity.identifier : identity.identifier }}
+          </dd>
+        </div>
 
-    <!-- Livechat visitor info -->
-    <template v-if="isLivechat">
-      <div v-if="conversation?.contact?.country" class="flex gap-2 items-center">
-        <Globe size="16" class="text-muted-foreground flex-shrink-0" />
-        <span class="sidebar-value">{{ countryName }}</span>
-      </div>
-      <div v-if="conversation?.meta?.ip" class="flex gap-2 items-center">
-        <Monitor size="16" class="text-muted-foreground flex-shrink-0" />
-        <span class="sidebar-value break-all">{{ conversation.meta.ip }}</span>
-      </div>
-      <div v-if="conversation?.meta?.user_agent" class="flex gap-2 items-center">
-        <Smartphone size="16" class="text-muted-foreground flex-shrink-0" />
-        <span class="sidebar-value break-all">{{ parsedUA }}</span>
-      </div>
-    </template>
+        <!-- Livechat visitor info -->
+        <template v-if="isLivechat">
+          <div v-if="conversation?.contact?.country" class="flex justify-between gap-3 text-[13px]">
+            <dt class="shrink-0 text-muted-foreground">{{ t('globals.terms.country') }}</dt>
+            <dd class="min-w-0 text-right font-semibold">{{ countryName }}</dd>
+          </div>
+          <div v-if="conversation?.meta?.ip" class="flex justify-between gap-3 text-[13px]">
+            <dt class="shrink-0 text-muted-foreground">{{ t('globals.terms.ipAddress') }}</dt>
+            <dd class="min-w-0 text-right font-semibold break-all">{{ conversation.meta.ip }}</dd>
+          </div>
+          <div v-if="conversation?.meta?.user_agent" class="flex justify-between gap-3 text-[13px]">
+            <dt class="shrink-0 text-muted-foreground">{{ t('globals.terms.browser') }}</dt>
+            <dd class="min-w-0 text-right font-semibold break-all">{{ parsedUA }}</dd>
+          </div>
+        </template>
+      </dl>
+    </div>
 
     <!-- Context Links -->
-    <template v-if="contextLinks.length > 0">
-      <div
-        v-for="app in contextLinks"
-        :key="app.id"
-        class="flex gap-2 items-center cursor-pointer group"
-        @click="openContextLink(app)"
-      >
-        <ExternalLink size="16" class="text-muted-foreground flex-shrink-0" />
-        <span
-          class="sidebar-value group-hover:underline"
+    <div v-if="contextLinks.length > 0" class="border-b border-border px-3 py-2.5">
+      <h3 class="mb-2 text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">
+        {{ t('globals.terms.link') }}
+      </h3>
+      <div class="grid gap-2.5">
+        <button
+          v-for="app in contextLinks"
+          :key="app.id"
+          type="button"
+          class="block min-w-0 text-left text-[13px] font-semibold hover:text-primary"
           :class="{ 'text-muted-foreground': loadingAppId === app.id }"
+          @click="openContextLink(app)"
         >
-          {{ app.name }}
-        </span>
+          <span class="block truncate">{{ app.name }}</span>
+          <span class="mt-0.5 block font-mono text-xs font-normal text-muted-foreground">
+            {{ t('globals.terms.open') }}
+          </span>
+        </button>
       </div>
-    </template>
+    </div>
   </div>
 </template>
 
@@ -136,22 +131,9 @@
 import { computed, ref, onMounted } from 'vue'
 import { ViewVerticalIcon } from '@radix-icons/vue'
 import { Button } from '@shared-ui/components/ui/button'
-import { Avatar, AvatarFallback, AvatarImage } from '@shared-ui/components/ui/avatar'
-import StatusDot from '@shared-ui/components/StatusDot.vue'
 import CopyButton from '@/components/button/CopyButton.vue'
-import {
-  Mail,
-  Phone,
-  ExternalLink,
-  IdCard,
-  Globe,
-  Monitor,
-  Smartphone,
-  ShieldCheck,
-  ShieldQuestion
-} from 'lucide-vue-next'
+import { ShieldCheck, ShieldQuestion } from 'lucide-vue-next'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
-import WhatsAppIcon from '@main/components/icons/WhatsAppIcon.vue'
 import countries from '@shared-ui/constants/countries.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
@@ -184,7 +166,6 @@ const countryName = computed(() => {
 })
 
 const isLivechat = computed(() => conversation.value?.inbox_channel === 'livechat')
-const contactStatus = computed(() => conversation.value?.contact?.availability_status)
 const isVerified = computed(
   () => isLivechat.value && conversation.value?.contact?.type !== 'visitor'
 )

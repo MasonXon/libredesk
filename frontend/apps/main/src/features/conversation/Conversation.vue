@@ -22,7 +22,7 @@
         {{ headerByline }}
       </p>
       <div
-        class="col-start-2 row-span-2 row-start-1 flex min-w-0 flex-wrap items-center justify-end gap-1 self-center max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-3 max-sm:justify-start"
+        class="col-start-2 row-span-2 row-start-1 flex min-w-0 flex-wrap items-center justify-end gap-1.5 self-center max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-3 max-sm:justify-start"
       >
         <Button
           type="button"
@@ -53,7 +53,7 @@
               class="flex h-11 lg:h-8 items-center cursor-pointer"
             >
               <span
-                class="max-w-[9rem] truncate rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground lg:text-sm"
+                class="max-w-[9rem] truncate rounded-md border border-border bg-surface px-1.5 py-0.5 text-xs font-semibold text-muted-foreground"
               >
                 {{ conversationStore.current?.status }}
               </span>

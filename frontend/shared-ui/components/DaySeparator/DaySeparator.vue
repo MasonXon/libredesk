@@ -1,7 +1,7 @@
 <template>
   <div class="flex items-center gap-3">
     <div class="h-px flex-1 bg-border"></div>
-    <span class="text-xs text-muted-foreground">{{ label }}</span>
+    <span class="font-mono text-xs text-muted-foreground">{{ label }}</span>
     <div class="h-px flex-1 bg-border"></div>
   </div>
 </template>

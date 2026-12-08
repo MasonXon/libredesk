@@ -1,71 +1,68 @@
 <template>
-  <div class="flex flex-col text-left" :class="isOutgoing ? 'items-end' : 'items-start'">
-    <!-- Sender Name -->
-    <div
-      v-if="!groupWithPrev"
-      class="mb-1 flex items-center gap-1.5"
-      :class="isOutgoing ? 'lg:pr-10' : 'lg:pl-10'"
-    >
-      <Avatar class="w-7 h-7 text-xs lg:hidden" :class="{ 'order-last': isOutgoing }">
-        <AvatarImage :src="getAvatar" />
-        <AvatarFallback class="font-medium">
-          {{ avatarFallback }}
-        </AvatarFallback>
-      </Avatar>
-      <router-link
-        v-if="!isOutgoing"
-        :to="{ name: 'contact-detail', params: { id: message.author?.id } }"
-        :class="AUTHOR_LINK_CLASS"
-      >
-        {{ getFullName }}
-      </router-link>
-      <router-link
-        v-else-if="canManageAI"
-        :to="aiAssistantRoute"
-        :class="AUTHOR_LINK_CLASS"
-      >
-        {{ getFullName }}
-      </router-link>
-      <router-link
-        v-else-if="canManageUsers"
-        :to="{ name: 'edit-agent', params: { id: message.author?.id } }"
-        :class="AUTHOR_LINK_CLASS"
-      >
-        {{ getFullName }}
-      </router-link>
-      <p v-else class="text-muted-foreground text-sm font-medium">
-        {{ getFullName }}
-      </p>
-    </div>
+  <article
+    class="group mb-[22px] flex gap-2.5 text-left"
+    :class="{ 'flex-row-reverse': isOutgoing }"
+  >
+    <Avatar class="mt-0.5 size-7 shrink-0 rounded-[7px]">
+      <AvatarImage :src="getAvatar" />
+      <AvatarFallback class="rounded-[7px] font-mono text-xs font-medium">
+        {{ avatarFallback }}
+      </AvatarFallback>
+    </Avatar>
 
-    <!-- Message Bubble -->
-    <div class="flex flex-row gap-2 w-full group" :class="{ 'justify-end': isOutgoing }">
+    <div class="min-w-0 flex-1" :class="{ 'flex flex-col items-end': isOutgoing }">
+      <!-- Sender Name -->
       <div
-        class="hidden size-8 shrink-0 lg:block"
-        :class="{ 'order-last': isOutgoing }"
-        aria-hidden="true"
+        class="mb-1.5 flex w-full items-baseline gap-2"
+        :class="{ 'flex-row-reverse justify-end': isOutgoing }"
       >
-        <Avatar v-if="!groupWithPrev" class="size-8">
-          <AvatarImage :src="getAvatar" />
-          <AvatarFallback class="font-medium">
-            {{ avatarFallback }}
-          </AvatarFallback>
-        </Avatar>
-      </div>
-      <div
-        class="w-4/5"
-        :class="{ 'flex justify-end items-center gap-2': isOutgoing }"
-        style="contain: inline-size"
-      >
-        <!-- Delete note menu (private notes, appears on hover, left of bubble) -->
+        <router-link
+          v-if="!isOutgoing"
+          :to="{ name: 'contact-detail', params: { id: message.author?.id } }"
+          :class="AUTHOR_LINK_CLASS"
+        >
+          {{ getFullName }}
+        </router-link>
+        <router-link
+          v-else-if="canManageAI"
+          :to="aiAssistantRoute"
+          :class="AUTHOR_LINK_CLASS"
+        >
+          {{ getFullName }}
+        </router-link>
+        <router-link
+          v-else-if="canManageUsers"
+          :to="{ name: 'edit-agent', params: { id: message.author?.id } }"
+          :class="AUTHOR_LINK_CLASS"
+        >
+          {{ getFullName }}
+        </router-link>
+        <strong v-else class="text-[13px] font-semibold text-ink">
+          {{ getFullName }}
+        </strong>
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <time
+              :datetime="message.created_at"
+              class="shrink-0 font-mono text-xs text-muted-foreground"
+            >
+              {{ formatMessageTimestamp(message.created_at) }}
+            </time>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>{{ formatFullTimestamp(message.created_at) }}</p>
+          </TooltipContent>
+        </Tooltip>
+
+        <!-- Delete note menu (private notes, appears on hover) -->
         <div
           v-if="canDeleteNote"
           class="flex-shrink-0 transition-opacity duration-200 can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-within:!opacity-100"
         >
           <DropdownMenu>
             <DropdownMenuTrigger as-child>
-              <Button variant="ghost" class="w-8 h-8 p-0 text-muted-foreground">
-                <MoreHorizontal class="w-4 h-4" />
+              <Button variant="ghost" class="size-6 p-0 text-muted-foreground">
+                <MoreHorizontal class="size-4" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -79,11 +76,13 @@
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+      </div>
 
-        <div
-          class="message-bubble flex flex-col justify-end !rounded-lg !px-3 !pb-2.5 !pt-2 !shadow-none"
-          :class="bubbleClasses"
-        >
+      <!-- Message Bubble -->
+      <div
+        class="message-bubble relative flex max-w-full min-w-0 flex-col rounded-lg border px-3 py-2.5 text-[13px] leading-[1.6]"
+        :class="bubbleClasses"
+      >
           <div v-if="isDeleted" class="text-sm italic text-muted-foreground">
             {{ message.content }}
           </div>
@@ -241,25 +240,9 @@
               />
             </div>
           </template>
-        </div>
       </div>
-
     </div>
-
-    <!-- Timestamp tooltip -->
-    <div v-if="!groupWithNext" :class="isOutgoing ? 'lg:pr-10' : 'lg:pl-10'">
-      <Tooltip>
-        <TooltipTrigger>
-          <span class="text-muted-foreground text-xs mt-1">
-            {{ formatMessageTimestamp(message.created_at) }}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>
-          <p>{{ formatFullTimestamp(message.created_at) }}</p>
-        </TooltipContent>
-      </Tooltip>
-    </div>
-  </div>
+  </article>
 
   <AlertDialog :open="alertOpen" @update:open="alertOpen = $event">
     <AlertDialogContent>
@@ -278,7 +261,7 @@
 </template>
 
 <script setup>
-const AUTHOR_LINK_CLASS = 'cursor-pointer text-muted-foreground text-sm font-medium hover:underline hover:text-foreground transition-colors duration-200'
+const AUTHOR_LINK_CLASS = 'cursor-pointer text-[13px] font-semibold text-ink hover:underline'
 
 import { computed, ref, onMounted, nextTick, watch } from 'vue'
 import { useConversationStore } from '@main/stores/conversation'
@@ -463,7 +446,6 @@ const bubbleClasses = computed(() => ({
   'border-border bg-surface-2 text-ink-soft': !isOutgoing.value,
   'opacity-50 animate-pulse': isOutgoing.value && props.message.status === 'pending',
   'border-destructive': isOutgoing.value && props.message.status === 'failed',
-  relative: isOutgoing.value,
   'show-quoted-text': !isOutgoing.value && showQuotedText.value,
   'hide-quoted-text': !isOutgoing.value && !showQuotedText.value
 }))

@@ -90,7 +90,7 @@ func TestAutomationNotifyUsesSystemLayout(t *testing.T) {
 		"RootURL":     func() string { return "https://support.example.com" },
 		"SiteName":    func() string { return "Support" },
 		"BrandName":   func() string { return "Support" },
-		"LogoURL":     func() string { return "" },
+		"LogoURL":     func() string { return "https://support.example.com/static/public/launcher-logo.png" },
 		"EmailFooter": func() htmltemplate.HTML { return htmltemplate.HTML("<span>Powered by Support</span>") },
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Funcs(funcs).Parse(string(body)))
@@ -132,7 +132,7 @@ func TestAutomationNotifyUsesSystemLayout(t *testing.T) {
 				htmltemplate.HTMLEscapeString(message),
 				"<!doctype html>",
 				"</html>",
-				"support.example.com/images/logo.png",
+				"support.example.com/static/public/launcher-logo.png",
 				"Powered by",
 				"support.example.com/inboxes/all/conversation/conversation-a",
 			} {

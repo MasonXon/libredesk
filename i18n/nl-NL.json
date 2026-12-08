@@ -804,6 +804,7 @@
   "conversation.deletePrivateNoteConfirmation": "Hiermee wordt de notitie definitief verwijderd. Hij kan niet worden hersteld.",
   "conversation.downloadTranscript": "Transcript downloaden",
   "conversation.error.agentAwayReassigning": "Deze agent is afwezig en neemt geen gesprekken aan. Wijs het gesprek aan een andere agent toe.",
+  "conversation.error.classificationAssistantAssignee": "Deze classificatieassistent kan geen gesprekken toegewezen krijgen. Selecteer een andere agent.",
   "conversation.filters.tooManyGroups": "Te veel filtergroepen. Een weergave kan er maximaal {max} hebben. Verwijder de extra groepen en sla opnieuw op.",
   "conversation.hideQuotedText": "Geciteerde tekst verbergen",
   "conversation.mentions": "Vermeldingen",

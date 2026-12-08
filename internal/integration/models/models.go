@@ -59,6 +59,7 @@ type GitLabIssue struct {
 	ID               int64     `db:"id" json:"id"`
 	CreatedAt        time.Time `db:"created_at" json:"created_at"`
 	UpdatedAt        time.Time `db:"updated_at" json:"updated_at"`
+	IntegrationID    int       `db:"integration_id" json:"integration_id"`
 	ConversationUUID string    `db:"conversation_uuid" json:"conversation_uuid"`
 	Project          string    `db:"project" json:"project"`
 	IssueIID         int       `db:"issue_iid" json:"issue_iid"`

@@ -205,6 +205,10 @@ func (m *Manager) getByName(name string) (models.Template, error) {
 		m.lo.Error("error fetching default template", "error", err)
 		return template, fmt.Errorf("error fetching template(%s) by name: %w", name, err)
 	}
+	template.Body = localizeBuiltinTemplate(name, template.Body)
+	if template.Subject.Valid {
+		template.Subject.String = localizeBuiltinSubject(name, template.Subject.String)
+	}
 	return template, nil
 }
 

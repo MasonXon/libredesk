@@ -804,6 +804,7 @@
   "conversation.deletePrivateNoteConfirmation": "このメモを完全に削除します。復元できません。",
   "conversation.downloadTranscript": "トランスクリプトをダウンロード",
   "conversation.error.agentAwayReassigning": "このエージェントは不在で会話を受け付けていません。別のエージェントに割り当ててください。",
+  "conversation.error.classificationAssistantAssignee": "この分類アシスタントに会話を割り当てることはできません。別のエージェントを選択してください。",
   "conversation.filters.tooManyGroups": "フィルターグループが多すぎます。ビューには最大{max}個まで設定できます。余分なグループを削除して保存してください。",
   "conversation.hideQuotedText": "引用文を非表示",
   "conversation.mentions": "メンション",

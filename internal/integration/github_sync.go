@@ -310,11 +310,9 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 	isNew := uuid == ""
 	if isNew {
 		attributes := map[string]any{
-			"github_issue":        issue.HTMLURL,
-			"github_repo":         repo,
-			"github_issue_number": issue.Number,
-			"source":              "github",
+			"source": "github",
 		}
+		writeGitHubIssueAttr(attributes, repo, issue.HTMLURL, issue.Number)
 		subject := fmt.Sprintf("[GitHub %s#%d] %s", repo, issue.Number, title)
 
 		_, uuid, err = m.convo.CreateConversation(
@@ -603,8 +601,7 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 				continue
 			}
 			attrs := conversationCustomAttributes(conv)
-			repo, _ := attrs["github_repo"].(string)
-			number := attrInt(attrs, "github_issue_number")
+			repo, number := firstGitHubIssueAttr(attrs)
 			if repo == "" || number == 0 {
 				continue
 			}
@@ -632,7 +629,7 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 				}
 			}
 
-			issueURL, _ := attrs["github_issue"].(string)
+			issueURL := githubIssueAttrs(attrs)[repo]
 			if existing == nil {
 				if err := m.insertGitHubIssue(repo, number, row.UUID, issueURL, "open", lastComment, lastOutgoing); err != nil {
 					m.lo.Error("error adopting GitHub issue mapping", "repo", repo, "number", number, "error", err)

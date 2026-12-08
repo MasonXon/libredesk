@@ -608,6 +608,11 @@ func (m *Manager) SendPrivateNote(media []mmodels.Media, senderID int, conversat
 	return m.sendPrivateNote(media, senderID, conversationUUID, content, mentions, nil)
 }
 
+// SendPrivateNoteWithMeta inserts a private message with explicit metadata.
+func (m *Manager) SendPrivateNoteWithMeta(media []mmodels.Media, senderID int, conversationUUID, content string, mentions []models.MentionInput, meta map[string]any) (models.Message, error) {
+	return m.sendPrivateNote(media, senderID, conversationUUID, content, mentions, meta)
+}
+
 // SendRedactionAuditNote inserts the outbound redaction audit note. The meta
 // tag keeps the note from replacing the inbox list preview with audit text.
 func (m *Manager) SendRedactionAuditNote(senderID int, conversationUUID, content string) (models.Message, error) {

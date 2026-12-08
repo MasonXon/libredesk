@@ -57,7 +57,8 @@ var (
 	//go:embed queries.sql
 	efs embed.FS
 
-	issueIIDRE = regexp.MustCompile(`/issues/(\d+)/?$`)
+	issueIIDRE       = regexp.MustCompile(`/issues/(\d+)/?$`)
+	githubIssueURLRE = regexp.MustCompile(`/issues/(\d+)/?$`)
 )
 
 // ConversationStore is the subset of the conversation manager the sync needs.
@@ -66,6 +67,7 @@ type ConversationStore interface {
 	GetConversationMessages(conversationUUID string, page, pageSize int, private *bool, msgTypes []string) ([]cmodels.Message, int, error)
 	GetAllConversationMessages(conversationUUID string, private *bool, msgTypes []string, limit int) ([]cmodels.Message, error)
 	SendPrivateNote(media []mmodels.Media, senderID int, conversationUUID, content string, mentions []cmodels.MentionInput) (cmodels.Message, error)
+	SendPrivateNoteWithMeta(media []mmodels.Media, senderID int, conversationUUID, content string, mentions []cmodels.MentionInput, meta map[string]any) (cmodels.Message, error)
 	SendRedactionAuditNote(senderID int, conversationUUID, content string) (cmodels.Message, error)
 	QueueReply(media []mmodels.Media, inboxID, senderID, contactID int, conversationUUID, content string, to, cc, bcc []string, sendFrom string, metaMap map[string]interface{}) (cmodels.Message, error)
 	CreateConversation(contactID, inboxID int, lastMessage string, lastMessageAt time.Time, subject string, appendRefNumToSubject bool, meta, customAttributes map[string]any, maxConversations int, rateLimitWindow time.Duration) (int, string, error)
@@ -547,8 +549,12 @@ func isGitHubSourced(attrs map[string]any) bool {
 	if source == "github" {
 		return true
 	}
-	url, _ := attrs["github_issue"].(string)
-	return url != ""
+	for _, url := range githubIssueAttrs(attrs) {
+		if url != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // issueIIDFromURL extracts the IID from a GitLab issue web URL.
@@ -596,10 +602,18 @@ func (m *Manager) addTags(conv cmodels.Conversation, actor umodels.User, tags []
 	}
 }
 
-// addGitLabIssueToAttrs mirrors the issue URL into the conversation custom
-// attributes, matching what the previous external adapter stored.
-func (m *Manager) addGitLabIssueToAttrs(conv cmodels.Conversation, url string) {
-	if err := m.mergeCustomAttributes(conv, map[string]any{"gitlab_issue": url}); err != nil {
+// addGitLabIssueToAttrs records an outbound issue URL by project while keeping
+// the single-value keys for older readers.
+func (m *Manager) addGitLabIssueToAttrs(conv cmodels.Conversation, project, url string) {
+	attrs := conversationCustomAttributes(conv)
+	issues := gitLabIssueAttrs(attrs)
+	issues[project] = url
+	attrs["gitlab_issues"] = issues
+	if current, _ := attrs["gitlab_project"].(string); current == "" {
+		attrs["gitlab_project"] = project
+		attrs["gitlab_issue"] = url
+	}
+	if err := m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs); err != nil {
 		m.lo.Error("error storing GitLab issue on conversation", "conversation_uuid", conv.UUID, "error", err)
 	}
 }

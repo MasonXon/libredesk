@@ -30,6 +30,32 @@ const (
 	dispositionInline = "inline"
 )
 
+// loginAuth implements SMTP LOGIN. Unlike smtppool.LoginAuth it accepts the
+// base64-decoded challenges sent by servers such as QQ and 163 mail.
+type loginAuth struct {
+	Username string
+	Password string
+}
+
+func (a *loginAuth) Start(_ *smtp.ServerInfo) (string, []byte, error) {
+	return "LOGIN", nil, nil
+}
+
+func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	challenge := strings.ToLower(strings.TrimSpace(string(fromServer)))
+	switch {
+	case strings.HasPrefix(challenge, "username"):
+		return []byte(a.Username), nil
+	case strings.HasPrefix(challenge, "password"):
+		return []byte(a.Password), nil
+	default:
+		return nil, fmt.Errorf("unknown SMTP challenge %q", fromServer)
+	}
+}
+
 // NewSmtpPool returns a smtppool
 func NewSmtpPool(configs []imodels.SMTPConfig, oauth *imodels.OAuthConfig) ([]*smtppool.Pool, error) {
 	pools := make([]*smtppool.Pool, 0, len(configs))
@@ -51,7 +77,7 @@ func NewSmtpPool(configs []imodels.SMTPConfig, oauth *imodels.OAuthConfig) ([]*s
 			case "plain":
 				auth = smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)
 			case "login":
-				auth = &smtppool.LoginAuth{Username: cfg.Username, Password: cfg.Password}
+				auth = &loginAuth{Username: cfg.Username, Password: cfg.Password}
 			case "", "none":
 				// No authentication
 			default:

@@ -79,42 +79,40 @@ func (m *Manager) syncGitHubOutboundIssue(ctx context.Context, cfg Config, gh *g
 		m.lo.Error("error reading GitHub mappings", "conversation_uuid", conv.UUID, "error", err)
 		return
 	}
-	if len(mappings) > 0 {
-		if pending, _ := attrs["github_issue_pending"].(string); pending != "" {
-			if err := m.clearGitHubOutboundPending(conv); err != nil {
-				m.lo.Error("error clearing a stale GitHub issue pending marker", "conversation_uuid", conv.UUID, "error", err)
-			}
-		}
-		return
-	}
-
-	if issueURL, _ := attrs["github_issue"].(string); issueURL != "" {
+	repo := cfg.gitHubOutboundRepository()
+	if repo == "" {
 		return
 	}
 	if isGitLabSourced(attrs) {
 		return
 	}
 
-	pending, _ := attrs["github_issue_pending"].(string)
-	if pending != "" {
-		found, err := m.recoverGitHubOutboundIssue(ctx, cfg, gh, conv, pending)
+	for _, mapping := range mappings {
+		if mapping.Repo == repo {
+			return
+		}
+	}
+
+	pending := githubPendingAttrs(attrs)
+	for pendingRepo := range pending {
+		if pendingRepo != repo {
+			continue
+		}
+		found, err := m.recoverGitHubOutboundIssue(ctx, cfg, gh, conv, pendingRepo)
 		if err != nil {
-			m.lo.Error("error recovering a pending GitHub issue", "conversation_uuid", conv.UUID, "repo", pending, "error", err)
+			m.lo.Error("error recovering a pending GitHub issue", "conversation_uuid", conv.UUID, "repo", pendingRepo, "error", err)
 			return
 		}
 		if found {
 			return
 		}
+		pending = githubPendingAttrs(conversationCustomAttributes(conv))
 	}
 
-	repo := cfg.gitHubOutboundRepository()
-	if repo == "" {
+	if triggerEmpty(cfg.Trigger) && !pending[repo] {
 		return
 	}
-	if triggerEmpty(cfg.Trigger) && pending == "" {
-		return
-	}
-	if pending == "" && !triggerMatches(cfg.Trigger, conv) {
+	if !pending[repo] && !triggerMatches(cfg.Trigger, conv) {
 		return
 	}
 
@@ -134,7 +132,7 @@ func (m *Manager) syncGitHubOutboundIssue(ctx context.Context, cfg Config, gh *g
 		body = "（客户正文为空）"
 	}
 
-	attrs["github_issue_pending"] = repo
+	setGitHubPendingAttr(attrs, repo)
 	if err := m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs); err != nil {
 		m.lo.Error("error marking GitHub issue creation pending", "conversation_uuid", conv.UUID, "error", err)
 		return
@@ -171,7 +169,7 @@ func (m *Manager) syncGitHubOutboundIssue(ctx context.Context, cfg Config, gh *g
 // neither matches it clears the pending marker and reports false.
 func (m *Manager) recoverGitHubOutboundIssue(ctx context.Context, cfg Config, gh *githubClient, conv cmodels.Conversation, repo string) (bool, error) {
 	if !slices.Contains(cfg.GitHubRepositories, repo) {
-		return false, m.clearGitHubOutboundPending(conv)
+		return false, m.clearGitHubOutboundPending(conv, repo)
 	}
 
 	issues, err := gh.listIssues(ctx, repo)
@@ -204,7 +202,7 @@ func (m *Manager) recoverGitHubOutboundIssue(ctx context.Context, cfg Config, gh
 		return true, nil
 	}
 
-	if err := m.clearGitHubOutboundPending(conv); err != nil {
+	if err := m.clearGitHubOutboundPending(conv, repo); err != nil {
 		return false, err
 	}
 	return false, nil
@@ -218,19 +216,17 @@ func githubOutboundIssueTitle(conv cmodels.Conversation) string {
 	return fmt.Sprintf("[LibreDesk #%s] %s", reference(conv), subject)
 }
 
-// clearGitHubOutboundPending removes the marker left before a create call.
-func (m *Manager) clearGitHubOutboundPending(conv cmodels.Conversation) error {
+// clearGitHubOutboundPending removes one repo's marker left before a create call.
+func (m *Manager) clearGitHubOutboundPending(conv cmodels.Conversation, repo string) error {
 	attrs := conversationCustomAttributes(conv)
-	delete(attrs, "github_issue_pending")
+	clearGitHubPendingAttr(attrs, repo)
 	return m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs)
 }
 
 // writeGitHubOutboundAttrs stores the issue identity and clears the pending
 // marker in one update.
 func (m *Manager) writeGitHubOutboundAttrs(conv cmodels.Conversation, attrs map[string]any, repo string, issue githubIssue) error {
-	attrs["github_issue"] = issue.HTMLURL
-	attrs["github_repo"] = repo
-	attrs["github_issue_number"] = issue.Number
-	delete(attrs, "github_issue_pending")
+	writeGitHubIssueAttr(attrs, repo, issue.HTMLURL, issue.Number)
+	clearGitHubPendingAttr(attrs, repo)
 	return m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs)
 }

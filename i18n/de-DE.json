@@ -804,6 +804,7 @@
   "conversation.deletePrivateNoteConfirmation": "Dadurch wird die Notiz dauerhaft gelöscht. Sie kann nicht wiederhergestellt werden.",
   "conversation.downloadTranscript": "Transkript herunterladen",
   "conversation.error.agentAwayReassigning": "Dieser Agent ist abwesend und nimmt keine Unterhaltungen an. Weisen Sie sie einem anderen Agenten zu.",
+  "conversation.error.classificationAssistantAssignee": "Dieser Klassifizierungsassistent kann keine Unterhaltungen zugewiesen bekommen. Wählen Sie einen anderen Agenten.",
   "conversation.filters.tooManyGroups": "Zu viele Filtergruppen. Eine Ansicht kann höchstens {max} haben. Entfernen Sie die zusätzlichen Gruppen und speichern Sie erneut.",
   "conversation.hideQuotedText": "Zitierten Text ausblenden",
   "conversation.mentions": "Erwähnungen",

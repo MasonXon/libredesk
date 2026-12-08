@@ -26,6 +26,37 @@ func TestBrandString(t *testing.T) {
 	}
 }
 
+func TestEmailLogoURL(t *testing.T) {
+	tests := []struct {
+		name   string
+		consts constants
+		want   string
+	}{
+		{
+			name:   "configured logo wins",
+			consts: constants{AppBaseURL: "https://support.example.com", LogoURL: "https://cdn.example.com/logo.png"},
+			want:   "https://cdn.example.com/logo.png",
+		},
+		{
+			name:   "fallback uses bundled asset",
+			consts: constants{AppBaseURL: "https://support.example.com/"},
+			want:   "https://support.example.com/static/public/launcher-logo.png",
+		},
+		{
+			name:   "fallback without root URL",
+			consts: constants{},
+			want:   "/static/public/launcher-logo.png",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.consts.EmailLogoURL(); got != tt.want {
+				t.Errorf("EmailLogoURL() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestEmailFooterHTML(t *testing.T) {
 	tests := []struct {
 		name   string

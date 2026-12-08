@@ -804,6 +804,7 @@
   "conversation.deletePrivateNoteConfirmation": "Isso exclui permanentemente a nota. Não pode ser recuperado.",
   "conversation.downloadTranscript": "Baixar transcrição",
   "conversation.error.agentAwayReassigning": "Este atendente está ausente e não está atendendo conversas. Atribua a outro atendente.",
+  "conversation.error.classificationAssistantAssignee": "Este assistente de classificação não pode receber conversas. Selecione outro atendente.",
   "conversation.filters.tooManyGroups": "Muitos grupos de filtros. Uma visualização pode ter no máximo {max}. Remova os grupos extras e salve novamente.",
   "conversation.hideQuotedText": "Ocultar texto entre aspas",
   "conversation.mentions": "Menções",

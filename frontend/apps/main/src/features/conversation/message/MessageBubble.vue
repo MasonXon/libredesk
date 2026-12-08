@@ -88,6 +88,20 @@
             {{ message.content }}
           </div>
           <template v-else>
+            <!-- Source marker (e.g. GitLab comment) -->
+            <div v-if="message.meta?.source_label" class="mb-1 text-xs italic text-muted-foreground">
+              {{ message.meta.source_label }}
+              <a
+                v-if="safeSourceURL"
+                :href="safeSourceURL"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="ml-1 underline hover:text-foreground"
+              >
+                {{ safeSourceURL }}
+              </a>
+            </div>
+
             <!-- Message Envelope -->
             <MessageEnvelope :message="message" v-if="showEnvelope" />
 
@@ -420,6 +434,13 @@ const rewriteMessageLink = (href) => {
   if (href.startsWith('/') && !href.startsWith('//')) return `${window.location.origin}${href}`
   return allowedSchemas.includes(href.toLowerCase().split(':')[0]) ? href : ''
 }
+
+const safeSourceURL = computed(() => {
+  const href = props.message.meta?.source_url
+  if (!href) return ''
+  const scheme = href.toLowerCase().split(':')[0]
+  return allowedSchemas.includes(scheme) ? href : ''
+})
 
 const sanitizedContent = computed(() => {
   if (props.message.meta?.is_csat) {

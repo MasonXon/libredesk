@@ -404,6 +404,21 @@ func TestSMTPTransportAndLongReferences(t *testing.T) {
 	}
 }
 
+func TestLoginAuthNext(t *testing.T) {
+	auth := &loginAuth{Username: "user@example.com", Password: "secret"}
+
+	user, err := auth.Next([]byte("Username:"), true)
+	require.NoError(t, err)
+	require.Equal(t, "user@example.com", string(user))
+
+	pass, err := auth.Next([]byte("Password:"), true)
+	require.NoError(t, err)
+	require.Equal(t, "secret", string(pass))
+
+	_, err = auth.Next([]byte("unexpected"), true)
+	require.Error(t, err)
+}
+
 func TestNewSmtpPoolDefaultRetries(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

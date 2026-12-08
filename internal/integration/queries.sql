@@ -1,17 +1,25 @@
 -- name: get-gitlab-issue-by-conversation
-SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
+SELECT id, created_at, updated_at, integration_id, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_gitlab_issues
-WHERE conversation_uuid = $1;
+WHERE conversation_uuid = $1
+  AND integration_id = $2;
+
+-- name: list-gitlab-issues-by-conversation
+SELECT id, created_at, updated_at, integration_id, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
+       COALESCE(claim_token, '') AS claim_token, claimed_at
+FROM integration_gitlab_issues
+WHERE conversation_uuid = $1
+ORDER BY id;
 
 -- name: list-gitlab-issues
-SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
+SELECT id, created_at, updated_at, integration_id, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_gitlab_issues
 ORDER BY id;
 
 -- name: get-gitlab-issue-by-project-iid
-SELECT id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
+SELECT id, created_at, updated_at, integration_id, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_gitlab_issues
 WHERE project = $1 AND issue_iid = $2;
@@ -20,12 +28,12 @@ WHERE project = $1 AND issue_iid = $2;
 -- Links an issue to its conversation. The cursor only ever moves forward, so an
 -- adopted issue keeps the baseline computed from its existing notes instead of
 -- replaying them. The claim token fences the write: only the attempt that owns
--- the pending claim ($7) may turn it into a mapping, and an attempt that lost
+-- the pending claim ($8) may turn it into a mapping, and an attempt that lost
 -- the claim gets no row back.
 INSERT INTO integration_gitlab_issues
-    (conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id)
-VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (conversation_uuid) DO UPDATE SET
+    (integration_id, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (integration_id, conversation_uuid) DO UPDATE SET
     project = EXCLUDED.project,
     issue_iid = EXCLUDED.issue_iid,
     issue_url = EXCLUDED.issue_url,
@@ -35,18 +43,18 @@ ON CONFLICT (conversation_uuid) DO UPDATE SET
     claimed_at = NULL,
     updated_at = NOW()
 WHERE integration_gitlab_issues.issue_iid = 0
-  AND integration_gitlab_issues.claim_token IS NOT DISTINCT FROM NULLIF($7, '')
-RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
+  AND integration_gitlab_issues.claim_token IS NOT DISTINCT FROM NULLIF($8, '')
+RETURNING id, created_at, updated_at, integration_id, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: claim-gitlab-issue
 -- Reserves a conversation for issue creation before the external call, so a
 -- crash leaves a recoverable row instead of a duplicate issue.
 INSERT INTO integration_gitlab_issues
-    (conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id, claim_token, claimed_at)
-VALUES ($1, $2, 0, '', 'opened', 0, $3, NOW())
-ON CONFLICT (conversation_uuid) DO NOTHING
-RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
+    (integration_id, conversation_uuid, project, issue_iid, issue_url, issue_state, last_note_id, claim_token, claimed_at)
+VALUES ($1, $2, $3, 0, '', 'opened', 0, $4, NOW())
+ON CONFLICT (integration_id, conversation_uuid) DO NOTHING
+RETURNING id, created_at, updated_at, integration_id, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: take-gitlab-claim
@@ -55,18 +63,18 @@ RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, iss
 -- rewritten too: the admin may have replaced it since the claim was made, and
 -- a pending claim must never pin the conversation to a project that is gone.
 UPDATE integration_gitlab_issues
-SET claim_token = $2, claimed_at = NOW(), updated_at = NOW(), project = $4
-WHERE conversation_uuid = $1 AND issue_iid = 0 AND claim_token = $3
-RETURNING id, created_at, updated_at, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
+SET claim_token = $3, claimed_at = NOW(), updated_at = NOW(), project = $5
+WHERE integration_id = $1 AND conversation_uuid = $2 AND issue_iid = 0 AND claim_token = $4
+RETURNING id, created_at, updated_at, integration_id, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: delete-gitlab-claim
 DELETE FROM integration_gitlab_issues
-WHERE conversation_uuid = $1 AND issue_iid = 0 AND claim_token = $2;
+WHERE integration_id = $1 AND conversation_uuid = $2 AND issue_iid = 0 AND claim_token = $3;
 
 -- name: delete-gitlab-issue
 DELETE FROM integration_gitlab_issues
-WHERE conversation_uuid = $1 AND issue_iid = $2;
+WHERE id = $1;
 
 -- name: update-gitlab-issue-cursor
 UPDATE integration_gitlab_issues
@@ -177,7 +185,9 @@ DELETE FROM integration_github_issues
 WHERE repo = $1 AND issue_number = $2 AND claim_token = $3;
 
 -- name: get-conversation-by-github-issue
-SELECT uuid FROM conversations WHERE custom_attributes->>'github_issue' = $1 LIMIT 1;
+SELECT uuid FROM conversations WHERE custom_attributes->>'github_issue' = $1
+   OR custom_attributes->'github_issues' @> jsonb_build_object($1, '{}'::jsonb)
+LIMIT 1;
 
 -- name: get-github-repo
 SELECT repo, baselined, created_at, updated_at FROM integration_github_repos WHERE repo = $1;

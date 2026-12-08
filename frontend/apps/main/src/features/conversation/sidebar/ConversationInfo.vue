@@ -3,7 +3,9 @@
     <dl :class="INFO_GRID_CLASS">
       <template v-if="conversation.subject">
         <dt class="sidebar-label">{{ $t('globals.terms.subject') }}</dt>
-        <dd :class="INFO_VALUE_CLASS">{{ conversation.subject }}</dd>
+        <dd :class="INFO_VALUE_CLASS" class="truncate" :title="conversation.subject">
+          {{ conversation.subject }}
+        </dd>
       </template>
 
       <dt class="sidebar-label">{{ $t('globals.terms.referenceNumber') }}</dt>

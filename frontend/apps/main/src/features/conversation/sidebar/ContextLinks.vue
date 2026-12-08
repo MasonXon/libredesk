@@ -10,9 +10,6 @@
         @click="openContextLink(app)"
       >
         <span class="block truncate">{{ app.name }}</span>
-        <span class="mt-0.5 block font-mono text-xs font-normal text-muted-foreground">
-          {{ t('globals.terms.open') }}
-        </span>
       </button>
     </div>
   </SidebarGroup>

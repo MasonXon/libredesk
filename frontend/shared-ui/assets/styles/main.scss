@@ -402,11 +402,11 @@
 }
 
 .sidebar-label {
-  @apply text-sm text-muted-foreground;
+  @apply text-[13px] text-muted-foreground;
 }
 
 .sidebar-value {
-  @apply text-sm text-foreground;
+  @apply text-[13px] text-foreground;
 }
 
 .sidebar-section-label {
@@ -468,6 +468,17 @@
   }
 }
 // Scrollbar end
+
+// Keeps an element scrollable without showing the bar.
+.no-scrollbar {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
 
 .show-quoted-text {
   blockquote {

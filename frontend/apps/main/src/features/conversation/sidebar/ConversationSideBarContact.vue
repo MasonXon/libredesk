@@ -22,12 +22,12 @@
       </Tooltip>
       <span
         v-if="conversation?.contact?.email"
-        class="min-w-0 truncate font-mono text-xs text-muted-foreground"
+        class="min-w-0 truncate font-mono text-[13px] text-muted-foreground"
         :title="conversation.contact.email"
       >
         {{ conversation.contact.email }}
       </span>
-      <span v-else class="truncate text-xs text-muted-foreground">
+      <span v-else class="truncate text-[13px] text-muted-foreground">
         {{ t('conversation.sidebar.notAvailable') }}
       </span>
       <CopyButton
@@ -36,7 +36,7 @@
         class="h-6 w-6 shrink-0 [&_svg]:h-3.5 [&_svg]:w-3.5"
       />
     </div>
-    <p class="mt-1 truncate text-xs text-muted-foreground" :title="phoneNumber">
+    <p class="mt-1 truncate text-[13px] text-muted-foreground" :title="phoneNumber">
       {{ phoneNumber }}
     </p>
   </div>

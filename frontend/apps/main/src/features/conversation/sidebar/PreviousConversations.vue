@@ -4,65 +4,95 @@
       !conversationStore.conversation?.loading &&
       conversationStore.current?.previous_conversations?.length === 0
     "
-    class="text-center text-sm text-muted-foreground py-4"
+    class="text-center text-[13px] text-muted-foreground py-4"
   >
     {{ $t('conversation.sidebar.noPreviousConvo') }}
   </div>
-  <div v-else class="grid gap-2.5">
-    <router-link
-      v-for="conversation in conversationStore.current?.previous_conversations || []"
-      :key="conversation.uuid"
-      :to="{
-        name: $route.name,
-        params: {
-          ...$route.params,
-          uuid: conversation.uuid
-        }
-      }"
-      class="block min-w-0 text-[13px] font-semibold hover:text-primary"
-      :class="{ 'text-primary': conversation.uuid === conversationStore.current?.uuid }"
-      :aria-current="conversation.uuid === conversationStore.current?.uuid ? 'page' : undefined"
-    >
-      <Tooltip>
-        <TooltipTrigger as-child>
-          <span class="block truncate">{{ conversation.subject }}</span>
-        </TooltipTrigger>
-        <TooltipContent>{{ conversation.subject }}</TooltipContent>
-      </Tooltip>
-      <span class="mt-0.5 flex items-baseline justify-between gap-2">
-        <span class="min-w-0 truncate font-mono text-xs font-normal text-muted-foreground">
-          {{ conversation.last_message }}
-        </span>
-        <Tooltip v-if="conversation.created_at">
+  <div v-else>
+    <div v-if="searchOpen" class="relative mb-2">
+      <Search
+        class="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+        aria-hidden="true"
+      />
+      <Input
+        ref="searchInput"
+        v-model="searchTerm"
+        :placeholder="$t('conversation.search')"
+        class="h-8 pl-7 pr-7 text-[13px]"
+        @keydown.esc="closeSearch"
+      />
+      <button
+        type="button"
+        class="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+        :aria-label="$t('globals.messages.close')"
+        @click="closeSearch"
+      >
+        <X class="size-3.5" aria-hidden="true" />
+      </button>
+    </div>
+    <div class="no-scrollbar grid max-h-64 gap-2.5 overflow-y-auto overscroll-contain pr-1">
+      <router-link
+        v-for="conversation in filteredConversations"
+        :key="conversation.uuid"
+        :to="{
+          name: $route.name,
+          params: {
+            ...$route.params,
+            uuid: conversation.uuid
+          }
+        }"
+        class="block min-w-0 truncate text-[13px] hover:text-primary"
+        :class="{ 'text-primary': conversation.uuid === conversationStore.current?.uuid }"
+        :aria-current="conversation.uuid === conversationStore.current?.uuid ? 'page' : undefined"
+      >
+        <Tooltip>
           <TooltipTrigger as-child>
-            <span class="shrink-0 font-mono text-xs font-normal text-muted-foreground">
-              {{ formatDate(new Date(conversation.created_at), locale) }}
-            </span>
+            <span class="block truncate">{{ conversation.subject }}</span>
           </TooltipTrigger>
-          <TooltipContent>
-            <div class="space-y-1 text-xs">
-              <p>
-                {{ $t('globals.terms.createdAt') }}:
-                {{ formatFullTimestamp(new Date(conversation.created_at), locale) }}
-              </p>
-              <p v-if="conversation.last_message_at">
-                {{ $t('globals.terms.lastMessageAt') }}:
-                {{ formatFullTimestamp(new Date(conversation.last_message_at), locale) }}
-              </p>
-            </div>
-          </TooltipContent>
+          <TooltipContent>{{ conversation.subject }}</TooltipContent>
         </Tooltip>
-      </span>
-    </router-link>
+      </router-link>
+      <p
+        v-if="filteredConversations.length === 0"
+        class="py-2 text-center text-[13px] text-muted-foreground"
+      >
+        {{ $t('globals.messages.noResultsFound') }}
+      </p>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { useI18n } from 'vue-i18n'
+import { computed, nextTick, ref } from 'vue'
+import { Search, X } from 'lucide-vue-next'
 import { useConversationStore } from '@/stores/conversation'
+import { Input } from '@shared-ui/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
-import { formatDate, formatFullTimestamp } from '@shared-ui/utils/datetime.js'
 
 const conversationStore = useConversationStore()
-const { locale } = useI18n()
+
+const searchOpen = ref(false)
+const searchTerm = ref('')
+const searchInput = ref(null)
+
+const filteredConversations = computed(() => {
+  const conversations = conversationStore.current?.previous_conversations || []
+  const term = searchTerm.value.trim().toLowerCase()
+  if (!term) return conversations
+  return conversations.filter((conversation) =>
+    `${conversation.subject || ''} ${conversation.last_message || ''}`.toLowerCase().includes(term)
+  )
+})
+
+const openSearch = () => {
+  searchOpen.value = true
+  nextTick(() => searchInput.value?.$el?.focus())
+}
+
+const closeSearch = () => {
+  searchOpen.value = false
+  searchTerm.value = ''
+}
+
+defineExpose({ openSearch })
 </script>

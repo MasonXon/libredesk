@@ -1,30 +1,26 @@
 <template>
   <!-- Set fixed width only when not in fullscreen. -->
   <div class="flex flex-col h-full" :class="{ 'max-h-[600px]': !isFullscreen }">
-    <!-- Message type toggle -->
+    <!-- Recipient summary and editor actions -->
     <div
-      class="flex items-center justify-between"
-      :class="{ 'mb-4': !isFullscreen, 'border-b border-border pb-4': isFullscreen }"
+      class="flex items-center justify-between gap-2"
+      :class="isFullscreen ? 'border-b border-border pb-3' : 'mb-2'"
     >
-      <Tabs v-model="messageType" class="rounded-lg">
-        <TabsList>
-          <TabsTrigger
-            v-if="canSendReply"
-            value="reply"
-            class="max-md:py-2.5"
-          >
-            {{ $t('globals.terms.reply') }}
-          </TabsTrigger>
-          <TabsTrigger
-            v-if="canSendPrivateNote"
-            value="private_note"
-            class="max-md:py-2.5"
-          >
-            {{ $t('globals.terms.privateNote') }}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-      <div class="flex items-center">
+      <button
+        v-if="showRecipientSummary"
+        type="button"
+        class="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
+        :aria-expanded="recipientsExpanded"
+        @click="recipientsExpanded = !recipientsExpanded"
+      >
+        <span class="shrink-0">{{ $t('globals.terms.to') }}</span>
+        <span class="truncate font-mono">{{ to || $t('replyBox.emailAddresess') }}</span>
+        <ChevronDown
+          class="size-3.5 shrink-0 transition-transform"
+          :class="{ 'rotate-180': recipientsExpanded }"
+        />
+      </button>
+      <div class="ml-auto flex shrink-0 items-center">
         <Button
           v-if="!isFullscreen"
           type="button"
@@ -49,7 +45,7 @@
     <div v-if="conversationStore.current.inbox_channel === 'email'">
       <div
         :class="['grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-3', isFullscreen ? 'border-b border-border p-4' : 'mb-3']"
-        v-if="messageType === 'reply'"
+        v-if="recipientsExpanded && messageType === 'reply'"
       >
         <div v-if="conversationStore.currentFromOptions.length > 1" :class="RECIPIENT_ROW_CLASS">
           <label :for="`${recipientId}-from`" :class="RECIPIENT_LABEL_CLASS">{{ $t('globals.terms.from') }}</label>
@@ -207,6 +203,9 @@
       :handleSendAndSetStatus="handleSendAndSetStatus"
       :isGenerating="isGenerating"
       :showGenerateReply="messageType !== 'private_note'"
+      :isPrivate="messageType === 'private_note'"
+      :canTogglePrivate="canSendReply && canSendPrivateNote"
+      @update:isPrivate="setPrivate"
       @emojiSelect="handleEmojiSelect"
       @generateReply="$emit('generateReply')"
     />
@@ -224,7 +223,7 @@ import { ref, computed, nextTick, watch, useId } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
-import { Maximize2, Minimize2, Minus, X } from 'lucide-vue-next'
+import { ChevronDown, Maximize2, Minimize2, Minus, X } from 'lucide-vue-next'
 import Editor from '@main/components/editor/ConversationEditor.vue'
 import { hasInlineImage, hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
 import { useConversationStore } from '@main/stores/conversation'
@@ -232,7 +231,6 @@ import { WHATSAPP_CHANNEL } from '@main/features/conversation/whatsappTemplate'
 import { useIsComposerCramped } from '@main/composables/useIsComposerCramped'
 import EmailRecipientInput from '@/features/conversation/EmailRecipientInput.vue'
 import { Button } from '@shared-ui/components/ui/button'
-import { Tabs, TabsList, TabsTrigger } from '@shared-ui/components/ui/tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@shared-ui/components/ui/select'
 import { useEmitter } from '@main/composables/useEmitter'
 import ReplyBoxAttachmentPreview from '@/features/conversation/message/attachment/ReplyBoxAttachmentPreview.vue'
@@ -318,6 +316,11 @@ const toggleMessageType = () => {
   messageType.value = messageType.value === 'private_note' ? 'reply' : 'private_note'
 }
 
+const setPrivate = (isPrivate) => {
+  if (props.isGenerating) return
+  messageType.value = isPrivate ? 'private_note' : 'reply'
+}
+
 const props = defineProps({
   isFullscreen: {
     type: Boolean,
@@ -373,6 +376,20 @@ const isWhatsAppReply = computed(
   () =>
     conversationStore.current?.inbox_channel === WHATSAPP_CHANNEL &&
     messageType.value !== 'private_note'
+)
+const isEmail = computed(() => conversationStore.current?.inbox_channel === 'email')
+const showRecipientSummary = computed(
+  () => isEmail.value && messageType.value === 'reply'
+)
+const recipientsExpanded = ref(false)
+
+// A missing recipient can't be fixed without the fields, so open them by default.
+watch(
+  [showRecipientSummary, to],
+  ([showSummary, value]) => {
+    if (showSummary && !value.trim()) recipientsExpanded.value = true
+  },
+  { immediate: true }
 )
 const isCramped = useIsComposerCramped()
 const emitter = useEmitter()

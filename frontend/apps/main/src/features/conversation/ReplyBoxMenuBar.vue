@@ -113,6 +113,16 @@
       </Tooltip>
     </div>
     <div class="ml-auto flex items-center gap-2">
+      <label
+        v-if="canTogglePrivate"
+        class="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-xs text-muted-foreground"
+      >
+        <Checkbox
+          :checked="isPrivate"
+          @update:checked="emit('update:isPrivate', $event)"
+        />
+        {{ $t('globals.terms.privateNote') }}
+      </label>
       <span
         class="hidden shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground xl:inline-flex"
         :title="$t('editor.hint.newLineSend')"
@@ -165,6 +175,7 @@ import { ref, computed, defineAsyncComponent } from 'vue'
 import { onClickOutside } from '@vueuse/core'
 import { Button } from '@shared-ui/components/ui/button'
 import { Toggle } from '@shared-ui/components/ui/toggle'
+import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { Paperclip, Smile, Zap, ChevronDownIcon, Sparkles, Loader2 } from 'lucide-vue-next'
 import {
@@ -191,7 +202,7 @@ const isEmojiPickerVisible = ref(false)
 const emojiPickerPointerOpened = ref(false)
 const emojiPickerRef = ref(null)
 const emojiTriggerRef = ref(null)
-const emit = defineEmits(['emojiSelect', 'generateReply'])
+const emit = defineEmits(['emojiSelect', 'generateReply', 'update:isPrivate'])
 
 const props = defineProps({
   isFullscreen: Boolean,
@@ -210,6 +221,8 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
+  isPrivate: Boolean,
+  canTogglePrivate: Boolean,
   handleFileUpload: Function,
   handleInlineImageUpload: Function
 })

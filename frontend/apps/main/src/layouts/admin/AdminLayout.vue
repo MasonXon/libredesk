@@ -3,7 +3,7 @@
     <PageTitleBar :title="title" :description="description" />
     <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-2.5 pb-2.5 lg:flex-row">
       <aside
-        class="settings-nav flex max-h-[38vh] shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card lg:max-h-none lg:w-[345px]"
+        class="settings-nav admin-settings-nav flex max-h-[38vh] shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card lg:max-h-none lg:w-[345px]"
         :aria-label="$t('globals.terms.settings')"
       >
         <div class="shrink-0 border-b border-border px-3.5 py-2.5">
@@ -67,8 +67,8 @@ const description = computed(() =>
 }
 
 /* Settings sections use a flat selection bar, matching the approved design. */
-.settings-nav :deep(.app-nav-item[aria-current='page']),
-.settings-nav :deep(.app-nav-sub[aria-current='page']) {
+.admin-settings-nav :deep(.app-nav-item[aria-current='page']),
+.admin-settings-nav :deep(.app-nav-sub[aria-current='page']) {
   border-radius: 0;
 }
 </style>

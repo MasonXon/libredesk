@@ -1,9 +1,9 @@
 <template>
-  <form @submit="onSubmit" novalidate class="space-y-4 w-full">
-    <fieldset class="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4">
+  <form @submit="onSubmit" novalidate class="settings-form w-full">
+    <fieldset class="settings-card min-w-0">
       <legend class="sr-only">{{ t('globals.terms.workspace') }}</legend>
-      <h2 class="mb-3 block w-full px-0 text-[17px] font-semibold leading-6 tracking-[-0.01em] text-ink">{{ t('globals.terms.workspace') }}</h2>
-      <p class="mb-4 text-[13px] text-muted-foreground">{{ t('admin.general.help') }}</p>
+      <h2>{{ t('globals.terms.workspace') }}</h2>
+      <p>{{ t('admin.general.help') }}</p>
       <FormGrid class="workspace-grid">
         <FormField v-slot="{ field }" name="site_name">
           <FormItem>
@@ -127,9 +127,9 @@
         </FormField>
       </FormGrid>
     </fieldset>
-    <fieldset class="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4">
+    <fieldset class="settings-card min-w-0">
       <legend class="sr-only">{{ t('globals.terms.branding') }}</legend>
-      <h2 class="mb-3 block w-full px-0 text-[17px] font-semibold leading-6 tracking-[-0.01em] text-ink">{{ t('globals.terms.branding') }}</h2>
+      <h2>{{ t('globals.terms.branding') }}</h2>
       <FormGrid>
         <FormField v-slot="{ field }" name="logo_url" :value="props.initialValues.logo_url">
           <FormItem>
@@ -181,9 +181,9 @@
         </FormField>
       </FormGrid>
     </fieldset>
-    <fieldset class="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4">
+    <fieldset class="settings-card min-w-0">
       <legend class="sr-only">{{ t('globals.terms.file', 2) }}</legend>
-      <h2 class="mb-3 block w-full px-0 text-[17px] font-semibold leading-6 tracking-[-0.01em] text-ink">{{ t('globals.terms.file', 2) }}</h2>
+      <h2>{{ t('globals.terms.file', 2) }}</h2>
       <FormGrid>
         <FormField
           v-slot="{ field }"
@@ -225,7 +225,10 @@
         </FormField>
       </FormGrid>
     </fieldset>
-    <div class="flex justify-end gap-2 px-1 pb-1 pt-2">
+    <div class="settings-actions">
+      <Button type="button" variant="outline" :disabled="formLoading" @click="resetForm">
+        {{ t('globals.messages.cancel') }}
+      </Button>
       <Button type="submit" :isLoading="formLoading">{{ submitLabel }}</Button>
     </div>
   </form>
@@ -325,6 +328,14 @@ const fetchBusinessHours = async () => {
   }
 }
 
+const resetForm = () => {
+  if (Object.keys(props.initialValues).length) {
+    form.resetForm({ values: { ...props.initialValues } })
+  } else {
+    form.resetForm()
+  }
+}
+
 const onSubmit = form.handleSubmit(async (values) => {
   try {
     formLoading.value = true
@@ -359,8 +370,36 @@ watch(
 </script>
 
 <style scoped>
-.workspace-fields {
+.settings-form {
+  display: grid;
+  gap: 12px;
+}
+
+.settings-card {
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  background: hsl(var(--card));
+  padding: 16px;
   container-type: inline-size;
+}
+
+.settings-card h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.settings-card > p {
+  margin: 0 0 18px;
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .workspace-grid.form-grid {

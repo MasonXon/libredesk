@@ -14,7 +14,10 @@
       class="min-w-0 flex-1"
       :class="{ 'flex justify-end': isOutgoing, 'pr-[38px]': !isOutgoing, 'pl-[38px]': isOutgoing }"
     >
-      <div class="flex max-w-full flex-col" :class="isOutgoing ? 'items-end' : 'items-start'">
+      <div
+        class="flex max-w-full flex-col"
+        :class="isOutgoing ? 'items-end pr-5' : 'items-start'"
+      >
         <!-- Timestamp, aligned to the bubble edge -->
         <div class="mb-1.5 flex items-baseline gap-2">
           <Tooltip>
@@ -33,10 +36,11 @@
         </div>
 
         <!-- Message Bubble -->
-        <div
-          class="message-bubble relative flex max-w-full min-w-0 flex-col rounded-lg border px-3 py-2.5 text-[13px] leading-[1.6]"
-          :class="bubbleClasses"
-        >
+        <div class="relative max-w-full">
+          <div
+            class="message-bubble relative flex max-w-full min-w-0 flex-col rounded-lg border px-3 py-2.5 text-[13px] leading-[1.6]"
+            :class="bubbleClasses"
+          >
             <div v-if="isDeleted" class="text-sm italic text-muted-foreground">
               {{ message.content }}
             </div>
@@ -138,84 +142,88 @@
 
               <!-- Spinner for Pending Messages (outgoing only) -->
               <Spinner v-if="pendingSpinner" size="sm" />
-
-              <!-- Status Icons (outgoing only) -->
-              <div v-if="isOutgoing" class="flex items-center space-x-2 mt-2 self-end">
-                <!-- Delete note menu (private notes, appears on hover) -->
-                <div
-                  v-if="canDeleteNote"
-                  class="flex shrink-0 transition-opacity duration-200 can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-within:!opacity-100"
-                >
-                  <DropdownMenu>
-                    <DropdownMenuTrigger as-child>
-                      <Button
-                        variant="ghost"
-                        class="-my-1 size-4 p-0 text-muted-foreground [&_svg]:size-3"
-                        :aria-label="t('conversation.deletePrivateNote')"
-                      >
-                        <MoreHorizontal />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem
-                        class="text-destructive focus:text-destructive"
-                        @click="alertOpen = true"
-                      >
-                        <Trash2 class="mr-2 h-4 w-4" />
-                        {{ t('conversation.deletePrivateNote') }}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-                <Lock :size="12" v-if="isPrivateMessage" class="text-muted-foreground" />
-                <Tooltip v-if="deliveryStatus">
-                  <TooltipTrigger :aria-label="deliveryStatusLabel">
-                    <CheckCheck
-                      v-if="deliveryStatus === 'delivered' || deliveryStatus === 'read'"
-                      :size="14"
-                      :class="deliveryStatus === 'read' ? 'text-success' : 'text-muted-foreground'"
-                      aria-hidden="true"
-                    />
-                    <Check v-else :size="14" class="text-success" aria-hidden="true" />
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>{{ deliveryStatusLabel }}</p>
-                  </TooltipContent>
-                </Tooltip>
-                <span
-                  v-if="deliveryStatus"
-                  class="sr-only"
-                  role="status"
-                  aria-live="polite"
-                  aria-atomic="true"
-                >
-                  {{ deliveryStatusLabel }}
-                </span>
-                <Tooltip v-if="message.meta?.continuity_emailed">
-                  <TooltipTrigger>
-                    <Mail :size="12" class="text-muted-foreground" />
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>{{ t('conversation.sentViaEmail') }}</p>
-                  </TooltipContent>
-                </Tooltip>
-                <Tooltip v-if="sendFailureReason">
-                  <TooltipTrigger>
-                    <CircleAlert :size="12" class="text-destructive" />
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p class="max-w-xs break-words">{{ sendFailureReason }}</p>
-                  </TooltipContent>
-                </Tooltip>
-                <RotateCcw
-                  size="12"
-                  @click="retryMessage(message)"
-                  class="cursor-pointer text-muted-foreground hover:text-foreground transition-colors duration-200"
-                  v-if="showRetry"
-                />
-              </div>
             </template>
           </div>
+
+          <!-- Status icons sit outside the bubble so they add no empty line -->
+          <div
+            v-if="isOutgoing"
+            class="absolute left-full top-1/2 ml-1 flex -translate-y-1/2 flex-col items-center gap-1"
+          >
+            <!-- Delete note menu (private notes, appears on hover) -->
+            <div
+              v-if="canDeleteNote"
+              class="flex shrink-0 transition-opacity duration-200 can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-within:!opacity-100"
+            >
+              <DropdownMenu>
+                <DropdownMenuTrigger as-child>
+                  <Button
+                    variant="ghost"
+                    class="-my-1 size-4 p-0 text-muted-foreground [&_svg]:size-3"
+                    :aria-label="t('conversation.deletePrivateNote')"
+                  >
+                    <MoreHorizontal />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    class="text-destructive focus:text-destructive"
+                    @click="alertOpen = true"
+                  >
+                    <Trash2 class="mr-2 h-4 w-4" />
+                    {{ t('conversation.deletePrivateNote') }}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+            <Lock :size="12" v-if="isPrivateMessage" class="text-muted-foreground" />
+            <Tooltip v-if="deliveryStatus">
+              <TooltipTrigger :aria-label="deliveryStatusLabel">
+                <CheckCheck
+                  v-if="deliveryStatus === 'delivered' || deliveryStatus === 'read'"
+                  :size="14"
+                  :class="deliveryStatus === 'read' ? 'text-success' : 'text-muted-foreground'"
+                  aria-hidden="true"
+                />
+                <Check v-else :size="14" class="text-success" aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>{{ deliveryStatusLabel }}</p>
+              </TooltipContent>
+            </Tooltip>
+            <span
+              v-if="deliveryStatus"
+              class="sr-only"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {{ deliveryStatusLabel }}
+            </span>
+            <Tooltip v-if="message.meta?.continuity_emailed">
+              <TooltipTrigger>
+                <Mail :size="12" class="text-muted-foreground" />
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>{{ t('conversation.sentViaEmail') }}</p>
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip v-if="sendFailureReason">
+              <TooltipTrigger>
+                <CircleAlert :size="12" class="text-destructive" />
+              </TooltipTrigger>
+              <TooltipContent>
+                <p class="max-w-xs break-words">{{ sendFailureReason }}</p>
+              </TooltipContent>
+            </Tooltip>
+            <RotateCcw
+              size="12"
+              @click="retryMessage(message)"
+              class="cursor-pointer text-muted-foreground hover:text-foreground transition-colors duration-200"
+              v-if="showRetry"
+            />
+          </div>
+        </div>
       </div>
     </div>
   </article>

@@ -97,8 +97,12 @@
         </div>
       </SidebarGroup>
 
-      <SidebarGroup v-if="slaTargets.length" :title="t('conversation.sidebar.responseTarget')">
+      <SidebarGroup v-if="conversationStore.current" :title="t('conversation.sidebar.responseTarget')">
         <div class="grid gap-[7px]">
+          <div class="flex items-center justify-between gap-3 text-[13px]">
+            <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.initiatedAt') }}</span>
+            <span class="min-w-0 truncate font-semibold">{{ initiatedAt }}</span>
+          </div>
           <div
             v-for="target in slaTargets"
             :key="target.key"
@@ -106,13 +110,13 @@
           >
             <span class="shrink-0 text-muted-foreground">{{ target.label }}</span>
             <span class="flex min-w-0 items-center justify-end gap-1.5">
-              <span class="truncate font-semibold">{{ target.time }}</span>
               <SlaBadge
                 compact
                 :due-at="target.dueAt"
                 :actual-at="target.actualAt"
                 :key="`${target.key}-${target.dueAt}-${target.actualAt}`"
               />
+              <span class="truncate font-semibold">{{ target.time }}</span>
             </span>
           </div>
         </div>
@@ -256,6 +260,12 @@ const { t, locale } = useI18n()
 customAttributeStore.fetchCustomAttributes()
 
 const canReadNotes = computed(() => userStore.can('contact_notes:read'))
+
+const initiatedAt = computed(() =>
+  conversationStore.current?.created_at
+    ? formatMessageTimestamp(conversationStore.current.created_at, locale.value)
+    : '-'
+)
 
 const slaTargets = computed(() => {
   const conversation = conversationStore.current || {}

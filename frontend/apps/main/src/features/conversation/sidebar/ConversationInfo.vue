@@ -9,11 +9,6 @@
       <dt class="sidebar-label">{{ $t('globals.terms.referenceNumber') }}</dt>
       <dd :class="INFO_VALUE_CLASS">{{ conversation.reference_number }}</dd>
 
-      <dt class="sidebar-label">{{ $t('globals.terms.initiatedAt') }}</dt>
-      <dd :class="INFO_VALUE_CLASS">
-        {{ conversation.created_at ? format(conversation.created_at, 'PPpp') : '-' }}
-      </dd>
-
       <template v-if="conversation.closed_at">
         <dt class="sidebar-label">{{ $t('globals.terms.closedAt') }}</dt>
         <dd :class="INFO_VALUE_CLASS">{{ format(conversation.closed_at, 'PPpp') }}</dd>

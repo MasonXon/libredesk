@@ -52,7 +52,7 @@ func TestRemoveStaleGitLabMapping(t *testing.T) {
 				attrs: map[string]any{"gitlab_issue": url, "source": "gitlab"},
 			}
 			conversationUUID = uuid
-			if _, err := m.insertGitLabIssue(1, conversationUUID, project, 3, url, "opened", 0, ""); err != nil {
+			if _, err := m.insertGitLabIssue(1, conversationUUID, "", project, 3, url, "opened", 0, ""); err != nil {
 				t.Fatal(err)
 			}
 			gl := newGitLabClient(Config{GitLabBaseURL: "http://gitlab.test", GitLabToken: "token"}, project)

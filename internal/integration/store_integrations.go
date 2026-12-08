@@ -379,8 +379,12 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		cfg.OutboundProject = strings.TrimSpace(cfg.OutboundProject)
 		inboundOn := cfg.InboundEnabled != nil && *cfg.InboundEnabled
 		outboundOn := cfg.OutboundEnabled != nil && *cfg.OutboundEnabled
-		if outboundOn && cfg.OutboundProject != "" && !inboundOn {
-			cfg.Projects = []string{cfg.OutboundProject}
+		if outboundOn && !inboundOn {
+			for _, rule := range cfg.outboundRulesEffective() {
+				if rule.Target != "" && !slices.Contains(cfg.Projects, rule.Target) {
+					cfg.Projects = append(cfg.Projects, rule.Target)
+				}
+			}
 		}
 		cfg.OpenedStatus = strings.TrimSpace(cfg.OpenedStatus)
 		normalizeTrigger(cfg.Trigger)
@@ -397,14 +401,16 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.inbound.inboxRequired"), nil)
 		}
 		if row.Enabled && outboundOn {
-			if triggerEmpty(triggerFromConfig(cfg.Trigger, cfg.TriggerTag)) {
-				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.trigger.required"), nil)
-			}
-			if cfg.OutboundProject == "" {
-				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.required"), nil)
-			}
-			if !slices.Contains(cfg.Projects, cfg.OutboundProject) {
-				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.invalid"), nil)
+			for _, rule := range cfg.outboundRulesEffective() {
+				if triggerEmpty(rule.Trigger) {
+					return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.trigger.required"), nil)
+				}
+				if rule.Target == "" {
+					return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.required"), nil)
+				}
+				if !slices.Contains(cfg.Projects, rule.Target) {
+					return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.invalid"), nil)
+				}
 			}
 		}
 		raw, err := json.Marshal(cfg)
@@ -431,8 +437,12 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		cfg.OutboundRepository = strings.TrimSpace(cfg.OutboundRepository)
 		inboundOn := cfg.InboundEnabled != nil && *cfg.InboundEnabled
 		outboundOn := cfg.OutboundEnabled != nil && *cfg.OutboundEnabled
-		if outboundOn && cfg.OutboundRepository != "" && !inboundOn {
-			cfg.Repositories = []string{cfg.OutboundRepository}
+		if outboundOn && !inboundOn {
+			for _, rule := range cfg.outboundRulesEffective() {
+				if rule.Target != "" && !slices.Contains(cfg.Repositories, rule.Target) {
+					cfg.Repositories = append(cfg.Repositories, rule.Target)
+				}
+			}
 		}
 		cfg.OpenedStatus = strings.TrimSpace(cfg.OpenedStatus)
 		if cfg.BaseURL != "" && !httputil.IsValidHTTPURL(cfg.BaseURL) {
@@ -452,14 +462,16 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.inbound.inboxRequired"), nil)
 		}
 		if row.Enabled && outboundOn {
-			if triggerEmpty(triggerFromConfig(cfg.Trigger, cfg.TriggerTag)) {
-				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.trigger.required"), nil)
-			}
-			if cfg.OutboundRepository == "" {
-				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.required"), nil)
-			}
-			if !slices.Contains(cfg.Repositories, cfg.OutboundRepository) {
-				return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.invalid"), nil)
+			for _, rule := range cfg.outboundRulesEffective() {
+				if triggerEmpty(rule.Trigger) {
+					return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.trigger.required"), nil)
+				}
+				if rule.Target == "" {
+					return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.required"), nil)
+				}
+				if !slices.Contains(cfg.Repositories, rule.Target) {
+					return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.invalid"), nil)
+				}
 			}
 		}
 		raw, err := json.Marshal(cfg)

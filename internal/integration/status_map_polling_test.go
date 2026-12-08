@@ -15,7 +15,7 @@ import (
 
 func seedGitLabStatusMapping(t *testing.T, m *Manager, db *sqlx.DB, conversationUUID, state, mappedStatus string) models.GitLabIssue {
 	t.Helper()
-	linked, err := m.insertGitLabIssue(1, conversationUUID, "team/project", 7, "https://gitlab.test/team/project/-/issues/7", state, 0, "")
+	linked, err := m.insertGitLabIssue(1, conversationUUID, "", "team/project", 7, "https://gitlab.test/team/project/-/issues/7", state, 0, "")
 	if err != nil {
 		t.Fatalf("seeding the GitLab mapping: %v", err)
 	}

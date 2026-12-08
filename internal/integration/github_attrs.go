@@ -60,6 +60,33 @@ func githubIssueAttrs(attrs map[string]any) map[string]string {
 	return issues
 }
 
+func githubRuleIssueAttrs(attrs map[string]any) map[string]string {
+	issues := map[string]string{}
+	if raw, ok := attrs["github_rule_issues"].(map[string]string); ok {
+		for ruleID, url := range raw {
+			if url != "" {
+				issues[ruleID] = url
+			}
+		}
+	} else if raw, ok := attrs["github_rule_issues"].(map[string]any); ok {
+		for ruleID, value := range raw {
+			if url, ok := value.(string); ok && url != "" {
+				issues[ruleID] = url
+			}
+		}
+	} else if raw, ok := attrs["github_rule_issues"].(string); ok {
+		var values map[string]string
+		if err := json.Unmarshal([]byte(raw), &values); err == nil {
+			for ruleID, url := range values {
+				if url != "" {
+					issues[ruleID] = url
+				}
+			}
+		}
+	}
+	return issues
+}
+
 func githubPendingAttrs(attrs map[string]any) map[string]bool {
 	pending := map[string]bool{}
 	switch raw := attrs["github_issue_pending"].(type) {
@@ -119,21 +146,7 @@ func writeGitHubIssueAttr(attrs map[string]any, repo, issueURL string, number in
 	numbers := githubIssueNumberAttrs(attrs)
 	numbers[repo] = number
 	attrs["github_issue_numbers"] = numbers
-
-	if repo == "" {
-		attrs["github_issue"] = issueURL
-		attrs["github_issue_number"] = number
-		return
-	}
-	if current, _ := attrs["github_repo"].(string); current == "" {
-		attrs["github_repo"] = repo
-		if firstURL := issues[repo]; firstURL != "" {
-			attrs["github_issue"] = firstURL
-		}
-		if firstNumber := numbers[repo]; firstNumber > 0 {
-			attrs["github_issue_number"] = firstNumber
-		}
-	}
+	writeLegacyGitHubIssue(attrs, repo, issueURL, number)
 }
 
 func clearGitHubIssueAttr(attrs map[string]any, repo string) {
@@ -166,6 +179,17 @@ func setGitHubPendingAttr(attrs map[string]any, repo string) {
 	attrs["github_issue_pending"] = pending
 }
 
+func githubOutboundAttrKey(repo, ruleID string) string {
+	if ruleID == "" {
+		return repo
+	}
+	return ruleID
+}
+
+func githubPendingAttr(attrs map[string]any, repo, ruleID string) bool {
+	return githubPendingAttrs(attrs)[githubOutboundAttrKey(repo, ruleID)]
+}
+
 func clearGitHubPendingAttr(attrs map[string]any, repo string) {
 	pending := githubPendingAttrs(attrs)
 	delete(pending, repo)
@@ -186,4 +210,37 @@ func githubIssueNumberFromURL(issueURL string) int {
 		return 0
 	}
 	return number
+}
+
+func writeRuleGitHubIssueAttr(attrs map[string]any, repo, ruleID, issueURL string, number int) {
+	if ruleID == "" {
+		writeGitHubIssueAttr(attrs, repo, issueURL, number)
+		return
+	}
+	issues := githubRuleIssueAttrs(attrs)
+	issues[ruleID] = issueURL
+	attrs["github_rule_issues"] = issues
+	writeLegacyGitHubIssue(attrs, repo, issueURL, number)
+}
+
+func firstRuleGitHubIssueAttr(attrs map[string]any, ruleID string) (string, int) {
+	if ruleID == "" {
+		return firstGitHubIssueAttr(attrs)
+	}
+	url := githubRuleIssueAttrs(attrs)[ruleID]
+	if url == "" {
+		return "", 0
+	}
+	return url, githubIssueNumberFromURL(url)
+}
+
+func writeLegacyGitHubIssue(attrs map[string]any, repo, issueURL string, number int) {
+	if current, _ := attrs["github_repo"].(string); current != "" || repo == "" {
+		return
+	}
+	attrs["github_repo"] = repo
+	attrs["github_issue"] = issueURL
+	if number > 0 {
+		attrs["github_issue_number"] = number
+	}
 }

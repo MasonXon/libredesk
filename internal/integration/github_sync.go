@@ -102,7 +102,7 @@ func (m *Manager) syncGitHubConversation(ctx context.Context, cfg Config, gh *gi
 		return
 	}
 	for _, mapping := range mappings {
-		if !slices.Contains(cfg.GitHubRepositories, mapping.Repo) {
+		if !slices.Contains(cfg.GitHubRepositories, mapping.Repo) || !slices.Contains(outboundRepositories(cfg), mapping.Repo) {
 			continue
 		}
 		unlock := m.locks.lock(githubIssueLockKey(mapping.Repo, mapping.IssueNumber))
@@ -116,8 +116,21 @@ func (m *Manager) syncGitHubConversation(ctx context.Context, cfg Config, gh *gi
 	}
 
 	if cfg.GitHubOutboundEnabled {
-		m.syncGitHubOutboundIssue(ctx, cfg, gh, conv)
+		for _, rule := range cfg.outboundRulesEffective() {
+			m.syncGitHubOutboundIssue(ctx, cfg.forRule(rule), gh, conv)
+		}
 	}
+}
+
+func outboundRepositories(cfg Config) []string {
+	if len(cfg.OutboundRules) == 0 {
+		return cfg.GitHubRepositories
+	}
+	repos := make([]string, 0, len(cfg.OutboundRules))
+	for _, rule := range cfg.OutboundRules {
+		repos = append(repos, rule.Target)
+	}
+	return repos
 }
 
 // syncSLAForGitHubConversation mirrors SLA warnings and breaches into the
@@ -155,7 +168,7 @@ func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githu
 			if issue.PullRequest != nil {
 				continue
 			}
-			if err := m.insertGitHubIssue(repo, issue.Number, "", issue.HTMLURL, issue.State, 0, 0); err != nil {
+			if err := m.insertGitHubIssue(repo, "", issue.Number, "", issue.HTMLURL, issue.State, 0, 0); err != nil {
 				m.lo.Error("error baselining GitHub issue", "repo", repo, "number", issue.Number, "error", err)
 				continue
 			}
@@ -209,14 +222,14 @@ func (m *Manager) reconcileGitHubRepo(ctx context.Context, cfg Config, gh *githu
 						continue
 					}
 					if !closedByRule {
-						if err := m.updateGitHubMappedStatus(repo, issue.Number, cfg.ClosedStatus); err != nil {
+						if err := m.updateGitHubMappedStatus(repo, existing.RuleID, issue.Number, cfg.ClosedStatus); err != nil {
 							m.lo.Error("error recording the GitHub closed status", "repo", repo, "number", issue.Number, "error", err)
 							continue
 						}
 					}
 				}
 			}
-			if err := m.updateGitHubIssueState(repo, issue.Number, issue.State, issue.HTMLURL); err != nil {
+			if err := m.updateGitHubIssueState(repo, existing.RuleID, issue.Number, issue.State, issue.HTMLURL); err != nil {
 				m.lo.Error("error updating GitHub issue state", "repo", repo, "number", issue.Number, "error", err)
 			}
 		}
@@ -286,7 +299,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 
 	// Claim last: everything before this point is idempotent, so the claim
 	// window (where a crash would leave a pending row) is as small as possible.
-	claimed, err := m.claimGitHubIssue(repo, issue.Number, issue.HTMLURL, issue.State)
+	claimed, err := m.claimGitHubIssue(repo, cfg.RuleID, issue.Number, issue.HTMLURL, issue.State)
 	if err != nil {
 		m.lo.Error("error claiming GitHub issue", "repo", repo, "number", issue.Number, "error", err)
 		return
@@ -303,7 +316,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 	uuid, err := m.findGitHubConversation(issue.HTMLURL)
 	if err != nil {
 		m.lo.Error("error looking up the conversation of a crashed GitHub import", "repo", repo, "number", issue.Number, "error", err)
-		m.releaseGitHubClaim(repo, issue.Number, claimToken)
+		m.releaseGitHubClaim(repo, cfg.RuleID, issue.Number, claimToken)
 		return
 	}
 
@@ -329,7 +342,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 		)
 		if err != nil {
 			m.lo.Error("error creating conversation for GitHub issue", "repo", repo, "number", issue.Number, "error", err)
-			m.releaseGitHubClaim(repo, issue.Number, claimToken)
+			m.releaseGitHubClaim(repo, cfg.RuleID, issue.Number, claimToken)
 			return
 		}
 	}
@@ -339,6 +352,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 		actor:      actor,
 		contactID:  contact.ID,
 		repo:       repo,
+		ruleID:     cfg.RuleID,
 		issue:      issue,
 		body:       body,
 		findings:   findings,
@@ -350,12 +364,12 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 		m.lo.Error("error completing GitHub import",
 			"repo", repo, "number", issue.Number, "conversation_uuid", uuid, "error", err)
 		if isNew {
-			m.rollbackGitHubImport(repo, issue.Number, uuid, claimToken)
+			m.rollbackGitHubImport(repo, cfg.RuleID, issue.Number, uuid, claimToken)
 			return
 		}
 		// The conversation predates this attempt, so it is left in place for the
 		// next pass to finish through the github_issue attribute.
-		m.releaseGitHubClaim(repo, issue.Number, claimToken)
+		m.releaseGitHubClaim(repo, cfg.RuleID, issue.Number, claimToken)
 	}
 }
 
@@ -365,6 +379,7 @@ type githubImport struct {
 	actor      umodels.User
 	contactID  int
 	repo       string
+	ruleID     string
 	issue      githubIssue
 	body       string
 	findings   []string
@@ -376,8 +391,8 @@ type githubImport struct {
 // rollbackGitHubImport removes what a failed attempt created. It first renews
 // the claim, so an attempt that already lost it to another worker never deletes
 // that worker's conversation.
-func (m *Manager) rollbackGitHubImport(repo string, number int, uuid, claimToken string) {
-	owned, err := m.refreshGitHubClaim(repo, number, claimToken)
+func (m *Manager) rollbackGitHubImport(repo, ruleID string, number int, uuid, claimToken string) {
+	owned, err := m.refreshGitHubClaim(repo, ruleID, number, claimToken)
 	if err != nil {
 		m.lo.Error("error refreshing GitHub issue claim for rollback", "repo", repo, "number", number, "error", err)
 		return
@@ -395,7 +410,7 @@ func (m *Manager) rollbackGitHubImport(repo string, number int, uuid, claimToken
 			return
 		}
 	}
-	m.releaseGitHubClaim(repo, number, claimToken)
+	m.releaseGitHubClaim(repo, ruleID, number, claimToken)
 }
 
 // completeGitHubImport writes the issue body, links the mapping and tags the
@@ -423,7 +438,7 @@ func (m *Manager) completeGitHubImport(imp githubImport) error {
 		}
 	}
 
-	linked, err := m.updateGitHubIssueConversation(imp.repo, imp.issue.Number, imp.uuid, imp.claimToken)
+	linked, err := m.updateGitHubIssueConversation(imp.repo, imp.ruleID, imp.issue.Number, imp.uuid, imp.claimToken)
 	if err != nil {
 		return err
 	}
@@ -439,7 +454,7 @@ func (m *Manager) completeGitHubImport(imp githubImport) error {
 		if target != "" {
 			if err := m.setConversationStatus(imp.uuid, target, imp.actor); err != nil {
 				m.lo.Error("error applying GitHub mapped status", "repo", imp.repo, "number", imp.issue.Number, "error", err)
-			} else if err := m.updateGitHubMappedStatus(imp.repo, imp.issue.Number, target); err != nil {
+			} else if err := m.updateGitHubMappedStatus(imp.repo, imp.ruleID, imp.issue.Number, target); err != nil {
 				m.lo.Error("error recording GitHub mapped status", "repo", imp.repo, "number", imp.issue.Number, "error", err)
 			}
 		}
@@ -509,7 +524,7 @@ func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *github
 		cursor = int64(message.ID)
 	}
 
-	if err := m.updateGitHubCursors(mapping.Repo, mapping.IssueNumber, mapping.LastCommentID, cursor, mapping.IssueState); err != nil {
+	if err := m.updateGitHubCursors(mapping.Repo, mapping.RuleID, mapping.IssueNumber, mapping.LastCommentID, cursor, mapping.IssueState); err != nil {
 		m.lo.Error("error updating GitHub cursors", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)
 	}
 }
@@ -581,7 +596,7 @@ func (m *Manager) syncGitHubComments(ctx context.Context, cfg Config, gh *github
 		cursor = comment.ID
 	}
 
-	if err := m.updateGitHubCursors(mapping.Repo, mapping.IssueNumber, cursor, mapping.LastOutgoingMessageID, mapping.IssueState); err != nil {
+	if err := m.updateGitHubCursors(mapping.Repo, mapping.RuleID, mapping.IssueNumber, cursor, mapping.LastOutgoingMessageID, mapping.IssueState); err != nil {
 		m.lo.Error("error updating GitHub comment cursor", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)
 	}
 }
@@ -631,7 +646,7 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 
 			issueURL := githubIssueAttrs(attrs)[repo]
 			if existing == nil {
-				if err := m.insertGitHubIssue(repo, number, row.UUID, issueURL, "open", lastComment, lastOutgoing); err != nil {
+				if err := m.insertGitHubIssue(repo, "", number, row.UUID, issueURL, "open", lastComment, lastOutgoing); err != nil {
 					m.lo.Error("error adopting GitHub issue mapping", "repo", repo, "number", number, "error", err)
 					continue
 				}
@@ -639,7 +654,7 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 				// A baselined row exists for this issue; attach the conversation
 				// without replaying history. An empty token only matches a row
 				// without a claim, so a live claim is never stolen.
-				linked, err := m.updateGitHubIssueConversation(repo, number, row.UUID, "")
+				linked, err := m.updateGitHubIssueConversation(repo, "", number, row.UUID, "")
 				if err != nil {
 					m.lo.Error("error attaching conversation to baselined GitHub issue", "repo", repo, "number", number, "error", err)
 					continue
@@ -648,7 +663,7 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 					m.lo.Debug("GitHub issue is claimed by an import, skipping adoption", "repo", repo, "number", number)
 					continue
 				}
-				if err := m.updateGitHubCursors(repo, number, lastComment, lastOutgoing, existing.IssueState); err != nil {
+				if err := m.updateGitHubCursors(repo, existing.RuleID, number, lastComment, lastOutgoing, existing.IssueState); err != nil {
 					m.lo.Error("error initialising GitHub cursors", "repo", repo, "number", number, "error", err)
 					continue
 				}

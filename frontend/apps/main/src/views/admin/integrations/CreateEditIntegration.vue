@@ -106,6 +106,7 @@ const initialValues = {
   status_map: [],
   trigger_tag: '',
   trigger: { tags: [], statuses: [], priorities: [] },
+  outbound_rules: [],
   outbound_project: '',
   outbound_repository: '',
   repositories: [],

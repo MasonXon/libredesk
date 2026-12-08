@@ -346,13 +346,13 @@ func (m *Manager) handleGitHubCommentEvent(ctx context.Context, cfg Config, payl
 
 	text := strings.TrimSpace(payload.Comment.Body)
 	if text == "" || strings.Contains(text, autoMarker) {
-		return m.updateGitHubCursors(repo, mapping.IssueNumber, payload.Comment.ID, mapping.LastOutgoingMessageID, mapping.IssueState)
+		return m.updateGitHubCursors(repo, mapping.RuleID, mapping.IssueNumber, payload.Comment.ID, mapping.LastOutgoingMessageID, mapping.IssueState)
 	}
 
 	if err := m.importGitHubComment(ctx, cfg, *mapping, payload.Comment.User.Login, text, payload.Comment.HTMLURL); err != nil {
 		return err
 	}
-	return m.updateGitHubCursors(repo, mapping.IssueNumber, payload.Comment.ID, mapping.LastOutgoingMessageID, mapping.IssueState)
+	return m.updateGitHubCursors(repo, mapping.RuleID, mapping.IssueNumber, payload.Comment.ID, mapping.LastOutgoingMessageID, mapping.IssueState)
 }
 
 // handleGitHubIssueEvent imports a newly opened issue and mirrors state changes.
@@ -392,7 +392,7 @@ func (m *Manager) handleGitHubIssueEvent(ctx context.Context, cfg Config, payloa
 			return err
 		}
 		if mapping.IssueState != payload.Issue.State {
-			return m.updateGitHubIssueState(repo, payload.Issue.Number, payload.Issue.State, payload.Issue.HTMLURL)
+			return m.updateGitHubIssueState(repo, mapping.RuleID, payload.Issue.Number, payload.Issue.State, payload.Issue.HTMLURL)
 		}
 		return nil
 	case "closed":
@@ -421,12 +421,12 @@ func (m *Manager) handleGitHubIssueEvent(ctx context.Context, cfg Config, payloa
 				return err
 			}
 			if !closedByRule {
-				if err := m.updateGitHubMappedStatus(repo, payload.Issue.Number, cfg.ClosedStatus); err != nil {
+				if err := m.updateGitHubMappedStatus(repo, mapping.RuleID, payload.Issue.Number, cfg.ClosedStatus); err != nil {
 					return err
 				}
 			}
 		}
-		return m.updateGitHubIssueState(repo, payload.Issue.Number, "closed", mapping.IssueURL)
+		return m.updateGitHubIssueState(repo, mapping.RuleID, payload.Issue.Number, "closed", mapping.IssueURL)
 	}
 	return nil
 }

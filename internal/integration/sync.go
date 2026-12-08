@@ -52,13 +52,16 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 					projects = append(projects, mapping.Project)
 				}
 			}
-			project := cfg.gitLabOutboundProject()
-			if project != "" && !slices.Contains(projects, project) {
-				projects = append(projects, project)
-			}
-			for _, project := range projects {
-				gl := newGitLabClient(cfg, project)
-				m.syncTicketToGitLab(ctx, cfg, gl, conv, project)
+			for _, rule := range cfg.outboundRulesEffective() {
+				ruleCfg := cfg.forRule(rule)
+				project := ruleCfg.gitLabOutboundProject()
+				if project == "" {
+					continue
+				}
+				if !slices.Contains(projects, project) {
+					projects = append(projects, project)
+				}
+				m.syncTicketToGitLab(ctx, ruleCfg, newGitLabClient(ruleCfg, project), conv, project)
 			}
 			for _, mapping := range mappings {
 				if mapping.IssueIID == 0 || !slices.Contains(cfg.GitLabProjects, mapping.Project) {
@@ -91,22 +94,29 @@ func (m *Manager) reconcileGitLabProject(ctx context.Context, cfg Config, gl *gi
 
 	m.importGitLabIssues(ctx, cfg, gl, project)
 
-	if cfg.GitLabOutboundEnabled && project == cfg.gitLabOutboundProject() && !triggerEmpty(cfg.Trigger) {
-		for page := 1; page <= 100; page++ {
-			uuids, err := m.listConversationsForOutbound(cfg.Trigger, page, pageSize)
-			if err != nil {
-				m.lo.Error("error listing conversations for the GitLab outbound trigger", "error", err)
-				break
+	if cfg.GitLabOutboundEnabled {
+		for _, rule := range cfg.outboundRulesEffective() {
+			ruleCfg := cfg.forRule(rule)
+			if project != ruleCfg.gitLabOutboundProject() || triggerEmpty(ruleCfg.Trigger) {
+				continue
 			}
-			for _, uuid := range uuids {
-				conv, err := m.convo.GetConversation(0, uuid, "")
+			gl := newGitLabClient(ruleCfg, project)
+			for page := 1; page <= 100; page++ {
+				uuids, err := m.listConversationsForOutbound(ruleCfg.Trigger, page, pageSize)
 				if err != nil {
-					continue
+					m.lo.Error("error listing conversations for the GitLab outbound trigger", "error", err)
+					break
 				}
-				m.syncTicketToGitLab(ctx, cfg, gl, conv, project)
-			}
-			if len(uuids) < pageSize {
-				break
+				for _, uuid := range uuids {
+					conv, err := m.convo.GetConversation(0, uuid, "")
+					if err != nil {
+						continue
+					}
+					m.syncTicketToGitLab(ctx, ruleCfg, gl, conv, project)
+				}
+				if len(uuids) < pageSize {
+					break
+				}
 			}
 		}
 	}
@@ -143,7 +153,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		return
 	}
 
-	existing, err := m.getGitLabIssue(cfg.ID, conv.UUID)
+	existing, err := m.getGitLabIssue(cfg.ID, conv.UUID, cfg.RuleID)
 	if err != nil {
 		m.lo.Error("error reading GitLab mapping", "conversation_uuid", conv.UUID, "error", err)
 		return
@@ -178,7 +188,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	// crash between creating the issue and storing its IID is recoverable: the
 	// next pass takes the claim over and looks the issue up instead of creating
 	// a duplicate.
-	claim, owned, recovered, err := m.acquireGitLabClaim(cfg.ID, conv.UUID, project)
+	claim, owned, recovered, err := m.acquireGitLabClaim(cfg.ID, conv.UUID, cfg.RuleID, project)
 	if err != nil {
 		m.lo.Error("error claiming GitLab issue creation", "conversation_uuid", conv.UUID, "error", err)
 		return
@@ -212,7 +222,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	messages, err := m.convo.GetAllConversationMessages(conv.UUID, boolPtr(false), []string{cmodels.MessageIncoming}, 100)
 	if err != nil {
 		m.lo.Error("error loading conversation messages for GitLab", "conversation_uuid", conv.UUID, "error", err)
-		m.releaseGitLabClaim(cfg.ID, conv.UUID, claim.ClaimToken)
+		m.releaseGitLabClaim(cfg.ID, conv.UUID, cfg.RuleID, claim.ClaimToken)
 		return
 	}
 	message := firstIncomingMessage(messages)
@@ -228,7 +238,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		if gitlabCreateRejected(err) {
 			// GitLab refused the request, so no issue exists: release the claim
 			// and let the next pass start over.
-			m.releaseGitLabClaim(cfg.ID, conv.UUID, claim.ClaimToken)
+			m.releaseGitLabClaim(cfg.ID, conv.UUID, cfg.RuleID, claim.ClaimToken)
 			return
 		}
 		// The issue may have been created before the connection or response
@@ -244,7 +254,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	}
 
 	m.addGitLabIssueToAttrs(conv, project, issue.WebURL)
-	linked, err := m.insertGitLabIssue(cfg.ID, conv.UUID, project, issue.IID, issue.WebURL, issue.State, 0, claim.ClaimToken)
+	linked, err := m.insertGitLabIssue(cfg.ID, conv.UUID, cfg.RuleID, project, issue.IID, issue.WebURL, issue.State, 0, claim.ClaimToken)
 	if err != nil {
 		// The claim stays behind so the next pass can adopt the issue.
 		m.lo.Error("error storing GitLab issue mapping", "conversation_uuid", conv.UUID, "error", err)
@@ -330,7 +340,7 @@ func (m *Manager) adoptGitLabIssue(
 	}
 
 	m.addGitLabIssueToAttrs(conv, gl.project, issue.WebURL)
-	linked, err := m.insertGitLabIssue(cfg.ID, conv.UUID, gl.project, issue.IID, issue.WebURL, issue.State, lastNoteID, claimToken)
+	linked, err := m.insertGitLabIssue(cfg.ID, conv.UUID, cfg.RuleID, gl.project, issue.IID, issue.WebURL, issue.State, lastNoteID, claimToken)
 	if err != nil {
 		m.lo.Error("error storing recovered GitLab issue mapping", "conversation_uuid", conv.UUID, "issue_iid", issue.IID, "error", err)
 		return
@@ -382,7 +392,7 @@ func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config,
 		return
 	}
 
-	linked, err := m.insertGitLabIssue(cfg.ID, conv.UUID, gl.project, iid, issueURL, "opened", lastNoteID, "")
+	linked, err := m.insertGitLabIssue(cfg.ID, conv.UUID, cfg.RuleID, gl.project, iid, issueURL, "opened", lastNoteID, "")
 	if err != nil {
 		m.lo.Error("error adopting GitLab issue mapping", "conversation_uuid", conv.UUID, "error", err)
 		return
@@ -397,6 +407,12 @@ func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config,
 // discoverGitLabMappings registers conversations that carry a `gitlab_issue`
 // custom attribute but no mapping row, e.g. after migrating from the adapter.
 func (m *Manager) discoverGitLabMappings(ctx context.Context, cfg Config, gl *gitlabClient) {
+	for _, rule := range cfg.outboundRulesEffective() {
+		m.discoverGitLabRuleMappings(ctx, cfg.forRule(rule), gl)
+	}
+}
+
+func (m *Manager) discoverGitLabRuleMappings(ctx context.Context, cfg Config, gl *gitlabClient) {
 	for page := 1; page <= 100; page++ {
 		rows, err := m.listConversationsWithAttr("gitlab_issue", page, pageSize)
 		if err != nil {
@@ -415,7 +431,7 @@ func (m *Manager) discoverGitLabMappings(ctx context.Context, cfg Config, gl *gi
 			if isGitHubSourced(attrs) {
 				continue
 			}
-			if existing, err := m.getGitLabIssue(cfg.ID, row.UUID); err != nil || existing != nil {
+			if existing, err := m.getGitLabIssue(cfg.ID, row.UUID, cfg.RuleID); err != nil || existing != nil {
 				continue
 			}
 			issueURL, _ := attrs["gitlab_issue"].(string)

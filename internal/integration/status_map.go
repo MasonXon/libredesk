@@ -84,7 +84,7 @@ func (m *Manager) applyGitHubStatusMapping(cfg Config, mapping models.GitHubIssu
 		return closedByRule, nil
 	}
 	if mapping.MappedStatus == "" {
-		return closedByRule, m.updateGitHubMappedStatus(mapping.Repo, mapping.IssueNumber, target)
+		return closedByRule, m.updateGitHubMappedStatus(mapping.Repo, mapping.RuleID, mapping.IssueNumber, target)
 	}
 	actor, err := m.systemUser()
 	if err != nil {
@@ -93,7 +93,7 @@ func (m *Manager) applyGitHubStatusMapping(cfg Config, mapping models.GitHubIssu
 	if err := m.setConversationStatus(mapping.ConversationUUID, target, actor); err != nil {
 		return closedByRule, err
 	}
-	return closedByRule, m.updateGitHubMappedStatus(mapping.Repo, mapping.IssueNumber, target)
+	return closedByRule, m.updateGitHubMappedStatus(mapping.Repo, mapping.RuleID, mapping.IssueNumber, target)
 }
 
 func githubLabelNames(labels []githubLabel) []string {

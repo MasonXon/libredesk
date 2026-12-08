@@ -60,6 +60,7 @@ type GitLabIssue struct {
 	CreatedAt        time.Time `db:"created_at" json:"created_at"`
 	UpdatedAt        time.Time `db:"updated_at" json:"updated_at"`
 	IntegrationID    int       `db:"integration_id" json:"integration_id"`
+	RuleID           string    `db:"rule_id" json:"rule_id"`
 	ConversationUUID string    `db:"conversation_uuid" json:"conversation_uuid"`
 	Project          string    `db:"project" json:"project"`
 	IssueIID         int       `db:"issue_iid" json:"issue_iid"`
@@ -80,6 +81,7 @@ type GitHubIssue struct {
 	CreatedAt             time.Time `db:"created_at" json:"created_at"`
 	UpdatedAt             time.Time `db:"updated_at" json:"updated_at"`
 	Repo                  string    `db:"repo" json:"repo"`
+	RuleID                string    `db:"rule_id" json:"rule_id"`
 	IssueNumber           int       `db:"issue_number" json:"issue_number"`
 	ConversationUUID      string    `db:"conversation_uuid" json:"conversation_uuid"`
 	IssueURL              string    `db:"issue_url" json:"issue_url"`

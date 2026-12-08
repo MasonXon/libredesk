@@ -1,8 +1,11 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -311,14 +314,15 @@ type integrationRequest struct {
 	TriggerTag *string             `json:"trigger_tag"`
 	Trigger    *integrationTrigger `json:"trigger"`
 
-	Repositories       []string `json:"repositories"`
-	OutboundProject    string   `json:"outbound_project"`
-	OutboundRepository string   `json:"outbound_repository"`
-	TLSInsecure        bool     `json:"tls_insecure"`
-	CACert             string   `json:"ca_cert"`
-	BaselineOnFirstRun *bool    `json:"baseline_on_first_run"`
-	SyncComments       *bool    `json:"sync_comments"`
-	Tags               []string `json:"tags"`
+	Repositories       []string                  `json:"repositories"`
+	OutboundProject    string                    `json:"outbound_project"`
+	OutboundRepository string                    `json:"outbound_repository"`
+	OutboundRules      []integrationOutboundRule `json:"outbound_rules"`
+	TLSInsecure        bool                      `json:"tls_insecure"`
+	CACert             string                    `json:"ca_cert"`
+	BaselineOnFirstRun *bool                     `json:"baseline_on_first_run"`
+	SyncComments       *bool                     `json:"sync_comments"`
+	Tags               []string                  `json:"tags"`
 
 	InboundEnabled  *bool `json:"inbound_enabled"`
 	OutboundEnabled *bool `json:"outbound_enabled"`
@@ -328,6 +332,13 @@ type integrationTrigger struct {
 	Tags       []string `json:"tags"`
 	Statuses   []string `json:"statuses"`
 	Priorities []string `json:"priorities"`
+}
+
+type integrationOutboundRule struct {
+	ID      string              `json:"id"`
+	Trigger *integrationTrigger `json:"trigger"`
+	Target  string              `json:"target"`
+	Labels  []string            `json:"labels"`
 }
 
 type integrationStatusRule struct {
@@ -376,6 +387,26 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 		providerConfig["outbound_repository"] = strings.TrimSpace(req.OutboundRepository)
 		providerConfig["tls_insecure"] = req.TLSInsecure
 		providerConfig["ca_cert"] = strings.TrimSpace(req.CACert)
+	}
+	if req.OutboundRules != nil {
+		rules := make([]map[string]any, 0, len(req.OutboundRules))
+		for _, rule := range req.OutboundRules {
+			trigger := integrationTrigger{}
+			if rule.Trigger != nil {
+				trigger = *rule.Trigger
+			}
+			id := strings.TrimSpace(rule.ID)
+			if id == "" {
+				id = newRuleID()
+			}
+			rules = append(rules, map[string]any{
+				"id":      id,
+				"trigger": normalizedTriggerMap(trigger),
+				"target":  strings.TrimSpace(rule.Target),
+				"labels":  nonNilStrings(rule.Labels),
+			})
+		}
+		providerConfig["outbound_rules"] = rules
 	}
 	if req.Trigger != nil {
 		providerConfig["trigger"] = map[string]any{
@@ -529,14 +560,15 @@ type integrationDetail struct {
 	Trigger    *integrationTrigger     `json:"trigger"`
 	StatusMap  []integrationStatusRule `json:"status_map"`
 
-	Repositories       []string `json:"repositories"`
-	OutboundProject    string   `json:"outbound_project"`
-	OutboundRepository string   `json:"outbound_repository"`
-	TLSInsecure        bool     `json:"tls_insecure"`
-	CACert             string   `json:"ca_cert"`
-	BaselineOnFirstRun bool     `json:"baseline_on_first_run"`
-	SyncComments       bool     `json:"sync_comments"`
-	Tags               []string `json:"tags"`
+	Repositories       []string                  `json:"repositories"`
+	OutboundProject    string                    `json:"outbound_project"`
+	OutboundRepository string                    `json:"outbound_repository"`
+	OutboundRules      []integrationOutboundRule `json:"outbound_rules"`
+	TLSInsecure        bool                      `json:"tls_insecure"`
+	CACert             string                    `json:"ca_cert"`
+	BaselineOnFirstRun bool                      `json:"baseline_on_first_run"`
+	SyncComments       bool                      `json:"sync_comments"`
+	Tags               []string                  `json:"tags"`
 
 	InboundEnabled  bool      `json:"inbound_enabled"`
 	OutboundEnabled bool      `json:"outbound_enabled"`
@@ -554,6 +586,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		OpenedStatus       string                      `json:"opened_status"`
 		OutboundProject    string                      `json:"outbound_project"`
 		OutboundRepository string                      `json:"outbound_repository"`
+		OutboundRules      []integrationOutboundRule   `json:"outbound_rules"`
 		StatusMap          []integrationStatusRule     `json:"status_map"`
 		Trigger            *integrationTrigger         `json:"trigger"`
 		RedactionPrompt    string                      `json:"redaction_prompt"`
@@ -608,6 +641,29 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		Statuses:   nonNilStrings(trigger.Statuses),
 		Priorities: nonNilStrings(trigger.Priorities),
 	}
+	outboundRules := cfg.OutboundRules
+	if len(outboundRules) == 0 {
+		target := cfg.OutboundProject
+		if row.Provider == "github" {
+			target = cfg.OutboundRepository
+		}
+		if target != "" {
+			outboundRules = []integrationOutboundRule{{
+				Trigger: trigger,
+				Target:  target,
+				Labels:  nonNilStrings(cfg.Labels),
+			}}
+		}
+	}
+	for index := range outboundRules {
+		if outboundRules[index].Trigger == nil {
+			outboundRules[index].Trigger = &integrationTrigger{}
+		}
+		outboundRules[index].Trigger.Tags = nonNilStrings(outboundRules[index].Trigger.Tags)
+		outboundRules[index].Trigger.Statuses = nonNilStrings(outboundRules[index].Trigger.Statuses)
+		outboundRules[index].Trigger.Priorities = nonNilStrings(outboundRules[index].Trigger.Priorities)
+		outboundRules[index].Labels = nonNilStrings(outboundRules[index].Labels)
+	}
 	root := strings.TrimRight(app.consts.Load().(*constants).AppBaseURL, "/")
 	redactionRules := cfg.RedactionRules
 	if redactionRules == nil {
@@ -649,6 +705,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		Repositories:          nonNilStrings(cfg.Repositories),
 		OutboundProject:       cfg.OutboundProject,
 		OutboundRepository:    cfg.OutboundRepository,
+		OutboundRules:         outboundRules,
 		TLSInsecure:           cfg.TLSInsecure,
 		CACert:                cfg.CACert,
 		BaselineOnFirstRun:    baseline,
@@ -664,6 +721,22 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 
 func validIntegrationProvider(provider string) bool {
 	return provider == "gitlab" || provider == "github"
+}
+
+func newRuleID() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("rule-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
+}
+
+func normalizedTriggerMap(trigger integrationTrigger) map[string]any {
+	return map[string]any{
+		"tags":       nonNilStrings(trigger.Tags),
+		"statuses":   nonNilStrings(trigger.Statuses),
+		"priorities": nonNilStrings(trigger.Priorities),
+	}
 }
 
 func nonNilStrings(in []string) []string {

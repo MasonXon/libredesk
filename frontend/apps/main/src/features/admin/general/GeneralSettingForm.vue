@@ -1,4 +1,10 @@
 <template>
+  <div class="page-title-bar">
+    <div class="page-title-group">
+      <h1>{{ t('globals.terms.settings') }}</h1>
+      <p>{{ t('admin.general.help') }}</p>
+    </div>
+  </div>
   <form @submit="onSubmit" novalidate class="settings-form w-full">
     <fieldset class="settings-card min-w-0">
       <legend class="sr-only">{{ t('globals.terms.workspace') }}</legend>
@@ -153,11 +159,7 @@
           <FormItem>
             <FormLabel>{{ t('globals.terms.brandName') }}</FormLabel>
             <FormControl>
-              <Input
-                type="text"
-                v-bind="field"
-                :placeholder="props.initialValues?.site_name"
-              />
+              <Input type="text" v-bind="field" :placeholder="props.initialValues?.site_name" />
             </FormControl>
             <FormDescription>
               {{ t('admin.general.brandName.description') }}
@@ -370,14 +372,45 @@ watch(
 </script>
 
 <style scoped>
+.page-title-bar {
+  display: flex;
+  min-height: 36px;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.page-title-group {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.page-title-group h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.page-title-group p {
+  margin: 0;
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+}
+
 .settings-form {
   display: grid;
+  align-content: start;
   gap: 12px;
 }
 
 .settings-card {
   border: 1px solid hsl(var(--border));
-  border-radius: 0.5rem;
+  border-radius: 0.75rem;
   background: hsl(var(--card));
   padding: 16px;
   container-type: inline-size;

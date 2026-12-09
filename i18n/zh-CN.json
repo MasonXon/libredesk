@@ -330,6 +330,7 @@
   "admin.general.maxAllowedFileUploadSize.description": "最大允许文件上传大小（MB）。",
   "admin.general.maxAllowedFileUploadSize.valid": "最大允许文件上传大小应在 1 到 500 MB 之间",
   "admin.general.rootURL.valid": "Root URL 应为有效 URL",
+  "admin.general.sections": "分区",
   "admin.general.showConversationSubject": "在对话列表中显示主题",
   "admin.general.showConversationSubject.description": "有主题时在对话列表中显示对话主题。",
   "admin.general.siteName": "站点名称",

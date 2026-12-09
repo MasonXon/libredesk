@@ -330,6 +330,7 @@
   "admin.general.maxAllowedFileUploadSize.description": "Max allowed file upload size in MB.",
   "admin.general.maxAllowedFileUploadSize.valid": "Max allowed file upload size should be between 1 and 500 MB",
   "admin.general.rootURL.valid": "Root URL should be a valid URL",
+  "admin.general.sections": "Sections",
   "admin.general.showConversationSubject": "Show subject in conversation list",
   "admin.general.showConversationSubject.description": "Display the conversation subject line in the conversation list when available.",
   "admin.general.siteName": "Site name",

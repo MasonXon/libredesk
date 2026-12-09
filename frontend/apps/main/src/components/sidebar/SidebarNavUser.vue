@@ -113,6 +113,15 @@
         </DropdownMenuItem>
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        <DropdownMenuItem v-for="link in LEGAL_LINKS" :key="link.key" as-child>
+          <a :href="link.href" target="_blank" rel="noopener noreferrer">
+            <component :is="LEGAL_ICONS[link.key]" size="18" class="mr-2" />
+            {{ t(link.labelKey, link.label) }}
+          </a>
+        </DropdownMenuItem>
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
       <DropdownMenuItem @click="logout">
         <LogOut size="18" class="mr-2" />
         {{ t('navigation.logout') }}
@@ -141,10 +150,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/u
 import {
   ChevronsUpDown,
   CircleUserRound,
+  Code2,
+  FileText,
   Keyboard,
   LogOut,
   Monitor,
   Moon,
+  Scale,
   Sun
 } from 'lucide-vue-next'
 import { useUserStore } from '@main/stores/user'
@@ -152,6 +164,7 @@ import { useIsMobile } from '@shared-ui/composables'
 import { useRouter } from 'vue-router'
 import { useKeyboardShortcutsDialog } from '@main/composables/useKeyboardShortcutsDialog'
 import { useLogout } from '@main/composables/useLogout'
+import { LEGAL_LINKS } from '@shared-ui/constants/legal.js'
 
 import { useColorMode } from '@vueuse/core'
 
@@ -165,6 +178,8 @@ const THEME_OPTIONS = [
   { value: 'light', label: 'globals.terms.light', icon: Sun },
   { value: 'dark', label: 'globals.terms.dark', icon: Moon }
 ]
+
+const LEGAL_ICONS = { source: Code2, license: Scale, notice: FileText }
 
 const isMobile = useIsMobile()
 const { store: themePreference } = useColorMode()

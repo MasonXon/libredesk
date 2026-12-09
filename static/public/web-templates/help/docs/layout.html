@@ -116,6 +116,7 @@
             </div>
             {{ end }}
             <p class="hcd-footer-powered">{{ .L.T "helpCenter.poweredBy" }} <a target="_blank" rel="noreferrer" href="https://libredesk.io/">libredesk</a></p>
+            {{ template "hc-legal-links" (map "Class" "hcd-footer-links" "L" .L) }}
         </div>
     </footer>
     {{ template "hc-shared-behavior" }}

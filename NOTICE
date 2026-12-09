@@ -1,0 +1,39 @@
+libredesk
+
+This project is a modified version of LibreDesk
+(https://github.com/abhinavxd/libredesk), licensed under the GNU Affero General
+Public License, version 3 (AGPL-3.0). LibreDesk is developed by the LibreDesk
+contributors.
+
+Modification notice (AGPL-3.0 section 5(a))
+
+Modifier: the libredesk fork maintainers
+Repository: https://github.com/MasonXon/libredesk
+Last modified: 2026-12-09
+
+The main kinds of changes are branding and localization, UI and workflow changes
+for the OpenCSG support deployment, and changes to the AI assistant, ticket
+assignment, email template, and integration features.
+
+Source code for deployed versions
+
+Every deployed release is tagged and built from that tag. The exact source for
+each deployed version is available at:
+
+    https://github.com/MasonXon/libredesk/tree/<version tag>
+
+For example, v2.11.0-rc.2 is available at
+https://github.com/MasonXon/libredesk/tree/v2.11.0-rc.2.
+
+License notice
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, version 3 of the License.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+
+The full license text is in the LICENSE file in this repository. You can also
+read it at https://www.gnu.org/licenses/agpl-3.0.html.

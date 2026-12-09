@@ -33,6 +33,14 @@
                 </button>
 {{ end }}
 
+{{ define "hc-legal-links" }}
+    <nav class="{{ .Class }}" aria-label="{{ .L.T "globals.terms.footer" }}">
+        <a href="{{ SourceURL }}" target="_blank" rel="noopener noreferrer">{{ .L.T "legal.source" }}</a>
+        <a href="{{ LicenseURL }}" target="_blank" rel="noopener noreferrer">{{ .L.T "legal.license" }}</a>
+        <a href="{{ NoticeURL }}" target="_blank" rel="noopener noreferrer">{{ .L.T "legal.notice" }}</a>
+    </nav>
+{{ end }}
+
 {{ define "hc-search-icon" }}<svg{{ with . }} class="{{ . }}"{{ end }} viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="9" r="6" /><path d="m18 18-4.5-4.5" stroke-linecap="round" /></svg>{{ end }}
 
 {{ define "hc-article-toc" }}

@@ -547,6 +547,9 @@ func getTmplFuncs(consts *constants, i18n *i18n.I18n, fs stuffbin.FileSystem) te
 		"BrandName": func() string {
 			return consts.BrandName
 		},
+		"SourceURL":  sourceURL,
+		"LicenseURL": licenseURL,
+		"NoticeURL":  noticeURL,
 		"EmailFooter": func() template.HTML {
 			return consts.EmailFooterHTML()
 		},

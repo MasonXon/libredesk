@@ -6,8 +6,9 @@
           <slot />
         </div>
       </main>
-      <footer class="flex justify-center px-4 pb-6">
+      <footer class="flex flex-col items-center gap-2 px-4 pb-6">
         <PoweredBy :brand-name="brandName" />
+        <LegalLinks />
       </footer>
     </div>
   </div>
@@ -17,6 +18,7 @@
 import { computed } from 'vue'
 import { useAppSettingsStore } from '@/stores/appSettings'
 import PoweredBy from '@shared-ui/components/PoweredBy.vue'
+import LegalLinks from '@shared-ui/components/LegalLinks.vue'
 
 const appSettingsStore = useAppSettingsStore()
 const brandName = computed(

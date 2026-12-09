@@ -33,7 +33,7 @@ builds:
         goarch: arm
     binary: libredesk
     ldflags:
-      - -s -w -X "main.buildString={{ .Tag }} ({{ .ShortCommit }} {{ .Date }}, {{ .Os }}/{{ .Arch }})" -X "main.versionString={{ .Tag }}"
+      - -s -w -X "main.buildString={{ .Tag }} ({{ .ShortCommit }} {{ .Date }}, {{ .Os }}/{{ .Arch }})" -X "main.versionString={{ .Tag }}" -X "github.com/abhinavxd/libredesk/internal/version.Version={{ .Tag }}"
     hooks:
       post: make stuff BIN={{ .Path }}
 
@@ -44,6 +44,7 @@ archives:
       - config.sample.toml
       - README.md
       - LICENSE
+      - NOTICE
 
 checksum:
   name_template: "libredesk_{{ .Version }}_checksums.txt"
@@ -77,6 +78,8 @@ dockers:
     dockerfile: Dockerfile
     extra_files:
       - config.sample.toml
+      - NOTICE
+      - LICENSE
 
   - use: buildx
     goos: linux
@@ -101,6 +104,8 @@ dockers:
     dockerfile: Dockerfile
     extra_files:
       - config.sample.toml
+      - NOTICE
+      - LICENSE
 
   - use: buildx
     goos: linux
@@ -126,6 +131,8 @@ dockers:
     dockerfile: Dockerfile
     extra_files:
       - config.sample.toml
+      - NOTICE
+      - LICENSE
 
   - use: buildx
     goos: linux
@@ -151,6 +158,8 @@ dockers:
     dockerfile: Dockerfile
     extra_files:
       - config.sample.toml
+      - NOTICE
+      - LICENSE
 
 docker_manifests:
   - name_template: "{{ .Env.DOCKER_ORG }}/{{ .ProjectName }}:latest"

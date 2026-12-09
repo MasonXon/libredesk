@@ -92,6 +92,7 @@ func TestAutomationNotifyUsesSystemLayout(t *testing.T) {
 		"BrandName":   func() string { return "Support" },
 		"LogoURL":     func() string { return "https://support.example.com/static/public/launcher-logo.png" },
 		"EmailFooter": func() htmltemplate.HTML { return htmltemplate.HTML("<span>Powered by Support</span>") },
+		"Lang":        func() string { return "en-US" },
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Funcs(funcs).Parse(string(body)))
 	templates := &template.Manager{}

@@ -15,143 +15,113 @@ func TranslationFunc(i18n *i18n.I18n) func(string, ...string) string {
 	}
 }
 
+// commonTemplatePairs are the labels and links shared by the built-in
+// notification bodies. They are matched including their surrounding markup so
+// template actions such as .Conversation.ReferenceNumber stay untouched.
+var commonTemplatePairs = []string{
+	"Hi {{ .Recipient.FirstName }},",
+	`{{ T "notification.greeting" }} {{ .Recipient.FirstName }},`,
+	">Reference</p>",
+	`>{{ T "notification.template.reference" }}</p>`,
+	">Subject</p>",
+	`>{{ T "notification.template.subject" }}</p>`,
+	">Customer</p>",
+	`>{{ T "notification.template.customer" }}</p>`,
+	">Inbox</p>",
+	`>{{ T "notification.template.inbox" }}</p>`,
+	">Metric</p>",
+	`>{{ T "notification.template.metric" }}</p>`,
+	">Due in</p>",
+	`>{{ T "notification.template.dueIn" }}</p>`,
+	">Overdue by</p>",
+	`>{{ T "notification.template.overdueBy" }}</p>`,
+	">View conversation</a>",
+	`>{{ T "notification.template.viewConversation" }}</a>`,
+	"Best regards,<br>",
+	`{{ T "notification.template.bestRegards" }}<br>`,
+}
+
 // localizeBuiltinTemplate replaces English copy in a built-in template with
 // translation actions, leaving Go template actions, URLs and markup intact.
 // Custom template bodies are never rewritten.
 func localizeBuiltinTemplate(name, body string) string {
+	var specific []string
 	switch name {
 	case TmplConversationAssigned:
-		return replaceAllOrdered(body,
-			"Hi {{ .Recipient.FirstName }},",
-			`{{ T "notification.greeting" }} {{ .Recipient.FirstName }},`,
-			"A new conversation has been assigned to you:",
-			`{{ T "notification.template.assigned" }}:`,
-			"Reference number:",
-			`{{ T "notification.template.reference" }}:`,
-			"Subject:",
-			`{{ T "notification.template.subject" }}:`,
-			"View Conversation",
-			`{{ T "notification.template.viewConversation" }}`,
-			"Best regards,",
-			`{{ T "notification.template.bestRegards" }}`,
-		)
+		specific = []string{
+			">A new conversation has been assigned to you</p>",
+			`>{{ T "notification.template.assigned" }}</p>`,
+			"Review the details and reply from the ticket system.",
+			`{{ T "notification.template.assignedHint" }}`,
+		}
 	case TmplNewReply:
-		return replaceAllOrdered(body,
-			"Hi {{ .Recipient.FirstName }},",
-			`{{ T "notification.greeting" }} {{ .Recipient.FirstName }},`,
-			"{{ .Author.FullName }} replied to a conversation assigned to you:",
-			`{{ T "notification.template.newReplyAssigned" "author" .Author.FullName }}:`,
-			"Reference number:",
-			`{{ T "notification.template.reference" }}:`,
-			"Subject:",
-			`{{ T "notification.template.subject" }}:`,
-			"View Conversation",
-			`{{ T "notification.template.viewConversation" }}`,
-			"Best regards,",
-			`{{ T "notification.template.bestRegards" }}`,
-		)
+		specific = []string{
+			">{{ .Author.FullName }} replied to a conversation assigned to you</p>",
+			`>{{ T "notification.template.newReplyAssigned" "author" .Author.FullName }}</p>`,
+			"A new customer reply is waiting for your response.",
+			`{{ T "notification.template.newReplyHint" }}`,
+		}
 	case TmplNewReplyParticipating:
-		return replaceAllOrdered(body,
-			"Hi {{ .Recipient.FirstName }},",
-			`{{ T "notification.greeting" }} {{ .Recipient.FirstName }},`,
-			"{{ .Author.FullName }} replied to a conversation you are participating in:",
-			`{{ T "notification.template.newReplyParticipating" "author" .Author.FullName }}:`,
-			"Reference number:",
-			`{{ T "notification.template.reference" }}:`,
-			"Subject:",
-			`{{ T "notification.template.subject" }}:`,
-			"View Conversation",
-			`{{ T "notification.template.viewConversation" }}`,
-			"Best regards,",
-			`{{ T "notification.template.bestRegards" }}`,
-		)
+		specific = []string{
+			">{{ .Author.FullName }} replied to a conversation you are participating in</p>",
+			`>{{ T "notification.template.newReplyParticipating" "author" .Author.FullName }}</p>`,
+			"A new customer reply is waiting for the team.",
+			`{{ T "notification.template.newReplyTeamHint" }}`,
+		}
 	case TmplConversationReopened:
-		return replaceAllOrdered(body,
-			"Hi {{ .Recipient.FirstName }},",
-			`{{ T "notification.greeting" }} {{ .Recipient.FirstName }},`,
-			"{{ .Author.FullName }} replied and reopened a conversation assigned to you:",
-			`{{ T "notification.template.reopened" "author" .Author.FullName }}:`,
-			"Reference number:",
-			`{{ T "notification.template.reference" }}:`,
-			"Subject:",
-			`{{ T "notification.template.subject" }}:`,
-			"View Conversation",
-			`{{ T "notification.template.viewConversation" }}`,
-			"Best regards,",
-			`{{ T "notification.template.bestRegards" }}`,
-		)
+		specific = []string{
+			">{{ .Author.FullName }} replied and reopened a conversation assigned to you</p>",
+			`>{{ T "notification.template.reopened" "author" .Author.FullName }}</p>`,
+			"The conversation is open again and needs a response.",
+			`{{ T "notification.template.reopenedHint" }}`,
+		}
 	case TmplMentioned:
-		return replaceAllOrdered(body,
-			"Hi {{ .Recipient.FirstName }},",
-			`{{ T "notification.greeting" }} {{ .Recipient.FirstName }},`,
-			"{{ .MentionedBy.FullName }} mentioned you in a private note on conversation #{{ .Conversation.ReferenceNumber }}.",
-			`{{ T "notification.template.mentioned" "author" .MentionedBy.FullName "reference" .Conversation.ReferenceNumber }}.`,
-			"View Conversation",
-			`{{ T "notification.template.viewConversation" }}`,
-			"Best regards,",
-			`{{ T "notification.template.bestRegards" }}`,
-		)
+		specific = []string{
+			">{{ .MentionedBy.FullName }} mentioned you in a private note</p>",
+			`>{{ T "notification.template.mentioned" "author" .MentionedBy.FullName }}</p>`,
+			"You were mentioned on this conversation.",
+			`{{ T "notification.template.mentionedHint" }}`,
+		}
 	case TmplSLABreachWarning:
-		return replaceAllOrdered(body,
-			"Hi {{ .Recipient.FirstName }},",
-			`{{ T "notification.greeting" }} {{ .Recipient.FirstName }},`,
-			"This is a notification that the SLA for conversation {{ .Conversation.ReferenceNumber }} is approaching the SLA deadline for {{ .SLA.Metric }}.",
-			`{{ T "notification.template.slaWarning" "reference" .Conversation.ReferenceNumber "metric" .SLA.Metric }}`,
-			"Details:",
-			`{{ T "notification.template.details" }}`,
-			"- Conversation reference number:",
-			`- {{ T "notification.template.conversationReference" }}:`,
-			"- Metric:",
-			`- {{ T "notification.template.metric" }}:`,
-			"- Due in:",
-			`- {{ T "notification.template.dueIn" }}:`,
-			"View Conversation",
-			`{{ T "notification.template.viewConversation" }}`,
-			"Best regards,",
-			`{{ T "notification.template.bestRegards" }}`,
-		)
+		specific = []string{
+			">SLA deadline approaching</p>",
+			`>{{ T "notification.template.slaWarningTitle" }}</p>`,
+			"This conversation is approaching its SLA deadline.",
+			`{{ T "notification.template.slaWarningHint" }}`,
+			"Review the conversation and respond before the deadline.",
+			`{{ T "notification.template.reviewBeforeDeadline" }}`,
+		}
 	case TmplSLABreached:
-		return replaceAllOrdered(body,
-			"Hi {{ .Recipient.FirstName }},",
-			`{{ T "notification.greeting" }} {{ .Recipient.FirstName }},`,
-			"This is an urgent alert that the SLA for conversation {{ .Conversation.ReferenceNumber }} has been breached for {{ .SLA.Metric }}. Please take immediate action.",
-			`{{ T "notification.template.slaBreached" "reference" .Conversation.ReferenceNumber "metric" .SLA.Metric }}`,
-			"Details:",
-			`{{ T "notification.template.details" }}`,
-			"- Conversation reference number:",
-			`- {{ T "notification.template.conversationReference" }}:`,
-			"- Metric:",
-			`- {{ T "notification.template.metric" }}:`,
-			"- Overdue by:",
-			`- {{ T "notification.template.overdueBy" }}:`,
-			"View Conversation",
-			`{{ T "notification.template.viewConversation" }}`,
-			"Best regards,",
-			`{{ T "notification.template.bestRegards" }}`,
-		)
+		specific = []string{
+			">SLA breached</p>",
+			`>{{ T "notification.template.slaBreachedTitle" }}</p>`,
+			"This conversation is past its SLA target and needs immediate attention.",
+			`{{ T "notification.template.slaBreachedHint" }}`,
+		}
 	case TmplCSATRequest:
 		return replaceAllOrdered(body,
-			"Your conversation ",
-			`{{ T "notification.template.csatYourConversation" }} `,
-			" has been resolved.",
-			` {{ T "notification.template.csatResolved" }}`,
+			">How was your experience?</p>",
+			`>{{ T "notification.template.csatQuestion" }}</p>`,
+			">Conversation #{{ .Conversation.ReferenceNumber }} has been resolved.</p>",
+			`>{{ T "notification.template.csatYourConversation" }} #{{ .Conversation.ReferenceNumber }} {{ T "notification.template.csatResolved" }}</p>`,
 			"We would love to hear how it went.",
 			`{{ T "notification.template.csatHint" }}`,
-			"How would you rate your experience?",
-			`{{ T "notification.template.csatQuestion" }}`,
-			"Poor",
-			`{{ T "globals.terms.poor" }}`,
-			"Fair",
-			`{{ T "globals.terms.fair" }}`,
-			"Good",
-			`{{ T "globals.terms.good" }}`,
-			"Great",
-			`{{ T "globals.terms.great" }}`,
-			"Excellent",
-			`{{ T "globals.terms.excellent" }}`,
+			">Poor</span>",
+			`>{{ T "globals.terms.poor" }}</span>`,
+			">Fair</span>",
+			`>{{ T "globals.terms.fair" }}</span>`,
+			">Good</span>",
+			`>{{ T "globals.terms.good" }}</span>`,
+			">Great</span>",
+			`>{{ T "globals.terms.great" }}</span>`,
+			">Excellent</span>",
+			`>{{ T "globals.terms.excellent" }}</span>`,
 		)
 	}
-	return body
+	if len(specific) == 0 {
+		return body
+	}
+	return replaceAllOrdered(body, append(specific, commonTemplatePairs...)...)
 }
 
 // localizeBuiltinSubject translates the subject of built-in notification

@@ -485,12 +485,15 @@ func TestNotificationTemplateBrandReplacement(t *testing.T) {
 
 func emailTemplateManager(t *testing.T) *Manager {
 	t.Helper()
+	i18n := testutil.NewI18n(t)
 	funcs := template.FuncMap{
 		"RootURL":     func() string { return "https://support.example.com" },
 		"SiteName":    func() string { return "Support" },
 		"BrandName":   func() string { return "Support" },
 		"LogoURL":     func() string { return "https://support.example.com/static/public/launcher-logo.png" },
 		"EmailFooter": func() template.HTML { return template.HTML("") },
+		"T":           TranslationFunc(i18n),
+		"Lang":        func() string { return i18n.Code() },
 	}
 	layout, err := template.New("emails").Option("missingkey=error").Funcs(funcs).ParseFiles(
 		"../../static/email-templates/base.html", "../../static/email-templates/welcome.html", "../../static/email-templates/reset-password.html")

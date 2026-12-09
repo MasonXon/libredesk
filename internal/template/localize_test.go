@@ -29,26 +29,23 @@ func testTranslationFuncs(t *testing.T) template.FuncMap {
 func TestLocalizeBuiltinNotificationTemplate(t *testing.T) {
 	funcs := testTranslationFuncs(t)
 	body := `<p>Hi {{ .Recipient.FirstName }},</p>
-<p>A new conversation has been assigned to you:</p>
+<p>A new conversation has been assigned to you</p>
 
-<div>
-    Reference number: {{ .Conversation.ReferenceNumber }} <br>
-    Subject: {{ .Conversation.Subject }}
-</div>
+<p>Reference</p>
+<p>{{ .Conversation.ReferenceNumber }}</p>
+<p>Subject</p>
+<p>{{ .Conversation.Subject }}</p>
 
 <p>
-    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View Conversation</a>
+    <a href="{{ RootURL }}/inboxes/assigned/conversation/{{ .Conversation.UUID }}">View conversation</a>
 </p>
 
-<div>
-    Best regards,<br>
-    Libredesk
-</div>`
+<p>Best regards,<br>{{ BrandName }}</p>`
 	localized := localizeBuiltinTemplate(TmplConversationAssigned, body)
 	if !strings.Contains(localized, `{{ T "notification.template.assigned" }}`) {
 		t.Fatalf("built-in copy was not localized: %s", localized)
 	}
-	if !strings.Contains(localized, `{{ T "notification.template.reference" }}:`) || !strings.Contains(localized, "{{ RootURL }}") {
+	if !strings.Contains(localized, `{{ T "notification.template.reference" }}`) || !strings.Contains(localized, "{{ RootURL }}") {
 		t.Fatalf("template actions were rewritten: %s", localized)
 	}
 
@@ -66,7 +63,7 @@ func TestLocalizeBuiltinNotificationTemplate(t *testing.T) {
 func TestLocalizeBuiltinTemplateReplacesAuthorNames(t *testing.T) {
 	funcs := testTranslationFuncs(t)
 	body := `<p>Hi {{ .Recipient.FirstName }},</p>
-<p>{{ .Author.FullName }} replied to a conversation assigned to you:</p>`
+<p>{{ .Author.FullName }} replied to a conversation assigned to you</p>`
 	localized := localizeBuiltinTemplate(TmplNewReply, body)
 	if !strings.Contains(localized, `"author" .Author.FullName`) {
 		t.Fatalf("author action was not preserved: %s", localized)
@@ -86,7 +83,8 @@ func TestLocalizeBuiltinTemplateReplacesAuthorNames(t *testing.T) {
 func TestLocalizeBuiltinTemplateReplacesMentionedBy(t *testing.T) {
 	funcs := testTranslationFuncs(t)
 	body := `<p>Hi {{ .Recipient.FirstName }},</p>
-<p>{{ .MentionedBy.FullName }} mentioned you in a private note on conversation #{{ .Conversation.ReferenceNumber }}.</p>`
+<p>{{ .MentionedBy.FullName }} mentioned you in a private note</p>
+<p>You were mentioned on this conversation.</p>`
 	localized := localizeBuiltinTemplate(TmplMentioned, body)
 	got, err := renderLocalizedStringForTest(localized, funcs)
 	if err != nil {
@@ -97,6 +95,25 @@ func TestLocalizeBuiltinTemplateReplacesMentionedBy(t *testing.T) {
 	}
 	if strings.Contains(got, "{{ .MentionedBy.FullName }}") {
 		t.Fatalf("raw template action leaked into content: %s", got)
+	}
+}
+
+func TestLocalizeBuiltinCSATTemplate(t *testing.T) {
+	funcs := testTranslationFuncs(t)
+	body := `<p>How was your experience?</p>
+<p>Conversation #{{ .Conversation.ReferenceNumber }} has been resolved.</p>
+<p>We would love to hear how it went.</p>
+<span>Poor</span>
+<span>Excellent</span>`
+	localized := localizeBuiltinTemplate(TmplCSATRequest, body)
+	got, err := renderLocalizedStringForTest(localized, funcs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"你对本次体验如何评价？", "你的会话 #C-42 已解决。", "我们很想听听你的体验。", "差", "非常好"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("rendered CSAT template missing %q: %s", want, got)
+		}
 	}
 }
 

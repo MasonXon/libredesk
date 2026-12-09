@@ -247,7 +247,7 @@ func handleCreateAgent(r *fastglue.Request) error {
 
 		if err := app.notifier.Send(notifier.Message{
 			RecipientEmails: []string{req.Email},
-			Subject:         app.consts.Load().(*constants).BrandString(app.i18n.T("globals.messages.welcomeToLibredesk")),
+			Subject:         app.i18n.Ts("email.welcome.subject", "brand", app.consts.Load().(*constants).BrandName),
 			Content:         content,
 			Provider:        notifier.ProviderEmail,
 		}); err != nil {
@@ -465,7 +465,7 @@ func handleResetPassword(r *fastglue.Request) error {
 
 	if err := app.notifier.Send(notifier.Message{
 		RecipientEmails: []string{agent.Email.String},
-		Subject:         "Reset Password",
+		Subject:         app.i18n.T("email.reset.subject"),
 		Content:         content,
 		Provider:        notifier.ProviderEmail,
 	}); err != nil {

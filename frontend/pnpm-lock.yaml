@@ -204,6 +204,9 @@ importers:
       eslint-plugin-vue:
         specifier: ^9.32.0
         version: 9.33.0(eslint@8.57.1(supports-color@8.1.1))(supports-color@8.1.1)
+      https-proxy-agent:
+        specifier: ^5.0.1
+        version: 5.0.1(supports-color@8.1.1)
       jsdom:
         specifier: ^29.0.1
         version: 29.1.1

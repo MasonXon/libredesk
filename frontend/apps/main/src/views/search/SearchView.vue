@@ -230,15 +230,18 @@ const syncRoute = () => {
 
 const debouncedSearch = () => {
   clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(search, DEBOUNCE_DELAY)
+  debounceTimer = setTimeout(() => {
+    syncRoute()
+    search()
+  }, DEBOUNCE_DELAY)
 }
 
 watch(term, (value) => {
-  syncRoute()
   if (value.length >= MIN_SEARCH_LENGTH) {
     debouncedSearch()
   } else {
     clearTimeout(debounceTimer)
+    syncRoute()
     reset()
   }
 })

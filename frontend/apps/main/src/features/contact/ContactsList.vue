@@ -191,7 +191,7 @@ const fetchContacts = async () => {
   const requestId = ++fetchRequestId
   loading.value = true
   let filterJSON = ''
-  if (searchTerm.value && searchTerm.value.length >= 3) {
+  if (searchTerm.value) {
     filterJSON = JSON.stringify({
       logic: 'OR',
       rules: ['email', 'phone_number', 'full_name'].map((field) => ({

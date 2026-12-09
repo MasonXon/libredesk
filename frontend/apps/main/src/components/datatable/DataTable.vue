@@ -246,6 +246,15 @@ const table = useVueTable({
     globalFilter.value =
       typeof updaterOrValue === 'function' ? updaterOrValue(globalFilter.value) : updaterOrValue
   },
+  // Columns can expose meta.searchText so the filter matches the label users see, not the raw value.
+  globalFilterFn: (row, columnId, filterValue) => {
+    const column = row.getAllCells().find((cell) => cell.column.id === columnId)?.column
+    const searchText = column?.columnDef?.meta?.searchText
+    const value = typeof searchText === 'function' ? searchText(row.original) : row.getValue(columnId)
+    return String(value ?? '')
+      .toLowerCase()
+      .includes(String(filterValue).toLowerCase())
+  },
   getCoreRowModel: getCoreRowModel(),
   getSortedRowModel: getSortedRowModel(),
   getFilteredRowModel: getFilteredRowModel()

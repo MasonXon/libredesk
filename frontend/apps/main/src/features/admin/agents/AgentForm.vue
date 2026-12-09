@@ -66,18 +66,9 @@
 
     <!-- Form Fields -->
     <FormGrid
-      ><FormField v-slot="{ field }" name="first_name">
+      ><FormField v-for="nameField in nameFields" :key="nameField.name" v-slot="{ field }" :name="nameField.name">
         <FormItem v-auto-animate>
-          <FormLabel>{{ $t('globals.terms.firstName') }}</FormLabel>
-          <FormControl>
-            <Input type="text" placeholder="" v-bind="field" />
-          </FormControl>
-          <FormMessage />
-        </FormItem>
-      </FormField>
-      <FormField v-slot="{ field }" name="last_name">
-        <FormItem>
-          <FormLabel>{{ $t('globals.terms.lastName') }}</FormLabel>
+          <FormLabel>{{ nameField.label }}</FormLabel>
           <FormControl>
             <Input type="text" placeholder="" v-bind="field" />
           </FormControl>
@@ -357,7 +348,16 @@ const props = defineProps({
     required: false
   }
 })
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+// Chinese forms put the surname first; the field values keep their API meaning.
+const nameFields = computed(() => {
+  const fields = [
+    { name: 'first_name', label: t('globals.terms.firstName') },
+    { name: 'last_name', label: t('globals.terms.lastName') }
+  ]
+  return String(locale.value).startsWith('zh') ? fields.reverse() : fields
+})
 const submitLabel = computed(() => {
   return (
     props.submitLabel ||

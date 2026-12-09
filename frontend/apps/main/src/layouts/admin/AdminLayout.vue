@@ -18,15 +18,11 @@
 
       <div class="admin-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
         <div class="admin-content h-full min-h-full">
-          <div class="flex min-h-full flex-col">
-            <div class="flex flex-grow flex-col" v-if="$route.name === 'admin'">
-              <div
-                class="flex min-h-32 w-full flex-grow items-center justify-center rounded-xl border border-border bg-card px-6"
-              >
-                <p class="text-sm text-muted-foreground">{{ $t('admin.empty') }}</p>
-              </div>
+          <div class="flex min-h-full flex-col rounded-xl border border-border bg-card">
+            <div v-if="$route.name === 'admin'" class="flex min-h-32 flex-grow items-center justify-center px-6">
+              <p class="text-sm text-muted-foreground">{{ $t('admin.empty') }}</p>
             </div>
-            <div v-else class="flex flex-grow flex-col">
+            <div v-else class="flex flex-grow flex-col px-4 py-4">
               <router-view />
             </div>
           </div>

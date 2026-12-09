@@ -143,7 +143,13 @@ const columns = [
   },
   {
     accessorKey: 'channel',
-    meta: { compact: true },
+    meta: {
+      compact: true,
+      searchText: (row) => {
+        const label = CHANNEL_LABEL_KEYS[row.channel] ? t(CHANNEL_LABEL_KEYS[row.channel], 1) : ''
+        return `${row.channel} ${label}`
+      }
+    },
     header: function () {
       return h('div', null, t('globals.terms.channel'))
     },
@@ -158,7 +164,10 @@ const columns = [
   },
   {
     accessorKey: 'enabled',
-    meta: { compact: true },
+    meta: {
+      compact: true,
+      searchText: (row) => (row.enabled ? t('globals.terms.enabled') : t('globals.terms.disabled'))
+    },
     header: () => h('div', null, t('globals.terms.status')),
     cell: ({ row }) => {
       const enabled = row.getValue('enabled')

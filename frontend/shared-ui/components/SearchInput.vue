@@ -20,6 +20,7 @@
       :aria-label="ariaLabel || placeholder"
       :class="['pl-10', modelValue ? 'pr-10' : 'pr-3', inputClass]"
       @update:model-value="emit('update:modelValue', $event)"
+      @keydown.esc.prevent="clear"
     />
     <slot name="trailing" />
     <Button

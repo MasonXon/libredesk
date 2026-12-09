@@ -163,7 +163,9 @@ const columns = [
     }
   },
   {
-    accessorKey: 'enabled',
+    id: 'enabled',
+    // Numeric accessor keeps the column eligible for global filtering; the label comes from meta.searchText.
+    accessorFn: (row) => (row.enabled ? 1 : 0),
     meta: {
       compact: true,
       searchText: (row) => (row.enabled ? t('globals.terms.enabled') : t('globals.terms.disabled'))

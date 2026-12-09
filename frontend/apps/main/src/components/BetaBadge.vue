@@ -1,7 +1,7 @@
 <template>
   <Badge
     variant="outline"
-    class="rounded-full uppercase tracking-[0.07em] font-medium text-[9px] leading-none px-[5.5px] py-[3px] bg-warning/10 text-warning-600 border-warning/50 shrink-0"
+    class="shrink-0 rounded-full border-warning/40 bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-[0.04em] text-warning"
   >
     <slot />
   </Badge>

@@ -1,75 +1,8 @@
 <template>
-  <div class="flex h-dvh w-full gap-1 bg-canvas p-1 text-foreground">
-    <SidebarProvider v-if="!isMobile" style="--sidebar-width: 3rem" class="w-auto z-50">
-      <ShadcnSidebar collapsible="none" class="overflow-hidden rounded-xl">
-        <SidebarContent>
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                <PrimaryNavItems variant="rail" />
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        </SidebarContent>
-        <SidebarFooter>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <Tooltip>
-                <TooltipTrigger as-child>
-                  <NotificationBell />
-                </TooltipTrigger>
-                <TooltipContent side="right">
-                  <p>{{ t('globals.terms.notification', 2) }}</p>
-                </TooltipContent>
-              </Tooltip>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarNavUser />
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarFooter>
-      </ShadcnSidebar>
-    </SidebarProvider>
+  <AppShell />
 
-    <!-- Main sidebar that collapses -->
-    <div class="flex-1 min-w-0">
-      <Sidebar
-        :userTeams="userStore.teams"
-        :userViews="viewStore.views"
-        :sharedViews="sharedViewStore.sharedViewList"
-        @create-view="createView"
-        @edit-view="editView"
-        @delete-view="deleteView"
-        @create-conversation="openCreateConversation()"
-      >
-        <div
-          class="flex h-full min-h-0 flex-col overflow-hidden rounded-xl"
-          :class="
-            route.path.startsWith('/inboxes') && route.name !== 'search'
-              ? 'bg-canvas'
-              : 'border border-border bg-card'
-          "
-        >
-          <ConnectionBanner />
-
-          <!-- Show admin banner only in admin routes -->
-          <AdminBanner v-if="route.path.startsWith('/admin')" />
-
-          <!-- Common header for all pages -->
-          <PageHeader />
-
-          <!-- Main content -->
-          <RouterView class="min-h-0 flex-1" />
-        </div>
-        <ViewForm v-model:openDialog="openCreateViewForm" v-model:view="view" />
-      </Sidebar>
-    </div>
-  </div>
-
-  <!-- Command box -->
   <Command />
 
-  <!-- Create conversation dialog -->
   <CreateConversation
     v-if="openCreateConversationDialog"
     ref="createConversationRef"
@@ -84,14 +17,12 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
 import { useStorage } from '@vueuse/core'
-import { RouterView } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useUserStore } from './stores/user'
 import { initWS } from './websocket.js'
 import { EMITTER_EVENTS } from './constants/emitterEvents.js'
 import { useEmitter } from './composables/useEmitter'
-import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { useConversationStore } from './stores/conversation'
-import { CONVERSATION_LIST_TYPE } from './constants/conversation'
 import { useInboxStore } from './stores/inbox'
 import { useUsersStore } from './stores/users'
 import { useTeamStore } from './stores/team'
@@ -106,38 +37,16 @@ import { useViewStore } from './stores/view'
 import { useKeyboardShortcutsDialog } from './composables/useKeyboardShortcutsDialog'
 import KeyboardShortcutsDialog from './components/KeyboardShortcutsDialog.vue'
 import { initAudioContext } from '@shared-ui/composables/useNotificationSound'
-import PageHeader from './components/layout/PageHeader.vue'
-import ViewForm from '@/features/view/ViewForm.vue'
-import AdminBanner from '@/components/banner/AdminBanner.vue'
-import ConnectionBanner from '@/components/banner/ConnectionBanner.vue'
 import { toast as sooner } from 'vue-sonner'
-import Sidebar from '@main/components/sidebar/Sidebar.vue'
 import Command from '@/features/command/CommandBox.vue'
 import CreateConversation from '@/features/conversation/CreateConversation.vue'
 import { hasNewConversationDraft } from '@/features/conversation/useNewConversationDraft.js'
-import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
-import {
-  Sidebar as ShadcnSidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarMenu,
-  SidebarGroupContent,
-  SidebarMenuItem,
-  SidebarProvider
-} from '@shared-ui/components/ui/sidebar'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
-import SidebarNavUser from '@main/components/sidebar/SidebarNavUser.vue'
-import NotificationBell from '@main/components/sidebar/NotificationBell.vue'
-import PrimaryNavItems from '@main/components/sidebar/PrimaryNavItems.vue'
-import { useIsMobile } from '@shared-ui/composables'
 import api from '@main/api'
 import { usePushNotifications } from '@/composables/usePushNotifications'
+import AppShell from '@main/layouts/AppShell.vue'
 
 const route = useRoute()
 const emitter = useEmitter()
-const isMobile = useIsMobile()
 
 // Remember last inbox path so navigating back from admin/contacts/reports restores it
 const lastInboxPath = useStorage('lastInboxPath', '')
@@ -146,7 +55,7 @@ const conversationStore = useConversationStore()
 watch(
   () => route.path,
   (path) => {
-    if (path.startsWith('/inboxes') && path !== '/inboxes/search') {
+    if (path.startsWith('/inboxes') && path !== '/inboxes/search' && !path.startsWith('/inboxes/livechat')) {
       lastInboxPath.value = path
     }
   },
@@ -157,7 +66,7 @@ watch(
 watch(
   () => route.path.replace(/\/conversation\/.*$/, ''),
   (inboxPath) => {
-    if (inboxPath.startsWith('/inboxes') && inboxPath !== '/inboxes/search') {
+    if (inboxPath.startsWith('/inboxes') && inboxPath !== '/inboxes/search' && inboxPath !== '/inboxes/livechat') {
       conversationStore.fetchSidebarCounts()
     }
   }
@@ -171,14 +80,11 @@ const tagStore = useTagStore()
 const customAttributeStore = useCustomAttributeStore()
 const viewStore = useViewStore()
 const { open: showShortcuts } = useKeyboardShortcutsDialog()
-const view = ref({})
-const openCreateViewForm = ref(false)
 const hasSavedDraft = hasNewConversationDraft(window.localStorage)
 const openCreateConversationDialog = ref(hasSavedDraft)
 const createConversationContact = ref(null)
 const createConversationMinimized = ref(hasSavedDraft)
 const createConversationRef = ref(null)
-const { t } = useI18n()
 const notificationStore = useNotificationStore()
 const aiPromptStore = useAiPromptStore()
 const pushNotifications = usePushNotifications()
@@ -204,9 +110,7 @@ document.addEventListener('touchstart', unlockAudio)
 
 onMounted(() => {
   initToaster()
-  listenViewRefresh()
   emitter.on(EMITTER_EVENTS.OPEN_CREATE_CONVERSATION, openCreateConversation)
-  emitter.on(EMITTER_EVENTS.OPEN_VIEW_FORM, createView)
   initStores()
 })
 
@@ -244,31 +148,6 @@ const refreshPushSubscription = async () => {
   await pushNotifications.refresh(data.data.vapid_public_key, data.data.push_endpoints)
 }
 
-const createView = () => {
-  view.value = {}
-  openCreateViewForm.value = true
-}
-
-const editView = (v) => {
-  view.value = { ...v }
-  openCreateViewForm.value = true
-}
-
-const deleteView = async (view) => {
-  try {
-    await api.deleteView(view.id)
-    emitter.emit(EMITTER_EVENTS.REFRESH_LIST, { model: 'view' })
-    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-      description: t('globals.messages.deletedSuccessfully')
-    })
-  } catch (err) {
-    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-      variant: 'destructive',
-      description: handleHTTPError(err).message
-    })
-  }
-}
-
 const initToaster = () => {
   emitter.on(EMITTER_EVENTS.SHOW_TOAST, (message) => {
     if (!message.description) return
@@ -283,32 +162,4 @@ const initToaster = () => {
     }
   })
 }
-
-const listenViewRefresh = () => {
-  emitter.on(EMITTER_EVENTS.REFRESH_LIST, refreshViews)
-}
-
-const refreshViews = async (data) => {
-  openCreateViewForm.value = false
-  // TODO: move model to constants.
-  if (data?.model === 'view') {
-    await viewStore.fetchViews()
-    if (data.id) conversationStore.fetchViewCount(data.id)
-    else conversationStore.fetchSidebarCounts({ force: true })
-    const openID = route.params.viewID
-    // If the open view was edited its filters may have changed, refetch.
-    if (openID && viewStore.views.some((v) => String(v.id) === String(openID))) {
-      // Reset list and fetch conversations.
-      conversationStore.resetConversations()
-      conversationStore.fetchConversationsList(true, CONVERSATION_LIST_TYPE.VIEW, 0, [], openID)
-    }
-  }
-}
 </script>
-
-<style scoped>
-:deep(.group\/sidebar-wrapper) {
-  min-height: auto !important;
-  height: 100%;
-}
-</style>

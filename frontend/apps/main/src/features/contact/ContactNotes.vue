@@ -1,17 +1,17 @@
 <template>
   <div class="w-full space-y-4 relative">
     <!-- Header -->
-    <div class="flex items-center mb-4" :class="compact ? 'justify-end' : 'justify-between'">
-      <span v-if="!compact" class="ui-heading">
+    <div v-if="!compact" class="mb-4 flex items-center justify-between">
+      <span class="ui-heading">
         {{ $t('globals.terms.note', 2) }}
       </span>
       <Button
         type="button"
         variant="outline"
-        :size="compact ? 'xs' : 'sm'"
+        size="sm"
         @click="startAddingNote"
-        v-if="!isAddingNote && !isLoading && (notes.length !== 0 || compact) && userStore.can('contact_notes:write')"
-        :class="compact ? 'gap-1 text-xs [&_svg]:size-3.5' : 'hover:bg-primary/10 hover:border-primary/30'"
+        v-if="canAddNote"
+        class="hover:bg-primary/10 hover:border-primary/30"
       >
         <PlusIcon size="18" />
         {{ $t('contact.newNote') }}
@@ -63,12 +63,12 @@
               <Avatar :class="compact ? 'h-5 w-5' : 'border shadow-sm'">
                 <AvatarImage :src="note.avatar_url" />
                 <AvatarFallback :class="{ 'text-[10px]': compact }">
-                  {{ getInitials(note.first_name, note.last_name) }}
+                  {{ formatPersonInitials(note) }}
                 </AvatarFallback>
               </Avatar>
-              <div v-if="compact" class="flex items-center gap-1.5 min-w-0 text-xs">
+              <div v-if="compact" class="flex items-center gap-1.5 min-w-0 text-[13px]">
                 <span class="font-medium text-foreground truncate">
-                  {{ note.first_name }} {{ note.last_name }}
+                  {{ formatPersonName(note) }}
                 </span>
                 <span class="text-muted-foreground">·</span>
                 <span class="text-muted-foreground truncate" :title="formatDate(note.created_at)">
@@ -77,7 +77,7 @@
               </div>
               <div v-else>
                 <p class="text-sm font-medium text-foreground">
-                  {{ note.first_name }} {{ note.last_name }}
+                  {{ formatPersonName(note) }}
                 </p>
                 <p class="text-xs text-muted-foreground flex items-center">
                   <ClockIcon class="h-3 w-3 mr-1 inline-block opacity-70" />
@@ -123,7 +123,8 @@
           <Letter
             :html="note.note"
             :allowedSchemas="['cid', 'https', 'http', 'mailto']"
-            class="whitespace-pre-wrap text-sm native-html"
+            class="whitespace-pre-wrap native-html"
+            :class="compact ? 'text-[13px]' : 'text-sm'"
           />
         </CardContent>
       </Card>
@@ -152,7 +153,7 @@
 
     <!-- No notes message -->
     <template v-if="showEmpty">
-      <div v-if="compact" class="text-center text-sm text-muted-foreground py-4">
+      <div v-if="compact" class="text-center text-[13px] text-muted-foreground py-4">
         {{ $t('contact.notes.empty') }}
       </div>
       <div v-else class="box border-dashed p-10 text-center bg-muted/50 mt-6">
@@ -211,7 +212,7 @@ import { useI18n } from 'vue-i18n'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS, CONTACT_ACTIONS } from '@main/constants/emitterEvents.js'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import { getInitials } from '@shared-ui/utils/string'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 import { useUserStore } from '@main/stores/user'
 import { Letter } from 'vue-letter'
 import api from '@main/api'
@@ -265,9 +266,20 @@ const fetchNotes = async (contactId = props.contactId, { useCache = true } = {})
 const formatDate = (date) => format(new Date(date), 'PPP p')
 const relativeDate = (date) => formatDistanceToNow(new Date(date), { addSuffix: true })
 
+const canAddNote = computed(
+  () =>
+    !isAddingNote.value &&
+    !isLoading.value &&
+    (notes.value.length !== 0 || props.compact) &&
+    userStore.can('contact_notes:write')
+)
+
 const startAddingNote = () => {
   isAddingNote.value = true
 }
+
+// The compact sidebar renders the add trigger in its own group header.
+defineExpose({ canAddNote, startAddingNote })
 
 const onPaletteAction = (action) => {
   if (action === CONTACT_ACTIONS.ADD_NOTE && userStore.can('contact_notes:write')) startAddingNote()

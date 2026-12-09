@@ -1,9 +1,13 @@
 <template>
   <DropdownMenu>
     <DropdownMenuTrigger as-child>
-      <SidebarMenuButton size="default" class="p-0">
+      <SidebarMenuButton
+        size="default"
+        :class="compact ? 'size-8 max-lg:size-9 justify-center p-0' : 'p-0'"
+        :aria-label="compact ? t('globals.terms.account') : undefined"
+      >
         <div class="relative flex shrink-0">
-          <Avatar class="h-8 w-8">
+          <Avatar :class="compact ? 'h-7 w-7' : 'h-8 w-8'">
             <AvatarImage :src="userStore.avatar" alt="U" />
             <AvatarFallback>
               {{ userStore.getInitials }}
@@ -15,11 +19,11 @@
             class="absolute bottom-0 right-0"
           />
         </div>
-        <div class="grid flex-1 text-left text-sm leading-tight">
+        <div v-if="!compact" class="grid flex-1 text-left text-sm leading-tight">
           <span class="truncate font-semibold">{{ userStore.getFullName }}</span>
           <span class="truncate text-xs">{{ userStore.email }}</span>
         </div>
-        <ChevronsUpDown class="ml-auto size-4" />
+        <ChevronsUpDown v-if="!compact" class="ml-auto size-4" />
       </SidebarMenuButton>
     </DropdownMenuTrigger>
     <DropdownMenuContent
@@ -150,6 +154,10 @@ import { useKeyboardShortcutsDialog } from '@main/composables/useKeyboardShortcu
 import { useLogout } from '@main/composables/useLogout'
 
 import { useColorMode } from '@vueuse/core'
+
+defineProps({
+  compact: { type: Boolean, default: false }
+})
 
 // 'auto' follows the OS color scheme.
 const THEME_OPTIONS = [

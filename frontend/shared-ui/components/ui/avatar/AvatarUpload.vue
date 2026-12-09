@@ -1,19 +1,23 @@
 <template>
   <div
-    class="relative group w-28 h-28"
-    :class="disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'"
+    class="relative group"
+    :class="[
+      compact ? 'size-14' : 'w-28 h-28',
+      disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
+    ]"
     @click="triggerFileInput"
   >
-    <Avatar class="size-28">
+    <Avatar :class="compact ? 'size-14' : 'size-28'">
       <AvatarImage :src="src || ''" />
       <AvatarFallback>{{ initials }}</AvatarFallback>
     </Avatar>
 
     <!-- Hover Overlay -->
     <div
-      class="absolute inset-0 bg-black bg-opacity-50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer rounded-full"
+      class="absolute inset-0 flex cursor-pointer items-center justify-center rounded-full bg-black/50 opacity-0 transition-opacity group-hover:opacity-100"
     >
-      <span class="text-white font-semibold">{{ label }}</span>
+      <Camera v-if="compact" class="size-4 text-white" aria-hidden="true" />
+      <span v-else class="font-semibold text-white">{{ label }}</span>
     </div>
 
     <!-- Delete Icon -->
@@ -71,7 +75,7 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Avatar, AvatarImage, AvatarFallback } from '.'
-import { X } from 'lucide-vue-next'
+import { Camera, X } from 'lucide-vue-next'
 import VuePictureCropper, { cropper } from 'vue-picture-cropper'
 import { Button } from '../button'
 import {
@@ -91,6 +95,10 @@ const props = defineProps({
     default: 'Upload'
   },
   disabled: {
+    type: Boolean,
+    default: false
+  },
+  compact: {
     type: Boolean,
     default: false
   }

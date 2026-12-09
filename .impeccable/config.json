@@ -11,6 +11,21 @@
         ],
         "createdAt": "2026-12-07T09:25:16.008Z",
         "reason": "Claude design decision: the flagged left border is a blockquote citation in notification email HTML, not a UI side-tab accent; it is repeated across four message templates and matches the existing quote-block style."
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-08T04:15:44.870Z",
+        "reason": "Geist is the project's existing self-hosted UI font asset, retained as the approved design's fallback; this change introduces no new font choice"
+      },
+      {
+        "rule": "tight-leading",
+        "value": "*",
+        "files": [
+          "static/email-templates/base.html"
+        ],
+        "createdAt": "2026-12-08T08:07:45.121Z",
+        "reason": "design hook: 1.3 line-height is intentional for short h1 headings; body copy uses 1.6"
       }
     ]
   }

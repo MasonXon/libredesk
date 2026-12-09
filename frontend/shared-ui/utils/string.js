@@ -36,9 +36,9 @@ export const isGoHourMinuteDuration = (value) => {
   return regex.test(value)
 }
 
-const template = document.createElement('template')
 export function getTextFromHTML (htmlString) {
   try {
+    const template = document.createElement('template')
     template.innerHTML = htmlString
     const text = template.content.textContent || template.content.innerText || ''
     template.innerHTML = ''
@@ -47,6 +47,32 @@ export function getTextFromHTML (htmlString) {
     console.error('Error converting HTML to text:', error)
     return ''
   }
+}
+
+const CJK_NAME = /[぀-ヿ㐀-鿿豈-﫿가-힯]/
+
+// Chinese names put the surname (last_name) first. Display order only, values stay as stored.
+const isSurnameFirst = (firstName, lastName) => {
+  const locale = typeof window !== 'undefined' ? window.__APP_LANG__ || '' : ''
+  return String(locale).startsWith('zh') && CJK_NAME.test(`${firstName}${lastName}`)
+}
+
+export function formatPersonName (person = {}) {
+  const firstName = person.first_name || ''
+  const lastName = person.last_name || ''
+  if (isSurnameFirst(firstName, lastName)) {
+    return `${lastName}${firstName}`
+  }
+  return [firstName, lastName].filter(Boolean).join(' ')
+}
+
+export function formatPersonInitials (person = {}) {
+  const firstName = person.first_name || ''
+  const lastName = person.last_name || ''
+  const [first, second] = isSurnameFirst(firstName, lastName)
+    ? [lastName, firstName]
+    : [firstName, lastName]
+  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase()
 }
 
 export function getInitials (firstName = '', lastName = '') {

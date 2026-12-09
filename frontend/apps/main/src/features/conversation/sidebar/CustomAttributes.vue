@@ -61,11 +61,9 @@
             :href="getLinkUrl(attribute)"
             target="_blank"
             rel="noopener noreferrer"
-            class="sidebar-value h-auto min-h-6 min-w-0 max-w-full whitespace-normal px-0 py-0.5 text-right font-normal text-link"
+            class="sidebar-value h-auto min-h-6 min-w-0 max-w-full whitespace-nowrap px-0 py-0.5 text-right font-normal text-link"
           >
-            <span class="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">{{
-              customAttributes[attribute.key]
-            }}</span>
+            <span class="truncate">{{ getLinkLabel(attribute) }}</span>
           </Button>
         </div>
         <PopoverContent align="end" class="w-72" :aria-label="attribute.name">
@@ -175,14 +173,22 @@ const errorMessage = ref('')
 const editingAttributeKey = ref(null)
 const editingValue = ref(null)
 
+// Issue URLs often land in plain text attributes, so detect them by value.
 const getLinkUrl = (attribute) => {
-  if (attribute.data_type !== 'link') return null
   try {
     const url = new URL(props.customAttributes?.[attribute.key])
     return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
   } catch {
     return null
   }
+}
+
+// Issue links are long URLs; the issue number is what people actually read.
+const getLinkLabel = (attribute) => {
+  const url = getLinkUrl(attribute)
+  if (!url) return props.customAttributes?.[attribute.key]
+  const issue = url.match(/\/(?:issues|pull|merge_requests|work_items)\/(\d+)\/?$/)
+  return issue ? `#${issue[1]}` : url
 }
 
 const startEditing = (attribute) => {

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { TYPING_RECEIVE_TIMEOUT } from '@shared-ui/composables/useTypingIndicator.js'
 import { deepMerge } from '@shared-ui/utils/object.js'
+import { getTextFromHTML } from '@shared-ui/utils/string.js'
 import { computeRecipientsFromMessage } from '@main/utils/email-recipients'
 import { extractEmailAddress, resolveEmailSender, sendableAddresses } from '@main/utils/email-sender'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -12,7 +13,7 @@ import { subscribeToConversation, sendTypingIndicator, subscribeListReplace } fr
 import { playNotificationSound } from '@shared-ui/composables/useNotificationSound'
 import MessageCache from '@main/utils/conversation-message-cache'
 import { getI18n } from '@main/i18n'
-import { CONVERSATION_LIST_TYPE, CONVERSATION_DEFAULT_STATUSES, TAG_ACTION } from '@/constants/conversation'
+import { CONVERSATION_LIST_TYPE, CONVERSATION_DEFAULT_STATUSES, TAG_ACTION, LIVECHAT_CHANNEL_FILTER } from '@/constants/conversation'
 import { useThrottleFn, useStorage } from '@vueuse/core'
 import { useUserStore } from '@/stores/user'
 import { useUsersStore } from '@/stores/users'
@@ -50,6 +51,7 @@ export const useConversationStore = defineStore('conversation', () => {
     mentioned: 0,
     unassigned: 0,
     all: 0,
+    livechat: 0,
     views: {}
   })
 
@@ -59,6 +61,20 @@ export const useConversationStore = defineStore('conversation', () => {
   let sidebarCountsRequest = null
   let sidebarCountsFetchedAt = 0
   let sidebarCountsForceQueued = false
+
+  async function fetchLivechatCount (fromApi) {
+    if (typeof fromApi === 'number') return fromApi
+    try {
+      const resp = await api.getAllConversations({
+        page: 1,
+        page_size: 1,
+        filters: JSON.stringify([LIVECHAT_CHANNEL_FILTER])
+      })
+      return resp?.data?.data?.total || 0
+    } catch {
+      return sidebarCounts.livechat
+    }
+  }
 
   async function fetchSidebarCounts ({ force = false } = {}) {
     if (sidebarCountsRequest) {
@@ -78,6 +94,7 @@ export const useConversationStore = defineStore('conversation', () => {
         sidebarCounts.unassigned = data.unassigned || 0
         sidebarCounts.all = data.all || 0
         sidebarCounts.views = data.views || {}
+        sidebarCounts.livechat = await fetchLivechatCount(data.livechat)
         sidebarCountsFetchedAt = Date.now()
       } catch {
         // The sidebar works without counts.
@@ -355,6 +372,8 @@ export const useConversationStore = defineStore('conversation', () => {
         return !conv.assigned_user_id && !conv.assigned_team_id
       case CONVERSATION_LIST_TYPE.TEAM_UNASSIGNED:
         return Number(conv.assigned_team_id) === Number(conversations.teamID) && !conv.assigned_user_id
+      case CONVERSATION_LIST_TYPE.LIVECHAT:
+        return conv.inbox_channel === LIVECHAT_CHANNEL_FILTER.value
       default:
         return null
     }
@@ -714,6 +733,15 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   async function makeConversationListRequest (listType, teamID, viewID, filters, page) {
+    if (listType === CONVERSATION_LIST_TYPE.LIVECHAT && !filters.some(
+      (filter) =>
+        filter.model === LIVECHAT_CHANNEL_FILTER.model &&
+        filter.field === LIVECHAT_CHANNEL_FILTER.field &&
+        filter.operator === LIVECHAT_CHANNEL_FILTER.operator &&
+        filter.value === LIVECHAT_CHANNEL_FILTER.value
+    )) {
+      filters = [...filters, LIVECHAT_CHANNEL_FILTER]
+    }
     filters = filters.length > 0 ? JSON.stringify(filters) : []
     switch (listType) {
       case CONVERSATION_LIST_TYPE.ASSIGNED:
@@ -733,6 +761,14 @@ export const useConversationStore = defineStore('conversation', () => {
           filters
         })
       case CONVERSATION_LIST_TYPE.ALL:
+        return await api.getAllConversations({
+          page: page,
+          page_size: CONV_LIST_PAGE_SIZE,
+          order_by: sortFieldMap[conversations.sortField].model + "." + sortFieldMap[conversations.sortField].field,
+          order: sortFieldMap[conversations.sortField].order,
+          filters
+        })
+      case CONVERSATION_LIST_TYPE.LIVECHAT:
         return await api.getAllConversations({
           page: page,
           page_size: CONV_LIST_PAGE_SIZE,
@@ -775,6 +811,85 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
+  // Ticket snippets come from the customer's first message, which the list API doesn't return.
+  const customerMessageRequests = new Map()
+
+  function isCustomerMessage (message) {
+    return message?.type === 'incoming' && message?.sender_type === 'contact'
+  }
+
+  function messageTimestamp (message) {
+    const time = Date.parse(message?.created_at)
+    return Number.isNaN(time) ? 0 : time
+  }
+
+  function parseCustomerMessageBody (message) {
+    const raw = message?.text_content || message?.content || ''
+    if (message?.content_type !== 'html') return String(raw)
+    try {
+      const doc = new DOMParser().parseFromString(String(raw), 'text/html')
+      doc.querySelectorAll('blockquote').forEach((node) => node.remove())
+      return doc.body?.textContent || ''
+    } catch {
+      return getTextFromHTML(String(raw))
+    }
+  }
+
+  function firstCustomerMessage (messages) {
+    return messages
+      .filter(isCustomerMessage)
+      .sort((a, b) => messageTimestamp(a) - messageTimestamp(b) || (a.id || 0) - (b.id || 0))[0]
+  }
+
+  function cleanCustomerMessage (text) {
+    return String(text || '')
+      .split(/\r?\n/)
+      .map((line) => line.replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join(' ')
+  }
+
+  function normalizeCustomerMessage (conversation, message) {
+    if (!conversation || typeof conversation.customer_message === 'string') return
+    conversation.customer_message = cleanCustomerMessage(parseCustomerMessageBody(message))
+  }
+
+  async function hydrateCustomerMessage (conversation) {
+    const uuid = conversation?.uuid
+    if (!uuid || typeof conversation.customer_message === 'string') return
+    if (customerMessageRequests.has(uuid)) return customerMessageRequests.get(uuid)
+
+    const request = (async () => {
+      let page = 1
+      while (page <= 3) {
+        const response = await api.getConversationFirstMessage(uuid, { page })
+        const data = response?.data?.data
+        const messages = data?.results || []
+        const first = firstCustomerMessage(messages)
+        if (first) {
+          normalizeCustomerMessage(conversation, first)
+          return
+        }
+        if (page >= (data?.total_pages || 1)) {
+          conversation.customer_message = ''
+          return
+        }
+        page += 1
+      }
+    })().catch(() => {}).finally(() => {
+      customerMessageRequests.delete(uuid)
+    })
+
+    customerMessageRequests.set(uuid, request)
+    return request
+  }
+
+  function hydrateCustomerMessages () {
+    conversations.data?.filter((conversation) => !conversation.customer_message).forEach((conversation) => {
+      hydrateCustomerMessage(conversation)
+    })
+  }
+
   function mergeIntoList (uuid, payload) {
     const existing = conversations.data?.find(c => c.uuid === uuid)
     if (existing) deepMerge(existing, payload)
@@ -799,6 +914,7 @@ export const useConversationStore = defineStore('conversation', () => {
     conversations.total = apiResponse.total
 
     trimListToCurrentPage()
+    hydrateCustomerMessages()
 
     // Re-check document.hidden in case the user returned while the refresh was in flight.
     if (pendingNotificationUUIDs.size > 0) {
@@ -1120,6 +1236,7 @@ export const useConversationStore = defineStore('conversation', () => {
       if (conversation.data?.uuid === payload.uuid) {
         deepMerge(conversation.data, payload)
       }
+      hydrateCustomerMessage(conversations.data.find(c => c.uuid === payload.uuid))
       return
     }
     if (!canPushInsert(payload)) return
@@ -1128,6 +1245,7 @@ export const useConversationStore = defineStore('conversation', () => {
     conversations.data.unshift(payload)
     conversations.total += 1
     trimListToCurrentPage()
+    hydrateCustomerMessage(payload)
   }
 
   function mergeConversationUpdate (update) {
@@ -1393,6 +1511,7 @@ export const useConversationStore = defineStore('conversation', () => {
     selectAll,
     clearSelection,
     isSelected,
+    hydrateCustomerMessage,
     sidebarCounts,
     fetchSidebarCounts,
     refreshSidebarCounts,

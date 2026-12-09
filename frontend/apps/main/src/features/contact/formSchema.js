@@ -6,15 +6,12 @@ export const createFormSchema = (t) => z.object({
         .string({
             required_error: t('globals.messages.required'),
         })
-        .min(2, {
-            message: t('validation.minmax', {
-                min: 2,
-                max: 50,
-            })
+        .min(1, {
+            message: t('globals.messages.required'),
         })
         .max(50, {
             message: t('validation.minmax', {
-                min: 2,
+                min: 1,
                 max: 50,
             })
         }),

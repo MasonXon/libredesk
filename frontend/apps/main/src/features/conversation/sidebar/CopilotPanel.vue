@@ -52,14 +52,14 @@
       </div>
       <div
         v-else-if="messages.length === 0"
-        class="h-full flex flex-col items-center justify-center gap-4 text-center px-4"
+        class="flex h-full flex-col items-center justify-center gap-3 px-4 text-center"
       >
-        <div class="juno-avatar h-12 w-12 rounded-full flex items-center justify-center">
-          <JunoIcon class="size-8 text-primary" />
+        <div class="juno-avatar flex size-10 items-center justify-center rounded-full">
+          <JunoIcon class="size-6 text-primary" />
         </div>
         <div class="space-y-1">
-          <p class="ui-heading">{{ COPILOT_NAME }}</p>
-          <p class="ui-description">
+          <p class="text-sm font-semibold text-ink">{{ COPILOT_NAME }}</p>
+          <p class="text-xs text-muted-foreground">
             {{ $t('copilot.emptyState', { name: COPILOT_NAME }) }}
           </p>
         </div>
@@ -70,7 +70,7 @@
             type="button"
             variant="outline"
             size="default"
-            class="h-auto min-h-9 w-full justify-start whitespace-normal text-left font-normal"
+            class="h-auto min-h-8 w-full justify-start whitespace-normal rounded-md border-border px-2.5 py-2 text-left text-xs font-normal can-hover:hover:border-primary-border can-hover:hover:bg-primary-soft"
             @click="send(preset)"
           >
             {{ preset }}
@@ -125,7 +125,7 @@
             :class="
               msg.isUser
                 ? 'bg-primary text-primary-foreground whitespace-pre-wrap'
-                : 'bg-muted text-foreground'
+                : 'border border-border bg-surface-2 text-ink-soft'
             "
           >
             <Letter v-if="!msg.isUser" :html="msg.content" class="native-html" />

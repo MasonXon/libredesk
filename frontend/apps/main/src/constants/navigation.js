@@ -293,13 +293,3 @@ export const accountNavItems = [
     icon: 'Bell'
   }
 ]
-
-export const contactNavItems = [
-  {
-    titleKey: 'globals.terms.contact',
-    allLabelKey: 'contact.allContacts',
-    href: '/contacts',
-    isTitleKeyPlural: true,
-    icon: 'Contact'
-  }
-]

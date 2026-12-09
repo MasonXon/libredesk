@@ -4,6 +4,7 @@ import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { EMITTER_EVENTS } from '@/constants/emitterEvents'
 import { createRemoteLookup } from '@/utils/remote-lookup'
+import { formatPersonName } from '@shared-ui/utils/string'
 import api from '@/api'
 
 // TODO: rename this store to agents
@@ -21,7 +22,7 @@ export const useUsersStore = defineStore('users', () => {
     })
 
     const toOptions = (users) => users.map(user => ({
-        label: user.first_name + ' ' + user.last_name,
+        label: formatPersonName(user),
         value: String(user.id),
         type: user.type,
         enabled: user.enabled,

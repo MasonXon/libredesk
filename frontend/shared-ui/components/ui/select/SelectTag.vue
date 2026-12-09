@@ -3,7 +3,7 @@
   <TagsInput
     ref="rootRef"
     v-model="tags"
-    class="min-h-9 gap-1 px-2 py-0.5"
+    :class="compact ? 'min-h-0 gap-1 border-0 bg-transparent px-0 py-0' : 'min-h-9 gap-1 px-2 py-0.5'"
     :displayValue="getLabel"
   >
     <TagsInputItem
@@ -11,18 +11,26 @@
       :key="tagValue"
       :value="tagValue"
       class="min-w-0"
-      :class="compact ? 'max-w-[calc(100%-4rem)]' : ''"
+      :class="
+        compact
+          ? `max-w-[calc(100%-4rem)] min-h-[18px] gap-1 rounded-xl border px-1.5 py-px text-[11px] leading-none ${tagToneClass(tagValue)}`
+          : ''
+      "
     >
       <TagsInputItemText
         class="min-w-0"
-        :class="compact ? 'truncate' : ''"
+        :class="compact ? 'truncate px-0 py-0 text-[11px] leading-none' : ''"
         :title="compact ? getLabel(tagValue) : undefined"
       />
       <TagsInputItemDelete
         type="button"
         :tabindex="compact ? 0 : -1"
         class="shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        :class="compact ? 'size-4 items-center justify-center text-muted-foreground can-hover:hover:text-foreground focus-visible:text-foreground [&_svg]:size-3' : ''"
+        :class="
+          compact
+            ? '-mr-0.5 size-3 items-center justify-center opacity-60 can-hover:hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-[10px]'
+            : ''
+        "
         @click="focusAfterRemove"
       />
     </TagsInputItem>
@@ -35,7 +43,7 @@
           variant="ghost"
           size="icon"
           :aria-label="placeholder"
-          class="h-7 w-7 shrink-0 text-muted-foreground"
+          class="h-6 w-6 shrink-0 text-muted-foreground [&_svg]:size-3.5"
           @blur="handleBlur"
         >
           <Plus aria-hidden="true" />
@@ -151,6 +159,7 @@ import { Button } from '@shared-ui/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@shared-ui/components/ui/popover'
 import Spinner from '@shared-ui/components/ui/spinner/Spinner.vue'
 import { useRemoteSearch } from '@shared-ui/composables/useRemoteSearch'
+import { tagToneClass } from '@shared-ui/utils/tag'
 
 const RENDER_CAP = 200
 const SEARCH_DEBOUNCE_MS = 250

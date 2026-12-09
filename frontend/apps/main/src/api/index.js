@@ -347,6 +347,10 @@ const deleteMessage = (cuuid, uuid) =>
   http.delete(`/api/v1/conversations/${cuuid}/messages/${uuid}`)
 const getConversationMessages = (uuid, params) =>
   http.get(`/api/v1/conversations/${uuid}/messages`, { params, abortOnRoute: true })
+const getConversationFirstMessage = (uuid, params = {}) =>
+  http.get(`/api/v1/conversations/${uuid}/messages`, {
+    params: { page: 1, page_size: 100, ...params }
+  })
 const sendMessage = (uuid, data) =>
   http.post(`/api/v1/conversations/${uuid}/messages`, data, {
     headers: {
@@ -750,6 +754,7 @@ export default {
   getOverviewTagDistribution,
   getConversationMessage,
   getConversationMessages,
+  getConversationFirstMessage,
   getConversationTranscript,
   getTranscriptTemplate,
   getCurrentUser,

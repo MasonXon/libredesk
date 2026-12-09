@@ -1,8 +1,10 @@
 <template>
   <div class="flex h-full min-h-0 flex-col">
     <!-- Header -->
-    <div class="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-      <div class="flex items-center gap-1 min-w-0">
+    <div
+      class="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 border-b border-border px-3 py-2.5 max-sm:grid-cols-1"
+    >
+      <div class="flex min-w-0 items-center gap-1">
         <Button
           v-if="isMobile"
           variant="ghost"
@@ -12,27 +14,21 @@
         >
           <ChevronLeft class="w-4 h-4" />
         </Button>
-        <span class="truncate text-sm font-semibold" :title="conversationStore.currentContactName">
-          {{ conversationStore.currentContactName }}
-        </span>
+        <h2 class="min-w-0 truncate text-base font-semibold tracking-[-0.02em] text-ink" :title="headerTitle">
+          {{ headerTitle }}
+        </h2>
       </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <Button
-          type="button"
-          variant="ghost"
-          :class="MOBILE_ICON_BUTTON_CLASS"
-          :aria-label="t('copilot.details')"
-          :aria-expanded="detailsOpen"
-          @click="emitter.emit(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE)"
-        >
-          <PanelRightClose v-if="detailsOpen" class="w-4 h-4" aria-hidden="true" />
-          <PanelRight v-else class="w-4 h-4" aria-hidden="true" />
-        </Button>
+      <p class="col-start-1 min-w-0 truncate text-xs text-muted-foreground" :title="headerByline">
+        {{ headerByline }}
+      </p>
+      <div
+        class="col-start-2 row-span-2 row-start-1 flex min-w-0 flex-wrap items-center justify-end gap-1.5 self-center max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-3 max-sm:justify-start"
+      >
         <Tooltip v-if="isSnoozed && snoozedUntilLabel">
           <TooltipTrigger as-child>
-            <span class="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap">
+            <span class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
               <Clock :size="12" />
-              {{ snoozedUntilLabel }}
+              <span class="truncate">{{ snoozedUntilLabel }}</span>
             </span>
           </TooltipTrigger>
           <TooltipContent>
@@ -40,17 +36,14 @@
           </TooltipContent>
         </Tooltip>
         <DropdownMenu>
-          <DropdownMenuTrigger>
-            <div
-              v-if="conversationStore.current?.status"
-              class="flex h-11 lg:h-8 items-center cursor-pointer"
-            >
-              <span
-                class="rounded-md bg-primary px-2.5 py-1 text-xs lg:text-sm font-medium text-primary-foreground"
-              >
-                {{ conversationStore.current?.status }}
-              </span>
-            </div>
+          <DropdownMenuTrigger
+            v-if="conversationStore.current?.status"
+            class="flex h-11 max-w-[11rem] cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-7"
+            :class="statusPillClass"
+          >
+            <span class="size-1.5 shrink-0 rounded-full" :class="statusDotClass" aria-hidden="true" />
+            <span class="truncate">{{ localizeStatus(t, conversationStore.current?.status) }}</span>
+            <ChevronDown class="size-3 shrink-0 opacity-60" aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent>
             <DropdownMenuItem
@@ -58,7 +51,7 @@
               :key="status.value"
               @click="handleUpdateStatus(status.label)"
             >
-              {{ status.label }}
+              {{ localizeStatus(t, status.label) }}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -95,6 +88,16 @@
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <button
+          type="button"
+          class="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-8 lg:w-8"
+          :aria-label="t('copilot.details')"
+          :aria-expanded="detailsOpen"
+          @click="emitter.emit(EMITTER_EVENTS.CONVERSATION_SIDEBAR_TOGGLE)"
+        >
+          <PanelRightClose v-if="detailsOpen" :stroke-width="1.5" class="w-4 h-4" aria-hidden="true" />
+          <PanelRightDashed v-else :stroke-width="1.5" class="w-4 h-4" aria-hidden="true" />
+        </button>
       </div>
     </div>
 
@@ -108,6 +111,8 @@
 </template>
 
 <script setup>
+defineOptions({ name: 'ConversationThread' })
+
 const MOBILE_ICON_BUTTON_CLASS = 'w-11 h-11 lg:w-8 lg:h-8 p-0'
 
 import { computed, ref, onMounted, onUnmounted } from 'vue'
@@ -117,8 +122,9 @@ import { useAIAssistantStore } from '@main/stores/aiAssistant'
 import {
   Clock,
   MoreHorizontal,
+  ChevronDown,
   ChevronLeft,
-  PanelRight,
+  PanelRightDashed,
   PanelRightClose
 } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
@@ -142,7 +148,12 @@ import { WHATSAPP_CHANNEL } from '@main/features/conversation/whatsappTemplate'
 import { EMITTER_EVENTS, CONVERSATION_ACTIONS } from '@main/constants/emitterEvents.js'
 import { useCommandPalette } from '@main/features/command/useCommandPalette'
 import { SNOOZE_COMMAND } from '@main/features/command/providers/useConversationCommands'
-import { CONVERSATION_DEFAULT_STATUSES } from '@main/constants/conversation'
+import {
+  CONVERSATION_DEFAULT_STATUSES,
+  CONVERSATION_STATUS_DOT_CLASSES,
+  CONVERSATION_STATUS_PILL_CLASSES
+} from '@main/constants/conversation'
+import { localizeStatus } from '@main/utils/conversationLabels'
 import { useEmitter } from '@main/composables/useEmitter'
 import { useI18n } from 'vue-i18n'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
@@ -156,7 +167,7 @@ const userStore = useUserStore()
 const aiAssistantStore = useAIAssistantStore()
 const emitter = useEmitter()
 const palette = useCommandPalette()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const isMobile = useIsMobile()
@@ -164,21 +175,45 @@ const canCompose = computed(
   () => userStore.can(perms.MESSAGES_WRITE) || userStore.can(perms.MESSAGES_WRITE_PRIVATE)
 )
 
+const headerTitle = computed(
+  () => conversationStore.current?.subject || conversationStore.currentContactName
+)
+const headerByline = computed(() => {
+  const conversation = conversationStore.current || {}
+  return [
+    conversation.subject ? conversationStore.currentContactName : '',
+    conversation.reference_number ? `#${conversation.reference_number}` : '',
+    conversation.inbox_name || conversation.inbox_channel
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
+
 // Each detail route is `<list route name>-conversation`.
 const goBackToList = () => {
   const listName = String(route.name).replace(/-conversation$/, '')
-  const { uuid, ...params } = route.params
+  const params = { ...route.params }
+  delete params.uuid
   const target = router.resolve({ name: listName, params })
   if (window.history.state?.back?.split('?')[0] === target.path) router.back()
   else router.push(target)
 }
+
+const statusKey = computed(() => String(conversationStore.current?.status || '').toLowerCase())
+
+const statusDotClass = computed(
+  () => CONVERSATION_STATUS_DOT_CLASSES[statusKey.value] || 'bg-muted-foreground'
+)
+const statusPillClass = computed(
+  () => CONVERSATION_STATUS_PILL_CLASSES[statusKey.value] || 'border-border bg-surface-2 text-ink-soft'
+)
 
 const isSnoozed = computed(
   () => conversationStore.current?.status === CONVERSATION_DEFAULT_STATUSES.SNOOZED
 )
 const snoozedUntilLabel = computed(() =>
   conversationStore.current?.snoozed_until
-    ? formatMessageTimestamp(conversationStore.current.snoozed_until)
+    ? formatMessageTimestamp(conversationStore.current.snoozed_until, locale.value)
     : ''
 )
 

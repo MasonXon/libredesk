@@ -5,9 +5,37 @@ import autoprefixer from 'autoprefixer'
 import tailwind from 'tailwindcss'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import httpsProxyAgent from 'https-proxy-agent'
+import { randomBytes } from 'crypto'
+const { HttpsProxyAgent } = httpsProxyAgent
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
+
+// The backend issues the CSRF cookie when it serves index.html, but dev and
+// preview serve that file themselves, so every mutation would 403 until a
+// login sets one. The backend only compares the cookie with the request
+// header, so any shared value works here.
+const localCSRFCookie = {
+  name: 'local-csrf-cookie',
+  configureServer (server) {
+    server.middlewares.use(setLocalCSRFCookie)
+  },
+  configurePreviewServer (server) {
+    server.middlewares.use(setLocalCSRFCookie)
+  }
+}
+
+function setLocalCSRFCookie (req, res, next) {
+  if (!/(?:^|;\s*)csrf_token=/.test(req.headers.cookie || '')) {
+    const existing = res.getHeader('Set-Cookie')
+    res.setHeader('Set-Cookie', [
+      ...(Array.isArray(existing) ? existing : existing ? [existing] : []),
+      `csrf_token=${randomBytes(16).toString('hex')}; Path=/; SameSite=Lax`
+    ])
+  }
+  next()
+}
 
 export default defineConfig(({ mode, command }) => {
   const isWidget = mode === 'widget'
@@ -15,6 +43,10 @@ export default defineConfig(({ mode, command }) => {
 
   const apiTarget = process.env.LD_API_TARGET || 'http://127.0.0.1:9000'
   const wsTarget = process.env.LD_WS_TARGET || 'ws://127.0.0.1:9000'
+  const proxyAgent =
+    process.env.LD_PROXY_AGENT === 'https'
+      ? new HttpsProxyAgent(process.env.HTTPS_PROXY || process.env.https_proxy)
+      : undefined
   const mainPort = process.env.LD_DEV_PORT ? Number(process.env.LD_DEV_PORT) : 8000
   const widgetPort = process.env.LD_WIDGET_DEV_PORT ? Number(process.env.LD_WIDGET_DEV_PORT) : 8001
 
@@ -54,32 +86,39 @@ export default defineConfig(({ mode, command }) => {
         '/api': {
           target: apiTarget,
           changeOrigin: true,
+          agent: proxyAgent,
         },
         '/widget.js': {
           target: apiTarget,
           changeOrigin: true,
+          agent: proxyAgent,
         },
         '/static': {
           target: apiTarget,
           changeOrigin: true,
+          agent: proxyAgent,
         },
         '/uploads': {
           target: apiTarget,
           changeOrigin: true,
+          agent: proxyAgent,
         },
         '/webhooks': {
           target: apiTarget,
           changeOrigin: true,
+          agent: proxyAgent,
         },
         '/ws': {
           target: wsTarget,
           ws: true,
           changeOrigin: true,
+          agent: proxyAgent,
         },
         '/widget/ws': {
           target: wsTarget,
           ws: true,
           changeOrigin: true,
+          agent: proxyAgent,
         }
       },
     },
@@ -119,7 +158,7 @@ export default defineConfig(({ mode, command }) => {
         },
       },
     },
-    plugins: [vue()],
+    plugins: [vue(), localCSRFCookie],
     // `root` is the app dir, which would hide the tests living in the other app and in shared-ui.
     test: {
       dir: path.resolve(__dirname),

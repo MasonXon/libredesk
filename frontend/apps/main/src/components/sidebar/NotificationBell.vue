@@ -4,16 +4,18 @@
       <SidebarMenuButton
         size="default"
         class="relative"
+        :class="compact && 'size-9 max-lg:size-9 justify-center p-0'"
         :aria-label="t('globals.terms.notification', 2)"
       >
         <Bell class="h-5 w-5" aria-hidden="true" />
         <span
           v-if="notificationStore.unreadCount > 0"
-          class="absolute top-0.5 left-6 lg:left-auto lg:right-0.5 inline-flex size-3.5 items-center justify-center rounded-full bg-destructive text-[9px] font-medium text-destructive-foreground"
+          class="absolute inline-flex size-3.5 items-center justify-center rounded-full bg-destructive text-[9px] font-medium text-destructive-foreground"
+          :class="compact ? 'right-0.5 top-0.5' : 'left-6 top-0.5 lg:left-auto lg:right-0.5'"
         >
           {{ notificationStore.unreadCount > 99 ? '99' : notificationStore.unreadCount }}
         </span>
-        <span v-if="isMobile">{{ t('globals.terms.notification', 2) }}</span>
+        <span v-if="isMobile && !compact">{{ t('globals.terms.notification', 2) }}</span>
       </SidebarMenuButton>
     </PopoverTrigger>
     <PopoverContent
@@ -36,6 +38,10 @@ import { SidebarMenuButton } from '@shared-ui/components/ui/sidebar'
 import { useNotificationStore } from '@main/stores/notification'
 import { useIsMobile } from '@shared-ui/composables'
 import NotificationPanel from './NotificationPanel.vue'
+
+defineProps({
+  compact: { type: Boolean, default: false }
+})
 
 const notificationStore = useNotificationStore()
 const isMobile = useIsMobile()

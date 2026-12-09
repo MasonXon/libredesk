@@ -1,8 +1,8 @@
 <template>
   <div class="h-full">
-    <div class="flex flex-col space-y-5">
+    <div class="flex max-w-2xl flex-col space-y-5 rounded-xl border border-border bg-card p-5">
       <div class="space-y-1">
-        <span class="sub-title">{{ $t('account.publicAvatar') }}</span>
+        <h2 class="text-base font-semibold text-foreground">{{ $t('account.publicAvatar') }}</h2>
         <p class="text-muted-foreground text-xs">{{ $t('account.changeAvatar') }}</p>
       </div>
       <AvatarUpload

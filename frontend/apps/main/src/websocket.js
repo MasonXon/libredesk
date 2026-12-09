@@ -87,9 +87,6 @@ export class WebSocketClient {
           const uuid = data.data.conversation_uuid
           const isOpen = this.convStore.conversation.data?.uuid === uuid
           const isFromContact = data.data.sender_type === 'contact'
-          const isOwnMessage = data.data.sender_type === 'agent' &&
-            Number(data.data.sender_id) > 0 &&
-            Number(data.data.sender_id) === Number(this.userStore.userID)
           const convPayload = data.data.conversation
 
           if (convPayload) {
@@ -111,7 +108,7 @@ export class WebSocketClient {
             }
           }
 
-          if (!isOwnMessage && this.convStore.isConversationInList(uuid)) {
+          if (isFromContact && this.convStore.isConversationInList(uuid)) {
             this.convStore.incrementUnread(uuid, data.data.created_at)
           }
 

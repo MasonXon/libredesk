@@ -1,4 +1,4 @@
-import { format, differenceInMinutes, differenceInHours, differenceInDays, differenceInMonths, differenceInYears } from 'date-fns'
+import { differenceInMinutes, differenceInHours, differenceInDays, differenceInMonths, differenceInYears } from 'date-fns'
 
 export function getRelativeTime (timestamp, now = new Date()) {
   try {
@@ -30,10 +30,18 @@ export const formatDuration = (seconds, showSeconds = true) => {
   return `${hours}h ${mins}m ${showSeconds ? `${secs}s` : ''}`
 }
 
-export const formatMessageTimestamp = (time) => {
-  return format(time, 'd MMM, hh:mm a')
+const MESSAGE_TIME_OPTIONS = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }
+const FULL_TIME_OPTIONS = { dateStyle: 'medium', timeStyle: 'short' }
+
+// Intl keeps month names, day order and the clock in the reader's locale.
+export const formatMessageTimestamp = (time, locale = 'en-US') => {
+  return new Intl.DateTimeFormat(locale, MESSAGE_TIME_OPTIONS).format(new Date(time))
 }
 
-export const formatFullTimestamp = (time) => {
-  return format(time, 'd MMM yyyy, hh:mm a')
+export const formatFullTimestamp = (time, locale = 'en-US') => {
+  return new Intl.DateTimeFormat(locale, FULL_TIME_OPTIONS).format(new Date(time))
+}
+
+export const formatDate = (time, locale = 'en-US') => {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(time))
 }

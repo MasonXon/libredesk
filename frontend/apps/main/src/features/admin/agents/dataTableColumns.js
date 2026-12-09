@@ -3,34 +3,52 @@ import { RouterLink } from 'vue-router'
 import UserDataTableDropDown from '@/features/admin/agents/dataTableDropdown.vue'
 import { Badge } from '@shared-ui/components/ui/badge/index.js'
 import TableDate from '@main/components/table/TableDate.vue'
+import { formatPersonName } from '@shared-ui/utils/string'
+
+const nameLink = (row, label) =>
+  h(RouterLink,
+    {
+      to: { name: 'edit-agent', params: { id: row.original.id } },
+      class: 'text-foreground font-medium hover:underline'
+    },
+    () => label
+  )
+
+// Chinese names read as one string, so the table shows a single name column there.
+const fullNameColumn = (t) => ({
+  accessorKey: 'first_name',
+  header: function () {
+    return h('div', null, t('globals.terms.fullName'))
+  },
+  cell: function ({ row }) {
+    return h('div', null, nameLink(row, formatPersonName(row.original)))
+  }
+})
+
+const firstNameColumn = (t) => ({
+  accessorKey: 'first_name',
+  header: function () {
+    return h('div', null, t('globals.terms.firstName'))
+  },
+  cell: function ({ row }) {
+    return h('div', null, nameLink(row, row.getValue('first_name')))
+  }
+})
+
+const lastNameColumn = (t) => ({
+  accessorKey: 'last_name',
+  header: function () {
+    return h('div', null, t('globals.terms.lastName'))
+  },
+  cell: function ({ row }) {
+    return h('div', null, row.getValue('last_name'))
+  }
+})
 
 export const createColumns = (t) => [
-  {
-    accessorKey: 'first_name',
-    header: function () {
-      return h('div', null, t('globals.terms.firstName'))
-    },
-    cell: function ({ row }) {
-      return h('div', null,
-        h(RouterLink,
-          {
-            to: { name: 'edit-agent', params: { id: row.original.id } },
-            class: 'text-foreground font-medium hover:underline'
-          },
-          () => row.getValue('first_name')
-        )
-      )
-    }
-  },
-  {
-    accessorKey: 'last_name',
-    header: function () {
-      return h('div', null, t('globals.terms.lastName'))
-    },
-    cell: function ({ row }) {
-      return h('div', null, row.getValue('last_name'))
-    }
-  },
+  ...(String(window.__APP_LANG__ || '').startsWith('zh')
+    ? [fullNameColumn(t)]
+    : [firstNameColumn(t), lastNameColumn(t)]),
   {
     accessorKey: 'enabled',
     meta: { compact: true },

@@ -7,6 +7,7 @@ import { adminNavItems, reportsNavItems } from '../constants/navigation'
 import { filterNavItems } from '../utils/nav-permissions'
 import api from '../api'
 import { useStorage } from '@vueuse/core'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 
 export const useUserStore = defineStore('user', () => {
   const user = ref({
@@ -31,18 +32,9 @@ export const useUserStore = defineStore('user', () => {
   const email = computed(() => user.value.email)
   const teams = computed(() => user.value.teams || [])
 
-  const getFullName = computed(() => {
-    const first = user.value.first_name ?? ''
-    const last = user.value.last_name ?? ''
-    if (!last) return first
-    return `${first} ${last}`.trim()
-  })
+  const getFullName = computed(() => formatPersonName(user.value))
 
-  const getInitials = computed(() => {
-    const firstInitial = user.value.first_name?.charAt(0)?.toUpperCase() || ''
-    const lastInitial = user.value.last_name?.charAt(0)?.toUpperCase() || ''
-    return `${firstInitial}${lastInitial}`
-  })
+  const getInitials = computed(() => formatPersonInitials(user.value))
 
   const can = (permission) => {
     return user.value.permissions.includes(permission)

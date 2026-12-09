@@ -1,20 +1,10 @@
 <template>
   <form @submit.prevent="onSubmit" class="space-y-8">
     <div :class="FIELD_GRID_CLASS">
-      <div :class="FIELD_COLUMN_CLASS">
-        <FormField v-slot="{ componentField }" name="first_name">
+      <div v-for="field in nameFields" :key="field.name" :class="FIELD_COLUMN_CLASS">
+        <FormField v-slot="{ componentField }" :name="field.name">
           <FormItem class="flex flex-col">
-            <FormLabel class="flex items-center">{{ t('globals.terms.firstName') }}</FormLabel>
-            <FormControl><Input v-bind="componentField" type="text" /></FormControl>
-            <FormMessage />
-          </FormItem>
-        </FormField>
-      </div>
-
-      <div :class="FIELD_COLUMN_CLASS">
-        <FormField v-slot="{ componentField }" name="last_name">
-          <FormItem class="flex flex-col">
-            <FormLabel class="flex items-center">{{ t('globals.terms.lastName') }}</FormLabel>
+            <FormLabel class="flex items-center">{{ field.label }}</FormLabel>
             <FormControl><Input v-bind="componentField" type="text" /></FormControl>
             <FormMessage />
           </FormItem>
@@ -77,7 +67,13 @@
       </div>
     </div>
 
-    <div v-if="userStore.can('contacts:write')">
+    <div
+      v-if="userStore.can('contacts:write') && showActions"
+      class="flex items-center justify-end gap-2 border-t border-border pt-4"
+    >
+      <Button v-if="onCancel" type="button" variant="outline" @click="onCancel">
+        {{ t('globals.messages.cancel') }}
+      </Button>
       <Button type="submit" :isLoading="formLoading" :disabled="formLoading">
         {{ submitLabel || t('contact.updateContact') }}
       </Button>
@@ -86,6 +82,8 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
+
 const FIELD_COLUMN_CLASS = 'min-w-0'
 const FIELD_GRID_CLASS = 'grid gap-6 sm:grid-cols-2'
 
@@ -104,8 +102,25 @@ import { countryOptions } from '@shared-ui/constants/countries.js'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '@main/stores/user'
 
-defineProps(['formLoading', 'onSubmit', 'submitLabel'])
+const props = defineProps({
+  formLoading: { type: Boolean, default: false },
+  onSubmit: { type: Function, required: true },
+  submitLabel: { type: String, default: '' },
+  onCancel: { type: Function, default: null },
+  showActions: { type: Boolean, default: true }
+})
 
-const { t } = useI18n()
+defineExpose({ submit: () => props.onSubmit() })
+
+const { t, locale } = useI18n()
 const userStore = useUserStore()
+
+// Chinese forms put the surname first; the field values keep their API meaning.
+const nameFields = computed(() => {
+  const fields = [
+    { name: 'first_name', label: t('globals.terms.firstName') },
+    { name: 'last_name', label: t('globals.terms.lastName') }
+  ]
+  return String(locale.value).startsWith('zh') ? fields.reverse() : fields
+})
 </script>

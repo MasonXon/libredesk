@@ -36,18 +36,21 @@ const routes = [
         path: 'contacts',
         name: 'contacts',
         component: () => import('@main/views/contact/ContactsView.vue'),
-        meta: { titleKey: 'contact.allContacts' }
-      },
-      {
-        path: 'contacts/:id',
-        name: 'contact-detail',
-        component: () => import('@main/views/contact/ContactDetailView.vue'),
-        meta: { titleKey: 'globals.terms.contact', titleCount: 2 }
+        meta: { titleKey: 'contact.allContacts', hidePageHeader: true },
+        children: [
+          {
+            path: ':id',
+            name: 'contact-detail',
+            component: () => import('@main/views/contact/ContactDetailView.vue'),
+            meta: { hidePageHeader: true }
+          }
+        ]
       },
       {
         path: '/reports',
         name: 'reports',
         redirect: '/reports/overview',
+        meta: { hidePageHeader: true },
         children: [
           {
             path: 'overview',
@@ -112,6 +115,28 @@ const routes = [
         meta: { titleKey: 'globals.terms.search', hidePageHeader: true }
       },
       {
+        path: '/inboxes/livechat',
+        component: () => import('@main/layouts/inbox/InboxLayout.vue'),
+        meta: { titleKey: 'globals.terms.liveChat', hidePageHeader: true },
+        children: [
+          {
+            path: '',
+            name: 'livechat',
+            component: () => import('@main/views/livechat/LivechatView.vue'),
+            meta: { titleKey: 'globals.terms.liveChat' },
+            children: [
+              {
+                path: 'conversation/:uuid',
+                name: 'livechat-conversation',
+                component: () => import('@main/views/conversation/ConversationDetailView.vue'),
+                props: true,
+                meta: { titleKey: 'globals.terms.liveChat', hidePageHeader: true }
+              }
+            ]
+          }
+        ]
+      },
+      {
         path: '/inboxes/:type(assigned|unassigned|all|mentioned)?',
         name: 'inboxes',
         redirect: '/inboxes/assigned',
@@ -161,7 +186,7 @@ const routes = [
         redirect: '/account/profile',
         component: () => import('@main/layouts/account/AccountLayout.vue'),
         props: true,
-        meta: { titleKey: 'globals.terms.account' },
+        meta: { titleKey: 'globals.terms.account', hidePageHeader: true },
         children: [
           {
             path: 'profile',
@@ -182,7 +207,7 @@ const routes = [
         path: '/admin',
         name: 'admin',
         component: () => import('@main/layouts/admin/AdminLayout.vue'),
-        meta: { titleKey: 'globals.terms.admin' },
+        meta: { titleKey: 'globals.terms.settings', hidePageHeader: true },
         children: [
           {
             path: 'custom-attributes',

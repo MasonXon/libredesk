@@ -6,14 +6,14 @@
         <Avatar class="w-20 h-20">
           <AvatarImage :src="props.initialValues.avatar_url || ''" :alt="Avatar" />
           <AvatarFallback>
-            {{ getInitials(props.initialValues.first_name, props.initialValues.last_name) }}
+            {{ formatPersonInitials(props.initialValues) }}
           </AvatarFallback>
         </Avatar>
 
         <div class="space-y-4 flex-2">
           <div class="flex items-center gap-3">
             <h3 class="ui-heading">
-              {{ props.initialValues.first_name }} {{ props.initialValues.last_name }}
+              {{ formatPersonName(props.initialValues) }}
             </h3>
             <Badge :class="['px-2 rounded-full text-xs font-medium', availabilityStatus.color]">
               {{ availabilityStatus.text }}
@@ -66,18 +66,9 @@
 
     <!-- Form Fields -->
     <FormGrid
-      ><FormField v-slot="{ field }" name="first_name">
+      ><FormField v-for="nameField in nameFields" :key="nameField.name" v-slot="{ field }" :name="nameField.name">
         <FormItem v-auto-animate>
-          <FormLabel>{{ $t('globals.terms.firstName') }}</FormLabel>
-          <FormControl>
-            <Input type="text" placeholder="" v-bind="field" />
-          </FormControl>
-          <FormMessage />
-        </FormItem>
-      </FormField>
-      <FormField v-slot="{ field }" name="last_name">
-        <FormItem>
-          <FormLabel>{{ $t('globals.terms.lastName') }}</FormLabel>
+          <FormLabel>{{ nameField.label }}</FormLabel>
           <FormControl>
             <Input type="text" placeholder="" v-bind="field" />
           </FormControl>
@@ -331,6 +322,7 @@ import { useEmitter } from '@main/composables/useEmitter.js'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { format } from 'date-fns'
 import api from '@main/api/index.js'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 
 const props = defineProps({
   initialValues: {
@@ -356,7 +348,16 @@ const props = defineProps({
     required: false
   }
 })
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+// Chinese forms put the surname first; the field values keep their API meaning.
+const nameFields = computed(() => {
+  const fields = [
+    { name: 'first_name', label: t('globals.terms.firstName') },
+    { name: 'last_name', label: t('globals.terms.lastName') }
+  ]
+  return String(locale.value).startsWith('zh') ? fields.reverse() : fields
+})
 const submitLabel = computed(() => {
   return (
     props.submitLabel ||
@@ -420,13 +421,6 @@ const onSubmit = form.handleSubmit((values) => {
   }
   props.submitForm(values)
 })
-
-const getInitials = (firstName, lastName) => {
-  if (!firstName && !lastName) return ''
-  if (!firstName) return lastName.charAt(0).toUpperCase()
-  if (!lastName) return firstName.charAt(0).toUpperCase()
-  return `${firstName.charAt(0).toUpperCase()}${lastName.charAt(0).toUpperCase()}`
-}
 
 const generateAPIKey = async () => {
   if (!props.initialValues?.id) return

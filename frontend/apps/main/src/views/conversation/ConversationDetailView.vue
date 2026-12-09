@@ -25,7 +25,7 @@
       <ResizableHandle
         v-if="!useDetailsDrawer"
         v-show="sidebarOpen"
-        class="w-1 bg-transparent after:w-1 can-hover:hover:after:bg-border"
+        class="w-2 bg-transparent after:w-2 can-hover:hover:after:bg-border"
         :aria-label="$t('copilot.details')"
         @dragging="resizingSidebar = $event"
         @keydown.capture="onSidebarResizeKey"
@@ -93,7 +93,7 @@ const useDetailsDrawer = computed(
 )
 const sidebarPanelRef = ref(null)
 const sidebarOpen = useStorage('conversationSidebarOpen', true)
-const sidebarWidth = useStorage('conversationSidebarWidth', 320)
+const sidebarWidth = useStorage('conversationSidebarWidth', 280)
 const resizingSidebar = ref(false)
 const sheetSidebarOpen = ref(false)
 

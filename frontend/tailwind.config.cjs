@@ -28,7 +28,8 @@ module.exports = {
     },
     extend: {
       fontFamily: {
-        sans: ['Geist', ...defaultTheme.fontFamily.sans]
+        sans: ['Manrope', 'Geist', ...defaultTheme.fontFamily.sans],
+        mono: ['IBM Plex Mono', ...defaultTheme.fontFamily.mono]
       },
       height: {
         screen: '100dvh'
@@ -92,17 +93,39 @@ module.exports = {
           foreground: 'hsl(var(--card-foreground))'
         },
         private: 'hsl(var(--private))',
-        canvas: 'hsl(var(--canvas))'
+        canvas: 'hsl(var(--canvas))',
+        surface: {
+          DEFAULT: 'hsl(var(--surface))',
+          2: 'hsl(var(--surface-2))',
+          3: 'hsl(var(--surface-3))'
+        },
+        ink: {
+          DEFAULT: 'hsl(var(--ink))',
+          soft: 'hsl(var(--ink-soft))'
+        },
+        'border-strong': 'hsl(var(--border-strong))',
+        'primary-hover': 'hsl(var(--primary-hover))',
+        'primary-soft': 'hsl(var(--primary-soft))',
+        'primary-border': 'hsl(var(--primary-border))',
+        'accent-soft': 'hsl(var(--accent-soft))',
+        'accent-border': 'hsl(var(--accent-border))',
+        'accent-ink': 'hsl(var(--accent-ink))',
+        'success-soft': 'hsl(var(--success-soft))',
+        'warning-soft': 'hsl(var(--warning-soft))',
+        'danger-soft': 'hsl(var(--danger-soft))'
       },
       borderRadius: {
         xl: 'calc(var(--radius) + 4px)',
-        lg: 'var(--radius)',
-        md: 'calc(var(--radius) - 2px)',
-        sm: 'calc(var(--radius) - 4px)'
+        lg: 'calc(var(--radius) + 4px)',
+        md: 'var(--radius)',
+        sm: 'calc(var(--radius) - 2px)'
       },
       transitionTimingFunction: {
         out: 'cubic-bezier(0.23, 1, 0.32, 1)',
         drawer: 'cubic-bezier(0.32, 0.72, 0, 1)'
+      },
+      transitionDuration: {
+        140: '140ms'
       },
       keyframes: {
         'dot-flashing': {

@@ -5,6 +5,8 @@ import { useAppSettingsStore } from './stores/appSettings'
 import router from './router'
 import mitt from 'mitt'
 import api from './api'
+import localMessages from '../../../../i18n/en-US.json'
+import localMessagesZh from '../../../../i18n/zh-CN.json'
 import '@shared-ui/assets/styles/main.scss'
 import '@shared-ui/utils/string.js'
 import Root from './Root.vue'
@@ -20,7 +22,13 @@ async function initApp () {
   const config = (await api.getConfig()).data.data
   const emitter = mitt()
   const lang = config['app.lang'] || 'en-US'
-  const langMessages = await api.getLanguage(lang)
+  window.__APP_LANG__ = lang
+  let remoteMessages = {}
+  try {
+    remoteMessages = (await api.getLanguage(lang)).data || {}
+  } catch (error) {
+    console.warn('Failed to load server language pack; using local messages', error)
+  }
 
   // Set favicon.
   if (config['app.favicon_url'])
@@ -32,7 +40,17 @@ async function initApp () {
     locale: lang,
     fallbackLocale: 'en-US',
     messages: {
-      [lang]: langMessages.data
+      [lang]: {
+        ...(lang === 'en-US' ? localMessages : {}),
+        ...(lang === 'zh-CN' ? localMessagesZh : {}),
+        ...remoteMessages,
+        'globals.terms.settings': lang === 'zh-CN' ? '设置' : 'Settings',
+        'conversation.myInbox': lang === 'zh-CN' ? '我的' : 'Mine',
+        'report.overviewDescription':
+          lang === 'zh-CN'
+            ? '过去 {days} 天团队处理会话的情况。'
+            : 'How the team handled conversations over the last {days} days.'
+      }
     }
   }
 

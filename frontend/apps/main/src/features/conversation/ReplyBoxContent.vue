@@ -1,47 +1,29 @@
 <template>
   <!-- Set fixed width only when not in fullscreen. -->
   <div class="flex flex-col h-full" :class="{ 'max-h-[600px]': !isFullscreen }">
-    <!-- Message type toggle -->
+    <!-- Recipient summary -->
     <div
-      class="flex items-center justify-between"
-      :class="{ 'mb-4': !isFullscreen, 'border-b border-border pb-4': isFullscreen }"
+      v-if="showRecipientSummary"
+      class="flex items-center gap-2"
+      :class="isFullscreen ? 'border-b border-border pb-3' : 'mb-2'"
     >
-      <Tabs v-model="messageType" class="rounded-lg">
-        <TabsList>
-          <TabsTrigger
-            v-if="canSendReply"
-            value="reply"
-            class="max-md:py-2.5"
-          >
-            {{ $t('globals.terms.reply') }}
-          </TabsTrigger>
-          <TabsTrigger
-            v-if="canSendPrivateNote"
-            value="private_note"
-            class="max-md:py-2.5"
-          >
-            {{ $t('globals.terms.privateNote') }}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-      <div class="flex items-center">
-        <Button
-          v-if="!isFullscreen"
+      <div class="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+        <span class="shrink-0">{{ $t('globals.terms.to') }}</span>
+        <template v-if="recipientsExpanded">
+          <RecipientChips v-model="to" @change="validateEmails">
+            <RecipientPicker field="to" @select="addRecipient" />
+          </RecipientChips>
+        </template>
+        <button
+          v-else
           type="button"
-          class="text-muted-foreground"
-          variant="ghost"
-          :aria-label="t('globals.terms.collapse')"
-          @click="emit('minimize')"
+          class="flex min-w-0 items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-surface-2 hover:text-foreground"
+          :aria-expanded="recipientsExpanded"
+          @click="expandRecipients"
         >
-          <Minus class="translate-y-1" />
-        </Button>
-        <Button
-          class="text-muted-foreground max-md:h-11 max-md:w-11 max-md:p-0"
-          variant="ghost"
-          @click="toggleFullscreen"
-        >
-          <component :is="isFullscreen ? Minimize2 : Maximize2" />
-        </Button>
+          <span class="truncate font-mono">{{ to || $t('replyBox.emailAddresess') }}</span>
+          <ChevronDown class="size-3.5 shrink-0" />
+        </button>
       </div>
     </div>
 
@@ -49,7 +31,7 @@
     <div v-if="conversationStore.current.inbox_channel === 'email'">
       <div
         :class="['grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-3', isFullscreen ? 'border-b border-border p-4' : 'mb-3']"
-        v-if="messageType === 'reply'"
+        v-if="showRecipientDetails"
       >
         <div v-if="conversationStore.currentFromOptions.length > 1" :class="RECIPIENT_ROW_CLASS">
           <label :for="`${recipientId}-from`" :class="RECIPIENT_LABEL_CLASS">{{ $t('globals.terms.from') }}</label>
@@ -64,49 +46,12 @@
             </Select>
           </div>
         </div>
-        <div :class="RECIPIENT_ROW_CLASS">
-          <label :for="`${recipientId}-to`" :class="RECIPIENT_LABEL_CLASS">{{ $t('globals.terms.to') }}</label>
-          <div class="flex min-w-0 items-center gap-2">
-            <EmailRecipientInput
-              :id="`${recipientId}-to`"
-              :placeholder="t('replyBox.emailAddresess')"
-              v-model="to"
-              :class="RECIPIENT_INPUT_CLASS"
-              @blur="validateEmails"
-            />
-            <Button
-              v-if="!showCc"
-              type="button"
-              size="sm"
-              variant="ghost"
-              :class="RECIPIENT_TOGGLE_CLASS"
-              @click="showRecipientField('cc')"
-            >
-              {{ $t('replyBox.cc') }}
-            </Button>
-            <Button
-              v-if="!showBcc"
-              type="button"
-              size="sm"
-              variant="ghost"
-              :class="RECIPIENT_TOGGLE_CLASS"
-              @click="showRecipientField('bcc')"
-            >
-              {{ $t('replyBox.bcc') }}
-            </Button>
-          </div>
-        </div>
         <div v-if="showCc" :class="RECIPIENT_ROW_CLASS">
-          <label :for="`${recipientId}-cc`" :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.cc') }}</label>
+          <label :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.cc') }}</label>
           <div class="flex min-w-0 items-center gap-2">
-            <EmailRecipientInput
-              ref="ccInputRef"
-              :id="`${recipientId}-cc`"
-              :placeholder="t('replyBox.emailAddresess')"
-              v-model="cc"
-              :class="RECIPIENT_INPUT_CLASS"
-              @blur="validateEmails"
-            />
+            <RecipientChips v-model="cc" @change="validateEmails">
+              <RecipientPicker field="cc" @select="addRecipient" />
+            </RecipientChips>
             <Button
               type="button"
               size="sm"
@@ -120,16 +65,11 @@
           </div>
         </div>
         <div v-if="showBcc" :class="RECIPIENT_ROW_CLASS">
-          <label :for="`${recipientId}-bcc`" :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.bcc') }}</label>
+          <label :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.bcc') }}</label>
           <div class="flex min-w-0 items-center gap-2">
-            <EmailRecipientInput
-              ref="bccInputRef"
-              :id="`${recipientId}-bcc`"
-              :placeholder="t('replyBox.emailAddresess')"
-              v-model="bcc"
-              :class="RECIPIENT_INPUT_CLASS"
-              @blur="validateEmails"
-            />
+            <RecipientChips v-model="bcc" @change="validateEmails">
+              <RecipientPicker field="bcc" @select="addRecipient" />
+            </RecipientChips>
             <Button
               type="button"
               size="sm"
@@ -154,7 +94,7 @@
     </div>
 
     <!-- Main tiptap editor -->
-    <div class="flex-grow flex flex-col overflow-hidden">
+    <div class="flex-grow flex flex-col overflow-hidden" @focusin="recipientsExpanded = false">
       <Editor
         ref="editorRef"
         v-model:htmlContent="htmlContent"
@@ -207,6 +147,9 @@
       :handleSendAndSetStatus="handleSendAndSetStatus"
       :isGenerating="isGenerating"
       :showGenerateReply="messageType !== 'private_note'"
+      :isPrivate="messageType === 'private_note'"
+      :canTogglePrivate="canSendReply && canSendPrivateNote"
+      @update:isPrivate="setPrivate"
       @emojiSelect="handleEmojiSelect"
       @generateReply="$emit('generateReply')"
     />
@@ -217,29 +160,29 @@
 const RECIPIENT_ROW_CLASS = 'col-span-2 grid grid-cols-subgrid items-center gap-x-2'
 const RECIPIENT_LABEL_CLASS = 'whitespace-nowrap text-right text-sm text-muted-foreground'
 const RECIPIENT_INPUT_CLASS =
-  'min-w-0 flex-1 border-input bg-card px-2 py-2 text-sm shadow-none focus-visible:ring-1 focus-visible:ring-ring'
+  'min-h-7 min-w-0 flex-1 border-input bg-card px-2 py-1 text-xs shadow-none focus-visible:ring-1 focus-visible:ring-ring'
 const RECIPIENT_TOGGLE_CLASS = 'shrink-0 px-2 text-muted-foreground'
 
 import { ref, computed, nextTick, watch, useId } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
-import { Maximize2, Minimize2, Minus, X } from 'lucide-vue-next'
+import { ChevronDown, X } from 'lucide-vue-next'
 import Editor from '@main/components/editor/ConversationEditor.vue'
 import { hasInlineImage, hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
 import { useConversationStore } from '@main/stores/conversation'
 import { WHATSAPP_CHANNEL } from '@main/features/conversation/whatsappTemplate'
 import { useIsComposerCramped } from '@main/composables/useIsComposerCramped'
-import EmailRecipientInput from '@/features/conversation/EmailRecipientInput.vue'
+import RecipientChips from '@/features/conversation/RecipientChips.vue'
+import RecipientPicker from '@/features/conversation/RecipientPicker.vue'
 import { Button } from '@shared-ui/components/ui/button'
-import { Tabs, TabsList, TabsTrigger } from '@shared-ui/components/ui/tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@shared-ui/components/ui/select'
 import { useEmitter } from '@main/composables/useEmitter'
 import ReplyBoxAttachmentPreview from '@/features/conversation/message/attachment/ReplyBoxAttachmentPreview.vue'
 import MacroActionsPreview from '@/features/conversation/MacroActionsPreview.vue'
 import ReplyBoxMenuBar from '@/features/conversation/ReplyBoxMenuBar.vue'
 import { useI18n } from 'vue-i18n'
-import { validateEmail } from '@shared-ui/utils/string'
+import { validateEmail, formatPersonName } from '@shared-ui/utils/string'
 import { useMacroStore } from '@main/stores/macro'
 import api from '@main/api'
 import {
@@ -275,7 +218,7 @@ const fetchSuggestions = async (query) => {
     .map((u) => ({
       id: u.id,
       type: 'agent',
-      label: `${u.first_name} ${u.last_name}`.trim(),
+      label: formatPersonName(u),
       avatar_url: u.avatar_url
     }))
 
@@ -316,6 +259,11 @@ const handleMentionsChanged = (newMentions) => {
 const toggleMessageType = () => {
   if (props.isGenerating || !props.canSendReply || !props.canSendPrivateNote) return
   messageType.value = messageType.value === 'private_note' ? 'reply' : 'private_note'
+}
+
+const setPrivate = (isPrivate) => {
+  if (props.isGenerating) return
+  messageType.value = isPrivate ? 'private_note' : 'reply'
 }
 
 const props = defineProps({
@@ -374,25 +322,54 @@ const isWhatsAppReply = computed(
     conversationStore.current?.inbox_channel === WHATSAPP_CHANNEL &&
     messageType.value !== 'private_note'
 )
+const isEmail = computed(() => conversationStore.current?.inbox_channel === 'email')
+const showRecipientSummary = computed(
+  () => isEmail.value && messageType.value === 'reply'
+)
+const recipientsExpanded = ref(false)
+const showRecipientDetails = computed(
+  () =>
+    recipientsExpanded.value &&
+    messageType.value === 'reply' &&
+    (conversationStore.currentFromOptions.length > 1 || showCc.value || showBcc.value)
+)
+
+// A missing recipient can't be fixed without the fields, so open them by default.
+watch(
+  [showRecipientSummary, to],
+  ([showSummary, value]) => {
+    if (showSummary && !value.trim()) recipientsExpanded.value = true
+  },
+  { immediate: true }
+)
 const isCramped = useIsComposerCramped()
 const emitter = useEmitter()
 const { t } = useI18n()
 const recipientId = useId()
 const insertContent = ref(null)
 const editorRef = ref(null)
-const ccInputRef = ref(null)
-const bccInputRef = ref(null)
+const splitRecipients = (value) =>
+  value
+    .split(',')
+    .map((email) => email.trim())
+    .filter(Boolean)
 
-const showRecipientField = async (field) => {
+const expandRecipients = () => {
+  recipientsExpanded.value = true
+}
+
+const addRecipient = ({ field, email }) => {
+  const target = field === 'cc' ? cc : field === 'bcc' ? bcc : to
+  const recipients = splitRecipients(target.value)
+  if (recipients.includes(email)) return
+  target.value = [...recipients, email].join(', ')
   if (field === 'cc') showCc.value = true
-  else showBcc.value = true
-  await nextTick()
-  const input = field === 'cc' ? ccInputRef.value : bccInputRef.value
-  input?.$el?.focus()
+  if (field === 'bcc') showBcc.value = true
+  validateEmails()
 }
 
 // A hidden field must stay empty, its address would still be sent otherwise.
-const hideRecipientField = async (field) => {
+const hideRecipientField = (field) => {
   if (field === 'cc') {
     showCc.value = false
     cc.value = ''
@@ -400,12 +377,7 @@ const hideRecipientField = async (field) => {
     showBcc.value = false
     bcc.value = ''
   }
-  await nextTick()
   validateEmails()
-}
-
-const toggleFullscreen = () => {
-  emit('toggleFullscreen')
 }
 
 const enableSend = computed(() => {

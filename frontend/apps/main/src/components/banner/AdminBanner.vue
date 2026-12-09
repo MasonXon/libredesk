@@ -1,5 +1,5 @@
 <template>
-  <div class="border-b">
+  <div>
     <!-- Update notification -->
     <div
       v-if="appSettingsStore.settings['app.update']?.update?.is_new"

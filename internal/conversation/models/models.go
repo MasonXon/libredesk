@@ -143,6 +143,7 @@ type ConversationListItem struct {
 	ResolvedAt            null.Time               `db:"resolved_at" json:"resolved_at"`
 	LastResolvedAt        null.Time               `db:"last_resolved_at" json:"last_resolved_at"`
 	Subject               null.String             `db:"subject" json:"subject"`
+	CustomerMessage       null.String             `db:"customer_message" json:"customer_message"`
 	LastMessage           null.String             `db:"last_message" json:"last_message"`
 	LastMessageAt         null.Time               `db:"last_message_at" json:"last_message_at"`
 	LastMessageSender     null.String             `db:"last_message_sender" json:"last_message_sender"`

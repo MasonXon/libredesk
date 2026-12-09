@@ -1,78 +1,92 @@
 <template>
   <div class="flex h-full min-h-0 flex-col">
-    <!-- Header -->
-    <div class="flex h-14 shrink-0 items-center gap-3 border-b border-border px-3">
-      <SidebarTrigger class="cursor-pointer" />
-      <h1 class="ui-heading min-w-0 truncate" :title="title">{{ title }}</h1>
-    </div>
-
     <!-- Bulk Action Toolbar (when items selected) -->
     <ConversationBulkActionToolbar v-if="hasSelection && canBulkAct" />
 
-    <!-- Filters (hidden when bulk selecting) -->
-    <div v-else class="flex shrink-0 items-center justify-between gap-2 border-b border-border p-2">
-      <!-- Status dropdown-menu, hidden when a view is selected as views are pre-filtered -->
-      <DropdownMenu v-if="!route.params.viewID">
-        <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="sm" :class="FILTER_TRIGGER_CLASS">
-            <div class="min-w-0 truncate">
-              <span class="mr-1 tabular-nums">{{ conversationStore.conversations.total }}</span>
-              <span>{{ conversationStore.getListStatus }}</span>
-            </div>
-            <ChevronDown class="size-3.5 shrink-0 opacity-50" aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem
-            v-for="status in conversationStore.statusOptions"
-            :key="status.value"
-            @click="handleStatusChange(status)"
+    <template v-else>
+      <!-- Inbox type filters -->
+      <div
+        class="flex shrink-0 items-center gap-[5px] border-b border-border px-[9px] py-[7px]"
+        :class="hasChips ? 'min-h-[46px]' : 'min-h-[38px]'"
+      >
+        <div v-if="isLivechatList" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <button
+            v-for="chip in livechatChips"
+            :key="chip.key"
+            type="button"
+            :class="[CHIP_CLASS, chip.key === livechatChip ? CHIP_ACTIVE_CLASS : CHIP_IDLE_CLASS]"
+            :aria-pressed="chip.key === livechatChip"
+            @click="selectLivechatChip(chip)"
           >
-            {{ status.label }}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <div v-else>
-        <Button type="button" variant="ghost" size="sm" class="text-xs">
-          <span class="tabular-nums">{{ conversationStore.conversations.total }}</span>
-        </Button>
-      </div>
+            {{ chip.label }}
+          </button>
+        </div>
+        <div v-else-if="isInboxTypeRoute" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <button
+            v-for="chip in inboxChips"
+            :key="chip.type"
+            type="button"
+            :class="[CHIP_CLASS, chip.type === route.params.type ? CHIP_ACTIVE_CLASS : CHIP_IDLE_CLASS]"
+            :aria-pressed="chip.type === route.params.type"
+            @click="navigateToInboxWithSwipe(chip.type)"
+          >
+            {{ chip.label }}
+          </button>
+        </div>
 
-      <!-- Sort dropdown-menu -->
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="sm" :class="FILTER_TRIGGER_CLASS">
-            <span class="truncate" :title="conversationStore.getListSortField">{{
-              conversationStore.getListSortField
-            }}</span>
-            <ChevronDown class="size-3.5 shrink-0 opacity-50" aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem @click="handleSortChange('oldest')">
-            {{ $t('conversation.sort.oldestActivity') }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @click="handleSortChange('newest')">
-            {{ $t('conversation.sort.newestActivity') }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @click="handleSortChange('started_first')">
-            {{ $t('conversation.sort.startedFirst') }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @click="handleSortChange('started_last')">
-            {{ $t('conversation.sort.startedLast') }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @click="handleSortChange('waiting_longest')">
-            {{ $t('conversation.sort.waitingLongest') }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @click="handleSortChange('next_sla_target')">
-            {{ $t('conversation.sort.nextSLATarget') }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @click="handleSortChange('priority_first')">
-            {{ $t('conversation.sort.priorityFirst') }}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              class="grid size-[26px] shrink-0 place-items-center rounded-md text-muted-foreground transition-colors duration-140 hover:bg-surface-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :class="{ 'ml-auto': !hasChips }"
+              :aria-label="t('globals.terms.filter')"
+              :title="t('globals.terms.filter')"
+            >
+              <svg
+                class="size-[18px] shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16l-6 7v6l-4 2v-8z" />
+              </svg>
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuRadioGroup
+              :model-value="conversationStore.getListStatus"
+              @update:model-value="handleStatusChange"
+            >
+              <DropdownMenuRadioItem
+                v-for="status in conversationStore.statusOptions"
+                :key="status.label"
+                :value="status.label"
+              >
+                {{ status.label }}
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            <div class="my-1 h-px bg-border" />
+            <DropdownMenuRadioGroup
+              :model-value="conversationStore.conversations.sortField"
+              @update:model-value="handleSortChange"
+            >
+              <DropdownMenuRadioItem
+                v-for="option in SORT_OPTIONS"
+                :key="option.value"
+                :value="option.value"
+              >
+                {{ t(option.labelKey) }}
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </template>
 
     <!-- Content -->
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -96,8 +110,8 @@
 
       <div
         v-if="!hasErrored && !conversationStore.conversations.loading"
-        class="divide-y divide-border"
-        :class="{ 'border-b border-border': hasConversations }"
+        class="conv-list divide-y divide-border"
+        :class="[{ 'border-b border-border': hasConversations }, chipSwipeClass]"
       >
         <ConversationListItem
           v-for="conversation in conversationStore.conversationsList"
@@ -105,11 +119,11 @@
           :conversation="conversation"
           :currentConversation="conversationStore.current"
           :contactFullName="conversationStore.getContactFullName(conversation.uuid)"
-          class="transition-colors duration-200"
+          class="transition-colors duration-[140ms]"
         />
       </div>
 
-      <div v-if="conversationStore.conversations.loading">
+      <div v-if="conversationStore.conversations.loading" class="conv-list divide-y divide-border" :class="chipSwipeClass">
         <ConversationListItemSkeleton v-for="i in 12" :key="i" :index="i - 1" />
       </div>
 
@@ -151,23 +165,33 @@
 </template>
 
 <script setup>
-const FILTER_TRIGGER_CLASS = 'min-w-0 justify-start gap-1.5 px-2 text-xs'
+const SORT_OPTIONS = [
+  { value: 'oldest', labelKey: 'conversation.sort.oldestActivity' },
+  { value: 'newest', labelKey: 'conversation.sort.newestActivity' },
+  { value: 'started_first', labelKey: 'conversation.sort.startedFirst' },
+  { value: 'started_last', labelKey: 'conversation.sort.startedLast' },
+  { value: 'waiting_longest', labelKey: 'conversation.sort.waitingLongest' },
+  { value: 'next_sla_target', labelKey: 'conversation.sort.nextSLATarget' },
+  { value: 'priority_first', labelKey: 'conversation.sort.priorityFirst' }
+]
 
-import { computed, watch } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Inbox, MessageCircleWarning, ChevronDown, Loader2 } from 'lucide-vue-next'
+import { Inbox, MessageCircleWarning, Loader2 } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger
 } from '@shared-ui/components/ui/dropdown-menu'
-import { SidebarTrigger } from '@shared-ui/components/ui/sidebar'
 import { useConversationStore } from '@/stores/conversation'
+import { CONVERSATION_LIST_TYPE } from '@/constants/conversation'
 import { useTeamStore } from '@/stores/team'
 import { useBulkActionPermissions } from '@/composables/useBulkActionPermissions'
+import { useInboxNavigation } from '@/composables/useInboxNavigation'
 import EmptyList from '@/features/conversation/list/ConversationEmptyList.vue'
 import ConversationBulkActionToolbar from '@/features/conversation/list/ConversationBulkActionToolbar.vue'
 import ConversationListItem from '@/features/conversation/list/ConversationListItem.vue'
@@ -178,6 +202,26 @@ const teamStore = useTeamStore()
 const { canBulkAct } = useBulkActionPermissions()
 const route = useRoute()
 const { t } = useI18n()
+const { navigateToInbox } = useInboxNavigation()
+
+const swipeDirection = ref(null)
+let swipeTimer
+
+const chipSwipeClass = computed(() =>
+  swipeDirection.value ? `chip-swipe-${swipeDirection.value}` : ''
+)
+
+const navigateToInboxWithSwipe = async (type) => {
+  const order = ['all', 'assigned', 'unassigned', 'mentioned']
+  swipeDirection.value =
+    order.indexOf(type) > order.indexOf(route.params.type) ? 'right' : 'left'
+  clearTimeout(swipeTimer)
+  await navigateToInbox(type)
+  await nextTick()
+  swipeTimer = setTimeout(() => {
+    swipeDirection.value = null
+  }, 1500)
+}
 
 watch(
   () => conversationStore.conversationsList
@@ -189,18 +233,58 @@ watch(
 
 const hasSelection = computed(() => conversationStore.selectedCount > 0)
 
-const title = computed(() => {
-  const typeKey = route.meta?.typeKey?.(route)
-  if (typeKey) {
-    return t(typeKey)
-  }
-  const key = route.meta?.titleKey
-  if (!key) return ''
-  return t(key, route.meta?.titleCount || 1)
-})
+const isInboxTypeRoute = computed(() => ['inbox', 'inbox-conversation'].includes(route.name))
+const inboxChips = computed(() => [
+  { type: 'all', label: t('globals.messages.all') },
+  { type: 'assigned', label: t('conversation.myInbox') },
+  { type: 'unassigned', label: t('globals.terms.unassigned') },
+  { type: 'mentioned', label: t('conversation.mentions') }
+])
+
+const CHIP_CLASS =
+  'inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors'
+const CHIP_ACTIVE_CLASS = 'border-primary-border bg-primary-soft text-primary-hover'
+const CHIP_IDLE_CLASS =
+  'border-transparent text-muted-foreground can-hover:hover:bg-surface-2 can-hover:hover:text-ink'
+
+const isLivechatList = computed(() => String(route.name).startsWith('livechat'))
+const hasChips = computed(() => isInboxTypeRoute.value || isLivechatList.value)
+
+const livechatChip = ref('all')
+
+// Snoozed chats are paused, not finished, so ongoing covers both open categories.
+const statusFilter = (categories) => {
+  const rules = conversationStore.statuses
+    .filter((status) => categories.includes(status.category))
+    .map((status) => ({
+      model: 'conversation_statuses',
+      field: 'name',
+      operator: 'equals',
+      value: status.name
+    }))
+  return rules.length > 1 ? [{ logic: 'OR', rules }] : rules
+}
+
+const livechatChips = computed(() => [
+  { key: 'all', label: t('globals.messages.all'), filters: [] },
+  {
+    key: 'ongoing',
+    label: t('conversation.filter.ongoing'),
+    filters: statusFilter(['open', 'waiting'])
+  },
+  { key: 'ended', label: t('conversation.filter.ended'), filters: statusFilter(['resolved']) }
+])
+
+const selectLivechatChip = (chip) => {
+  if (livechatChip.value === chip.key) return
+  livechatChip.value = chip.key
+  conversationStore.setListStatus('', false)
+  conversationStore.resetConversations()
+  conversationStore.fetchConversationsList(true, CONVERSATION_LIST_TYPE.LIVECHAT, 0, chip.filters)
+}
 
 const handleStatusChange = (status) => {
-  conversationStore.setListStatus(status.label)
+  conversationStore.setListStatus(status)
 }
 
 const handleSortChange = (order) => {
@@ -214,6 +298,39 @@ const showEmpty = computed(
     !hasConversations.value &&
     !hasErrored.value &&
     !conversationStore.conversations.loading &&
-    conversationStore.conversations.initialized
+    !conversationStore.conversations.fetching
 )
 </script>
+
+<style scoped>
+.conv-list {
+  min-height: 0;
+}
+
+.conv-list.chip-swipe-left .conv-item,
+.conv-list.chip-swipe-left > :deep(.conv-item),
+.chip-swipe-left > * {
+  animation: chip-swipe-left 180ms ease-out both;
+}
+
+.chip-swipe-right > * {
+  animation: chip-swipe-right 180ms ease-out both;
+}
+
+@keyframes chip-swipe-left {
+  from { transform: translateX(16px); opacity: .45; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes chip-swipe-right {
+  from { transform: translateX(-16px); opacity: .45; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip-swipe-left > *,
+  .chip-swipe-right > * {
+    animation: none;
+  }
+}
+</style>

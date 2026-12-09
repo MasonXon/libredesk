@@ -5,7 +5,7 @@
   >
     <Avatar class="w-10 h-10 rounded-full shrink-0 mt-0.5">
       <AvatarImage :src="item.contact.avatar_url || ''" class="object-cover" />
-      <AvatarFallback>{{ initials(item.contact.first_name) }}</AvatarFallback>
+      <AvatarFallback>{{ formatPersonInitials(item.contact) || '?' }}</AvatarFallback>
     </Avatar>
 
     <div class="min-w-0 flex-1">
@@ -91,6 +91,7 @@ import { useI18n } from 'vue-i18n'
 import { Avatar, AvatarFallback, AvatarImage } from '@shared-ui/components/ui/avatar'
 import { Badge } from '@shared-ui/components/ui/badge'
 import { getRelativeTime } from '@shared-ui/utils/datetime.js'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 import PriorityMarker from '@main/features/conversation/PriorityMarker.vue'
 import { CHANNEL_ICONS } from '@main/constants/channelIcons.js'
 import HighlightedText from './HighlightedText.vue'
@@ -104,9 +105,6 @@ const props = defineProps({
 })
 
 const { t } = useI18n()
-
-const fullName = (person) => [person?.first_name, person?.last_name].filter(Boolean).join(' ')
-const initials = (name) => (name || '?').substring(0, 2).toUpperCase()
 
 const isConversation = computed(() => props.type === 'conversations')
 const conversationUUID = computed(() =>
@@ -128,7 +126,7 @@ const timestamp = computed(() =>
   isConversation.value ? props.item.last_message_at || props.item.created_at : props.item.created_at
 )
 const channelIcon = computed(() => CHANNEL_ICONS[props.item.inbox_channel] || Mail)
-const contactName = computed(() => fullName(props.item.contact))
-const senderName = computed(() => fullName(props.item.sender) || contactName.value)
-const assigneeName = computed(() => fullName(props.item.assignee))
+const contactName = computed(() => formatPersonName(props.item.contact))
+const senderName = computed(() => formatPersonName(props.item.sender) || contactName.value)
+const assigneeName = computed(() => formatPersonName(props.item.assignee))
 </script>

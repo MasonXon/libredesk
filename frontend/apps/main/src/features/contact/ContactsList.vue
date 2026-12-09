@@ -1,144 +1,143 @@
 <template>
-  <div class="min-h-full flex flex-col">
-    <!-- Main Content Area -->
-    <div class="flex flex-wrap gap-4 pb-4">
-      <div class="flex flex-wrap items-center gap-3 mb-4 w-full">
-        <!-- Search Input -->
-        <SearchInput
-          class="min-w-0 flex-1 max-w-sm"
-          v-model="searchTerm"
-          :placeholder="$t('globals.messages.searchByNameEmailOrPhone')"
-          :clear-label="$t('globals.messages.clearSearch')"
-          @update:model-value="fetchContactsDebounced"
-        />
+  <div class="flex h-full min-h-0 flex-col">
+    <div class="flex shrink-0 items-center gap-2 border-b border-border px-2.5 py-2">
+      <SearchInput
+        class="min-w-0 flex-1"
+        input-class="h-8"
+        v-model="searchTerm"
+        :placeholder="$t('globals.messages.searchByNameEmailOrPhone')"
+        :clear-label="$t('globals.messages.clearSearch')"
+        @update:model-value="fetchContactsDebounced"
+      />
 
-        <!-- Order By Popover -->
-        <Popover>
-          <PopoverTrigger as-child>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              class="size-9"
-              :aria-label="$t('globals.messages.sortBy')"
-            >
-              <ArrowDownWideNarrow size="18" class="text-muted-foreground cursor-pointer" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent class="w-[200px] p-4 flex flex-col gap-4">
-            <!-- order by field -->
-            <Select v-model="orderByField" @update:model-value="fetchContacts">
-              <SelectTrigger class="h-8 w-full">
-                <SelectValue :placeholder="orderByField" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="'users.created_at'">{{
-                  $t('globals.terms.createdAt')
-                }}</SelectItem>
-                <SelectItem :value="'users.email'">{{ $t('globals.terms.email') }}</SelectItem>
-              </SelectContent>
-            </Select>
+      <Popover>
+        <PopoverTrigger as-child>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            class="size-8 shrink-0"
+            :aria-label="$t('globals.messages.sortBy')"
+          >
+            <ArrowDownWideNarrow size="16" class="text-muted-foreground" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent class="w-[200px] p-4 flex flex-col gap-4">
+          <Select v-model="orderByField" @update:model-value="fetchContacts">
+            <SelectTrigger class="h-8 w-full">
+              <SelectValue :placeholder="orderByField" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem :value="'users.created_at'">{{
+                $t('globals.terms.createdAt')
+              }}</SelectItem>
+              <SelectItem :value="'users.email'">{{ $t('globals.terms.email') }}</SelectItem>
+            </SelectContent>
+          </Select>
 
-            <!-- order by direction -->
-            <Select v-model="orderByDirection" @update:model-value="fetchContacts">
-              <SelectTrigger class="h-8 w-full">
-                <SelectValue :placeholder="orderByDirection" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem :value="'asc'">{{ $t('globals.terms.ascending') }}</SelectItem>
-                <SelectItem :value="'desc'">{{ $t('globals.terms.descending') }}</SelectItem>
-              </SelectContent>
-            </Select>
-          </PopoverContent>
-        </Popover>
+          <Select v-model="orderByDirection" @update:model-value="fetchContacts">
+            <SelectTrigger class="h-8 w-full">
+              <SelectValue :placeholder="orderByDirection" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem :value="'asc'">{{ $t('globals.terms.ascending') }}</SelectItem>
+              <SelectItem :value="'desc'">{{ $t('globals.terms.descending') }}</SelectItem>
+            </SelectContent>
+          </Select>
+        </PopoverContent>
+      </Popover>
+    </div>
 
-        <Button
-          v-if="userStore.can('contacts:write')"
-          type="button"
-          size="sm"
-          class="flex items-center h-8 ml-auto"
-          @click="showCreateDialog = true"
+    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <template v-if="loading">
+        <div
+          v-for="i in 8"
+          :key="i"
+          class="flex items-center gap-2.5 border-b border-border px-3 py-2.5 last:border-b-0"
         >
-          {{ $t('contact.new') }}
-        </Button>
-      </div>
-
-      <!-- Loading State -->
-      <div v-if="loading" class="flex flex-col gap-4 w-full">
-        <Card v-for="i in perPage" :key="i" class="p-4 flex-shrink-0">
-          <div class="flex items-center gap-4">
-            <Skeleton class="h-10 w-10 rounded-full" />
-            <div class="space-y-2">
-              <Skeleton class="h-3 w-[160px]" />
-              <Skeleton class="h-3 w-[140px]" />
-            </div>
+          <Skeleton class="size-8 shrink-0 rounded-full" />
+          <div class="min-w-0 flex-1 space-y-1.5">
+            <Skeleton class="h-3 w-2/3" />
+            <Skeleton class="h-3 w-1/2" />
           </div>
-        </Card>
-      </div>
+        </div>
+      </template>
 
-      <!-- Loaded State -->
-      <template v-else>
+      <template v-else-if="contacts.length">
         <router-link
           v-for="contact in contacts"
           :key="contact.id"
           :to="{ name: 'contact-detail', params: { id: contact.id } }"
-          class="block w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class="flex items-center gap-2.5 border-b border-border px-3 py-2.5 transition-colors last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          :class="
+            contact.id === activeContactId
+              ? 'bg-primary-soft'
+              : 'can-hover:hover:bg-surface-2'
+          "
         >
-          <Card class="p-4 w-full transition-colors duration-150 hover:bg-accent/50">
-            <div class="flex items-center gap-4">
-              <Avatar class="h-10 w-10 border">
-                <AvatarImage :src="contact.avatar_url || ''" />
-                <AvatarFallback class="text-sm font-medium">
-                  {{ getInitials(contact.first_name, contact.last_name) }}
-                </AvatarFallback>
-              </Avatar>
+          <Avatar class="size-8 shrink-0 border">
+            <AvatarImage :src="contact.avatar_url || ''" />
+            <AvatarFallback class="text-[11px] font-medium">
+              {{ formatPersonInitials(contact) }}
+            </AvatarFallback>
+          </Avatar>
 
-              <div class="space-y-1 overflow-hidden flex-1">
-                <div class="flex items-center gap-2">
-                  <h4 class="ui-subheading truncate">
-                    {{ contact.first_name }} {{ contact.last_name }}
-                  </h4>
-                  <Badge v-if="contact.type" variant="secondary" class="text-xs px-1.5 py-0">
-                    {{
-                      contact.type === 'visitor'
-                        ? $t('contact.type.visitor')
-                        : $t('contact.type.contact')
-                    }}
-                  </Badge>
-                </div>
-                <p class="text-xs text-muted-foreground truncate">
-                  {{ contact.email }}
-                </p>
-                <div
-                  v-if="contact.external_user_id"
-                  class="flex items-center gap-1 text-xs text-muted-foreground"
-                >
-                  <IdCardIcon size="12" class="flex-shrink-0" />
-                  <span class="truncate">{{ contact.external_user_id }}</span>
-                </div>
-              </div>
-            </div>
-          </Card>
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-[13px] font-semibold text-ink">
+              {{ formatPersonName(contact) }}
+            </p>
+            <p class="truncate text-xs text-muted-foreground">{{ contact.email }}</p>
+          </div>
+
+          <ChevronRight class="size-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
         </router-link>
-        <div v-if="contacts.length === 0" class="flex items-center justify-center w-full h-32">
-          <p class="text-lg text-muted-foreground">{{ $t('contact.noContactsFound') }}</p>
-        </div>
       </template>
+
+      <div v-else class="flex h-full min-h-40 flex-col items-center justify-center gap-1 px-6 text-center">
+        <p class="text-sm text-muted-foreground">{{ $t('contact.noContactsFound') }}</p>
+      </div>
     </div>
 
-    <PaginationBar v-model:page="page" v-model:per-page="perPage" :total-pages="totalPages" />
+    <div
+      v-if="totalPages > 1"
+      class="flex shrink-0 items-center justify-between border-t border-border px-3 py-1.5"
+    >
+      <span class="text-xs tabular-nums text-muted-foreground">{{ page }} / {{ totalPages }}</span>
+      <div class="flex items-center gap-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          class="size-7"
+          :disabled="page <= 1"
+          :aria-label="$t('globals.messages.previousPage')"
+          @click="page -= 1"
+        >
+          <ChevronLeft class="size-4" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          class="size-7"
+          :disabled="page >= totalPages"
+          :aria-label="$t('globals.messages.nextPage')"
+          @click="page += 1"
+        >
+          <ChevronRight class="size-4" />
+        </Button>
+      </div>
+    </div>
   </div>
 
   <CreateContactDialog v-model:open="showCreateDialog" @created="onContactCreated" />
 </template>
 
 <script setup>
-import { ref, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { Card } from '@shared-ui/components/ui/card'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Skeleton } from '@shared-ui/components/ui/skeleton'
 import { Avatar, AvatarImage, AvatarFallback } from '@shared-ui/components/ui/avatar'
-import { Badge } from '@shared-ui/components/ui/badge'
 import {
   Select,
   SelectContent,
@@ -148,15 +147,14 @@ import {
 } from '@shared-ui/components/ui/select'
 import SearchInput from '@shared-ui/components/SearchInput.vue'
 import { Button } from '@shared-ui/components/ui/button'
-import { ArrowDownWideNarrow, IdCardIcon } from 'lucide-vue-next'
+import { ArrowDownWideNarrow, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { Popover, PopoverContent, PopoverTrigger } from '@shared-ui/components/ui/popover'
 import { useDebounceFn } from '@vueuse/core'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { useEmitter } from '@main/composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import PaginationBar from '@main/components/pagination/PaginationBar.vue'
+import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 import CreateContactDialog from './CreateContactDialog.vue'
-import { useUserStore } from '@main/stores/user'
 import api from '@main/api'
 
 const contacts = ref([])
@@ -167,12 +165,19 @@ const totalPages = ref(0)
 const searchTerm = ref('')
 const orderByField = ref('users.created_at')
 const orderByDirection = ref('desc')
-const total = ref(0)
 const showCreateDialog = ref(false)
 const emitter = useEmitter()
 const router = useRouter()
-const userStore = useUserStore()
+const route = useRoute()
 let fetchRequestId = 0
+
+const activeContactId = computed(() => Number(route.params.id) || null)
+
+const openCreateDialog = () => {
+  showCreateDialog.value = true
+}
+
+defineExpose({ openCreateDialog })
 
 const fetchContactsDebounced = useDebounceFn(() => {
   if (page.value === 1) {
@@ -186,7 +191,7 @@ const fetchContacts = async () => {
   const requestId = ++fetchRequestId
   loading.value = true
   let filterJSON = ''
-  if (searchTerm.value && searchTerm.value.length >= 3) {
+  if (searchTerm.value) {
     filterJSON = JSON.stringify({
       logic: 'OR',
       rules: ['email', 'phone_number', 'full_name'].map((field) => ({
@@ -208,7 +213,6 @@ const fetchContacts = async () => {
     if (requestId !== fetchRequestId) return
     contacts.value = response.data.data.results
     totalPages.value = response.data.data.total_pages
-    total.value = response.data.data.total
   } catch (error) {
     if (requestId !== fetchRequestId) return
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
@@ -220,11 +224,8 @@ const fetchContacts = async () => {
   }
 }
 
-const getInitials = (firstName, lastName) => {
-  return `${firstName?.[0] || ''}${lastName?.[0] || ''}`.toUpperCase()
-}
-
 const onContactCreated = (contact) => {
+  showCreateDialog.value = false
   router.push({ name: 'contact-detail', params: { id: contact.id } })
 }
 

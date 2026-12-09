@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-col relative h-full">
     <div ref="threadEl" class="flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]" @scroll="handleScroll">
-      <div ref="contentEl" class="min-h-full px-4 pb-10 relative">
+      <div ref="contentEl" class="relative min-h-full px-3 py-2.5">
         <MessagesSkeleton :count="10" v-if="conversationStore.messages.loading" />
 
         <TransitionGroup
@@ -14,14 +14,14 @@
             v-for="row in messageRows"
             :key="row.message.render_key || row.message.uuid"
             :data-message-uuid="row.message.uuid"
-            :class="[row.spacingClass, { 'my-2': row.message.type === 'activity' }]"
+            :class="row.spacingClass"
           >
             <DaySeparator
               v-if="row.showDaySeparator"
               :date="row.message.created_at"
-              class="mb-4"
+              class="mb-2.5"
             />
-            <div v-if="!row.message.private && row.message.type !== 'activity'">
+            <div v-if="!row.message.private">
               <MessageBubble
                 :message="row.message"
                 :direction="row.message.type"
@@ -29,7 +29,7 @@
                 :group-with-next="row.groupWithNext"
               />
             </div>
-            <div v-else-if="row.message.type === 'outgoing' && row.message.private">
+            <div v-else-if="row.message.type === 'outgoing'">
               <MessageBubble
                 :message="row.message"
                 direction="outgoing"
@@ -37,16 +37,13 @@
                 :group-with-next="row.groupWithNext"
               />
             </div>
-            <div v-else-if="row.message.type === 'activity'">
-              <ActivityMessageBubble :message="row.message" />
-            </div>
           </div>
         </TransitionGroup>
         <div ref="readMarkerEl" class="h-px" />
       </div>
 
       <!-- Typing indicator -->
-      <div v-if="conversationStore.conversation.isTyping" class="px-4 pb-4">
+      <div v-if="conversationStore.conversation.isTyping" class="px-3 pb-3">
         <TypingIndicator />
       </div>
     </div>
@@ -82,7 +79,6 @@ import { useRoute } from 'vue-router'
 import { useElementSize } from '@vueuse/core'
 import { useConversationRead } from '@main/composables/useConversationRead'
 import MessageBubble from './MessageBubble.vue'
-import ActivityMessageBubble from './ActivityMessageBubble.vue'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUserStore } from '@main/stores/user'
 import { Loader2 } from 'lucide-vue-next'
@@ -283,8 +279,8 @@ const canGroup = (a, b) => {
 }
 
 const getSpacingClass = (index, groupWithPrev) => {
-  if (index === 0) return 'pt-4'
-  return groupWithPrev ? 'mt-1' : 'mt-4'
+  if (index === 0) return 'pt-2.5'
+  return groupWithPrev ? 'mt-1' : 'mt-2.5'
 }
 
 const loadMore = async () => {
@@ -338,7 +334,9 @@ const fillShortThread = () => {
 watch([threadHeight, readReady], fillShortThread, { flush: 'post' })
 
 const messageRows = computed(() => {
-  const messages = conversationStore.conversationMessages
+  const messages = conversationStore.conversationMessages.filter(
+    (message) => message.type !== 'activity'
+  )
   return messages.map((message, index) => {
     const groupWithPrev = canGroup(messages[index - 1], message)
     const groupWithNext = canGroup(message, messages[index + 1])
@@ -347,8 +345,9 @@ const messageRows = computed(() => {
       groupWithPrev,
       groupWithNext,
       spacingClass: getSpacingClass(index, groupWithPrev),
+      // Only mark where a later day's messages begin, never above the first group.
       showDaySeparator:
-        index === 0 ||
+        index > 0 &&
         !isSameDay(new Date(messages[index - 1].created_at), new Date(message.created_at))
     }
   })

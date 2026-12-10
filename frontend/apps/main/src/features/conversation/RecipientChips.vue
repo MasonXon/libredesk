@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+  <div class="flex min-w-0 flex-wrap items-center gap-1">
     <span v-for="email in recipients" :key="email" :class="CHIP_CLASS">
       {{ email }}
       <button

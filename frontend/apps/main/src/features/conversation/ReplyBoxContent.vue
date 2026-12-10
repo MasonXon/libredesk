@@ -7,13 +7,11 @@
       class="flex items-center gap-2"
       :class="isFullscreen ? 'border-b border-border pb-3' : 'mb-2'"
     >
-      <div class="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span class="shrink-0">{{ $t('globals.terms.to') }}</span>
-        <template v-if="recipientsExpanded">
-          <RecipientChips v-model="to" @change="validateEmails">
-            <RecipientPicker field="to" @select="addRecipient" />
-          </RecipientChips>
-        </template>
+        <RecipientChips v-if="recipientsExpanded" v-model="to" @change="validateEmails">
+          <RecipientPicker field="to" @select="addRecipient" />
+        </RecipientChips>
         <button
           v-else
           type="button"
@@ -24,10 +22,18 @@
           <span class="truncate font-mono">{{ to || $t('replyBox.emailAddresess') }}</span>
           <ChevronDown class="size-3.5 shrink-0" />
         </button>
+        <span v-if="recipientsExpanded && showCc" class="shrink-0">{{ $t('replyBox.cc') }}</span>
+        <RecipientChips v-if="recipientsExpanded && showCc" v-model="cc" @change="validateEmails">
+          <RecipientPicker field="cc" @select="addRecipient" />
+        </RecipientChips>
+        <span v-if="recipientsExpanded && showBcc" class="shrink-0">{{ $t('replyBox.bcc') }}</span>
+        <RecipientChips v-if="recipientsExpanded && showBcc" v-model="bcc" @change="validateEmails">
+          <RecipientPicker field="bcc" @select="addRecipient" />
+        </RecipientChips>
       </div>
     </div>
 
-    <!-- To, CC, and BCC fields -->
+    <!-- From field and email errors -->
     <div v-if="conversationStore.current.inbox_channel === 'email'">
       <div
         :class="['grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-3', isFullscreen ? 'border-b border-border p-4' : 'mb-3']"
@@ -44,42 +50,6 @@
                 </SelectItem>
               </SelectContent>
             </Select>
-          </div>
-        </div>
-        <div v-if="showCc" :class="RECIPIENT_ROW_CLASS">
-          <label :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.cc') }}</label>
-          <div class="flex min-w-0 items-center gap-2">
-            <RecipientChips v-model="cc" @change="validateEmails">
-              <RecipientPicker field="cc" @select="addRecipient" />
-            </RecipientChips>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              :class="RECIPIENT_TOGGLE_CLASS"
-              :aria-label="t('replyBox.removeCC')"
-              @click="hideRecipientField('cc')"
-            >
-              <X class="w-4 h-4" />
-            </Button>
-          </div>
-        </div>
-        <div v-if="showBcc" :class="RECIPIENT_ROW_CLASS">
-          <label :class="RECIPIENT_LABEL_CLASS">{{ $t('replyBox.bcc') }}</label>
-          <div class="flex min-w-0 items-center gap-2">
-            <RecipientChips v-model="bcc" @change="validateEmails">
-              <RecipientPicker field="bcc" @select="addRecipient" />
-            </RecipientChips>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              :class="RECIPIENT_TOGGLE_CLASS"
-              :aria-label="t('replyBox.removeBCC')"
-              @click="hideRecipientField('bcc')"
-            >
-              <X class="w-4 h-4" />
-            </Button>
           </div>
         </div>
       </div>
@@ -161,13 +131,12 @@ const RECIPIENT_ROW_CLASS = 'col-span-2 grid grid-cols-subgrid items-center gap-
 const RECIPIENT_LABEL_CLASS = 'whitespace-nowrap text-right text-sm text-muted-foreground'
 const RECIPIENT_INPUT_CLASS =
   'min-h-7 min-w-0 flex-1 border-input bg-card px-2 py-1 text-xs shadow-none focus-visible:ring-1 focus-visible:ring-ring'
-const RECIPIENT_TOGGLE_CLASS = 'shrink-0 px-2 text-muted-foreground'
 
 import { ref, computed, nextTick, watch, useId } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
-import { ChevronDown, X } from 'lucide-vue-next'
+import { ChevronDown } from 'lucide-vue-next'
 import Editor from '@main/components/editor/ConversationEditor.vue'
 import { hasInlineImage, hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
 import { useConversationStore } from '@main/stores/conversation'
@@ -175,7 +144,6 @@ import { WHATSAPP_CHANNEL } from '@main/features/conversation/whatsappTemplate'
 import { useIsComposerCramped } from '@main/composables/useIsComposerCramped'
 import RecipientChips from '@/features/conversation/RecipientChips.vue'
 import RecipientPicker from '@/features/conversation/RecipientPicker.vue'
-import { Button } from '@shared-ui/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@shared-ui/components/ui/select'
 import { useEmitter } from '@main/composables/useEmitter'
 import ReplyBoxAttachmentPreview from '@/features/conversation/message/attachment/ReplyBoxAttachmentPreview.vue'
@@ -331,7 +299,7 @@ const showRecipientDetails = computed(
   () =>
     recipientsExpanded.value &&
     messageType.value === 'reply' &&
-    (conversationStore.currentFromOptions.length > 1 || showCc.value || showBcc.value)
+    conversationStore.currentFromOptions.length > 1
 )
 
 // A missing recipient can't be fixed without the fields, so open them by default.
@@ -368,17 +336,10 @@ const addRecipient = ({ field, email }) => {
   validateEmails()
 }
 
-// A hidden field must stay empty, its address would still be sent otherwise.
-const hideRecipientField = (field) => {
-  if (field === 'cc') {
-    showCc.value = false
-    cc.value = ''
-  } else {
-    showBcc.value = false
-    bcc.value = ''
-  }
-  validateEmails()
-}
+watch([cc, bcc], ([ccValue, bccValue]) => {
+  if (showCc.value && !ccValue.trim()) showCc.value = false
+  if (showBcc.value && !bccValue.trim()) showBcc.value = false
+})
 
 const enableSend = computed(() => {
   const html = htmlContent.value

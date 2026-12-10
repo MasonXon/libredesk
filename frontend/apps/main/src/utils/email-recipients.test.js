@@ -159,6 +159,22 @@ describe('computeRecipientsFromMessage', () => {
             const result = computeRecipientsFromMessage(message, contactEmail, inboxEmail)
             expect(result.to).toEqual([contactEmail])
         })
+
+        test('does not duplicate the incoming sender into cc', () => {
+            const message = {
+                type: 'incoming',
+                meta: {
+                    from: ['customer@example.com'],
+                    to: [
+                        'Customer+conv-12345678-1234-4123-8123-123456789012@Example.com',
+                        'other@example.com'
+                    ]
+                }
+            }
+            const result = computeRecipientsFromMessage(message, contactEmail, inboxEmail)
+            expect(result.to).toEqual(['customer@example.com'])
+            expect(result.cc).toEqual(['other@example.com'])
+        })
     })
 
     describe('outgoing message handling', () => {

@@ -46,6 +46,7 @@ import (
 	notificationchannels "github.com/abhinavxd/libredesk/internal/notification/channels"
 	emailnotifier "github.com/abhinavxd/libredesk/internal/notification/providers/email"
 	"github.com/abhinavxd/libredesk/internal/oidc"
+	"github.com/abhinavxd/libredesk/internal/portalform"
 	"github.com/abhinavxd/libredesk/internal/ratelimit"
 	"github.com/abhinavxd/libredesk/internal/report"
 	"github.com/abhinavxd/libredesk/internal/role"
@@ -84,16 +85,26 @@ import (
 
 // constants holds the app constants.
 type constants struct {
-	AppBaseURL                  string
-	FaviconURL                  string
-	LogoURL                     string
-	SiteName                    string
-	BrandName                   string
-	EmailFooter                 string
-	LoginFooter                 string
-	UploadProvider              string
-	AllowedUploadFileExtensions []string
-	MaxFileUploadSizeMB         int
+	AppBaseURL                   string
+	FaviconURL                   string
+	LogoURL                      string
+	SiteName                     string
+	BrandName                    string
+	EmailFooter                  string
+	LoginFooter                  string
+	UploadProvider               string
+	AllowedUploadFileExtensions  []string
+	MaxFileUploadSizeMB          int
+	PortalEnabled                bool
+	PortalInboxID                int
+	PortalHelpCenterID           int
+	PortalTicketsFromArticleOnly bool
+	PortalFormID                 int
+	PortalMaxAttachments         int
+	PortalMaxAttachmentSizeMB    int
+	PortalStatusInProgress       string
+	PortalStatusAwaitingReply    string
+	PortalStatusResolved         string
 }
 
 // brandTokens are the upstream brand names that are swapped for the configured
@@ -230,16 +241,26 @@ func initConstants() *constants {
 	siteName := ko.String("app.site_name")
 
 	return &constants{
-		AppBaseURL:                  ko.String("app.root_url"),
-		FaviconURL:                  ko.String("app.favicon_url"),
-		LogoURL:                     ko.String("app.logo_url"),
-		SiteName:                    siteName,
-		BrandName:                   cmp.Or(ko.String("app.brand_name"), siteName, "libredesk"),
-		EmailFooter:                 ko.String("app.email_footer"),
-		LoginFooter:                 ko.String("app.login_footer"),
-		UploadProvider:              ko.MustString("upload.provider"),
-		AllowedUploadFileExtensions: ko.Strings("app.allowed_file_upload_extensions"),
-		MaxFileUploadSizeMB:         ko.Int("app.max_file_upload_size"),
+		AppBaseURL:                   ko.String("app.root_url"),
+		FaviconURL:                   ko.String("app.favicon_url"),
+		LogoURL:                      ko.String("app.logo_url"),
+		SiteName:                     siteName,
+		BrandName:                    cmp.Or(ko.String("app.brand_name"), siteName, "libredesk"),
+		EmailFooter:                  ko.String("app.email_footer"),
+		LoginFooter:                  ko.String("app.login_footer"),
+		UploadProvider:               ko.MustString("upload.provider"),
+		AllowedUploadFileExtensions:  ko.Strings("app.allowed_file_upload_extensions"),
+		MaxFileUploadSizeMB:          ko.Int("app.max_file_upload_size"),
+		PortalEnabled:                ko.Bool("portal.enabled"),
+		PortalInboxID:                ko.Int("portal.inbox_id"),
+		PortalHelpCenterID:           ko.Int("portal.help_center_id"),
+		PortalTicketsFromArticleOnly: ko.Bool("portal.tickets_from_article_only"),
+		PortalFormID:                 ko.Int("portal.form_id"),
+		PortalMaxAttachments:         ko.Int("portal.max_attachments"),
+		PortalMaxAttachmentSizeMB:    ko.Int("portal.max_attachment_size_mb"),
+		PortalStatusInProgress:       ko.String("portal.status_in_progress"),
+		PortalStatusAwaitingReply:    ko.String("portal.status_awaiting_reply"),
+		PortalStatusResolved:         ko.String("portal.status_resolved"),
 	}
 }
 
@@ -482,6 +503,18 @@ func initCSAT(db *sqlx.DB, i18n *i18n.I18n) *csat.Manager {
 	return m
 }
 
+func initPortalForm(db *sqlx.DB, i18n *i18n.I18n) *portalform.Manager {
+	m, err := portalform.New(portalform.Opts{
+		DB:   db,
+		Lo:   initLogger("portal_form"),
+		I18n: i18n,
+	})
+	if err != nil {
+		log.Fatalf("error initializing portal form manager: %v", err)
+	}
+	return m
+}
+
 // initWS inits websocket hub.
 func initWS(user *user.Manager) *ws.Hub {
 	return ws.NewHub(initLogger("ws"), user)
@@ -590,6 +623,9 @@ func getTmplFuncs(consts *constants, i18n *i18n.I18n, fs stuffbin.FileSystem) te
 
 // reloadSettings reloads the settings from the database into the Koanf instance.
 func reloadSettings(app *App) error {
+	app.settingsReloadMu.Lock()
+	defer app.settingsReloadMu.Unlock()
+
 	app.lo.Info("reloading settings")
 	j, err := app.setting.GetAllJSON()
 	if err != nil {
@@ -642,6 +678,7 @@ func parseWebTemplates(funcMap template.FuncMap, fs stuffbin.FileSystem) (*templ
 	for _, pattern := range []string{
 		"/static/public/web-templates/*.html",
 		"/static/public/web-templates/help/*/*.html",
+		"/static/public/web-templates/portal/*.html",
 	} {
 		p, err := fs.Glob(pattern)
 		if err != nil {
@@ -1538,6 +1575,8 @@ func initRateLimit(redisClient *redis.Client, clientIPHeader string) *ratelimit.
 		{"public", 100},
 		{"media", 300},
 		{"integration_webhook", 300},
+		{"portal", 120},
+		{"portal_auth", 10},
 	}
 
 	for _, d := range defaults {
@@ -1546,10 +1585,10 @@ func initRateLimit(redisClient *redis.Client, clientIPHeader string) *ratelimit.
 
 		cfgKey := "rate_limit." + d.Name
 		if ko.Exists(cfgKey) {
-			var cfg struct {
+			cfg := struct {
 				Enabled           bool `toml:"enabled"`
 				RequestsPerMinute int  `toml:"requests_per_minute"`
-			}
+			}{Enabled: true}
 			ko.UnmarshalWithConf(cfgKey, &cfg, koanf.UnmarshalConf{Tag: "toml"})
 			enabled = cfg.Enabled
 			if cfg.RequestsPerMinute > 0 {

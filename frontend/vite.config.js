@@ -88,6 +88,10 @@ export default defineConfig(({ mode, command }) => {
           changeOrigin: true,
           agent: proxyAgent,
         },
+        '/portal': {
+          target: apiTarget,
+          changeOrigin: false,
+        },
         '/widget.js': {
           target: apiTarget,
           changeOrigin: true,

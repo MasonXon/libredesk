@@ -1897,6 +1897,7 @@
   "notification.type.slaResolutionBreach": "Resolution SLA breached",
   "notification.type.slaResolutionWarning": "Resolution SLA breach warning",
   "notification.greeting": "Hi",
+  "notification.greetingLine": "Hi {name},",
   "notification.subject.assigned": "New conversation assigned to you",
   "notification.subject.mentioned": "{author} mentioned you in conversation #{reference}",
   "notification.subject.newReply": "New reply on conversation #{reference}",

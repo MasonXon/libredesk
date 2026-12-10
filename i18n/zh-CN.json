@@ -1893,6 +1893,7 @@
   "notification.type.slaResolutionBreach": "解决 SLA 已超时",
   "notification.type.slaResolutionWarning": "解决 SLA 即将超时",
   "notification.greeting": "你好",
+  "notification.greetingLine": "你好，{name}：",
   "notification.subject.assigned": "有新会话分配给你",
   "notification.subject.mentioned": "{author} 在会话 #{reference} 中提到了你",
   "notification.subject.newReply": "会话 #{reference} 有新回复",

@@ -568,7 +568,8 @@ func getTmplFuncs(consts *constants, i18n *i18n.I18n, fs stuffbin.FileSystem) te
 		"L": func() any {
 			return i18n
 		},
-		"T": tmpl.TranslationFunc(i18n),
+		"T":          tmpl.TranslationFunc(i18n),
+		"PersonName": tmpl.FormatPersonName,
 		"Lang": func() string {
 			return i18n.Code()
 		},

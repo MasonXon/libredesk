@@ -7,47 +7,19 @@
       ref="cardRef"
     >
       <CardContent class="p-6 space-y-5">
+        <img
+          v-if="logoUrl && !logoFailed"
+          :src="logoUrl"
+          alt=""
+          class="h-6 w-auto max-w-[110px] object-contain"
+          @error="logoFailed = true"
+        />
+
         <div class="space-y-3 text-center">
-          <div class="flex items-center justify-center gap-2">
-            <img
-              v-if="logoUrl"
-              :src="logoUrl"
-              :alt="brandName"
-              class="h-8 w-auto max-w-[120px] object-contain"
-            />
-            <span class="text-[20px] font-semibold tracking-tight text-ink">
-              {{ brandName }}
-            </span>
-          </div>
+          <span v-if="siteName" class="block text-[20px] font-semibold tracking-tight text-ink">
+            {{ siteName }}
+          </span>
           <p class="text-sm text-muted-foreground">{{ t('auth.signIn') }}</p>
-        </div>
-
-        <div v-if="enabledOIDCProviders.length" class="space-y-3">
-          <Button
-            v-for="oidcProvider in enabledOIDCProviders"
-            :key="oidcProvider.id"
-            variant="outline"
-            type="button"
-            @click="redirectToOIDC(oidcProvider)"
-            class="w-full"
-          >
-            <img
-              :src="oidcProvider.logo_url"
-              :alt="oidcProvider.name"
-              width="20"
-              v-if="oidcProvider.logo_url"
-            />
-            {{ oidcProvider.name }}
-          </Button>
-
-          <div v-if="localLoginEnabled" class="relative">
-            <div class="absolute inset-0 flex items-center">
-              <span class="w-full border-t border-border"></span>
-            </div>
-            <div class="relative flex justify-center text-xs uppercase">
-              <span class="px-2 text-muted-foreground bg-card">{{ t('auth.orContinueWith') }}</span>
-            </div>
-          </div>
         </div>
 
         <form v-if="localLoginEnabled" @submit.prevent="loginAction" class="space-y-3">
@@ -120,13 +92,41 @@
           :border="true"
           class="w-full bg-destructive/10 text-destructive border-destructive/20 p-3 rounded-md text-sm"
         />
+
+        <div v-if="enabledOIDCProviders.length" class="space-y-3">
+          <div v-if="localLoginEnabled" class="relative">
+            <div class="absolute inset-0 flex items-center">
+              <span class="w-full border-t border-border"></span>
+            </div>
+            <div class="relative flex justify-center text-xs uppercase">
+              <span class="px-2 text-muted-foreground bg-card">{{ t('auth.orContinueWith') }}</span>
+            </div>
+          </div>
+
+          <Button
+            v-for="oidcProvider in enabledOIDCProviders"
+            :key="oidcProvider.id"
+            variant="outline"
+            type="button"
+            @click="redirectToOIDC(oidcProvider)"
+            class="w-full"
+          >
+            <img
+              :src="oidcProvider.logo_url"
+              :alt="oidcProvider.name"
+              width="20"
+              v-if="oidcProvider.logo_url"
+            />
+            {{ oidcProvider.name }}
+          </Button>
+        </div>
       </CardContent>
     </Card>
   </AuthLayout>
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import api from '@main/api'
@@ -162,7 +162,17 @@ const loginForm = ref({
 const oidcProviders = ref([])
 const appSettingsStore = useAppSettingsStore()
 const brandName = computed(() => resolveBrandName(appSettingsStore.public_config))
+// The login title shows the site name so it stays distinct from the logo,
+// which usually already carries the brand name.
+const siteName = computed(
+  () => appSettingsStore.public_config?.['app.site_name'] || brandName.value
+)
 const logoUrl = computed(() => appSettingsStore.public_config?.['app.logo_url'] || '')
+// Hide the logo instead of showing the browser's broken-image icon.
+const logoFailed = ref(false)
+watch(logoUrl, () => {
+  logoFailed.value = false
+})
 
 // Demo build has the credentials prefilled.
 const isDemoBuild = import.meta.env.VITE_DEMO_BUILD === 'true'

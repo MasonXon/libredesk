@@ -8,7 +8,8 @@ export const SECTIONS = {
   GOTO: 'goto',
   ACCOUNT: 'account',
   CONTACT_RESULTS: 'contact-results',
-  CONVERSATION_RESULTS: 'conversation-results'
+  CONVERSATION_RESULTS: 'conversation-results',
+  MESSAGE_RESULTS: 'message-results'
 }
 
 // Contextual sections come first, global ones last.
@@ -22,7 +23,8 @@ export const SECTION_ORDER = [
   SECTIONS.GOTO,
   SECTIONS.ACCOUNT,
   SECTIONS.CONTACT_RESULTS,
-  SECTIONS.CONVERSATION_RESULTS
+  SECTIONS.CONVERSATION_RESULTS,
+  SECTIONS.MESSAGE_RESULTS
 ]
 
 export const SECTION_LABEL_KEYS = {
@@ -35,11 +37,13 @@ export const SECTION_LABEL_KEYS = {
   [SECTIONS.GOTO]: 'command.section.goTo',
   [SECTIONS.ACCOUNT]: 'globals.terms.account',
   [SECTIONS.CONTACT_RESULTS]: 'globals.terms.contact',
-  [SECTIONS.CONVERSATION_RESULTS]: 'globals.terms.conversation'
+  [SECTIONS.CONVERSATION_RESULTS]: 'globals.terms.conversation',
+  [SECTIONS.MESSAGE_RESULTS]: 'globals.terms.message'
 }
 
 export const SECTION_LABEL_PLURAL = new Set([
   SECTIONS.ACTIONS,
   SECTIONS.CONTACT_RESULTS,
-  SECTIONS.CONVERSATION_RESULTS
+  SECTIONS.CONVERSATION_RESULTS,
+  SECTIONS.MESSAGE_RESULTS
 ])

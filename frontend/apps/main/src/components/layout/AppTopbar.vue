@@ -6,17 +6,18 @@
       <img
         v-if="logoUrl"
         :src="logoUrl"
-        alt=""
-        class="size-7 shrink-0 rounded-[7px] object-cover"
+        :alt="brandName"
+        class="h-7 w-auto max-w-[160px] shrink-0 object-contain md:max-w-[200px]"
       />
-      <span
-        v-else
-        class="grid size-7 shrink-0 place-items-center rounded-[7px] bg-primary font-mono text-[13px] font-medium text-primary-foreground"
-        aria-hidden="true"
-      >
-        {{ brandInitials }}
-      </span>
-      <span class="truncate text-[15px] font-bold tracking-tight text-ink">{{ brandName }}</span>
+      <template v-else>
+        <span
+          class="grid size-7 shrink-0 place-items-center rounded-[7px] bg-primary font-mono text-[13px] font-medium text-primary-foreground"
+          aria-hidden="true"
+        >
+          {{ brandInitials }}
+        </span>
+        <span class="truncate text-[15px] font-bold tracking-tight text-ink">{{ brandName }}</span>
+      </template>
     </router-link>
 
     <span v-if="workspaceName" class="hidden h-[22px] w-px bg-border md:block" aria-hidden="true" />

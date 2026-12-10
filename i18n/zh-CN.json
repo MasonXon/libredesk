@@ -315,7 +315,7 @@
   "admin.general.allowedFileUploadExtensions.description": "使用 `*` 允许所有文件类型。例如：`jpg, png, pdf`",
   "admin.general.blockAssignAwayReassigning": "禁止将对话分配给暂离的客服，并禁止重新分配",
   "admin.general.blockAssignAwayReassigning.description": "仅标记为暂离的客服仍可被分配对话。",
-  "admin.general.brandName.description": "显示在对外邮件、登录页和页脚中，留空则使用站点名称。",
+  "admin.general.brandName.description": "显示在对外邮件、登录页和页脚中，留空则使用站点名称。设置 Logo 后，顶栏只显示 Logo。",
   "admin.general.checkUpdates": "检查更新",
   "admin.general.checkUpdates.description": "定期检查新版本，并在有新版本时向管理员显示更新提示。",
   "admin.general.businessHours.placeholder": "选择工作时间",

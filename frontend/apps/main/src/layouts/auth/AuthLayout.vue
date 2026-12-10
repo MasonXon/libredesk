@@ -7,7 +7,11 @@
         </div>
       </main>
       <footer class="flex flex-col items-center gap-2 px-4 pb-6">
-        <PoweredBy v-if="loginFooter.show" :brand-name="brandName" :label="loginFooter.text" :href="loginFooter.url" />
+        <div
+          v-if="loginFooter"
+          class="text-center text-xs font-normal text-muted-foreground [&_a]:no-underline"
+          v-html="loginFooter"
+        />
         <LegalLinks />
       </footer>
     </div>
@@ -17,21 +21,10 @@
 <script setup>
 import { computed } from 'vue'
 import { useAppSettingsStore } from '@/stores/appSettings'
-import PoweredBy from '@shared-ui/components/PoweredBy.vue'
 import LegalLinks from '@shared-ui/components/LegalLinks.vue'
 
 const appSettingsStore = useAppSettingsStore()
-const brandName = computed(
-  () =>
-    appSettingsStore.public_config?.['app.brand_name'] ||
-    appSettingsStore.public_config?.['app.site_name'] ||
-    ''
-)
-const loginFooter = computed(() => ({
-  show: appSettingsStore.public_config?.['app.login_footer_show'] !== false,
-  text: appSettingsStore.public_config?.['app.login_footer_text'] || '',
-  url: appSettingsStore.public_config?.['app.login_footer_url'] || ''
-}))
+const loginFooter = computed(() => appSettingsStore.public_config?.['app.login_footer'] || '')
 </script>
 
 <style scoped>

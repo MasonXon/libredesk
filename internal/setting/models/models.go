@@ -3,9 +3,7 @@ package models
 type General struct {
 	SiteName                    string   `json:"app.site_name"`
 	BrandName                   string   `json:"app.brand_name"`
-	LoginFooterShow             bool     `json:"app.login_footer_show"`
-	LoginFooterText             string   `json:"app.login_footer_text"`
-	LoginFooterURL              string   `json:"app.login_footer_url"`
+	LoginFooter                 string   `json:"app.login_footer"`
 	EmailFooter                 string   `json:"app.email_footer"`
 	Lang                        string   `json:"app.lang"`
 	MaxFileUploadSize           int      `json:"app.max_file_upload_size"`

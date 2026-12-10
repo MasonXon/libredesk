@@ -56,16 +56,12 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	req.SiteName = strings.TrimSpace(req.SiteName)
 	req.BrandName = strings.TrimSpace(req.BrandName)
 	req.EmailFooter = strings.TrimSpace(req.EmailFooter)
+	req.LoginFooter = strings.TrimSpace(req.LoginFooter)
 	req.FaviconURL = strings.TrimSpace(req.FaviconURL)
 	req.LogoURL = strings.TrimSpace(req.LogoURL)
 	req.Timezone = strings.TrimSpace(req.Timezone)
-	req.LoginFooterText = strings.TrimSpace(req.LoginFooterText)
-	req.LoginFooterURL = strings.TrimSpace(req.LoginFooterURL)
 	if req.Timezone != "" && !stringutil.IsValidTimezone(req.Timezone) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid timezone.", nil, envelope.InputError)
-	}
-	if req.LoginFooterURL != "" && !httputil.IsValidHTTPURL(req.LoginFooterURL) {
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.general.loginFooterURL.valid"), nil, envelope.InputError)
 	}
 	// Keep the current value when the client doesn't send the key. The whole
 	// record is replaced on update, so a missing key would otherwise disable checks.

@@ -1,11 +1,14 @@
 import { ref, onUnmounted } from 'vue'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
+import { permissions as perms } from '@main/constants/permissions'
 import { useEmitter } from '@main/composables/useEmitter'
+import { useUserStore } from '@main/stores/user'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import api from '@/api'
 
 export function useContactSearch({ getQuery, filterResults, onSelect }) {
   const emitter = useEmitter()
+  const userStore = useUserStore()
   const searchResults = ref([])
   const highlightedIndex = ref(-1)
   let timeoutId = null
@@ -21,6 +24,11 @@ export function useContactSearch({ getQuery, filterResults, onSelect }) {
   onUnmounted(clearSearchResults)
 
   const handleSearchContacts = () => {
+    // Searching enumerates the whole contact directory, which needs the same permission as listing contacts.
+    if (!userStore.can(perms.CONTACTS_READ_ALL)) {
+      clearSearchResults()
+      return
+    }
     clearTimeout(timeoutId)
     const sequence = ++searchSequence
     timeoutId = setTimeout(async () => {

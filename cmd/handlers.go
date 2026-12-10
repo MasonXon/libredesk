@@ -103,7 +103,8 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	// Search.
 	g.GET("/api/v1/conversations/search", perm(handleSearchConversations, "conversations:read"))
 	g.GET("/api/v1/messages/search", perm(handleSearchMessages, "messages:read"))
-	g.GET("/api/v1/contacts/search", perm(handleSearchContacts, "contacts:read"))
+	// Searching enumerates the contact directory, so it needs the same permission as listing.
+	g.GET("/api/v1/contacts/search", perm(handleSearchContacts, "contacts:read_all"))
 
 	// New paginated search bar routes with better filter support and pagination.
 	g.GET("/api/v1/search/conversations", perm(handlePaginatedSearchConversations, "conversations:read"))

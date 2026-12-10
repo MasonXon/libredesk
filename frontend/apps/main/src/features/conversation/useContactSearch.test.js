@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 const searchContacts = vi.fn()
 const emit = vi.fn()
+const { can } = vi.hoisted(() => ({ can: vi.fn(() => true) }))
 
 vi.mock('vue', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -9,6 +10,7 @@ vi.mock('vue', async (importOriginal) => ({
 }))
 vi.mock('@/api', () => ({ default: { searchContacts } }))
 vi.mock('@main/composables/useEmitter', () => ({ useEmitter: () => ({ emit }) }))
+vi.mock('@main/stores/user', () => ({ useUserStore: () => ({ can }) }))
 
 const { useContactSearch } = await import('./useContactSearch.js')
 
@@ -25,6 +27,19 @@ describe('useContactSearch', () => {
     vi.useFakeTimers()
     searchContacts.mockReset()
     emit.mockReset()
+    can.mockReset()
+    can.mockReturnValue(true)
+  })
+
+  test('does not search the contact directory without the read_all permission', async () => {
+    can.mockReturnValue(false)
+    const search = useContactSearch({ getQuery: () => 'query', onSelect: vi.fn() })
+
+    search.handleSearchContacts()
+    await vi.advanceTimersByTimeAsync(300)
+
+    expect(searchContacts).not.toHaveBeenCalled()
+    expect(search.searchResults.value).toEqual([])
   })
 
   test('ignores a previous query that resolves last', async () => {

@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { messageLabel, conversationHint } from '@main/features/command/providers/useEntitySearch'
+import {
+  messageLabel,
+  conversationHint,
+  uniqueMessageResults
+} from '@main/features/command/providers/useEntitySearch'
 
 describe('messageLabel', () => {
   it('prefers the highlighted snippet', () => {
@@ -33,5 +37,18 @@ describe('conversationHint', () => {
     expect(conversationHint({ conversation_reference_number: '42', conversation_subject: null })).toBe(
       '#42'
     )
+  })
+})
+
+describe('uniqueMessageResults', () => {
+  it('drops messages from conversations already listed', () => {
+    const conversations = [{ conversationUUID: 'a' }]
+    const messages = [{ conversationUUID: 'a' }, { conversationUUID: 'b' }]
+    expect(uniqueMessageResults(conversations, messages)).toEqual([{ conversationUUID: 'b' }])
+  })
+
+  it('keeps every message when no conversation matched', () => {
+    const messages = [{ conversationUUID: 'a' }, { conversationUUID: 'b' }]
+    expect(uniqueMessageResults([], messages)).toEqual(messages)
   })
 })

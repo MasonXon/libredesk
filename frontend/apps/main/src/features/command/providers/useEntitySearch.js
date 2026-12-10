@@ -25,6 +25,14 @@ export const conversationHint = (message) =>
     .filter(Boolean)
     .join(' · ')
 
+// A conversation already listed above does not need its matching messages listed again.
+export const uniqueMessageResults = (conversations, messages) => {
+  const listed = new Set(conversations.map((command) => command.conversationUUID))
+  return messages.filter((command) => !listed.has(command.conversationUUID))
+}
+
+const settled = (result) => (result.status === 'fulfilled' ? result.value : [])
+
 // Root-level searches that turn typed text into matching records, alongside the static commands.
 export function useEntitySearch() {
   const router = useRouter()
@@ -44,9 +52,11 @@ export function useEntitySearch() {
   }
 
   const searchConversations = async (term) => {
+    if (!userStore.can(perms.CONVERSATIONS_READ)) return []
     const response = await api.searchConversations({ query: term, page_size: RESULT_LIMIT })
     return (response.data.data?.results || []).map((conversation) => ({
       id: `search.conversation.${conversation.uuid}`,
+      conversationUUID: conversation.uuid,
       label: conversation.subject || `#${conversation.reference_number}`,
       hint: `#${conversation.reference_number} · ${conversation.status}`,
       section: SECTIONS.CONVERSATION_RESULTS,
@@ -64,6 +74,7 @@ export function useEntitySearch() {
     const response = await api.searchMessages({ query: term, page_size: RESULT_LIMIT })
     return (response.data.data?.results || []).map((message) => ({
       id: `search.message.${message.uuid}`,
+      conversationUUID: message.conversation_uuid,
       label: messageLabel(message),
       hint: conversationHint(message),
       section: SECTIONS.MESSAGE_RESULTS,
@@ -77,12 +88,17 @@ export function useEntitySearch() {
   }
 
   const search = async (term) => {
-    const results = await Promise.allSettled([
+    const [contacts, conversations, messages] = await Promise.allSettled([
       searchContacts(term),
       searchConversations(term),
       searchMessages(term)
     ])
-    return results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+    const conversationResults = settled(conversations)
+    return [
+      ...settled(contacts),
+      ...conversationResults,
+      ...uniqueMessageResults(conversationResults, settled(messages))
+    ]
   }
 
   return { search }

@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { initI18n } from './i18n'
 import { useAppSettingsStore } from './stores/appSettings'
 import router from './router'
-import mitt from 'mitt'
+import { emitter } from './emitter'
 import api from './api'
 import localMessages from '../../../../i18n/en-US.json'
 import localMessagesZh from '../../../../i18n/zh-CN.json'
@@ -20,7 +20,6 @@ const setFavicon = (url) => {
 
 async function initApp () {
   const config = (await api.getConfig()).data.data
-  const emitter = mitt()
   const lang = config['app.lang'] || 'en-US'
   window.__APP_LANG__ = lang
   let remoteMessages = {}
@@ -56,6 +55,7 @@ async function initApp () {
 
   const i18n = initI18n(i18nConfig)
   const app = createApp(Root)
+  app.config.globalProperties.emitter = emitter
   const pinia = createPinia()
   app.use(pinia)
 
@@ -70,9 +70,6 @@ async function initApp () {
   } catch (error) {
     // Pass
   }
-
-  // Add emitter to global properties.
-  app.config.globalProperties.emitter = emitter
 
   app.use(router)
   app.use(i18n)

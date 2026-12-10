@@ -630,6 +630,12 @@ SET assigned_team_id = $2,
 updated_at = NOW()
 WHERE uuid = $1;
 
+-- name: update-conversation-subject
+UPDATE conversations
+SET subject = $2,
+updated_at = NOW()
+WHERE uuid = $1;
+
 
 -- name: update-conversation-status
 WITH new_status AS (

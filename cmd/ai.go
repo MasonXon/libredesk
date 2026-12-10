@@ -48,6 +48,15 @@ type suggestTagsReq struct {
 	ConversationUUID string `json:"conversation_uuid"`
 }
 
+type rewriteSubjectReq struct {
+	ConversationUUID string `json:"conversation_uuid"`
+}
+
+type rewriteSubjectResp struct {
+	Subject string `json:"subject"`
+	Changed bool   `json:"changed"`
+}
+
 type promptReq struct {
 	Title   string `json:"title"`
 	Content string `json:"content"`
@@ -570,6 +579,53 @@ func handleAISummarizeConversation(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(true)
+}
+
+// handleAIRewriteConversationSubject rewrites a conversation subject with AI and records the change as a private note.
+func handleAIRewriteConversationSubject(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		req rewriteSubjectReq
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
+	}
+	if req.ConversationUUID == "" {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
+	}
+	conv, err := enforceAIConversationAccess(r, req.ConversationUUID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	transcript := conversationContext(app, conv)
+	if strings.TrimSpace(transcript) == "" {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("ai.subjectRewriteEmptyConversation"), nil))
+	}
+
+	current := strings.TrimSpace(conv.Subject.String)
+	raw, err := app.ai.RewriteSubject(r.RequestCtx, transcript, current)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	subject, ok := ai.ValidSubjectRewrite(current, raw)
+	if !ok {
+		return r.SendEnvelope(rewriteSubjectResp{Subject: current, Changed: false})
+	}
+	if err := app.conversation.UpdateConversationSubject(req.ConversationUUID, subject); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	note := "**" + app.i18n.T("ai.subjectRewriteNoteTitle") + "**\n\n"
+	if current != "" {
+		note += app.i18n.Ts("ai.subjectRewriteOldTitle", "title", current) + "\n\n"
+	}
+	note += app.i18n.Ts("ai.subjectRewriteNewTitle", "title", subject)
+	auser := r.RequestCtx.UserValue("user").(amodels.User)
+	if _, err := app.conversation.SendPrivateNote(nil, auser.ID, req.ConversationUUID, stringutil.Markdown2HTML(note), nil); err != nil {
+		app.lo.Error("error adding ai subject rewrite note", "error", err, "conversation_uuid", req.ConversationUUID)
+	}
+
+	return r.SendEnvelope(rewriteSubjectResp{Subject: subject, Changed: true})
 }
 
 // handleAISuggestTags suggests up to 3 existing tags for a conversation. Read-only: it never applies them.

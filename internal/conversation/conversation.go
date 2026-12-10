@@ -389,6 +389,7 @@ type queries struct {
 	UpdateConversationAssignedUser      *sqlx.Stmt `query:"update-conversation-assigned-user"`
 	ClaimUnassignedConversation         *sqlx.Stmt `query:"claim-unassigned-conversation"`
 	UpdateConversationAssignedTeam      *sqlx.Stmt `query:"update-conversation-assigned-team"`
+	UpdateConversationSubject           *sqlx.Stmt `query:"update-conversation-subject"`
 	UpdateConversationCustomAttributes  *sqlx.Stmt `query:"update-conversation-custom-attributes"`
 	UpdateConversationPriority          *sqlx.Stmt `query:"update-conversation-priority"`
 	UpdateConversationStatus            *sqlx.Stmt `query:"update-conversation-status"`
@@ -1131,6 +1132,20 @@ func (c *Manager) UpdateConversationPriority(uuid string, priorityID int, priori
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	c.BroadcastConversationUpdate(uuid, map[string]any{"priority": priority})
+	return nil
+}
+
+// UpdateConversationSubject updates the subject of a conversation and broadcasts the change.
+func (c *Manager) UpdateConversationSubject(uuid, subject string) error {
+	subject = strings.TrimSpace(subject)
+	if subject == "" {
+		return envelope.NewError(envelope.InputError, c.i18n.T("validation.subjectCannotBeEmpty"), nil)
+	}
+	if _, err := c.q.UpdateConversationSubject.Exec(uuid, subject); err != nil {
+		c.lo.Error("error updating conversation subject", "error", err)
+		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	c.BroadcastConversationUpdate(uuid, map[string]any{"subject": subject})
 	return nil
 }
 

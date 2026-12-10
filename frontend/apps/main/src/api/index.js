@@ -557,6 +557,8 @@ const getAIFaqLearning = () => http.get('/api/v1/ai/faq-learning')
 const updateAIFaqLearning = (data) => http.put('/api/v1/ai/faq-learning', data)
 const aiGenerateReply = (data) => http.post('/api/v1/ai/generate-reply', data, { timeout: AI_TIMEOUT })
 const aiSummarizeConversation = (data) => http.post('/api/v1/ai/summarize', data, { timeout: AI_TIMEOUT })
+const aiRewriteConversationSubject = (data) =>
+  http.post('/api/v1/ai/rewrite-subject', data, { timeout: AI_TIMEOUT })
 const classifyConversation = (uuid, data = {}) =>
   http.post(`/api/v1/conversations/${uuid}/classify`, data)
 const aiSuggestTags = (data) => http.post('/api/v1/ai/suggest-tags', data, { timeout: AI_TIMEOUT })
@@ -912,6 +914,7 @@ export default {
   updateAIFaqLearning,
   aiGenerateReply,
   aiSummarizeConversation,
+  aiRewriteConversationSubject,
   classifyConversation,
   aiSuggestTags,
   aiCopilot,

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/webhook/models"
@@ -12,10 +14,24 @@ import (
 )
 
 // handleGetWebhooksCompact returns all webhooks in a compact format.
+// Webhook names are only exposed to users who can manage webhooks or the
+// automation rules that reference them.
 func handleGetWebhooksCompact(r *fastglue.Request) error {
 	var (
-		app = r.Context.(*App)
+		app   = r.Context.(*App)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
 	)
+
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	allowed := slices.Contains(user.Permissions, "webhooks:manage") || slices.Contains(user.Permissions, "automations:manage")
+	if !allowed {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("status.deniedPermission"), nil, envelope.PermissionError)
+	}
+
 	webhooks, err := app.webhook.GetAllCompact()
 	if err != nil {
 		return sendErrorEnvelope(r, err)

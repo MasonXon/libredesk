@@ -354,6 +354,7 @@ type Message struct {
 	ContentType       string                 `db:"content_type" json:"content_type"`
 	Private           bool                   `db:"private" json:"private"`
 	SourceID          null.String            `db:"source_id" json:"-"`
+	ClaimedAt         null.Time              `db:"claimed_at" json:"-"`
 	SenderID          int                    `db:"sender_id" json:"sender_id"`
 	SenderType        string                 `db:"sender_type" json:"sender_type"`
 	InboxID           int                    `db:"inbox_id" json:"-"`

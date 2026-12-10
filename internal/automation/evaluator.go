@@ -33,6 +33,13 @@ func (e *Engine) evalConversationRules(rules []models.Rule, conversation cmodels
 			groupEvalResults = append(groupEvalResults, result)
 		}
 
+		// A rule with no conditions must never fire; an empty AND list would
+		// otherwise evaluate to true and apply every action.
+		if len(groupEvalResults) == 0 {
+			e.lo.Debug("rule has no conditions, skipping evaluation", "rule_id", rule.ID, "conversation_uuid", conversation.UUID)
+			continue
+		}
+
 		if evaluateFinalResult(groupEvalResults, rule.GroupOperator) {
 			e.lo.Debug("all rules within groups evaluated successfully, executing actions", "conversation_uuid", conversation.UUID)
 			e.suppress(conversation.UUID)

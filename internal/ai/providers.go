@@ -241,6 +241,10 @@ func (m *Manager) TestProviderByID(providerID int, in models.ProviderConfig) err
 		if err != nil {
 			return err
 		}
+		// A masked key is only reused for the endpoint it was saved for.
+		if in.BaseURL != cfg.BaseURL {
+			return envelope.NewError(envelope.InputError, m.i18n.T("ai.invalidAPIKey"), nil)
+		}
 		if cfg.APIKey != "" {
 			decrypted, err := crypto.Decrypt(cfg.APIKey, m.encryptionKey)
 			if err != nil {
@@ -266,9 +270,13 @@ func (m *Manager) ListProviderModels(providerID int, providerType string, in mod
 	cfg := in
 	cfg.Provider = "openai"
 	if strings.Contains(cfg.APIKey, stringutil.PasswordDummy) {
-		key, err := m.storedProviderAPIKey(providerID, providerType)
+		key, baseURL, err := m.storedProviderAPIKey(providerID, providerType)
 		if err != nil {
 			return nil, err
+		}
+		// A masked key is only reused for the endpoint it was saved for.
+		if in.BaseURL != baseURL {
+			return nil, envelope.NewError(envelope.InputError, m.i18n.T("ai.invalidAPIKey"), nil)
 		}
 		cfg.APIKey = key
 	}
@@ -283,32 +291,32 @@ func (m *Manager) ListProviderModels(providerID int, providerType string, in mod
 
 // storedProviderAPIKey returns the decrypted key of one provider, or of the
 // type's configured provider when providerID is zero.
-func (m *Manager) storedProviderAPIKey(providerID int, providerType string) (string, error) {
+func (m *Manager) storedProviderAPIKey(providerID int, providerType string) (string, string, error) {
 	if providerID <= 0 {
 		cfg, err := m.getProviderConfig(providerType)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return cfg.APIKey, nil
+		return cfg.APIKey, cfg.BaseURL, nil
 	}
 
 	row, err := m.getProviderRow(providerID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	cfg, err := m.decodeProviderConfig(row.Config)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if cfg.APIKey == "" {
-		return "", nil
+		return "", cfg.BaseURL, nil
 	}
 	key, err := crypto.Decrypt(cfg.APIKey, m.encryptionKey)
 	if err != nil {
 		m.lo.Error("error decrypting API key", "id", providerID, "error", err)
-		return "", envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return "", "", envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return key, nil
+	return key, cfg.BaseURL, nil
 }
 
 // getProviderRow returns the stored row of one provider.

@@ -204,6 +204,48 @@ func handleUpdateCurrentAgent(r *fastglue.Request) error {
 	return r.SendEnvelope(agent)
 }
 
+// ensureRoleGrantAllowed rejects a role set that carries permissions the actor
+// does not hold. Without it, users:manage can grant itself or others Admin.
+func ensureRoleGrantAllowed(app *App, actorID int, roleNames []string) error {
+	if len(roleNames) == 0 {
+		return nil
+	}
+
+	roles, err := app.role.GetAll()
+	if err != nil {
+		return err
+	}
+
+	granted := map[string]struct{}{}
+	for _, name := range roleNames {
+		var found bool
+		for _, role := range roles {
+			if role.Name != name {
+				continue
+			}
+			found = true
+			for _, perm := range role.Permissions {
+				granted[perm] = struct{}{}
+			}
+			break
+		}
+		if !found {
+			return envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.notFound", "name", name), nil)
+		}
+	}
+
+	actor, err := app.user.GetAgentCachedOrLoad(actorID)
+	if err != nil {
+		return err
+	}
+	for perm := range granted {
+		if !slices.Contains(actor.Permissions, perm) {
+			return envelope.NewError(envelope.PermissionError, app.i18n.T("status.deniedPermission"), nil)
+		}
+	}
+	return nil
+}
+
 // handleCreateAgent creates a new agent.
 func handleCreateAgent(r *fastglue.Request) error {
 	var (
@@ -216,6 +258,10 @@ func handleCreateAgent(r *fastglue.Request) error {
 	}
 
 	if err := validateAgentRequest(app, &req); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	if err := ensureRoleGrantAllowed(app, r.RequestCtx.UserValue("user").(amodels.User).ID, req.Roles); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
@@ -293,6 +339,15 @@ func handleUpdateAgent(r *fastglue.Request) error {
 	if agent.Type != models.UserTypeAgent {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.Ts("globals.messages.notFound", "name", app.i18n.T("globals.terms.agent")), nil, envelope.NotFoundError)
 	}
+
+	// Neither grant roles nor take over an account that carries permissions the
+	// actor does not hold.
+	if err := ensureRoleGrantAllowed(app, auser.ID, req.Roles); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := ensureRoleGrantAllowed(app, auser.ID, []string(agent.Roles)); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	oldAvailabilityStatus := agent.AvailabilityStatus
 
 	// Update agent with individual fields
@@ -357,6 +412,15 @@ func handleDeleteAgent(r *fastglue.Request) error {
 	// Disallow if self-deleting.
 	if id == auser.ID {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("user.userCannotDeleteSelf"), nil, envelope.InputError)
+	}
+
+	// Do not let a lower-privileged manager delete an agent they could not edit.
+	agent, err := app.user.GetAgent(id, "")
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := ensureRoleGrantAllowed(app, auser.ID, []string(agent.Roles)); err != nil {
+		return sendErrorEnvelope(r, err)
 	}
 
 	// Soft delete user.

@@ -1,7 +1,24 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAppSettingsStore } from '@main/stores/appSettings'
+import { useUserStore } from '@main/stores/user'
+import { adminNavItems, reportsNavItems } from '@main/constants/navigation'
 import { getI18n } from '@main/i18n'
 import { abortRouteScope } from '@main/api'
+
+// Every admin/report page is listed in the navigation with the permission it
+// needs, so the guard reuses that mapping instead of duplicating it per route.
+const guardedNavItems = [...adminNavItems, ...reportsNavItems]
+  .flatMap((item) => item.children || [item])
+  .filter((item) => item.href && item.permission)
+
+const requiredPermission = (path) => {
+  let match = null
+  for (const item of guardedNavItems) {
+    const matches = path === item.href || path.startsWith(`${item.href}/`)
+    if (matches && (!match || item.href.length > match.href.length)) match = item
+  }
+  return match?.permission
+}
 
 const routes = [
   {
@@ -792,10 +809,22 @@ router.afterEach((to, from, failure) => {
   if (!failure) sessionStorage.removeItem(reloadKey)
 })
 
-router.beforeEach((to, from, next) => {
+router.beforeEach(async (to, from, next) => {
   // Cancel in-flight requests.
   if (to.fullPath !== from.fullPath) {
     abortRouteScope()
+  }
+
+  const permission = requiredPermission(to.path)
+  if (permission) {
+    const userStore = useUserStore()
+    if (!userStore.userID) {
+      // A hard reload enters here before App.vue loads the profile.
+      await userStore.getCurrentUser().catch(() => {})
+    }
+    if (userStore.userID && !userStore.can(permission)) {
+      return next('/inboxes/assigned')
+    }
   }
 
   const appSettingsStore = useAppSettingsStore()

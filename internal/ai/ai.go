@@ -395,6 +395,12 @@ func (m *Manager) TestProviderConfig(providerType string, in models.ProviderConf
 		if err != nil {
 			return err
 		}
+		// A masked key is only reused for the endpoint it was saved for.
+		// Otherwise a settings writer could point the base URL at their own
+		// server and read the stored key from the test request.
+		if in.BaseURL != stored.BaseURL {
+			return envelope.NewError(envelope.InputError, m.i18n.T("ai.invalidAPIKey"), nil)
+		}
 		storedKey = stored.APIKey
 	}
 	return m.testProviderConfig(providerType, in, storedKey)

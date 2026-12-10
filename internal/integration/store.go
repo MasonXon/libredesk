@@ -56,6 +56,7 @@ type queries struct {
 	InsertIntegration                    *sqlx.Stmt `query:"insert-integration"`
 	UpdateIntegration                    *sqlx.Stmt `query:"update-integration"`
 	DeleteIntegration                    *sqlx.Stmt `query:"delete-integration"`
+	DeleteIntegrationMappings            *sqlx.Stmt `query:"delete-integration-mappings"`
 	ToggleIntegration                    *sqlx.Stmt `query:"toggle-integration"`
 }
 
@@ -123,8 +124,8 @@ func (m *Manager) insertGitLabIssue(
 	if err := m.q.InsertGitLabIssue.Get(
 		&issue,
 		integrationID,
-		conversationUUID,
 		ruleID,
+		conversationUUID,
 		project,
 		iid,
 		url,
@@ -415,9 +416,10 @@ func (m *Manager) markGitHubRepoBaselined(repo string) error {
 	return err
 }
 
-// insertSLANotice records a notice. It reports false when the notice already exists.
-func (m *Manager) insertSLANotice(conversationUUID, metric string, deadline time.Time, noticeType string) (bool, error) {
-	res, err := m.q.InsertSLANotice.Exec(conversationUUID, metric, deadline, noticeType)
+// insertSLANotice records a notice for one tracker destination. It reports
+// false when the same notice was already posted there.
+func (m *Manager) insertSLANotice(conversationUUID, metric string, deadline time.Time, noticeType, target string) (bool, error) {
+	res, err := m.q.InsertSLANotice.Exec(conversationUUID, metric, deadline, noticeType, target)
 	if err != nil {
 		return false, err
 	}
@@ -429,8 +431,8 @@ func (m *Manager) insertSLANotice(conversationUUID, metric string, deadline time
 }
 
 // deleteSLANotice removes a notice whose comment failed to post.
-func (m *Manager) deleteSLANotice(conversationUUID, metric string, deadline time.Time, noticeType string) error {
-	_, err := m.q.DeleteSLANotice.Exec(conversationUUID, metric, deadline, noticeType)
+func (m *Manager) deleteSLANotice(conversationUUID, metric string, deadline time.Time, noticeType, target string) error {
+	_, err := m.q.DeleteSLANotice.Exec(conversationUUID, metric, deadline, noticeType, target)
 	return err
 }
 

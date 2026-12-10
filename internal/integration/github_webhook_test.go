@@ -292,8 +292,8 @@ func TestImportGitHubCommentMailsCustomersButNotNoreply(t *testing.T) {
 	if len(store.replies) != 1 {
 		t.Fatalf("replies = %+v, want no mail to a noreply address", store.replies)
 	}
-	if len(store.notes) != 1 {
-		t.Fatalf("private notes = %v, want the noreply comment stored as a note", store.notes)
+	if len(store.notes) != 0 {
+		t.Fatalf("audit notes = %v, want none", store.notes)
 	}
 	if len(store.noteRecords) != 1 || !strings.Contains(store.noteRecords[0].content, "again") {
 		t.Fatalf("private note records = %v, want the noreply comment", store.noteRecords)

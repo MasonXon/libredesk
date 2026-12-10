@@ -699,7 +699,7 @@ func (m *Manager) pendingSLANotices(cfg Config, conv cmodels.Conversation) []sla
 // publishSLANotice records the notice and posts it to the tracker. A failed
 // post removes the record again, so the next pass can retry it.
 func (m *Manager) publishSLANotice(ctx context.Context, cfg Config, conv cmodels.Conversation, notice slaNotice, post func(string) error, source string) {
-	inserted, err := m.insertSLANotice(conv.UUID, notice.metric, notice.due, notice.noticeType)
+	inserted, err := m.insertSLANotice(conv.UUID, notice.metric, notice.due, notice.noticeType, source)
 	if err != nil {
 		m.lo.Error("error recording SLA notice", "conversation_uuid", conv.UUID, "error", err)
 		return
@@ -713,7 +713,7 @@ func (m *Manager) publishSLANotice(ctx context.Context, cfg Config, conv cmodels
 		reference(conv), notice.metric, notice.kind))
 	if err := post(body); err != nil {
 		m.lo.Error("error posting SLA notice", "source", source, "conversation_uuid", conv.UUID, "error", err)
-		if err := m.deleteSLANotice(conv.UUID, notice.metric, notice.due, notice.noticeType); err != nil {
+		if err := m.deleteSLANotice(conv.UUID, notice.metric, notice.due, notice.noticeType, source); err != nil {
 			m.lo.Error("error rolling back SLA notice", "conversation_uuid", conv.UUID, "error", err)
 		}
 		return

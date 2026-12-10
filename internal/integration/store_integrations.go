@@ -184,6 +184,32 @@ func (m *Manager) UpdateIntegration(id int, row models.Integration) (models.Inte
 
 // DeleteIntegration removes an instance without touching its mappings.
 func (m *Manager) DeleteIntegration(id int) error {
+	existing, err := m.GetIntegration(id)
+	if err != nil {
+		return err
+	}
+
+	// Mappings outlive the integration row unless they are removed here; a
+	// stale mapping would keep syncing a tracker nobody manages any more.
+	var cfg struct {
+		OutboundRules []outboundRule `json:"outbound_rules"`
+	}
+	ruleIDs := []string{}
+	if len(existing.Config) > 0 {
+		if err := json.Unmarshal(existing.Config, &cfg); err != nil {
+			m.lo.Warn("error decoding integration config before delete", "id", id, "error", err)
+		}
+	}
+	for _, rule := range cfg.OutboundRules {
+		if rule.ID != "" {
+			ruleIDs = append(ruleIDs, rule.ID)
+		}
+	}
+	if _, err := m.q.DeleteIntegrationMappings.Exec(id, pq.Array(ruleIDs)); err != nil {
+		m.lo.Error("error deleting integration mappings", "id", id, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+
 	result, err := m.q.DeleteIntegration.Exec(id)
 	if err != nil {
 		m.lo.Error("error deleting integration", "id", id, "error", err)
@@ -380,11 +406,7 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		inboundOn := cfg.InboundEnabled != nil && *cfg.InboundEnabled
 		outboundOn := cfg.OutboundEnabled != nil && *cfg.OutboundEnabled
 		if outboundOn && !inboundOn {
-			for _, rule := range cfg.outboundRulesEffective() {
-				if rule.Target != "" && !slices.Contains(cfg.Projects, rule.Target) {
-					cfg.Projects = append(cfg.Projects, rule.Target)
-				}
-			}
+			cfg.Projects = outboundOnlyTargets(cfg.outboundRulesEffective(), cfg.Projects)
 		}
 		cfg.OpenedStatus = strings.TrimSpace(cfg.OpenedStatus)
 		normalizeTrigger(cfg.Trigger)
@@ -438,11 +460,7 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		inboundOn := cfg.InboundEnabled != nil && *cfg.InboundEnabled
 		outboundOn := cfg.OutboundEnabled != nil && *cfg.OutboundEnabled
 		if outboundOn && !inboundOn {
-			for _, rule := range cfg.outboundRulesEffective() {
-				if rule.Target != "" && !slices.Contains(cfg.Repositories, rule.Target) {
-					cfg.Repositories = append(cfg.Repositories, rule.Target)
-				}
-			}
+			cfg.Repositories = outboundOnlyTargets(cfg.outboundRulesEffective(), cfg.Repositories)
 		}
 		cfg.OpenedStatus = strings.TrimSpace(cfg.OpenedStatus)
 		if cfg.BaseURL != "" && !httputil.IsValidHTTPURL(cfg.BaseURL) {
@@ -483,6 +501,22 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return nil
+}
+
+// outboundOnlyTargets narrows the sync scope to the outbound destinations when
+// inbound sync is off, so the integration does not accept events from projects
+// it only writes to.
+func outboundOnlyTargets(rules []outboundRule, scope []string) []string {
+	targets := []string{}
+	for _, rule := range rules {
+		if rule.Target != "" {
+			targets = append(targets, rule.Target)
+		}
+	}
+	if len(targets) == 0 {
+		return scope
+	}
+	return trimProjects(targets)
 }
 
 func (m *Manager) redactionRulesInputError(err error) error {

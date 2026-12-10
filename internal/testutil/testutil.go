@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jmoiron/sqlx"
@@ -34,7 +35,18 @@ func NewDB(t *testing.T, name string) *sqlx.DB {
 	}
 	defer admin.Close()
 
-	dbName := "libredesk_test_" + name
+	// Test names carry spaces and punctuation; keep the identifier safe to
+	// interpolate into DDL, which does not accept placeholders here.
+	dbName := "libredesk_test_" + strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + ('a' - 'A')
+		default:
+			return '_'
+		}
+	}, name)
 	admin.MustExec(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1`, dbName)
 	admin.MustExec(fmt.Sprintf(`DROP DATABASE IF EXISTS %s`, dbName))
 	admin.MustExec(fmt.Sprintf(`CREATE DATABASE %s`, dbName))

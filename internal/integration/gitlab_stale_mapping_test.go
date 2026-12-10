@@ -31,7 +31,7 @@ func (s *staleMappingConversationStore) UpdateConversationCustomAttributes(_ str
 func TestRemoveStaleGitLabMapping(t *testing.T) {
 	const (
 		project = "team/project"
-		uuid    = "stale-mapping-conversation"
+		uuid    = "d3f1a2b4-5c6d-4e7f-8a9b-0c1d2e3f4a5b"
 		url     = "https://gitlab.example.com/team/project/-/issues/3"
 	)
 
@@ -51,8 +51,8 @@ func TestRemoveStaleGitLabMapping(t *testing.T) {
 			m.convo = &staleMappingConversationStore{
 				attrs: map[string]any{"gitlab_issue": url, "source": "gitlab"},
 			}
-			conversationUUID = uuid
-			if _, err := m.insertGitLabIssue(1, conversationUUID, "", project, 3, url, "opened", 0, ""); err != nil {
+			issue, err := m.insertGitLabIssue(1, conversationUUID, "", project, 3, url, "opened", 0, "")
+			if err != nil {
 				t.Fatal(err)
 			}
 			gl := newGitLabClient(Config{GitLabBaseURL: "http://gitlab.test", GitLabToken: "token"}, project)
@@ -61,6 +61,7 @@ func TestRemoveStaleGitLabMapping(t *testing.T) {
 			}))
 
 			m.removeStaleGitLabMapping(context.Background(), gl, models.GitLabIssue{
+				ID:               issue.ID,
 				ConversationUUID: conversationUUID,
 				Project:          project,
 				IssueIID:         3,

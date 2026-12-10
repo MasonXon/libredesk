@@ -26,6 +26,9 @@ const (
 	defaultReadInterval      = time.Duration(5 * time.Minute)
 	defaultScanInboxSince    = time.Duration(48 * time.Hour)
 	aliasVerificationTimeout = 10 * time.Minute
+
+	// Emails above this size are skipped instead of being downloaded whole.
+	maxEmailMessageBytes = 50 << 20
 )
 
 // Direct recipient headers come first, then the headers MTAs add when forwarding.
@@ -219,8 +222,9 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 	// enterprise mail does). The header block is a few KB at most, and the
 	// auto-reply / loop / alias headers are read from it below.
 	fetchOptions := &imap.FetchOptions{
-		Envelope: true,
-		UID:      true,
+		Envelope:   true,
+		UID:        true,
+		RFC822Size: true,
 		BodySection: []*imap.FetchItemBodySection{
 			{
 				Specifier: imap.PartSpecifierHeader,
@@ -240,6 +244,7 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 		uid                imap.UID
 		extractedMessageID string
 		filtered           bool
+		size               int64
 	}
 	var messages []msgData
 
@@ -282,6 +287,7 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 			uid                imap.UID
 			extractedMessageID string
 			filtered           bool
+			size               int64
 		)
 		// Process all fetch items for the current message.
 		for {
@@ -330,6 +336,9 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 			if uidData, ok := item.(imapclient.FetchItemDataUID); ok {
 				uid = uidData.UID
 			}
+			if sizeData, ok := item.(imapclient.FetchItemDataRFC822Size); ok {
+				size = sizeData.Size
+			}
 		}
 
 		// Skip if we couldn't get the envelope.
@@ -338,7 +347,7 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 			continue
 		}
 
-		messages = append(messages, msgData{env: env, seqNum: msg.SeqNum, uid: uid, autoReply: autoReply, isLoop: isLoop, verificationToken: verificationToken, ownVerification: ownVerification, extractedMessageID: extractedMessageID, filtered: filtered})
+		messages = append(messages, msgData{env: env, seqNum: msg.SeqNum, uid: uid, autoReply: autoReply, isLoop: isLoop, verificationToken: verificationToken, ownVerification: ownVerification, extractedMessageID: extractedMessageID, filtered: filtered, size: size})
 	}
 
 	// Now process each collected message.
@@ -380,8 +389,14 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 			e.lo.Debug("skipping message matching inbox filter", "subject", msgData.env.Subject, "message_id", msgData.env.MessageID)
 			continue
 		}
+		// A single oversized message must not pull an unbounded body into memory.
+		if msgData.size > maxEmailMessageBytes {
+			e.lo.Warn("skipping oversized email message", "inbox_id", inboxID, "message_id", msgData.env.MessageID, "size_bytes", msgData.size, "limit_bytes", maxEmailMessageBytes)
+			continue
+		}
+
 		// Process the envelope.
-		if err := e.processEnvelope(ctx, client, msgData.env, msgData.seqNum, inboxID, msgData.extractedMessageID); err != nil && !errors.Is(err, context.Canceled) {
+		if err := e.processEnvelope(ctx, client, msgData.env, msgData.seqNum, msgData.uid, inboxID, msgData.extractedMessageID); err != nil && !errors.Is(err, context.Canceled) {
 			e.lo.Error("error processing envelope", "inbox_id", inboxID, "message_id", msgData.env.MessageID, "error", err)
 		}
 	}
@@ -401,7 +416,7 @@ func (e *Email) fetchAndProcessMessages(ctx context.Context, client *imapclient.
 }
 
 // processEnvelope processes a single email envelope.
-func (e *Email) processEnvelope(ctx context.Context, client *imapclient.Client, env *imap.Envelope, seqNum uint32, inboxID int, extractedMessageID string) (resultErr error) {
+func (e *Email) processEnvelope(ctx context.Context, client *imapclient.Client, env *imap.Envelope, seqNum uint32, uid imap.UID, inboxID int, extractedMessageID string) (resultErr error) {
 	if len(env.From) == 0 {
 		e.lo.Warn("no sender received for email", "message_id", env.MessageID)
 		return nil
@@ -417,7 +432,12 @@ func (e *Email) processEnvelope(ctx context.Context, client *imapclient.Client, 
 		}
 	}
 
-	// Drop message if we still don't have a valid Message ID
+	// Some senders omit Message-ID. Dropping those loses real mail, so derive a
+	// stable one from the mailbox UID, which does not change between scans.
+	if messageID == "" && uid != 0 {
+		messageID = fmt.Sprintf("<imap.%d.%d@libredesk>", inboxID, uid)
+		e.lo.Warn("message has no Message-ID, using a synthesized one", "message_id", messageID, "subject", env.Subject, "from", fromAddress)
+	}
 	if messageID == "" {
 		e.lo.Error("dropping message: no valid Message-ID found in IMAP parsing or raw headers", "subject", env.Subject, "from", fromAddress)
 		return nil

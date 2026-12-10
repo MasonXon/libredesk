@@ -49,6 +49,10 @@ const (
 
 	// Caps how many conversation rows one recompute tx locks at once.
 	deadlineRecomputeBatchSize = 500
+
+	// A notification that keeps failing is dropped after this many attempts
+	// instead of being retried forever.
+	maxNotificationAttempts = 5
 )
 
 var metricLabels = map[string]string{
@@ -138,6 +142,8 @@ type queries struct {
 	LockConversations                 *sqlx.Stmt `query:"lock-conversations"`
 	CloseSettledAppliedSLAs           *sqlx.Stmt `query:"close-settled-applied-slas"`
 	UpdateSLANotificationProcessed    *sqlx.Stmt `query:"update-notification-processed"`
+	ClaimSLANotification              *sqlx.Stmt `query:"claim-scheduled-sla-notification"`
+	ReleaseSLANotification            *sqlx.Stmt `query:"release-scheduled-sla-notification"`
 	UpdateSLANotificationRecipients   *sqlx.Stmt `query:"update-notification-recipients"`
 	UpdateSLAEventAsBreached          *sqlx.Stmt `query:"update-sla-event-as-breached"`
 	UpdateSLAEventAsMet               *sqlx.Stmt `query:"update-sla-event-as-met"`
@@ -603,7 +609,29 @@ func (m *Manager) SendNotifications(ctx context.Context) error {
 }
 
 // SendNotification sends a SLA notification to agents, a schedule notification is always linked to an applied SLA and optionally to a SLA event.
-func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANotification) error {
+func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANotification) (err error) {
+	// Claiming is the cross-replica mutex: only the replica that flips
+	// processed_at from NULL sends. A failed send is released for a retry.
+	var attempts int
+	if err := m.q.ClaimSLANotification.Get(&attempts, scheduledNotification.ID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("claiming scheduled SLA notification: %w", err)
+	}
+	if attempts > maxNotificationAttempts {
+		m.lo.Error("dropping SLA notification after repeated failures", "scheduled_notification_id", scheduledNotification.ID, "attempts", attempts)
+		return nil
+	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		if _, rerr := m.q.ReleaseSLANotification.Exec(scheduledNotification.ID); rerr != nil {
+			m.lo.Error("error releasing SLA notification claim", "scheduled_notification_id", scheduledNotification.ID, "error", rerr)
+		}
+	}()
+
 	var (
 		appliedSLA models.AppliedSLA
 		slaEvent   models.SLAEvent

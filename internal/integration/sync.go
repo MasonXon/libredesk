@@ -653,21 +653,27 @@ func (m *Manager) pendingSLANotices(cfg Config, conv cmodels.Conversation) []sla
 		return nil
 	}
 
+	// Applied SLA deadlines stay on the row after the ticket meets them, so a
+	// metric counts as pending only while its outcome is still open.
+	firstResponseMet := conv.FirstReplyAt.Valid &&
+		(!conv.FirstResponseDueAt.Valid || !conv.FirstReplyAt.Time.After(conv.FirstResponseDueAt.Time))
+
 	deadlines := []struct {
 		metric    string
 		slaMetric string
 		due       time.Time
 		valid     bool
+		settled   bool
 	}{
-		{"首次响应", sla.MetricFirstResponse, conv.FirstResponseDueAt.Time, conv.FirstResponseDueAt.Valid},
-		{"下一次响应", sla.MetricNextResponse, conv.NextSLADeadlineAt.Time, conv.NextSLADeadlineAt.Valid},
-		{"解决", sla.MetricResolution, conv.ResolutionDueAt.Time, conv.ResolutionDueAt.Valid},
+		{"首次响应", sla.MetricFirstResponse, conv.FirstResponseDueAt.Time, conv.FirstResponseDueAt.Valid, firstResponseMet},
+		{"下一次响应", sla.MetricNextResponse, conv.NextSLADeadlineAt.Time, conv.NextSLADeadlineAt.Valid, conv.NextResponseMetAt.Valid},
+		{"解决", sla.MetricResolution, conv.ResolutionDueAt.Time, conv.ResolutionDueAt.Valid, false},
 	}
 
 	now := time.Now()
 	notices := []slaNotice{}
 	for _, deadline := range deadlines {
-		if !deadline.valid {
+		if !deadline.valid || deadline.settled {
 			continue
 		}
 

@@ -197,6 +197,78 @@ func TestWarnBeforeFallsBackWhenTheStoreFails(t *testing.T) {
 
 // TestSyncSLAForGitHubConversationPostsAComment covers the GitHub SLA path:
 // the same notice dedup and lead time as GitLab, posted as an issue comment.
+// TestPendingSLANoticesSkipSettledMetrics covers deadlines that stay on the
+// applied SLA after the ticket already met them. Posting a breach note for a
+// met first response is what produced false SLA reminders on synced trackers.
+func TestPendingSLANoticesSkipSettledMetrics(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo}
+	cfg := Config{SLAWarnMode: slaWarnModeFixed, SLAWarnBefore: 30 * time.Minute}
+	now := time.Now()
+
+	cases := []struct {
+		name     string
+		conv     cmodels.Conversation
+		metric   string
+		wantKind string
+	}{
+		{
+			name: "first response met",
+			conv: cmodels.Conversation{
+				FirstReplyAt:       null.TimeFrom(now.Add(-30 * time.Minute)),
+				FirstResponseDueAt: null.TimeFrom(now.Add(-10 * time.Minute)),
+			},
+		},
+		{
+			name: "first response awaiting reply",
+			conv: cmodels.Conversation{
+				FirstResponseDueAt: null.TimeFrom(now.Add(-10 * time.Minute)),
+			},
+			metric:   "首次响应",
+			wantKind: "已超时",
+		},
+		{
+			name: "first reply after the deadline still breached",
+			conv: cmodels.Conversation{
+				FirstReplyAt:       null.TimeFrom(now.Add(-5 * time.Minute)),
+				FirstResponseDueAt: null.TimeFrom(now.Add(-10 * time.Minute)),
+			},
+			metric:   "首次响应",
+			wantKind: "已超时",
+		},
+		{
+			name: "next response met",
+			conv: cmodels.Conversation{
+				NextSLADeadlineAt: null.TimeFrom(now.Add(-10 * time.Minute)),
+				NextResponseMetAt: null.TimeFrom(now.Add(-20 * time.Minute)),
+			},
+		},
+		{
+			name: "resolution still open",
+			conv: cmodels.Conversation{
+				ResolutionDueAt: null.TimeFrom(now.Add(-10 * time.Minute)),
+			},
+			metric:   "解决",
+			wantKind: "已超时",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			notices := m.pendingSLANotices(cfg, tc.conv)
+			if tc.metric == "" {
+				if len(notices) != 0 {
+					t.Fatalf("notices = %+v, want none", notices)
+				}
+				return
+			}
+			if len(notices) != 1 || notices[0].metric != tc.metric || notices[0].kind != tc.wantKind {
+				t.Fatalf("notices = %+v, want %s %q", notices, tc.metric, tc.wantKind)
+			}
+		})
+	}
+}
+
 func TestSyncSLAForGitHubConversationPostsAComment(t *testing.T) {
 	m, _, conversationUUID := newStoreFixture(t, "github_sla")
 

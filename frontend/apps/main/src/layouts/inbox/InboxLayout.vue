@@ -65,6 +65,8 @@ import { Plus } from 'lucide-vue-next'
 import ConversationList from '@/features/conversation/list/ConversationList.vue'
 import PageTitleBar from '@/components/layout/PageTitleBar.vue'
 import { useConversationStore } from '@/stores/conversation'
+import { useUserStore } from '@main/stores/user'
+import { permissions as perms } from '@main/constants/permissions'
 import { useEmitter } from '@/composables/useEmitter'
 import { EMITTER_EVENTS } from '@/constants/emitterEvents'
 import { useIsMobile } from '@shared-ui/composables'
@@ -80,6 +82,7 @@ const route = useRoute()
 const { t } = useI18n()
 const isMobile = useIsMobile()
 const conversationStore = useConversationStore()
+const userStore = useUserStore()
 const emitter = useEmitter()
 const isSearchRoute = computed(() => route.name === 'search')
 // Every detail route is its list route's name plus `-conversation`.
@@ -116,7 +119,10 @@ const stats = computed(() => {
       { label: t('conversation.myInbox'), value: conversationStore.sidebarCounts.assigned },
       { label: t('conversation.mentions'), value: conversationStore.sidebarCounts.mentioned },
       { label: t('globals.terms.unassigned'), value: conversationStore.sidebarCounts.unassigned },
-      { label: t('globals.messages.all'), value: conversationStore.sidebarCounts.all }
+      // The all-conversations list needs read-all; other roles cannot open it.
+      ...(userStore.can(perms.CONVERSATIONS_READ_ALL)
+        ? [{ label: t('globals.messages.all'), value: conversationStore.sidebarCounts.all }]
+        : [])
     ]
   }
   if (isLivechat.value) {

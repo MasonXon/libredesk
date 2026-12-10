@@ -53,6 +53,8 @@ const inboxTarget = computed(() => {
   return lastInboxPath.value.replace(/\/conversation\/[^/]+$/, '') || { name: 'inboxes' }
 })
 
+const canReadAllConversations = computed(() => userStore.can(permissions.CONVERSATIONS_READ_ALL))
+
 const items = computed(() =>
   [
     {
@@ -61,8 +63,13 @@ const items = computed(() =>
       label: t('globals.terms.inbox'),
       to: inboxTarget.value,
       isActive: route.path.startsWith('/inboxes') && !route.path.startsWith('/inboxes/livechat'),
-      count: conversationStore.sidebarCounts.all || 0,
-      countLabel: 'conversation.sidebarCounts.all',
+      // Without read-all the user only sees their own inbox, so show that count.
+      count: canReadAllConversations.value
+        ? conversationStore.sidebarCounts.all || 0
+        : conversationStore.sidebarCounts.assigned || 0,
+      countLabel: canReadAllConversations.value
+        ? 'conversation.sidebarCounts.all'
+        : 'conversation.sidebarCounts.assigned',
       showCount: true,
       show: true
     },

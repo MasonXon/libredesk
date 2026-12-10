@@ -30,7 +30,12 @@ const INBOX_TYPES = [
     icon: UserX,
     permission: permissions.CONVERSATIONS_READ_UNASSIGNED
   },
-  { type: 'all', labelKey: 'globals.messages.all', icon: Layers }
+  {
+    type: 'all',
+    labelKey: 'globals.messages.all',
+    icon: Layers,
+    permission: permissions.CONVERSATIONS_READ_ALL
+  }
 ]
 
 export function useNavigationCommands() {

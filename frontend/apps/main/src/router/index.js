@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useAppSettingsStore } from '@main/stores/appSettings'
 import { useUserStore } from '@main/stores/user'
 import { adminNavItems, reportsNavItems } from '@main/constants/navigation'
+import { permissions } from '@main/constants/permissions'
 import { getI18n } from '@main/i18n'
 import { abortRouteScope } from '@main/api'
 import { resolveBrandName } from '@shared-ui/utils/brand'
@@ -830,6 +831,18 @@ router.beforeEach(async (to, from, next) => {
       await userStore.getCurrentUser().catch(() => {})
     }
     if (userStore.userID && !userStore.can(permission)) {
+      return next('/inboxes/assigned')
+    }
+  }
+
+  // The all-conversations list needs read-all; conversation deep links under
+  // /inboxes/all/conversation stay reachable for agents who can read them.
+  if (to.name === 'inboxes' && to.params.type === 'all') {
+    const userStore = useUserStore()
+    if (!userStore.userID) {
+      await userStore.getCurrentUser().catch(() => {})
+    }
+    if (userStore.userID && !userStore.can(permissions.CONVERSATIONS_READ_ALL)) {
       return next('/inboxes/assigned')
     }
   }

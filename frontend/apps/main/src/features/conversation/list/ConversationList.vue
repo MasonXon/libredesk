@@ -244,7 +244,10 @@ const inboxChips = computed(() => [
   ...(userStore.can(perms.CONVERSATIONS_READ_UNASSIGNED)
     ? [{ type: 'unassigned', label: t('globals.terms.unassigned') }]
     : []),
-  { type: 'all', label: t('globals.messages.all') }
+  // The all-conversations list needs read-all; the API rejects it for everyone else.
+  ...(userStore.can(perms.CONVERSATIONS_READ_ALL)
+    ? [{ type: 'all', label: t('globals.messages.all') }]
+    : [])
 ])
 
 const CHIP_CLASS =

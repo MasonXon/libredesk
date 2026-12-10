@@ -43,16 +43,40 @@
           <Check v-if="theme.id === themeId" class="size-4 shrink-0 text-primary" aria-hidden="true" />
         </button>
       </div>
+
+      <div class="space-y-3 border-t border-border pt-5">
+        <h2 class="text-base font-semibold text-foreground">
+          {{ $t('account.preferences.replies') }}
+        </h2>
+        <label class="flex cursor-pointer items-start gap-3">
+          <Checkbox
+            class="mt-0.5"
+            :checked="privateNoteByDefault"
+            @update:checked="setPrivateNoteByDefault"
+          />
+          <span class="min-w-0 space-y-1">
+            <span class="block text-sm text-foreground">
+              {{ $t('account.preferences.privateNoteByDefault') }}
+            </span>
+            <span class="block text-xs text-muted-foreground">
+              {{ $t('account.preferences.privateNoteByDefaultHelp') }}
+            </span>
+          </span>
+        </label>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
 import { Check } from 'lucide-vue-next'
+import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import { DEFAULT_COLOR_THEME_ID } from '@shared-ui/constants/colorThemes.js'
 import { useColorTheme } from '@shared-ui/composables/useColorTheme.js'
+import { useReplyPreferences } from '@main/composables/useReplyPreferences'
 
 defineOptions({ name: 'AccountPreferences' })
 
 const { themes, themeId, setTheme } = useColorTheme()
+const { privateNoteByDefault, setPrivateNoteByDefault } = useReplyPreferences()
 </script>

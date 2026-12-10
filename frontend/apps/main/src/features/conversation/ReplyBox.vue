@@ -212,6 +212,7 @@ import { Button } from '@shared-ui/components/ui/button'
 import ToolApprovalDetails from '@/features/conversation/ToolApprovalDetails.vue'
 import { Pencil, Paperclip } from 'lucide-vue-next'
 import { useVisualViewportHeight } from '@main/composables/useVisualViewportHeight'
+import { useReplyPreferences } from '@main/composables/useReplyPreferences'
 import { useIsComposerCramped } from '@main/composables/useIsComposerCramped'
 import { useEmitter } from '@main/composables/useEmitter'
 import { useFileUpload } from '@main/composables/useFileUpload'
@@ -231,7 +232,12 @@ useVisualViewportHeight()
 
 const canSendReply = computed(() => userStore.can(perms.MESSAGES_WRITE))
 const canSendPrivateNote = computed(() => userStore.can(perms.MESSAGES_WRITE_PRIVATE))
-const defaultMessageType = computed(() => (canSendReply.value ? 'reply' : 'private_note'))
+const { privateNoteByDefault } = useReplyPreferences()
+const defaultMessageType = computed(() => {
+  if (!canSendReply.value) return 'private_note'
+  if (privateNoteByDefault.value && canSendPrivateNote.value) return 'private_note'
+  return 'reply'
+})
 const isAllowedMessageType = (type) =>
   (type === 'reply' && canSendReply.value) || (type === 'private_note' && canSendPrivateNote.value)
 const resolveAllowedDraftType = (uuid) => {

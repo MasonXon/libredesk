@@ -353,7 +353,9 @@ async function confirmDelete() {
   showDeleteConfirmation.value = false
   try {
     formLoading.value = true
-    await api.deleteContact(contact.value.id)
+    const deletedId = contact.value.id
+    await api.deleteContact(deletedId)
+    emitter.emit(EMITTER_EVENTS.REFRESH_LIST, { model: 'contact', deletedId })
     emitToast(t('globals.messages.deletedSuccessfully'))
     closeDetail()
   } catch (err) {

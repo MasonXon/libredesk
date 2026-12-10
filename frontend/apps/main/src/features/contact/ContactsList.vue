@@ -134,7 +134,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Skeleton } from '@shared-ui/components/ui/skeleton'
 import { Avatar, AvatarImage, AvatarFallback } from '@shared-ui/components/ui/avatar'
@@ -229,9 +229,22 @@ const onContactCreated = (contact) => {
   router.push({ name: 'contact-detail', params: { id: contact.id } })
 }
 
+const refreshContacts = (data) => {
+  if (data?.model !== 'contact') return
+  if (data.deletedId) {
+    contacts.value = contacts.value.filter((contact) => contact.id !== data.deletedId)
+  }
+  fetchContacts()
+}
+
 watch([page, perPage], fetchContacts)
 
 onMounted(() => {
   fetchContacts()
+  emitter.on(EMITTER_EVENTS.REFRESH_LIST, refreshContacts)
+})
+
+onUnmounted(() => {
+  emitter.off(EMITTER_EVENTS.REFRESH_LIST, refreshContacts)
 })
 </script>

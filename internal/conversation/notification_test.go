@@ -333,7 +333,11 @@ func TestReplyNotificationsAlertForEveryMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
-	templates, err := template.New(&lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, i18n)
+	templates, err := template.New(&lo, db, nil, layout, htmltemplate.FuncMap{
+		"RootURL":   func() string { return "http://localhost" },
+		"BrandName": func() string { return "Test" },
+		"T":         template.TranslationFunc(i18n),
+	}, i18n)
 	if err != nil {
 		t.Fatal(err)
 	}

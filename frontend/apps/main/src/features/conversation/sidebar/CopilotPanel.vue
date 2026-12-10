@@ -139,6 +139,7 @@
                   variant="ghost"
                   size="icon"
                   class="h-6 w-6 text-muted-foreground"
+                  :aria-label="$t('globals.terms.copy')"
                   @click="copyAnswer(msg.content)"
                 >
                   <Copy class="h-3.5 w-3.5" />
@@ -153,6 +154,7 @@
                   variant="ghost"
                   size="icon"
                   class="h-6 w-6 text-muted-foreground"
+                  :aria-label="$t('copilot.insertIntoReply')"
                   @click="insertIntoReply(msg.content)"
                 >
                   <Reply class="h-3.5 w-3.5" />
@@ -167,6 +169,7 @@
                   variant="ghost"
                   size="icon"
                   class="h-6 w-6 text-muted-foreground"
+                  :aria-label="$t('copilot.addAsPrivateNote')"
                   @click="addAsPrivateNote(msg.content)"
                 >
                   <StickyNote class="h-3.5 w-3.5" />
@@ -495,7 +498,8 @@ const addAsPrivateNote = async (content) => {
 
 <style scoped>
 .juno-avatar {
-  background: radial-gradient(circle at 30% 25%, hsl(var(--primary) / 0.22), transparent 65%),
+  background:
+    radial-gradient(circle at 30% 25%, hsl(var(--primary) / 0.22), transparent 65%),
     linear-gradient(135deg, hsl(var(--primary) / 0.12), hsl(var(--success) / 0.12));
 }
 

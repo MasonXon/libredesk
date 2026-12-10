@@ -11,24 +11,38 @@ func TestV2_10_0_RC13AllowsSeveralProjectsPerConversation(t *testing.T) {
 
 	db.MustExec(`ALTER TABLE integration_gitlab_issues DROP CONSTRAINT IF EXISTS integration_gitlab_issues_conversation_uuid_key`)
 
-	var firstUUID, secondUUID string
-	db.Get(&firstUUID, `INSERT INTO conversations (contact_id, inbox_id, status_id)
-		VALUES ((SELECT id FROM users WHERE type = 'contact' LIMIT 1),
-		        (SELECT id FROM inboxes LIMIT 1),
-		        (SELECT id FROM conversation_statuses LIMIT 1))
-		RETURNING uuid`)
-	db.Get(&secondUUID, `INSERT INTO conversations (contact_id, inbox_id, status_id)
-		VALUES ((SELECT id FROM users WHERE type = 'contact' LIMIT 1),
-		        (SELECT id FROM inboxes LIMIT 1),
-		        (SELECT id FROM conversation_statuses LIMIT 1))
-		RETURNING uuid`)
+	var contactID, inboxID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, email, first_name) VALUES ('contact', 'migration@example.com', 'Contact') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Test', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
 
-	db.MustExec(`INSERT INTO integration_gitlab_issues (conversation_uuid, project, issue_iid)
-		VALUES ($1, 'team/a', 7), ($1, 'team/b', 7)`, firstUUID)
+	var firstUUID, secondUUID string
+	if err := db.Get(&firstUUID, `INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses LIMIT 1))
+		RETURNING uuid`, contactID, inboxID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&secondUUID, `INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses LIMIT 1))
+		RETURNING uuid`, contactID, inboxID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Two integration entries mirror the same conversation to different
+	// projects; rc.13 scoped the old one-row-per-conversation guarantee to the
+	// integration, and rc.14 scoped it further to the outbound rule.
+	db.MustExec(`INSERT INTO integration_gitlab_issues (integration_id, conversation_uuid, project, issue_iid)
+		VALUES (1, $1, 'team/a', 7), (2, $1, 'team/b', 7)`, firstUUID)
 
 	for run := 1; run <= 2; run++ {
 		if err := V2_10_0_RC13(db, nil, nil); err != nil {
-			t.Fatalf("migration run %d: %v", run, err)
+			t.Fatalf("migration rc.13 run %d: %v", run, err)
+		}
+		if err := V2_10_0_RC14(db, nil, nil); err != nil {
+			t.Fatalf("migration rc.14 run %d: %v", run, err)
 		}
 	}
 

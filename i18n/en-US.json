@@ -1300,6 +1300,7 @@
   "globals.messages.saveChanges": "Save changes",
   "globals.messages.savedSuccessfully": "Changes saved",
   "globals.messages.saving": "Saving...",
+  "globals.messages.scrollToLatest": "Scroll to latest message",
   "globals.messages.searchByNameEmailOrPhone": "Search by name, email or phone",
   "globals.messages.searchOrEnterNumber": "Search or enter a number",
   "globals.messages.selectAFutureTime": "Select a future time",

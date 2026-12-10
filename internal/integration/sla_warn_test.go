@@ -285,8 +285,14 @@ func TestRuleConfigForMappingUsesRuleSLAForGitHubNotice(t *testing.T) {
 	mapping := models.GitHubIssue{Repo: "acme/widgets", IssueNumber: 5, RuleID: "rule-b"}
 
 	m.syncSLAForGitHubConversation(context.Background(), cfg.ruleConfigForMapping(mapping.RuleID), gh, conv, mapping)
+	if len(comments) != 0 {
+		t.Fatalf("comments = %d, the 5m rule must not warn 10m before the deadline", len(comments))
+	}
 
+	// The 20m rule does cover a deadline 10m away, which proves the mapping
+	// selected the rule's lead time and not the global 30m.
+	m.syncSLAForGitHubConversation(context.Background(), cfg.ruleConfigForMapping("rule-a"), gh, conv, mapping)
 	if len(comments) != 1 {
-		t.Fatalf("comments = %d, want one warning for the 5m rule", len(comments))
+		t.Fatalf("comments = %d, want one warning from the 20m rule", len(comments))
 	}
 }

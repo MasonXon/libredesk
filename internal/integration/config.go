@@ -350,7 +350,7 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.ScionEnabled = row.Enabled
 		cfg.ScionBaseURL = trimScionBaseURL(providerCfg.BaseURL)
 		cfg.ScionToken = row.APIToken
-		cfg.ScionRepositories = nonNil(providerCfg.Repositories)
+		cfg.ScionRepositories = normalizeScionScopes(nonNil(providerCfg.Repositories))
 		cfg.ScionLabels = nonNil(providerCfg.Labels)
 		cfg.ScionInboundLabels = nonNil(providerCfg.InboundLabels)
 		cfg.ScionTriggerTag = providerCfg.TriggerTag
@@ -360,7 +360,7 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.ScionSyncComments = boolValue(providerCfg.SyncComments, defaultSyncComments)
 		cfg.ScionTags = nonNil(providerCfg.Tags)
 		cfg.ScionInboundSince = providerCfg.InboundSince
-		cfg.ScionOutboundRepository = strings.TrimSpace(providerCfg.OutboundRepository)
+		cfg.ScionOutboundRepository = normalizeScionScope(providerCfg.OutboundRepository)
 		cfg.ScionTLSInsecure = providerCfg.TLSInsecure
 		cfg.ScionCACert = providerCfg.CACert
 		cfg.ScionWebhookSecret = row.WebhookSecret
@@ -500,7 +500,7 @@ func (cfg Config) forRule(rule outboundRule) Config {
 		ruleCfg.GitHubOutboundRepository = rule.Target
 	case providerScion:
 		ruleCfg.ScionLabels = nonNil(rule.Labels)
-		ruleCfg.ScionOutboundRepository = rule.Target
+		ruleCfg.ScionOutboundRepository = normalizeScionScope(rule.Target)
 	}
 	return ruleCfg
 }

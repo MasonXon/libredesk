@@ -775,11 +775,15 @@
                       <TagsInputItemText />
                       <TagsInputItemDelete />
                     </TagsInputItem>
-                    <TagsInputInput placeholder="owner/repo" />
+                    <TagsInputInput :placeholder="repositoriesPlaceholder" />
                   </TagsInput>
                 </FormControl>
                 <FormDescription>
-                  {{ $t('admin.integrations.sync.repositories.description') }}
+                  {{
+                    provider === 'scion'
+                      ? $t('admin.integrations.scion.repositories.description')
+                      : $t('admin.integrations.sync.repositories.description')
+                  }}
                 </FormDescription>
                 <FormMessage />
               </FormItem>
@@ -1162,11 +1166,15 @@ const outboundRules = computed(() => props.form.values.outbound_rules || [])
 const enabledRedactionRuleCount = computed(
   () => redactionRules.value.filter((rule) => rule.enabled).length
 )
+const scionScopePlaceholder = 'namespace/repo or orgs/org'
 const outboundTargetPlaceholder = computed(() => {
   if (props.provider === 'gitlab') return 'group/project'
-  if (props.provider === 'scion') return 'namespace/repo'
+  if (props.provider === 'scion') return scionScopePlaceholder
   return 'owner/repo'
 })
+const repositoriesPlaceholder = computed(() =>
+  props.provider === 'scion' ? scionScopePlaceholder : 'owner/repo'
+)
 const baseURLPlaceholder = computed(() => {
   if (props.provider === 'gitlab') return 'https://gitlab.example.com'
   if (props.provider === 'scion') return 'https://scion.example.com'

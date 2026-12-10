@@ -158,6 +158,80 @@ func TestScionCreateIssueAndComment(t *testing.T) {
 	}
 }
 
+// TestScionOrganizationScope covers issues owned directly by an organization:
+// the REST path is /orgs/{org}/-, not /repos/{repo}/-.
+func TestScionOrganizationScope(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "orgs/OpenCSG/csghub")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	var paths []string
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/orgs/OpenCSG/csghub/-/issues":
+			_ = json.NewEncoder(w).Encode(map[string]any{"issue": map[string]any{"number": 7}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/orgs/OpenCSG/csghub/-/issues/7/comments":
+			_ = json.NewEncoder(w).Encode(map[string]any{"comment": map[string]any{"id": 3}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	if _, err := client.createIssue(context.Background(), "Title", "Body", nil); err != nil {
+		t.Fatalf("createIssue: %v", err)
+	}
+	if err := client.createComment(context.Background(), 7, "hello"); err != nil {
+		t.Fatalf("createComment: %v", err)
+	}
+	want := []string{
+		"/api/v1/orgs/OpenCSG/csghub/-/issues",
+		"/api/v1/orgs/OpenCSG/csghub/-/issues/7/comments",
+	}
+	if len(paths) != len(want) || paths[0] != want[0] || paths[1] != want[1] {
+		t.Fatalf("paths = %v, want %v", paths, want)
+	}
+}
+
+// TestScionPingUsesIssuesForOrganizations covers the connectivity probe: the
+// bare organization path is not a REST resource, its issues are.
+func TestScionPingUsesIssuesForOrganizations(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "orgs/OpenCSG/csghub")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	var path, size string
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, size = r.URL.Path, r.URL.Query().Get("pageSize")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issues":[]}`))
+	}))
+
+	if err := client.ping(context.Background()); err != nil {
+		t.Fatalf("ping: %v", err)
+	}
+	if path != "/api/v1/orgs/OpenCSG/csghub/-/issues" || size != "1" {
+		t.Fatalf("ping request = %s?pageSize=%s", path, size)
+	}
+}
+
+func TestNormalizeScionScope(t *testing.T) {
+	cases := map[string]string{
+		"org:OpenCSG/csghub":   "orgs/OpenCSG/csghub",
+		"org:OpenCSG/csghub/":  "orgs/OpenCSG/csghub",
+		"orgs/OpenCSG/csghub":  "orgs/OpenCSG/csghub",
+		"orgs/OpenCSG/csghub/": "orgs/OpenCSG/csghub",
+		"acme/widgets":         "acme/widgets",
+		"":                     "",
+	}
+	for scope, want := range cases {
+		if got := normalizeScionScope(scope); got != want {
+			t.Errorf("normalizeScionScope(%q) = %q, want %q", scope, got, want)
+		}
+	}
+}
+
 func TestScionIssueURLFollowsWebRoutes(t *testing.T) {
 	cases := []struct {
 		repo string
@@ -167,7 +241,9 @@ func TestScionIssueURLFollowsWebRoutes(t *testing.T) {
 		{"user/alice/app", "http://scion.test/alice/app/issues/3"},
 		{"acme/dept/app", "http://scion.test/acme/dept/app/issues/3"},
 		{"admin/app", "http://scion.test/src/admin/app/issues/3"},
-		{"orgs/team/app", "http://scion.test/src/orgs/team/app/issues/3"},
+		{"orgs/OpenCSG/csghub", "http://scion.test/orgs/OpenCSG/csghub/issues/3"},
+		{"org:OpenCSG/csghub", "http://scion.test/orgs/OpenCSG/csghub/issues/3"},
+		{"user/orgs/team/app", "http://scion.test/src/orgs/team/app/issues/3"},
 		{"team/my app", "http://scion.test/team/my%20app/issues/3"},
 	}
 	for _, tc := range cases {

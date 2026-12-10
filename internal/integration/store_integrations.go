@@ -529,10 +529,15 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		}
 		cfg.RedactionRules = rules
 		cfg.BaseURL = trimScionBaseURL(cfg.BaseURL)
-		cfg.Repositories = trimProjects(cfg.Repositories)
+		// Organization scopes are stored in one form so conflict checks and
+		// outbound target validation compare like with like.
+		cfg.Repositories = trimProjects(normalizeScionScopes(cfg.Repositories))
 		cfg.Labels = nonNil(cfg.Labels)
 		cfg.TriggerTag = strings.TrimSpace(cfg.TriggerTag)
-		cfg.OutboundRepository = strings.TrimSpace(cfg.OutboundRepository)
+		cfg.OutboundRepository = normalizeScionScope(cfg.OutboundRepository)
+		for i := range cfg.OutboundRules {
+			cfg.OutboundRules[i].Target = normalizeScionScope(cfg.OutboundRules[i].Target)
+		}
 		cfg.Tags = nonNil(cfg.Tags)
 		cfg.CACert = strings.TrimSpace(cfg.CACert)
 		if cfg.BaseURL != "" && !httputil.IsValidHTTPURL(cfg.BaseURL) {

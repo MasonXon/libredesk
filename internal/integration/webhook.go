@@ -507,9 +507,9 @@ func (m *Manager) HandleScionWebhook(ctx context.Context, cfg Config, body []byt
 	if payload.SubjectKind != "" && payload.SubjectKind != "issue" {
 		return nil
 	}
-	repo := strings.TrimSpace(payload.Repo)
+	repo := scionWebhookRepo(cfg, payload.Repo)
 	number := int(payload.Number)
-	if repo == "" || number <= 0 || !slicesContains(cfg.ScionRepositories, repo) {
+	if repo == "" || number <= 0 {
 		return nil
 	}
 
@@ -553,6 +553,16 @@ func (m *Manager) HandleScionWebhook(ctx context.Context, cfg Config, body []byt
 		return nil
 	}
 	return nil
+}
+
+// scionWebhookRepo maps the event's scope to the configured path. Organization
+// issues arrive as org:{org}; integrations store the web path orgs/{org}.
+func scionWebhookRepo(cfg Config, payloadRepo string) string {
+	repo := normalizeScionScope(payloadRepo)
+	if repo == "" || !slicesContains(cfg.ScionRepositories, repo) {
+		return ""
+	}
+	return repo
 }
 
 // slicesContains reports whether the list contains the value.

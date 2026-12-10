@@ -279,13 +279,54 @@ func newScionClient(cfg Config, repo string) (*scionClient, error) {
 	}, nil
 }
 
-// scionRepoPath builds the API path for a repository, escaping each segment.
-func scionRepoPath(repo string) string {
-	parts := strings.Split(repo, "/")
+// scionOrgPath reports the organization path of an issue scope. Admins enter
+// the web path (orgs/OpenCSG/csghub); Scion's event payloads and Hub RPCs use
+// the org: prefix instead, so both forms are accepted.
+func scionOrgPath(scope string) (string, bool) {
+	scope = strings.TrimSpace(scope)
+	if org, ok := strings.CutPrefix(scope, "org:"); ok {
+		org = strings.Trim(org, "/")
+		return org, org != ""
+	}
+	if org, ok := strings.CutPrefix(scope, "orgs/"); ok {
+		org = strings.Trim(org, "/")
+		return org, org != ""
+	}
+	return "", false
+}
+
+// normalizeScionScope rewrites an organization scope to the path admins enter.
+func normalizeScionScope(scope string) string {
+	scope = strings.TrimSpace(scope)
+	if org, ok := scionOrgPath(scope); ok {
+		return "orgs/" + org
+	}
+	return scope
+}
+
+func normalizeScionScopes(scopes []string) []string {
+	out := make([]string, len(scopes))
+	for i, scope := range scopes {
+		out[i] = normalizeScionScope(scope)
+	}
+	return out
+}
+
+func escapeScionPath(path string) string {
+	parts := strings.Split(path, "/")
 	for i, part := range parts {
 		parts[i] = url.PathEscape(part)
 	}
-	return "/repos/" + strings.Join(parts, "/")
+	return strings.Join(parts, "/")
+}
+
+// scionRepoPath builds the API path for a repository or an organization issue
+// scope, escaping each segment.
+func scionRepoPath(repo string) string {
+	if org, ok := scionOrgPath(repo); ok {
+		return "/orgs/" + escapeScionPath(org)
+	}
+	return "/repos/" + escapeScionPath(strings.Trim(repo, "/"))
 }
 
 func (s *scionClient) issuesPath() string {
@@ -314,23 +355,31 @@ func scionRepoURLName(repo string) string {
 
 // issueURL builds the browser URL of an issue. It mirrors Scion's own link
 // builder, since the API returns no web URL: the "user/" prefix is dropped and
-// repositories under a reserved first path part live under /src/.
+// repositories under a reserved first path part live under /src/. Organization
+// issues live at /orgs/{org}/issues/{number}.
 func (s *scionClient) issueURL(number int) string {
 	base := strings.TrimRight(s.baseURL, "/")
-	name := scionRepoURLName(strings.Trim(s.repo, "/"))
-	parts := strings.Split(name, "/")
-	for i, part := range parts {
-		parts[i] = url.PathEscape(part)
+	if org, ok := scionOrgPath(s.repo); ok {
+		return base + "/orgs/" + escapeScionPath(org) + "/issues/" + strconv.Itoa(number)
 	}
+	name := scionRepoURLName(strings.Trim(s.repo, "/"))
 	prefix := "/"
 	if scionReservedRepoNamespaces[strings.Split(name, "/")[0]] {
 		prefix = "/src/"
 	}
-	return base + prefix + strings.Join(parts, "/") + "/issues/" + strconv.Itoa(number)
+	return base + prefix + escapeScionPath(name) + "/issues/" + strconv.Itoa(number)
 }
 
-// ping verifies the instance is reachable and the token can read the repository.
+// ping verifies the instance is reachable and the token can read the
+// repository or organization issue scope.
 func (s *scionClient) ping(ctx context.Context) error {
+	if _, ok := scionOrgPath(s.repo); ok {
+		// /orgs/{org} alone is not a REST resource; its issues are.
+		q := url.Values{}
+		q.Set("pageSize", "1")
+		_, err := s.c.do(ctx, "GET", s.issuesPath(), q, nil, nil)
+		return err
+	}
 	_, err := s.c.do(ctx, "GET", scionRepoPath(s.repo), nil, nil, nil)
 	return err
 }

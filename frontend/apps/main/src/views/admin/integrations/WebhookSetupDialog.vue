@@ -26,7 +26,7 @@
           </div>
         </div>
 
-        <div class="space-y-2">
+        <div v-if="provider !== 'scion'" class="space-y-2">
           <Label class="text-muted-foreground">{{ t('admin.integrations.webhookSecret') }}</Label>
           <div class="flex items-center gap-2">
             <Input :model-value="webhookSecret" readonly class="font-mono text-xs" />
@@ -42,18 +42,28 @@
               {{
                 provider === 'gitlab'
                   ? t('admin.integrations.webhookInstructions.gitlab')
-                  : t('admin.integrations.webhookInstructions.github')
+                  : provider === 'scion'
+                    ? t('admin.integrations.webhookInstructions.scion')
+                    : t('admin.integrations.webhookInstructions.github')
               }}
             </li>
             <li>{{ t('admin.integrations.webhookInstructions.contentType') }}</li>
             <li>{{ t('admin.integrations.webhookInstructions.rootUrl') }}</li>
           </ul>
         </div>
+
+        <div v-if="provider === 'scion'" class="rounded-md border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
+          <p>{{ t('admin.integrations.webhookSetup.scionSecretHint') }}</p>
+        </div>
       </div>
 
       <DialogFooter>
         <Button type="button" @click="$emit('done')">
-          {{ t('admin.integrations.webhookSetup.done') }}
+          {{
+            provider === 'scion'
+              ? t('admin.integrations.webhookSetup.scionDone')
+              : t('admin.integrations.webhookSetup.done')
+          }}
         </Button>
       </DialogFooter>
     </DialogContent>

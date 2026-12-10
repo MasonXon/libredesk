@@ -87,6 +87,22 @@ func TestScionWebhookIgnoresUnrelatedEvents(t *testing.T) {
 	}
 }
 
+// TestScionWebhookMatchesOrganizationScope covers an organization issue event:
+// the payload says org:{org}, the integration stores orgs/{org}.
+func TestScionWebhookMatchesOrganizationScope(t *testing.T) {
+	cfg := Config{ScionRepositories: []string{"orgs/acme/widgets"}}
+	for _, repo := range []string{"org:acme/widgets", "orgs/acme/widgets", "orgs/acme/widgets/"} {
+		if got := scionWebhookRepo(cfg, repo); got != "orgs/acme/widgets" {
+			t.Errorf("scionWebhookRepo(%q) = %q, want orgs/acme/widgets", repo, got)
+		}
+	}
+	for _, repo := range []string{"", "org:acme/other", "acme/widgets/"} {
+		if got := scionWebhookRepo(cfg, repo); got != "" {
+			t.Errorf("scionWebhookRepo(%q) = %q, want no match", repo, got)
+		}
+	}
+}
+
 func TestScionWebhookRequiresEnabledIntegration(t *testing.T) {
 	lo := logf.New(logf.Opts{})
 	m := &Manager{lo: &lo}

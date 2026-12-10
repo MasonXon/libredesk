@@ -1056,3 +1056,26 @@ describe('promotePriority', () => {
     expect(api.promoteConversationPriority).not.toHaveBeenCalled()
   })
 })
+
+describe('resolveDraftType', () => {
+  it('returns null when a conversation has no draft or remembered type', () => {
+    const store = useConversationStore()
+
+    expect(store.resolveDraftType('conversation-a')).toBeNull()
+  })
+
+  it('prefers the draft that exists', () => {
+    const store = useConversationStore()
+    store.setDraft('conversation-a', 'private_note', { id: 1 })
+
+    expect(store.resolveDraftType('conversation-a')).toBe('private_note')
+  })
+
+  it('keeps the last selected type when it still has a draft', () => {
+    const store = useConversationStore()
+    store.setDraft('conversation-a', 'reply', { id: 1 })
+    store.setSelectedDraftType('conversation-a', 'reply')
+
+    expect(store.resolveDraftType('conversation-a')).toBe('reply')
+  })
+})

@@ -1458,7 +1458,9 @@ export const useConversationStore = defineStore('conversation', () => {
     if (last && hasDraft(uuid, last)) return last
     if (hasDraft(uuid, 'reply')) return 'reply'
     if (hasDraft(uuid, 'private_note')) return 'private_note'
-    return last || 'reply'
+    // No draft yet: return null so the composer applies its own default
+    // (e.g. private notes for accounts that prefer them).
+    return last || null
   }
 
   function conversationDraftPreview (uuid) {

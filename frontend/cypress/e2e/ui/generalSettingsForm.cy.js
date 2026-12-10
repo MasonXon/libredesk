@@ -18,7 +18,8 @@ describe('General settings form', () => {
     'app.block_assign_away_reassigning',
     'app.check_updates',
     'app.brand_name',
-    'app.email_footer'
+    'app.email_footer',
+    'app.login_footer'
   ]
 
   let original

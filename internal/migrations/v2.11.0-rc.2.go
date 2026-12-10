@@ -6,11 +6,11 @@ import (
 	"github.com/knadh/stuffbin"
 )
 
-// V2_10_0_RC19 clears the localhost favicon and the upstream "Powered by"
+// V2_11_0_RC2 clears the localhost favicon and the upstream "Powered by"
 // links that older installs seeded, so public pages stop pointing at the
 // developer machine and the default footers no longer link to the upstream
 // project while showing the configured brand name.
-func V2_10_0_RC19(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
+func V2_11_0_RC2(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 	if _, err := db.Exec(`
 		UPDATE settings
 		SET value = '""'::jsonb, updated_at = now()

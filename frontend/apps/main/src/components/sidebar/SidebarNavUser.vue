@@ -113,14 +113,24 @@
         </DropdownMenuItem>
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
-      <DropdownMenuGroup>
-        <DropdownMenuItem v-for="link in LEGAL_LINKS" :key="link.key" as-child>
-          <a :href="link.href" target="_blank" rel="noopener noreferrer">
-            <component :is="LEGAL_ICONS[link.key]" size="18" class="mr-2" />
-            {{ t(link.labelKey, link.label) }}
+      <div class="flex items-center justify-center gap-1 px-1 py-1">
+        <DropdownMenuItem
+          v-for="link in LEGAL_LINKS"
+          :key="link.key"
+          as-child
+          class="size-8 justify-center p-0 text-muted-foreground can-hover:hover:text-foreground"
+        >
+          <a
+            :href="link.href"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="t(link.labelKey, link.label)"
+            :title="t(link.labelKey, link.label)"
+          >
+            <component :is="LEGAL_ICONS[link.key]" :size="16" />
           </a>
         </DropdownMenuItem>
-      </DropdownMenuGroup>
+      </div>
       <DropdownMenuSeparator />
       <DropdownMenuItem @click="logout">
         <LogOut size="18" class="mr-2" />

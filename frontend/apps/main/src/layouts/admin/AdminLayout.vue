@@ -1,10 +1,7 @@
 <template>
   <div class="flex h-full min-h-0 flex-col">
-    <PageTitleBar v-if="!isGeneralSettingsRoute" :title="title" :description="description" />
-    <div
-      class="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-2.5 pb-2.5 lg:flex-row"
-      :class="isGeneralSettingsRoute && 'pt-2.5'"
-    >
+    <PageTitleBar v-if="title" :title="title" :description="description" />
+    <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-2.5 pb-2.5 lg:flex-row">
       <aside
         class="settings-nav admin-settings-nav flex max-h-[38vh] shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card lg:max-h-none lg:w-[345px]"
         :aria-label="$t('admin.general.sections')"

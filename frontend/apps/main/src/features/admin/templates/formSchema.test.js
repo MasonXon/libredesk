@@ -80,6 +80,11 @@ describe('built-in template defaults', () => {
     const upgradeBodies = readBodies(readFileSync(new URL('internal/migrations/v2.9.0-rc.8.go', repositoryURL), 'utf8'))
     const normalize = body => body.replace(/\s+/g, ' ').trim()
 
+    // The v2.11.0-rc.1 migration rewrites the stock greeting, so upgraded bodies carry the new line.
+    const legacyGreeting = '<p>Hi {{ .Recipient.FirstName }},</p>'
+    const greeting =
+        '<p>{{ T "notification.greetingLine" "name" (PersonName .Recipient.FirstName .Recipient.LastName) }}</p>'
+
     test.each(Object.keys(BUILT_IN_TEMPLATE_BODIES))('%s matches the fresh install default', name => {
         expect(schemaBodies.has(name)).toBe(true)
         expect(normalize(BUILT_IN_TEMPLATE_BODIES[name])).toBe(normalize(schemaBodies.get(name)))
@@ -90,12 +95,13 @@ describe('built-in template defaults', () => {
         'New reply on participating conversation',
         'Conversation reopened'
     ])('%s matches the upgrade default', name => {
-        expect(upgradeBodies.get(name)).toBe(BUILT_IN_TEMPLATE_BODIES[name])
+        expect(upgradeBodies.get(name).replaceAll(legacyGreeting, greeting)).toBe(
+            BUILT_IN_TEMPLATE_BODIES[name]
+        )
     })
 
     test.each(Object.keys(BUILT_IN_TEMPLATE_BODIES).filter(name => name !== 'CSAT request'))(
         '%s greets the receiving agent exactly once', name => {
-            const greeting = '<p>Hi {{ .Recipient.FirstName }},</p>'
             expect(BUILT_IN_TEMPLATE_BODIES[name].startsWith(greeting)).toBe(true)
             expect(BUILT_IN_TEMPLATE_BODIES[name].split(greeting)).toHaveLength(2)
         }

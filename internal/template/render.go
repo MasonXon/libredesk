@@ -7,6 +7,7 @@ import (
 	"strings"
 	"text/template"
 	"text/template/parse"
+	"unicode"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -193,6 +194,33 @@ func (m *Manager) RenderNotificationEmail(content string, data any) (string, err
 	return rendered.String(), nil
 }
 
+// FormatPersonName joins a person's name for display. CJK family and given
+// names are joined without a space so Chinese contacts read "马三", not "马 三".
+func FormatPersonName(first, last string) string {
+	first = strings.TrimSpace(first)
+	last = strings.TrimSpace(last)
+	switch {
+	case first == "":
+		return last
+	case last == "":
+		return first
+	case isCJK(first) || isCJK(last):
+		return first + last
+	default:
+		return first + " " + last
+	}
+}
+
+func isCJK(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) ||
+			unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r) {
+			return true
+		}
+	}
+	return false
+}
+
 func BuildConversationData(conversation cmodels.Conversation, recipient, author umodels.User) map[string]any {
 	isAIComposed := author.Type == umodels.UserTypeAIAssistant
 	authorData := personData(author)
@@ -214,7 +242,7 @@ func BuildConversationData(conversation cmodels.Conversation, recipient, author 
 		"Contact": map[string]any{
 			"FirstName": conversation.Contact.FirstName,
 			"LastName":  conversation.Contact.LastName,
-			"FullName":  conversation.Contact.FullName(),
+			"FullName":  FormatPersonName(conversation.Contact.FirstName, conversation.Contact.LastName),
 			"Email":     conversation.Contact.Email.String,
 		},
 		"Recipient":    personData(recipient),
@@ -227,7 +255,7 @@ func personData(person umodels.User) map[string]any {
 	return map[string]any{
 		"FirstName": person.FirstName,
 		"LastName":  person.LastName,
-		"FullName":  person.FullName(),
+		"FullName":  FormatPersonName(person.FirstName, person.LastName),
 		"Email":     person.Email.String,
 	}
 }

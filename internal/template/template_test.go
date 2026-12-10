@@ -22,6 +22,7 @@ var notificationSeedPattern = regexp.MustCompile(`(?s)VALUES\s*\(\s*'email_notif
 
 func TestDefaultTemplateConflict(t *testing.T) {
 	db := testutil.NewDB(t, "default_template_conflict")
+	db.MustExec(`DELETE FROM templates WHERE type = 'email_outgoing'`)
 	lo := logf.New(logf.Opts{})
 	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
 	if err != nil {
@@ -65,6 +66,7 @@ func TestDefaultTemplateConflict(t *testing.T) {
 
 func TestUpdateDefaultTemplateType(t *testing.T) {
 	db := testutil.NewDB(t, "default_template_type")
+	db.MustExec(`DELETE FROM templates WHERE type = 'email_outgoing'`)
 	lo := logf.New(logf.Opts{})
 	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
 	if err != nil {
@@ -144,6 +146,7 @@ func TestValidateOutgoingTemplate(t *testing.T) {
 
 func TestOutgoingTemplatePreservesReply(t *testing.T) {
 	db := testutil.NewDB(t, "outgoing_template_content")
+	db.MustExec(`DELETE FROM templates WHERE type = 'email_outgoing'`)
 	lo := logf.New(logf.Opts{})
 	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, nil /** funcMap **/, testutil.NewI18n(t))
 	if err != nil {
@@ -375,7 +378,7 @@ func TestBuildConversationData(t *testing.T) {
 		{
 			name:      "automatic alert",
 			recipient: agent,
-			want:      "Agent|B|Agent B|agent@example.com||| ||false",
+			want:      "Agent|B|Agent B|agent@example.com|||||false",
 		},
 		{
 			name:      "automated customer reply",
@@ -387,7 +390,7 @@ func TestBuildConversationData(t *testing.T) {
 			name:      "AI reply",
 			recipient: customer,
 			author:    umodels.User{FirstName: "Assistant", Type: umodels.UserTypeAIAssistant},
-			want:      "Customer|A|Customer A|customer@example.com|Assistant||Assistant ||true",
+			want:      "Customer|A|Customer A|customer@example.com|Assistant||Assistant||true",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -437,7 +440,7 @@ func TestDefaultNotificationTemplatesRenderForRecipient(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Count(got, "Hi Agent,") != 1 || strings.Contains(got, "Hi Customer,") {
+			if strings.Count(got, "Hi Agent B,") != 1 || strings.Contains(got, "Hi Agent,") || strings.Contains(got, "Hi Customer") {
 				t.Fatalf("notification greeting used the wrong person: %s", got)
 			}
 			if !strings.Contains(got, "C-42") || !strings.Contains(got, "/conversation/conversation-a") {
@@ -532,6 +535,7 @@ func emailTemplateManager(t *testing.T) *Manager {
 		"EmailFooter": func() template.HTML { return template.HTML("") },
 		"T":           TranslationFunc(i18n),
 		"Lang":        func() string { return i18n.Code() },
+		"PersonName":  FormatPersonName,
 	}
 	layout, err := template.New("emails").Option("missingkey=error").Funcs(funcs).ParseFiles(
 		"../../static/email-templates/base.html", "../../static/email-templates/welcome.html", "../../static/email-templates/reset-password.html")
@@ -543,4 +547,70 @@ func emailTemplateManager(t *testing.T) *Manager {
 		t.Fatal(err)
 	}
 	return m
+}
+
+func TestDefaultOutgoingTemplateRendersBrandedReply(t *testing.T) {
+	schema, err := os.ReadFile("../../schema.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := regexp.MustCompile(`(?s)VALUES\s*\(\s*'email_outgoing'::template_type,\s*'((?:''|[^'])*)'`)
+	match := pattern.FindStringSubmatch(string(schema))
+	if match == nil {
+		t.Fatal("schema.sql has no default outgoing email template seed")
+	}
+	body := strings.ReplaceAll(match[1], "''", "'")
+
+	db := testutil.NewDB(t, "outgoing_template_render")
+	db.MustExec(`UPDATE templates SET body = $1 WHERE is_default IS TRUE`, body)
+
+	i18n := testutil.NewI18n(t)
+	funcs := template.FuncMap{
+		"RootURL":     func() string { return "https://support.example.com" },
+		"SiteName":    func() string { return "Support" },
+		"BrandName":   func() string { return "Support" },
+		"LogoURL":     func() string { return "https://support.example.com/static/public/launcher-logo.png" },
+		"EmailFooter": func() template.HTML { return template.HTML("") },
+		"T":           TranslationFunc(i18n),
+		"Lang":        func() string { return i18n.Code() },
+		"PersonName":  FormatPersonName,
+	}
+	lo := logf.New(logf.Opts{})
+	m, err := New(&lo, db, nil /** webTpls **/, nil /** tpls **/, funcs, i18n)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	conversation := cmodels.Conversation{
+		UUID: "conversation-a", ReferenceNumber: "C-42",
+		InboxName: "Support", InboxChannel: "email",
+		Contact: cmodels.ConversationContact{FirstName: "Customer", LastName: "A"},
+	}
+	data := BuildConversationData(conversation, umodels.User{FirstName: "Customer"}, umodels.User{FirstName: "Agent"})
+	const reply = `<p>We have fixed the login issue.</p>`
+	got, err := m.RenderEmailWithTemplate(data, reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{reply, "<!doctype html>", "launcher-logo.png", "#C-42"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("outgoing email is missing %q: %s", want, got)
+		}
+	}
+}
+
+func TestFormatPersonName(t *testing.T) {
+	for _, tt := range []struct{ first, last, want string }{
+		{"马", "三", "马三"},
+		{"三", "马", "三马"},
+		{"John", "Doe", "John Doe"},
+		{"马三", "", "马三"},
+		{"", "马三", "马三"},
+		{" 马 ", " 三 ", "马三"},
+		{"", "", ""},
+	} {
+		if got := FormatPersonName(tt.first, tt.last); got != tt.want {
+			t.Fatalf("FormatPersonName(%q, %q) = %q, want %q", tt.first, tt.last, got, tt.want)
+		}
+	}
 }

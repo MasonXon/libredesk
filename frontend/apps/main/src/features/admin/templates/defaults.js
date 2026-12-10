@@ -1,51 +1,67 @@
 export const DEFAULT_OUTGOING_TEMPLATE_BODY = `<!doctype html>
-<html lang="en">
+<html lang="{{ Lang }}" style="background-color: #f4f4f5;">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     img { max-width: 100%; height: auto; }
-    a { color: #0055d4; }
-    pre { white-space: pre-wrap; overflow-wrap: anywhere; background-color: #f4f4f4; padding: 12px; }
+    a { color: #0066cc; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; background-color: #f4f4f4; padding: 12px; border-radius: 6px; }
+    blockquote { margin-left: 0; margin-right: 0; }
     @media screen and (max-width: 600px) {
-      .email-container { padding: 16px 8px !important; }
+      .email-shell { padding: 16px 12px !important; }
       .email-card { padding: 24px 20px !important; }
     }
   </style>
 </head>
-<body style="margin: 0; background-color: #f0f1f3; font-family: 'Helvetica Neue', 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 15px; line-height: 26px; color: #444;">
-  <div class="email-container" style="padding: 32px 16px;">
-    <div class="email-card" style="max-width: 525px; margin: 0 auto; padding: 32px; background-color: #fff; border-radius: 5px; overflow-wrap: anywhere;">
-      {{/* Optional logo. Falls back to the brand name when none is configured. */}}
-      <div style="margin-bottom: 28px;">
-        {{ if LogoURL }}
-        <img src="{{ LogoURL }}" alt="{{ BrandName }}" height="40" style="display: block; height: 40px; width: auto; max-width: 200px; border: 0;">
-        {{ else }}
-        <span style="display: block; font-size: 18px; font-weight: 700; color: #09090b;">{{ BrandName }}</span>
-        {{ end }}
-      </div>
+<body style="margin: 0; background-color: #f4f4f5; font-family: Geist, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #09090b;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; background-color: #f4f4f5;">
+    <tr>
+      <td class="email-shell" align="center" style="padding: 32px 16px;">
+        <table role="presentation" width="680" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 680px; table-layout: fixed;">
+          <tr>
+            <td class="email-card" style="padding: 28px; background-color: #ffffff; border: 1px solid #e4e4e7; border-radius: 8px; text-align: left;">
+              <div style="padding-bottom: 16px; margin-bottom: 24px; border-bottom: 1px solid #e4e4e7;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%;">
+                  <tr>
+                    <td align="left" style="vertical-align: middle; line-height: 1;">
+                      {{ if ne LogoURL "" }}
+                      <img src="{{ LogoURL }}" alt="{{ BrandName }}" height="24" style="display: block; height: 24px; width: auto; max-width: 100%; border: 0;">
+                      {{ end }}
+                    </td>
+                    <td align="right" style="vertical-align: middle; font-size: 12px; line-height: 18px; color: #71717a;">
+                      {{ T "notification.template.reference" }} <span style="font-weight: 600; color: #09090b;">#{{ .Conversation.ReferenceNumber }}</span>
+                    </td>
+                  </tr>
+                </table>
+              </div>
 
-      {{/* Uses the recipient's first name when available, otherwise displays Hi. */}}
-      <p style="margin: 0 0 20px;">Hi{{ if .Recipient.FirstName }} {{ .Recipient.FirstName }}{{ end }},</p>
+              <p style="margin: 0 0 20px;">{{ T "notification.greetingLine" "name" (PersonName .Recipient.FirstName .Recipient.LastName) }}</p>
 
-      {{/* Required reply content. Keep the following template call exactly once. */}}
-      {{ template "content" . }}
+              <div style="overflow-wrap: anywhere; word-wrap: break-word;">
+                {{ template "content" . }}
+              </div>
 
-      {{/* Displays the signature when the author's first name is available. */}}
-      {{ if .Author.FirstName }}
-      <p style="margin: 24px 0 0;">
-        Best regards,<br>
-        {{ .Author.FirstName }}
-      </p>
-      {{ end }}
+              <p style="margin: 24px 0 0;">{{ T "notification.template.bestRegards" }}</p>
 
-    </div>
-  </div>
+            </td>
+          </tr>
+          {{ if EmailFooter }}
+          <tr>
+            <td align="center" style="padding-top: 16px; text-align: center; font-size: 12px; line-height: 18px; color: #71717a;">
+              {{ EmailFooter }}
+            </td>
+          </tr>
+          {{ end }}
+        </table>
+      </td>
+    </tr>
+  </table>
 </body>
 </html>`
 
 export const BUILT_IN_TEMPLATE_BODIES = {
-  'Conversation assigned': `<p>Hi {{ .Recipient.FirstName }},</p>
+  'Conversation assigned': `<p>{{ T "notification.greetingLine" "name" (PersonName .Recipient.FirstName .Recipient.LastName) }}</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">A new conversation has been assigned to you</p>
 
@@ -78,7 +94,7 @@ export const BUILT_IN_TEMPLATE_BODIES = {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-  'New reply from contact': `<p>Hi {{ .Recipient.FirstName }},</p>
+  'New reply from contact': `<p>{{ T "notification.greetingLine" "name" (PersonName .Recipient.FirstName .Recipient.LastName) }}</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">{{ .Author.FullName }} replied to a conversation assigned to you</p>
 
@@ -115,7 +131,7 @@ export const BUILT_IN_TEMPLATE_BODIES = {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-  'New reply on participating conversation': `<p>Hi {{ .Recipient.FirstName }},</p>
+  'New reply on participating conversation': `<p>{{ T "notification.greetingLine" "name" (PersonName .Recipient.FirstName .Recipient.LastName) }}</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">{{ .Author.FullName }} replied to a conversation you are participating in</p>
 
@@ -152,7 +168,7 @@ export const BUILT_IN_TEMPLATE_BODIES = {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-  'Conversation reopened': `<p>Hi {{ .Recipient.FirstName }},</p>
+  'Conversation reopened': `<p>{{ T "notification.greetingLine" "name" (PersonName .Recipient.FirstName .Recipient.LastName) }}</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">{{ .Author.FullName }} replied and reopened a conversation assigned to you</p>
 
@@ -189,7 +205,7 @@ export const BUILT_IN_TEMPLATE_BODIES = {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-  'SLA breach warning': `<p>Hi {{ .Recipient.FirstName }},</p>
+  'SLA breach warning': `<p>{{ T "notification.greetingLine" "name" (PersonName .Recipient.FirstName .Recipient.LastName) }}</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">SLA deadline approaching</p>
 
@@ -220,7 +236,7 @@ export const BUILT_IN_TEMPLATE_BODIES = {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-  'SLA breached': `<p>Hi {{ .Recipient.FirstName }},</p>
+  'SLA breached': `<p>{{ T "notification.greetingLine" "name" (PersonName .Recipient.FirstName .Recipient.LastName) }}</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">SLA breached</p>
 
@@ -249,7 +265,7 @@ export const BUILT_IN_TEMPLATE_BODIES = {
 </p>
 
 <p style="margin: 0;">Best regards,<br>{{ BrandName }}</p>`,
-  'Mentioned in conversation': `<p>Hi {{ .Recipient.FirstName }},</p>
+  'Mentioned in conversation': `<p>{{ T "notification.greetingLine" "name" (PersonName .Recipient.FirstName .Recipient.LastName) }}</p>
 
 <p style="margin: 0 0 8px; font-size: 19px; line-height: 26px; font-weight: 600; color: #09090b;">{{ .MentionedBy.FullName }} mentioned you in a private note</p>
 

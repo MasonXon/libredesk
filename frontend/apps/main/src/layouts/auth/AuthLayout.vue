@@ -7,7 +7,7 @@
         </div>
       </main>
       <footer class="flex flex-col items-center gap-2 px-4 pb-6">
-        <PoweredBy :brand-name="brandName" />
+        <PoweredBy v-if="loginFooter.show" :brand-name="brandName" :label="loginFooter.text" :href="loginFooter.url" />
         <LegalLinks />
       </footer>
     </div>
@@ -27,6 +27,11 @@ const brandName = computed(
     appSettingsStore.public_config?.['app.site_name'] ||
     ''
 )
+const loginFooter = computed(() => ({
+  show: appSettingsStore.public_config?.['app.login_footer_show'] !== false,
+  text: appSettingsStore.public_config?.['app.login_footer_text'] || '',
+  url: appSettingsStore.public_config?.['app.login_footer_url'] || ''
+}))
 </script>
 
 <style scoped>

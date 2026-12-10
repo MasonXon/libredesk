@@ -184,6 +184,49 @@
       </FormGrid>
     </fieldset>
     <fieldset class="settings-card min-w-0">
+      <legend class="sr-only">{{ t('admin.general.loginFooter') }}</legend>
+      <h2>{{ t('admin.general.loginFooter') }}</h2>
+      <p>{{ t('admin.general.loginFooter.description') }}</p>
+      <FormGrid class="mt-0">
+        <FormField v-slot="{ componentField, handleChange }" name="login_footer_show">
+          <FormItem>
+            <SwitchField
+              :title="t('admin.general.loginFooterShow')"
+              :description="t('admin.general.loginFooterShow.description')"
+              :checked="componentField.modelValue"
+              @update:checked="handleChange"
+            />
+          </FormItem>
+        </FormField>
+      </FormGrid>
+      <FormGrid class="mt-0">
+        <FormField v-slot="{ field }" name="login_footer_text">
+          <FormItem>
+            <FormLabel>{{ t('admin.general.loginFooterText') }}</FormLabel>
+            <FormControl>
+              <Input type="text" v-bind="field" />
+            </FormControl>
+            <FormDescription>
+              {{ t('admin.general.loginFooterText.description') }}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+        <FormField v-slot="{ field }" name="login_footer_url">
+          <FormItem>
+            <FormLabel>{{ t('admin.general.loginFooterURL') }}</FormLabel>
+            <FormControl>
+              <Input type="text" v-bind="field" />
+            </FormControl>
+            <FormDescription>
+              {{ t('admin.general.loginFooterURL.description') }}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+      </FormGrid>
+    </fieldset>
+    <fieldset class="settings-card min-w-0">
       <legend class="sr-only">{{ t('globals.terms.file', 2) }}</legend>
       <h2>{{ t('globals.terms.file', 2) }}</h2>
       <FormGrid>

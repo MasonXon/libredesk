@@ -218,7 +218,7 @@ func (a *Auth) RemoveProvider(id int) {
 }
 
 // LoginURL returns the login URL for the given provider.
-func (a *Auth) LoginURL(providerID int, state string) (string, error) {
+func (a *Auth) LoginURL(providerID int, state, nonce string) (string, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	oauthCfg, ok := a.oauthCfgs[providerID]
@@ -231,9 +231,12 @@ func (a *Auth) LoginURL(providerID int, state string) (string, error) {
 		return "", envelope.NewError(envelope.GeneralError, a.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	oauthCfg.RedirectURL = redirectURL
-	return oauthCfg.AuthCodeURL(state), nil
+	return oauthCfg.AuthCodeURL(state, oidc.Nonce(nonce)), nil
 }
-func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code string) (string, OIDCclaim, error) {
+
+// ExchangeOIDCToken exchanges the authorization code and verifies the ID token
+// against the nonce issued with the login request.
+func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code, nonce string) (string, OIDCclaim, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
@@ -280,6 +283,12 @@ func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code strin
 	if err != nil {
 		a.logger.Error("error verifying oidc id_token", "provider_id", providerID, "error", err)
 		return "", OIDCclaim{}, fmt.Errorf("error verifying ID token: %v", err)
+	}
+
+	// Reject a token minted for another login attempt (OIDC Core 3.1.3.7).
+	if nonce != "" && idTk.Nonce != nonce {
+		a.logger.Warn("oidc id_token nonce mismatch", "provider_id", providerID)
+		return "", OIDCclaim{}, errors.New("id_token nonce mismatch")
 	}
 
 	var claims OIDCclaim
@@ -408,6 +417,7 @@ func (a *Auth) SetCSRFCookie(r *fastglue.Request) error {
 		csrfCookie.SetPath("/")
 		csrfCookie.SetSecure(a.cfg.SecureCookies)
 		csrfCookie.SetHTTPOnly(false)
+		csrfCookie.SetSameSite(fasthttp.CookieSameSiteLaxMode)
 		r.RequestCtx.Response.Header.SetCookie(&csrfCookie)
 		return nil
 	}

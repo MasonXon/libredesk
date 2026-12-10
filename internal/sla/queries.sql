@@ -267,6 +267,21 @@ LEFT JOIN conversation_priorities p ON c.priority_id = p.id
 LEFT JOIN conversation_statuses s ON c.status_id = s.id
 WHERE a.id = $1;
 
+-- name: claim-scheduled-sla-notification
+-- The claim is the mutex: only one replica can flip processed_at from NULL.
+UPDATE scheduled_sla_notifications
+SET processed_at = NOW(),
+    attempts = attempts + 1,
+    updated_at = NOW()
+WHERE id = $1 AND processed_at IS NULL
+RETURNING attempts;
+
+-- name: release-scheduled-sla-notification
+UPDATE scheduled_sla_notifications
+SET processed_at = NULL,
+    updated_at = NOW()
+WHERE id = $1 AND attempts < 5;
+
 -- name: update-notification-processed
 UPDATE scheduled_sla_notifications
 SET processed_at = NOW(),

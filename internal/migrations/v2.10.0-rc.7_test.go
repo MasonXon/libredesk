@@ -15,6 +15,15 @@ import (
 func TestV2_10_0_RC7ReplacesLegacyUniqueness(t *testing.T) {
 	db := testutil.NewDB(t, "migration_v2_10_0_rc7")
 
+	// A fresh database starts from the current schema, so rebuild the legacy
+	// table the migration was written for.
+	if _, err := db.Exec(`DROP TABLE integration_gitlab_issues CASCADE`); err != nil {
+		t.Fatalf("dropping current table: %v", err)
+	}
+	if err := V2_10_0_RC7(db, nil, nil); err != nil {
+		t.Fatalf("creating legacy table: %v", err)
+	}
+
 	if _, err := db.Exec(`ALTER TABLE integration_gitlab_issues
 		ADD CONSTRAINT legacy_project_issue_iid_key UNIQUE (project, issue_iid)`); err != nil {
 		t.Fatalf("seeding legacy constraint: %v", err)

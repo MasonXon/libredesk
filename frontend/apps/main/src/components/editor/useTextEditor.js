@@ -60,6 +60,8 @@ export function useTextEditor({
       handlePaste,
       handleDrop,
       handleKeyDown: (view, event) => {
+        // Enter confirms an IME composition; shortcuts must not fire mid-word.
+        if (event.isComposing || event.keyCode === 229) return false
         if (event.ctrlKey && event.key.toLowerCase() === 'b') {
           event.stopPropagation()
           return false

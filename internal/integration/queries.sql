@@ -199,13 +199,13 @@ ON CONFLICT (repo) DO UPDATE SET baselined = TRUE, updated_at = NOW();
 
 -- name: insert-sla-notice
 INSERT INTO integration_sla_notices
-    (conversation_uuid, metric, deadline_at, notice_type)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (conversation_uuid, metric, deadline_at, notice_type) DO NOTHING;
+    (conversation_uuid, metric, deadline_at, notice_type, target)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (conversation_uuid, metric, deadline_at, notice_type, target) DO NOTHING;
 
 -- name: delete-sla-notice
 DELETE FROM integration_sla_notices
-WHERE conversation_uuid = $1 AND metric = $2 AND deadline_at = $3 AND notice_type = $4;
+WHERE conversation_uuid = $1 AND metric = $2 AND deadline_at = $3 AND notice_type = $4 AND target = $5;
 
 -- name: ensure-tag
 INSERT INTO tags (name) VALUES ($1) ON CONFLICT (name) DO NOTHING;
@@ -449,6 +449,16 @@ RETURNING
 
 -- name: delete-integration
 DELETE FROM integrations WHERE id = $1;
+
+-- name: delete-integration-mappings
+-- GitHub mappings carry no integration id, so they are matched by the rule
+-- ids that belonged to the integration.
+WITH gitlab AS (
+    DELETE FROM integration_gitlab_issues WHERE integration_id = $1
+), github AS (
+    DELETE FROM integration_github_issues WHERE rule_id = ANY($2::text[])
+)
+SELECT 1;
 
 -- name: toggle-integration
 UPDATE integrations

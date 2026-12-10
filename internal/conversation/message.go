@@ -836,6 +836,14 @@ func (m *Manager) InsertMessageTx(tx *sqlx.Tx, message *models.Message) ([]strin
 		message.TextContent = stringutil.HTML2Text(message.Content)
 	}
 
+	// The pre-insert existence check is racy: two queue workers can both see no
+	// row and both insert. Serialize on the source ID and re-check under the lock.
+	if message.Type == models.MessageIncoming {
+		if err := m.lockDuplicateSourceID(tx, message.SourceID.String, message.InboxID); err != nil {
+			return nil, err
+		}
+	}
+
 	if err := tx.Stmtx(m.q.InsertMessage).Get(message, message.Type, message.Status, message.ConversationID, message.ConversationUUID, message.Content, message.TextContent, message.SenderID, message.SenderType,
 		message.Private, message.ContentType, message.SourceID, message.Meta); err != nil {
 		m.lo.Error("error inserting message in db", "inbox_id", message.InboxID, "conversation_uuid", message.ConversationUUID, "source_id", message.SourceID.String, "error", err)
@@ -846,6 +854,37 @@ func (m *Manager) InsertMessageTx(tx *sqlx.Tx, message *models.Message) ([]strin
 		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return inlineUUIDs, nil
+}
+
+// errDuplicateMessage is returned when an incoming message with the same source
+// ID already exists in the inbox. It has no message attached.
+var errDuplicateMessage = errors.New("duplicate incoming message")
+
+// lockDuplicateSourceID takes a transaction-scoped advisory lock keyed by the
+// source ID and inbox, then reports whether the message was already stored.
+// Source IDs are only unique per channel, so the inbox is part of the key.
+func (m *Manager) lockDuplicateSourceID(tx *sqlx.Tx, sourceID string, inboxID int) error {
+	if sourceID == "" {
+		return nil
+	}
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, fmt.Sprintf("%d:%s", inboxID, sourceID)); err != nil {
+		return fmt.Errorf("locking message source id: %w", err)
+	}
+
+	var exists bool
+	if err := tx.Get(&exists, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM conversation_messages m
+			INNER JOIN conversations c ON c.id = m.conversation_id
+			WHERE m.source_id = $1 AND c.inbox_id = $2
+		)`, sourceID, inboxID); err != nil {
+		return fmt.Errorf("checking duplicate message: %w", err)
+	}
+	if exists {
+		return errDuplicateMessage
+	}
+	return nil
 }
 
 // AfterMessageInsert runs the post-commit side effects of a message insert: participant, last message and broadcast.
@@ -1116,6 +1155,15 @@ func (m *Manager) ProcessIncomingMessage(in models.IncomingMessage) (models.Mess
 	if err = m.InsertMessage(&msg); err != nil {
 		// The source keeps redelivering a message that never got saved, so its files must not stay behind.
 		m.deleteUploadedMedia(msg.Media)
+		if errors.Is(err, errDuplicateMessage) {
+			if isNewConversation && conversationUUID != "" {
+				if delErr := m.DeleteConversation(conversationUUID); delErr != nil {
+					return models.Message{}, fmt.Errorf("deleting conversation after duplicate message: %w", delErr)
+				}
+			}
+			m.lo.Info("skipping duplicate incoming message", "inbox_id", in.InboxID, "source_id", in.SourceID.String)
+			return models.Message{}, nil
+		}
 		if isNewConversation && conversationUUID != "" {
 			if delErr := m.DeleteConversation(conversationUUID); delErr != nil {
 				return models.Message{}, fmt.Errorf("deleting conversation after message insert failure: %w", delErr)

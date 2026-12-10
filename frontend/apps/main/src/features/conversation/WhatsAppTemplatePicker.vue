@@ -19,6 +19,7 @@
         <button
           v-if="search"
           type="button"
+          :aria-label="$t('globals.messages.clearSearch')"
           class="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
           @click="search = ''"
         >
@@ -45,7 +46,9 @@
               <div class="font-mono text-sm">{{ tmpl.name }}</div>
               <Badge variant="outline">{{ tmpl.language }}</Badge>
             </div>
-            <div class="text-xs text-muted-foreground mt-1 line-clamp-2">{{ tmpl.body_content }}</div>
+            <div class="text-xs text-muted-foreground mt-1 line-clamp-2">
+              {{ tmpl.body_content }}
+            </div>
           </button>
         </div>
       </div>
@@ -74,7 +77,11 @@
         />
       </div>
 
-      <div v-for="btn in urlButtonParams" :key="btn.key" class="grid grid-cols-3 gap-3 items-center">
+      <div
+        v-for="btn in urlButtonParams"
+        :key="btn.key"
+        class="grid grid-cols-3 gap-3 items-center"
+      >
         <label class="text-sm truncate" :title="btn.url">{{ btn.label }}</label>
         <Input
           :model-value="templateParams[btn.key]"
@@ -121,8 +128,7 @@ const filteredTemplates = computed(() => {
   if (!q) return props.approvedTemplates
   return props.approvedTemplates.filter(
     (t) =>
-      (t.name || '').toLowerCase().includes(q) ||
-      (t.body_content || '').toLowerCase().includes(q)
+      (t.name || '').toLowerCase().includes(q) || (t.body_content || '').toLowerCase().includes(q)
   )
 })
 </script>

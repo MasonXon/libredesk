@@ -322,6 +322,9 @@ CREATE INDEX index_conversations_on_next_sla_deadline_at ON conversations (next_
 CREATE INDEX index_conversations_on_waiting_since ON conversations (waiting_since);
 CREATE INDEX index_conversations_on_last_continuity_email_sent_at ON conversations (last_continuity_email_sent_at);
 CREATE INDEX index_conversations_on_last_inbound_at ON conversations (last_inbound_at);
+CREATE INDEX index_conversations_on_updated_at_id ON conversations (updated_at DESC, id DESC);
+CREATE INDEX index_conversations_on_sla_policy_id ON conversations (sla_policy_id);
+CREATE INDEX index_conversations_on_contact_last_seen_at ON conversations (contact_last_seen_at) WHERE contact_last_seen_at IS NOT NULL;
 
 DROP TABLE IF EXISTS conversation_messages CASCADE;
 CREATE TABLE conversation_messages (
@@ -339,7 +342,8 @@ CREATE TABLE conversation_messages (
     source_id TEXT NULL,
  	sender_id BIGINT REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE NOT NULL,
     sender_type message_sender_type NOT NULL,
-    meta JSONB DEFAULT '{}'::JSONB NULL
+    meta JSONB DEFAULT '{}'::JSONB NULL,
+    claimed_at TIMESTAMPTZ NULL
 );
 CREATE INDEX index_trgm_conversation_messages_on_text_content ON conversation_messages USING GIN (text_content gin_trgm_ops);
 CREATE INDEX index_conversation_messages_on_conversation_id ON conversation_messages (conversation_id);
@@ -347,6 +351,7 @@ CREATE INDEX index_conversation_messages_on_created_at ON conversation_messages 
 CREATE INDEX index_conversation_messages_on_source_id ON conversation_messages (source_id);
 CREATE INDEX index_conversation_messages_on_status ON conversation_messages (status);
 CREATE INDEX index_conversation_messages_on_conversation_id_and_created_at ON conversation_messages (conversation_id, created_at);
+CREATE INDEX index_conversation_messages_on_pending_claim ON conversation_messages (status, claimed_at) WHERE status = 'pending' AND type = 'outgoing' AND private = false;
 CREATE INDEX index_conversation_messages_on_sender_id_and_created_at ON conversation_messages (sender_id, created_at);
 
 DROP TABLE IF EXISTS automation_rules CASCADE;
@@ -650,6 +655,8 @@ CREATE TABLE sla_events (
 CREATE INDEX index_sla_events_on_applied_sla_id ON sla_events(applied_sla_id);
 CREATE INDEX index_sla_events_on_status ON sla_events(status);
 CREATE INDEX index_sla_events_on_created_at ON sla_events(created_at);
+CREATE INDEX index_sla_events_on_applied_sla_id_type ON sla_events(applied_sla_id, type);
+CREATE UNIQUE INDEX index_sla_events_on_pending_next_response ON sla_events(applied_sla_id) WHERE type = 'next_response' AND met_at IS NULL;
 
 DROP TABLE IF EXISTS scheduled_sla_notifications CASCADE;
 CREATE TABLE scheduled_sla_notifications (
@@ -662,7 +669,8 @@ CREATE TABLE scheduled_sla_notifications (
   notification_type sla_notification_type NOT NULL,
   recipients TEXT[] NOT NULL,
   send_at TIMESTAMPTZ NOT NULL,
-  processed_at TIMESTAMPTZ
+  processed_at TIMESTAMPTZ,
+  attempts INT NOT NULL DEFAULT 0
 );
 CREATE INDEX index_scheduled_sla_notifications_on_send_at ON scheduled_sla_notifications(send_at);
 CREATE INDEX index_scheduled_sla_notifications_on_processed_at ON scheduled_sla_notifications(processed_at);
@@ -1005,6 +1013,23 @@ CREATE TABLE webhooks (
 	CONSTRAINT constraint_webhooks_on_events_not_empty CHECK (array_length(events, 1) > 0)
 );
 
+DROP TABLE IF EXISTS webhook_deliveries CASCADE;
+CREATE TABLE webhook_deliveries (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	delivery_id UUID NOT NULL,
+	webhook_id INT NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
+	event TEXT NOT NULL,
+	body TEXT NOT NULL,
+	attempt INT NOT NULL DEFAULT 0,
+	next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	delivered_at TIMESTAMPTZ,
+	failed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS index_webhook_deliveries_on_pending ON webhook_deliveries (next_attempt_at) WHERE delivered_at IS NULL AND failed_at IS NULL;
+CREATE INDEX IF NOT EXISTS index_webhook_deliveries_on_created_at ON webhook_deliveries (created_at);
+
 DROP TABLE IF EXISTS context_links CASCADE;
 CREATE TABLE context_links (
 	id SERIAL PRIMARY KEY,
@@ -1211,7 +1236,8 @@ CREATE TABLE integration_sla_notices (
 	metric TEXT NOT NULL,
 	deadline_at TIMESTAMPTZ NOT NULL,
 	notice_type TEXT NOT NULL,
-	UNIQUE (conversation_uuid, metric, deadline_at, notice_type)
+	target TEXT NOT NULL DEFAULT '',
+	UNIQUE (conversation_uuid, metric, deadline_at, notice_type, target)
 );
 
 -- Default settings

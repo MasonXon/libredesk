@@ -72,7 +72,7 @@ SELECT
     conversations.priority_id,
     conversations.assigned_user_id,
     conversations.assigned_team_id,
-    first_customer_message.text_content AS customer_message,
+    COALESCE(first_customer_message.text_content, '') AS customer_message,
     CASE WHEN assignee.id IS NULL THEN 'null'::json ELSE json_build_object(
         'id', assignee.id,
         'first_name', assignee.first_name,
@@ -193,7 +193,7 @@ SELECT
     conversations.priority_id,
     conversations.assigned_user_id,
     conversations.assigned_team_id,
-    first_customer_message.text_content AS customer_message,
+    COALESCE(first_customer_message.text_content, '') AS customer_message,
     CASE WHEN assignee.id IS NULL THEN 'null'::json ELSE json_build_object(
         'id', assignee.id,
         'first_name', assignee.first_name,
@@ -970,12 +970,26 @@ ORDER BY (m.type = 'outgoing') DESC, m.id DESC
 LIMIT 1;
 
 -- name: get-outgoing-pending-messages
-WITH pending AS MATERIALIZED (
-    SELECT DISTINCT ON (conversation_id) id
+-- Claims one pending message per conversation for this worker. The claim is
+-- visible to other replicas, and a crashed worker's claim expires so the
+-- message is retried instead of being stuck forever.
+WITH candidates AS (
+    SELECT id, conversation_id
     FROM conversation_messages
     WHERE status = 'pending' AND type = 'outgoing' AND private = false
       AND NOT (conversation_id = ANY($1::INT[]))
+      AND (claimed_at IS NULL OR claimed_at < NOW() - INTERVAL '30 minutes')
     ORDER BY conversation_id, id
+    FOR UPDATE SKIP LOCKED
+), pending AS MATERIALIZED (
+    SELECT DISTINCT ON (conversation_id) id
+    FROM candidates
+    ORDER BY conversation_id, id
+), claimed AS (
+    UPDATE conversation_messages
+    SET claimed_at = NOW(), updated_at = NOW()
+    WHERE id IN (SELECT id FROM pending)
+    RETURNING id
 )
 SELECT
     m.id,
@@ -1006,8 +1020,8 @@ SELECT
     c.contact_id as message_receiver_id,
     c.subject,
     c.reference_number
-FROM pending
-JOIN conversation_messages m ON m.id = pending.id
+FROM claimed
+INNER JOIN conversation_messages m ON m.id = claimed.id
 INNER JOIN conversations c ON c.id = m.conversation_id
 ORDER BY m.id
 
@@ -1145,13 +1159,15 @@ FROM conversation_messages
 WHERE source_id = ANY($1::text []);
 
 -- name: update-message-status
-UPDATE conversation_messages SET status = $1::message_status, updated_at = NOW()
+UPDATE conversation_messages
+SET status = $1::message_status, claimed_at = NULL, updated_at = NOW()
 WHERE uuid = $2 AND NOT ($1 = 'sent' AND status = 'failed');
 
 -- name: mark-message-pending-for-retry
 -- Keeping the old wamid or provider_status would let a late webhook re-fail the retried row.
 UPDATE conversation_messages m
 SET status = 'pending',
+    claimed_at = NULL,
     source_id = CASE WHEN inb.channel = 'whatsapp' THEN NULL ELSE m.source_id END,
     meta = COALESCE(m.meta, '{}'::jsonb)
              - 'provider_status' - 'provider_status_updated_at' - 'provider_sent_at'

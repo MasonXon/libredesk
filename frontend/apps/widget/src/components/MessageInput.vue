@@ -227,6 +227,8 @@ const handleTyping = () => {
 
 // Handle Enter vs Shift+Enter for new lines
 const handleKeydown = (event) => {
+  // Enter confirms an IME composition; it must not send the message.
+  if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
     sendMessage()

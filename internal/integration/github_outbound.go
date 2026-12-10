@@ -118,7 +118,20 @@ func (m *Manager) syncGitHubOutboundIssue(ctx context.Context, cfg Config, gh *g
 		if found {
 			return
 		}
+
+		// The recovery clears the pending marker in the database; conv is a
+		// stale copy, so re-read it instead of recomputing from the same value.
+		refreshed, err := m.convo.GetConversation(0, conv.UUID, "")
+		if err != nil {
+			m.lo.Error("error refreshing conversation after GitHub recovery", "conversation_uuid", conv.UUID, "error", err)
+			return
+		}
+		conv = refreshed
 		attrs = conversationCustomAttributes(conv)
+		if githubPendingAttr(attrs, repo, cfg.RuleID) {
+			// Another worker holds the marker; leave the create to the next sync pass.
+			return
+		}
 	}
 
 	if triggerEmpty(cfg.Trigger) && !githubPendingAttr(attrs, repo, cfg.RuleID) {

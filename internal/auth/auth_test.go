@@ -163,7 +163,7 @@ func TestOIDCEmailVerification(t *testing.T) {
 			provider := a.providers[1]
 			provider.verifier = oidc.NewVerifier(server.URL, testOIDCKeys{payload}, &oidc.Config{ClientID: "desk"})
 			a.providers[1] = provider
-			_, _, err = a.ExchangeOIDCToken(t.Context(), 1, "test-code")
+			_, _, err = a.ExchangeOIDCToken(t.Context(), 1, "test-code", "")
 			if (err == nil) != tt.want {
 				t.Fatalf("exchange err = %v, want success %v", err, tt.want)
 			}
@@ -184,17 +184,17 @@ func TestRemovedProviderStaysDisabledWhenReloadFails(t *testing.T) {
 		providers:    map[int]oidcProvider{1: {}},
 		redirectURLs: map[int]func() (string, error){1: func() (string, error) { return "https://app.example.com/finish", nil }},
 	}
-	if _, err := a.LoginURL(1, "state"); err != nil {
+	if _, err := a.LoginURL(1, "state", "nonce"); err != nil {
 		t.Fatal(err)
 	}
 	a.RemoveProvider(1)
 	if err := a.Reload(Config{Providers: []Provider{{ID: 2, ProviderURL: ":invalid"}}}); err == nil {
 		t.Fatal("expected failed discovery")
 	}
-	if _, err := a.LoginURL(1, "state"); err == nil {
+	if _, err := a.LoginURL(1, "state", "nonce"); err == nil {
 		t.Fatal("removed provider still accepts logins")
 	}
-	if _, _, err := a.ExchangeOIDCToken(t.Context(), 1, "code"); err == nil {
+	if _, _, err := a.ExchangeOIDCToken(t.Context(), 1, "code", ""); err == nil {
 		t.Fatal("removed provider still accepts callbacks")
 	}
 }

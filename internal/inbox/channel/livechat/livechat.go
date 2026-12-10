@@ -470,7 +470,10 @@ func (lc *LiveChat) Send(message models.OutboundMessage) error {
 		case client.Channel <- messageJSON:
 			lc.lo.Debug("message sent to live chat client", "client_id", client.ID, "message_id", message.UUID)
 		default:
-			lc.lo.Warn("client channel full, dropping message", "client_id", client.ID, "message_id", message.UUID)
+			// Dropping a message would lose it until the widget reloads anyway;
+			// closing makes it reconnect and fetch the stored history instead.
+			lc.lo.Warn("client channel full, closing connection", "client_id", client.ID, "message_id", message.UUID)
+			client.CloseChannel()
 		}
 	}
 

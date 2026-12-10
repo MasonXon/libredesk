@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
@@ -12,14 +13,37 @@ import (
 	"github.com/zerodha/fastglue"
 )
 
-// handleGetRoles returns all roles
+// handleGetRoles returns all roles, or only the ones the caller may grant when
+// they cannot manage roles themselves.
 func handleGetRoles(r *fastglue.Request) error {
 	var (
-		app = r.Context.(*App)
+		app   = r.Context.(*App)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
 	)
 	roles, err := app.role.GetAll()
 	if err != nil {
 		return sendErrorEnvelope(r, err)
+	}
+
+	actor, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if !slices.Contains(actor.Permissions, "roles:manage") {
+		visible := roles[:0]
+		for _, role := range roles {
+			grantable := true
+			for _, perm := range role.Permissions {
+				if !slices.Contains(actor.Permissions, perm) {
+					grantable = false
+					break
+				}
+			}
+			if grantable {
+				visible = append(visible, role)
+			}
+		}
+		roles = visible
 	}
 	return r.SendEnvelope(roles)
 }

@@ -57,7 +57,13 @@
               </slot>
             </td>
             <td v-if="showDelete" class="px-6 py-4 text-sm text-muted-foreground">
-              <Button type="button" size="xs" variant="ghost" @click.prevent="deleteItem(item)">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                :aria-label="$t('globals.messages.delete')"
+                @click.prevent="deleteItem(item)"
+              >
                 <Trash2 class="h-4 w-4" />
               </Button>
             </td>

@@ -35,15 +35,25 @@ func newRecordingReceiver(statuses ...int) *recordingReceiver {
 	return &recordingReceiver{statuses: statuses, arrived: make(chan struct{}, 16)}
 }
 
-func newDeliveryManager(maxRetries int) *Manager {
+func newDeliveryManager(t *testing.T, maxRetries int) *Manager {
+	t.Helper()
+	db := testutil.NewDB(t, "webhook_delivery")
 	lo := logf.New(logf.Opts{})
-	return &Manager{
-		lo:            &lo,
-		deliveryQueue: make(chan DeliveryTask, 4),
-		httpClient:    &http.Client{Timeout: 2 * time.Second},
-		maxRetries:    max(maxRetries, 0),
-		retryBackoff:  time.Millisecond,
+	m, err := New(Opts{
+		DB:            db,
+		Lo:            &lo,
+		I18n:          testutil.NewI18n(t),
+		Workers:       0,
+		QueueSize:     4,
+		Timeout:       2 * time.Second,
+		EncryptionKey: testEncryptionKey,
+		MaxRetries:    maxRetries,
+		RetryBackoff:  time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
+	return m
 }
 
 func newStoredWebhook(t *testing.T, url string, retryBackoff time.Duration) (*Manager, models.Webhook) {
@@ -107,7 +117,7 @@ func TestRetriedDeliveriesKeepTheirIdentityBodyAndSignature(t *testing.T) {
 	receiver := newRecordingReceiver(http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusOK)
 	server := httptest.NewServer(receiver)
 	defer server.Close()
-	m := newDeliveryManager(3 /** maxRetries **/)
+	m := newDeliveryManager(t, 3 /** maxRetries **/)
 	webhook := models.Webhook{ID: 7, URL: server.URL, Secret: "receiver-secret", IsActive: true}
 
 	deliverUntilSettled(t, m, webhook, DeliveryTask{Event: models.EventConversationCreated, Payload: map[string]any{"uuid": "c-1"}})
@@ -137,7 +147,7 @@ func TestEveryDeliveryGetsItsOwnIdentity(t *testing.T) {
 	receiver := newRecordingReceiver()
 	server := httptest.NewServer(receiver)
 	defer server.Close()
-	m := newDeliveryManager(3 /** maxRetries **/)
+	m := newDeliveryManager(t, 3 /** maxRetries **/)
 	webhook := models.Webhook{ID: 7, URL: server.URL, IsActive: true}
 
 	m.deliverSingleWebhook(webhook, DeliveryTask{Event: models.EventConversationCreated, Payload: map[string]any{"uuid": "c-1"}})
@@ -167,7 +177,7 @@ func TestOnlyTransientFailuresAreRetried(t *testing.T) {
 			receiver := newRecordingReceiver(tt.status, http.StatusOK)
 			server := httptest.NewServer(receiver)
 			defer server.Close()
-			m := newDeliveryManager(3 /** maxRetries **/)
+			m := newDeliveryManager(t, 3 /** maxRetries **/)
 
 			deliverUntilSettled(t, m, models.Webhook{ID: 7, URL: server.URL, IsActive: true}, DeliveryTask{Event: models.EventConversationCreated})
 
@@ -182,7 +192,7 @@ func TestUnreachableReceiversAreRetried(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	url := server.URL
 	server.Close()
-	m := newDeliveryManager(1 /** maxRetries **/)
+	m := newDeliveryManager(t, 1 /** maxRetries **/)
 	edited := time.Date(2026, 10, 27, 9, 0, 0, 0, time.UTC)
 
 	m.deliverSingleWebhook(models.Webhook{ID: 7, URL: url, IsActive: true, UpdatedAt: edited}, DeliveryTask{Event: models.EventConversationCreated})
@@ -236,7 +246,7 @@ func TestDeliveryStopsAfterMaxRetries(t *testing.T) {
 			receiver := newRecordingReceiver(statuses...)
 			server := httptest.NewServer(receiver)
 			defer server.Close()
-			m := newDeliveryManager(tt.maxRetries)
+			m := newDeliveryManager(t, tt.maxRetries)
 
 			deliverUntilSettled(t, m, models.Webhook{ID: 7, URL: server.URL, IsActive: true}, DeliveryTask{Event: models.EventConversationCreated})
 
@@ -251,7 +261,7 @@ func TestTestDeliveriesAreNotRetried(t *testing.T) {
 	receiver := newRecordingReceiver(http.StatusServiceUnavailable)
 	server := httptest.NewServer(receiver)
 	defer server.Close()
-	m := newDeliveryManager(3 /** maxRetries **/)
+	m := newDeliveryManager(t, 3 /** maxRetries **/)
 
 	deliverUntilSettled(t, m, models.Webhook{ID: 7, URL: server.URL, IsActive: true}, DeliveryTask{Event: models.EventWebhookTest})
 
@@ -261,7 +271,7 @@ func TestTestDeliveriesAreNotRetried(t *testing.T) {
 }
 
 func TestNoRetryIsQueuedAfterClose(t *testing.T) {
-	m := newDeliveryManager(3 /** maxRetries **/)
+	m := newDeliveryManager(t, 3 /** maxRetries **/)
 	m.Close()
 
 	m.enqueueRetry(DeliveryTask{Event: models.EventConversationCreated, WebhookID: 7, attempt: 2})
@@ -313,6 +323,54 @@ func TestARetryIsDroppedWhenTheWebhookWasEdited(t *testing.T) {
 
 	if got := len(oldReceiver.received()) + len(newReceiver.received()); got != 1 {
 		t.Fatalf("received %d deliveries after the webhook was edited, want only the first one", got)
+	}
+}
+
+func TestPendingDeliveriesSurviveACrash(t *testing.T) {
+	db := testutil.NewDB(t, "webhook_delivery_recovery")
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{
+		DB:            db,
+		Lo:            &lo,
+		I18n:          testutil.NewI18n(t),
+		Workers:       0,
+		QueueSize:     4,
+		Timeout:       2 * time.Second,
+		EncryptionKey: testEncryptionKey,
+		MaxRetries:    2,
+		RetryBackoff:  time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+
+	webhook, err := m.Create(models.Webhook{
+		Name:     "receiver",
+		URL:      "http://127.0.0.1:1/unreachable",
+		Events:   []string{string(models.EventConversationCreated)},
+		IsActive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m.TriggerEvent(models.EventConversationCreated, map[string]any{"uuid": "c-1"})
+
+	// The in-memory task is lost as if the process had been killed.
+	first := <-m.deliveryQueue
+	if first.ID == 0 || first.WebhookID != webhook.ID {
+		t.Fatalf("delivery was not persisted: %+v", first)
+	}
+
+	m.recoverPending()
+
+	replayed := <-m.deliveryQueue
+	if replayed.ID != first.ID || replayed.deliveryID != first.deliveryID || string(replayed.body) != string(first.body) {
+		t.Fatalf("replayed delivery differs: first %+v, replayed %+v", first, replayed)
+	}
+	if replayed.attempt != 1 {
+		t.Fatalf("replayed attempt = %d, want 1", replayed.attempt)
 	}
 }
 

@@ -10,6 +10,7 @@
     <div v-show="!isAtBottom" class="absolute bottom-5 right-6 z-10">
       <button
         @click="$emit('scroll-to-bottom')"
+        :aria-label="t('globals.messages.scrollToLatest')"
         class="w-10 h-10 rounded-full flex items-center justify-center shadow-lg border bg-background text-primary transition-colors duration-200 hover:bg-accent"
       >
         <ChevronDown class="w-4 h-4" />
@@ -26,6 +27,9 @@
 
 <script setup>
 import { ChevronDown } from 'lucide-vue-next'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 defineProps({
   isAtBottom: {

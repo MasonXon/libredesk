@@ -27,6 +27,7 @@ const (
 
 var (
 	oidcStateSessKey = "oidc_state"
+	oidcNonceSessKey = "oidc_nonce"
 	oidcNextSessKey  = "oidc_next"
 )
 
@@ -49,13 +50,21 @@ func handleOIDCLogin(r *fastglue.Request) error {
 		return redirectLoginError(r, oidcErrLoginFailed, next)
 	}
 
+	// The nonce binds the ID token to this login attempt, preventing replay.
+	nonce, err := stringutil.RandomAlphanumeric(32)
+	if err != nil {
+		app.lo.Error("error generating nonce", "error", err)
+		return redirectLoginError(r, oidcErrLoginFailed, next)
+	}
+
 	sessionValues := map[string]any{
 		oidcStateSessKey: state,
+		oidcNonceSessKey: nonce,
 		// For redirecting after login
 		oidcNextSessKey: next,
 	}
 
-	authURL, err := app.auth.LoginURL(providerID, state)
+	authURL, err := app.auth.LoginURL(providerID, state, nonce)
 	if err != nil {
 		app.lo.Error("error getting oidc login url", "provider_id", providerID, "error", err)
 		return redirectLoginError(r, oidcErrLoginFailed, next)
@@ -109,7 +118,10 @@ func handleOIDCCallback(r *fastglue.Request) error {
 		return redirectLoginError(r, oidcErrSessionExpired, nextStr)
 	}
 
-	_, claims, err := app.auth.ExchangeOIDCToken(r.RequestCtx, providerID, code)
+	sessionNonce, _ := app.auth.GetSessionValue(r, oidcNonceSessKey)
+	sessionNonceStr, _ := sessionNonce.(string)
+
+	_, claims, err := app.auth.ExchangeOIDCToken(r.RequestCtx, providerID, code, sessionNonceStr)
 	if err != nil {
 		if errors.Is(err, auth_.ErrOIDCInvalidClient) {
 			return redirectLoginError(r, oidcErrInvalidClient, nextStr)

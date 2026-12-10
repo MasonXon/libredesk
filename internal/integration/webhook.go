@@ -24,21 +24,39 @@ type gitlabWebhookPayload struct {
 		Name     string `json:"name"`
 		Username string `json:"username"`
 	} `json:"user"`
+	Issue struct {
+		IID int `json:"iid"`
+	} `json:"issue"`
 	ObjectAttributes struct {
-		ID     int64                `json:"id"`
-		Action string               `json:"action"`
-		IID    int                  `json:"iid"`
-		State  string               `json:"state"`
-		Labels *gitlabWebhookLabels `json:"labels"`
-		Note   string               `json:"note"`
-		URL    string               `json:"url"`
-		WebURL string               `json:"web_url"`
-		Issue  struct {
+		ID          int64                `json:"id"`
+		Action      string               `json:"action"`
+		IID         int                  `json:"iid"`
+		NoteableIID int                  `json:"noteable_iid"`
+		State       string               `json:"state"`
+		Labels      *gitlabWebhookLabels `json:"labels"`
+		Note        string               `json:"note"`
+		URL         string               `json:"url"`
+		WebURL      string               `json:"web_url"`
+		Issue       struct {
 			IID    int    `json:"iid"`
 			Title  string `json:"title"`
 			WebURL string `json:"web_url"`
 		} `json:"issue"`
 	} `json:"object_attributes"`
+}
+
+// noteIID returns the issue a note event belongs to. GitLab sends it as
+// noteable_iid, a top-level issue object, or an issue nested in
+// object_attributes depending on the version and event source.
+func (p gitlabWebhookPayload) noteIID() int {
+	switch {
+	case p.ObjectAttributes.NoteableIID != 0:
+		return p.ObjectAttributes.NoteableIID
+	case p.Issue.IID != 0:
+		return p.Issue.IID
+	default:
+		return p.ObjectAttributes.Issue.IID
+	}
 }
 
 // gitlabWebhookLabels accepts both plain label names and the label objects some
@@ -138,7 +156,7 @@ func (m *Manager) HandleGitLabWebhook(ctx context.Context, cfg Config, body []by
 
 	switch payload.ObjectKind {
 	case "note":
-		unlock := m.locks.lock(gitlabIssueLockKey(payload.Project.PathWithNamespace, payload.ObjectAttributes.Issue.IID))
+		unlock := m.locks.lock(gitlabIssueLockKey(payload.Project.PathWithNamespace, payload.noteIID()))
 		defer unlock()
 		return m.handleGitLabNoteEvent(ctx, cfg, payload)
 	case "issue":
@@ -154,7 +172,7 @@ func (m *Manager) handleGitLabNoteEvent(ctx context.Context, cfg Config, payload
 	if !cfg.GitLabSyncComments {
 		return nil
 	}
-	iid := payload.ObjectAttributes.Issue.IID
+	iid := payload.noteIID()
 	if iid == 0 {
 		return nil
 	}

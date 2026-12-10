@@ -274,7 +274,7 @@ func serveMediaFile(r *fastglue.Request, app *App, uuid string, media *mmodels.M
 		if disposition == mmodels.DispositionAttachment {
 			r.RequestCtx.Response.Header.Set("Content-Security-Policy", "sandbox")
 		}
-		r.RequestCtx.Response.Header.Set("Cache-Control", fmt.Sprintf("%s, max-age=%d, immutable", cacheVisibility(media.Private), int(mediaCacheTTL.Seconds())))
+		r.RequestCtx.Response.Header.Set("Cache-Control", mediaCacheControl(media.Private))
 
 		fasthttp.ServeFile(r.RequestCtx, filepath.Join(ko.String("upload.fs.upload_path"), uuid))
 	case "s3":
@@ -326,11 +326,16 @@ func getMediaByUUID(app *App, mediaUUID string) (mmodels.Media, error) {
 	return app.media.Get(0, mediaUUID)
 }
 
-func cacheVisibility(private bool) string {
+// privateMediaCacheTTL is short because private media can lose its access
+// grant; a long immutable cache would keep serving it to a browser that no
+// longer has access.
+const privateMediaCacheTTL = 5 * time.Minute
+
+func mediaCacheControl(private bool) string {
 	if private {
-		return "private"
+		return fmt.Sprintf("private, max-age=%d", int(privateMediaCacheTTL.Seconds()))
 	}
-	return "public"
+	return fmt.Sprintf("public, max-age=%d, immutable", int(mediaCacheTTL.Seconds()))
 }
 
 func prepareImageUpload(file io.ReadSeeker) (preparedImageUpload, error) {

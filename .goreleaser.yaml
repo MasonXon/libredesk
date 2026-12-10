@@ -49,6 +49,20 @@ archives:
 checksum:
   name_template: "libredesk_{{ .Version }}_checksums.txt"
 
+# Keyless signing with the workflow's OIDC identity, so a download can be
+# verified against the exact commit that produced it.
+signs:
+  - cmd: cosign
+    signature: "${artifact}.sig"
+    certificate: "${artifact}.pem"
+    args:
+      - sign-blob
+      - "--yes"
+      - "--output-signature=${signature}"
+      - "--output-certificate=${certificate}"
+      - "${artifact}"
+    artifacts: checksum
+
 source:
   enabled: true
   format: tar.gz

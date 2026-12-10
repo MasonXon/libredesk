@@ -41,20 +41,20 @@ func TestGetOutgoingPendingMessagesSerializesConversations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assertPendingMessageIDs(t, q.GetOutgoingPendingMessages, nil, []int{firstA, firstB})
-	assertPendingMessageIDs(t, q.GetOutgoingPendingMessages, []int{conversationA}, []int{firstB})
-	assertPendingMessageIDs(t, q.GetOutgoingPendingMessages, []int{conversationA, conversationA, 0, -1}, []int{firstB})
-	assertPendingMessageIDs(t, q.GetOutgoingPendingMessages, []int{0, -1}, []int{firstA, firstB})
-	assertPendingMessageIDs(t, q.GetOutgoingPendingMessages, []int{conversationA, conversationB}, nil /** want **/)
+	assertPendingMessageIDs(t, db, q.GetOutgoingPendingMessages, nil, []int{firstA, firstB})
+	assertPendingMessageIDs(t, db, q.GetOutgoingPendingMessages, []int{conversationA}, []int{firstB})
+	assertPendingMessageIDs(t, db, q.GetOutgoingPendingMessages, []int{conversationA, conversationA, 0, -1}, []int{firstB})
+	assertPendingMessageIDs(t, db, q.GetOutgoingPendingMessages, []int{0, -1}, []int{firstA, firstB})
+	assertPendingMessageIDs(t, db, q.GetOutgoingPendingMessages, []int{conversationA, conversationB}, nil /** want **/)
 
 	if _, err := db.Exec(`UPDATE conversation_messages SET status = 'sent' WHERE id = $1`, firstA); err != nil {
 		t.Fatalf("marking first message sent: %v", err)
 	}
-	assertPendingMessageIDs(t, q.GetOutgoingPendingMessages, nil, []int{secondA, firstB})
+	assertPendingMessageIDs(t, db, q.GetOutgoingPendingMessages, nil, []int{secondA, firstB})
 	if _, err := db.Exec(`UPDATE conversation_messages SET status = 'sent' WHERE type = 'outgoing' AND private = false`); err != nil {
 		t.Fatal(err)
 	}
-	assertPendingMessageIDs(t, q.GetOutgoingPendingMessages, nil /** processing **/, nil /** want **/)
+	assertPendingMessageIDs(t, db, q.GetOutgoingPendingMessages, nil /** processing **/, nil /** want **/)
 }
 
 func seedOutgoingOrderTest(t *testing.T, db *sqlx.DB) (int, int, int) {
@@ -96,10 +96,15 @@ func insertPendingMessage(t *testing.T, db *sqlx.DB, conversationID, senderID in
 	return id
 }
 
-func assertPendingMessageIDs(t *testing.T, stmt *sqlx.Stmt, processing, want []int) {
+func assertPendingMessageIDs(t *testing.T, db *sqlx.DB, stmt *sqlx.Stmt, processing, want []int) {
 	t.Helper()
 	if processing == nil {
 		processing = []int{}
+	}
+	// The query claims what it returns, so release prior claims to keep each
+	// assertion independent of the one before it.
+	if _, err := db.Exec(`UPDATE conversation_messages SET claimed_at = NULL`); err != nil {
+		t.Fatalf("releasing message claims: %v", err)
 	}
 	var messages []models.Message
 	if err := stmt.Select(&messages, pq.Array(processing)); err != nil {

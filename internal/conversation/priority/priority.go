@@ -11,6 +11,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/go-i18n"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
 
@@ -35,8 +36,10 @@ type Opts struct {
 
 // queries contains prepared SQL queries.
 type queries struct {
-	GetAll *sqlx.Stmt `query:"get-all"`
-	Get    *sqlx.Stmt `query:"get"`
+	GetAll          *sqlx.Stmt `query:"get-all"`
+	Get             *sqlx.Stmt `query:"get"`
+	GetByName       *sqlx.Stmt `query:"get-by-name"`
+	UpdateSLAPolicy *sqlx.Stmt `query:"update-sla-policy"`
 }
 
 // New creates and returns a new instance of the Manager.
@@ -72,4 +75,31 @@ func (m *Manager) Get(id int) (models.Priority, error) {
 		return priority, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return priority, nil
+}
+
+// GetByName retrieves a priority by its case-insensitive name. The boolean
+// reports whether a matching priority exists.
+func (m *Manager) GetByName(name string) (models.Priority, bool, error) {
+	var priority models.Priority
+	if err := m.q.GetByName.Get(&priority, name); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return priority, false, nil
+		}
+		m.lo.Error("error fetching priority by name", "name", name, "error", err)
+		return priority, false, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return priority, true, nil
+}
+
+// SetSLAPolicy assigns an SLA policy to a priority. A null value clears the mapping.
+func (m *Manager) SetSLAPolicy(id int, slaPolicyID null.Int) error {
+	res, err := m.q.UpdateSLAPolicy.Exec(id, slaPolicyID)
+	if err != nil {
+		m.lo.Error("error updating priority SLA policy", "priority_id", id, "sla_policy_id", slaPolicyID, "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return envelope.NewError(envelope.NotFoundError, m.i18n.T("validation.notFoundPriority"), nil)
+	}
+	return nil
 }

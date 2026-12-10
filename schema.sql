@@ -254,7 +254,8 @@ CREATE TABLE conversation_priorities (
 	id SERIAL PRIMARY KEY,
 	created_at TIMESTAMPTZ DEFAULT NOW(),
 	updated_at TIMESTAMPTZ DEFAULT NOW(),
-	"name" TEXT NOT NULL UNIQUE
+	"name" TEXT NOT NULL UNIQUE,
+	sla_policy_id INT REFERENCES sla_policies(id) ON DELETE SET NULL
 );
 
 DROP TABLE IF EXISTS conversations CASCADE;
@@ -1280,7 +1281,8 @@ VALUES
 INSERT INTO conversation_priorities (name) VALUES
 ('Low'),
 ('Medium'),
-('High');
+('High'),
+('Urgent');
 
 -- Default conversation statuses
 INSERT INTO conversation_statuses (name, category) VALUES

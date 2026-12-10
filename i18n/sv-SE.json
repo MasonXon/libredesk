@@ -1894,5 +1894,14 @@
   "widget.replyTeam": "Skicka svar till team",
   "widget.searchArticles": "Sök hjälp",
   "widget.showHelpTab": "Visa fliken Hjälp",
-  "widget.urlPatternsHint": "En URL eller sökväg per rad. Använd * för att matcha valfria tecken. Tom Ta med-lista matchar alla sidor."
+  "widget.urlPatternsHint": "En URL eller sökväg per rad. Använd * för att matcha valfria tecken. Tom Ta med-lista matchar alla sidor.",
+  "errors.priorityAlreadyHighest": "Den här konversationen har redan högsta prioritet.",
+  "errors.priorityNotConfigured": "Inga konversationsprioriteringar är konfigurerade.",
+  "validation.notFoundPriority": "Prioriteten hittades inte",
+  "sla.priorityMappingTitle": "Prioritet–SLA-mappning",
+  "sla.priorityMappingDescription": "Tillämpa automatiskt en SLA-princip när en konversation får den här prioriteten. Automatiseringsregler kan fortfarande åsidosätta den.",
+  "sla.priorityMappingNoPolicy": "Ingen SLA-princip",
+  "priority.promoteTo": "Höj prioriteten till {priority}",
+  "priority.promotedTo": "Prioriteten höjd till {priority}",
+  "priority.alreadyHighest": "Redan högsta prioritet"
 }

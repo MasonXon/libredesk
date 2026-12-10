@@ -1894,5 +1894,14 @@
   "widget.replyTeam": "Enviar respuestas al equipo",
   "widget.searchArticles": "Buscar ayuda",
   "widget.showHelpTab": "Mostrar la pestaña Ayuda",
-  "widget.urlPatternsHint": "Una URL o ruta por línea. Usa * para coincidir con cualquier carácter. Las inclusiones vacías coinciden con todas las páginas."
+  "widget.urlPatternsHint": "Una URL o ruta por línea. Usa * para coincidir con cualquier carácter. Las inclusiones vacías coinciden con todas las páginas.",
+  "errors.priorityAlreadyHighest": "Esta conversación ya tiene la prioridad más alta.",
+  "errors.priorityNotConfigured": "No hay prioridades de conversación configuradas.",
+  "validation.notFoundPriority": "Prioridad no encontrada",
+  "sla.priorityMappingTitle": "Asignación de SLA por prioridad",
+  "sla.priorityMappingDescription": "Aplica automáticamente una política de SLA cuando una conversación tiene esta prioridad. Las reglas de automatización aún pueden sobrescribirla.",
+  "sla.priorityMappingNoPolicy": "Sin política de SLA",
+  "priority.promoteTo": "Aumentar la prioridad a {priority}",
+  "priority.promotedTo": "Prioridad aumentada a {priority}",
+  "priority.alreadyHighest": "Ya está en la prioridad más alta"
 }

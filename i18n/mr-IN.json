@@ -1894,5 +1894,14 @@
   "widget.replyTeam": "उत्तरे टीमकडे पाठवा",
   "widget.searchArticles": "मदत शोधा",
   "widget.showHelpTab": "मदत टॅब दाखवा",
-  "widget.urlPatternsHint": "एका ओळीत एक URL किंवा पाथ. कोणतेही अक्षर जुळवण्यासाठी * वापरा. रिक्त include सर्व पेजांना जुळते."
+  "widget.urlPatternsHint": "एका ओळीत एक URL किंवा पाथ. कोणतेही अक्षर जुळवण्यासाठी * वापरा. रिक्त include सर्व पेजांना जुळते.",
+  "errors.priorityAlreadyHighest": "या संभाषणाची आधीच सर्वोच्च प्राधान्यक्रम आहे.",
+  "errors.priorityNotConfigured": "कोणतेही संभाषण प्राधान्यक्रम कॉन्फिगर केलेले नाहीत.",
+  "validation.notFoundPriority": "प्राधान्यक्रम आढळला नाही",
+  "sla.priorityMappingTitle": "प्राधान्यक्रम–SLA मॅपिंग",
+  "sla.priorityMappingDescription": "संभाषणाला हा प्राधान्यक्रम मिळाल्यावर SLA धोरण स्वयंचलितपणे लागू करा. ऑटोमेशन नियम तरीही ते ओव्हरराइड करू शकतात.",
+  "sla.priorityMappingNoPolicy": "SLA धोरण नाही",
+  "priority.promoteTo": "प्राधान्यक्रम {priority} पर्यंत वाढवा",
+  "priority.promotedTo": "प्राधान्यक्रम {priority} पर्यंत वाढवला",
+  "priority.alreadyHighest": "आधीच सर्वोच्च प्राधान्यक्रम"
 }

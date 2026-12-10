@@ -1894,5 +1894,14 @@
   "widget.replyTeam": "Send svar til team",
   "widget.searchArticles": "Søg efter hjælp",
   "widget.showHelpTab": "Vis Hjælp-fane",
-  "widget.urlPatternsHint": "Én URL eller sti per linje. Brug * til at matche vilkårlige tegn. Tomme inkluderer matcher alle sider."
+  "widget.urlPatternsHint": "Én URL eller sti per linje. Brug * til at matche vilkårlige tegn. Tomme inkluderer matcher alle sider.",
+  "errors.priorityAlreadyHighest": "Denne samtale har allerede den højeste prioritet.",
+  "errors.priorityNotConfigured": "Ingen samtaleprioriteter er konfigureret.",
+  "validation.notFoundPriority": "Prioritet blev ikke fundet",
+  "sla.priorityMappingTitle": "Prioritet-SLA-tilknytning",
+  "sla.priorityMappingDescription": "Anvend automatisk en SLA-politik, når en samtale får denne prioritet. Automatiseringsregler kan stadig tilsidesætte den.",
+  "sla.priorityMappingNoPolicy": "Ingen SLA-politik",
+  "priority.promoteTo": "Forhøj prioriteten til {priority}",
+  "priority.promotedTo": "Prioriteten er forhøjet til {priority}",
+  "priority.alreadyHighest": "Allerede højeste prioritet"
 }

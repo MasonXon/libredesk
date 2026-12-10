@@ -74,6 +74,12 @@ const getEmailNotificationSettings = () => http.get('/api/v1/settings/notificati
 const updateEmailNotificationSettings = (data) =>
   http.put('/api/v1/settings/notifications/email', data)
 const getPriorities = () => http.get('/api/v1/priorities')
+const updatePriority = (id, data) =>
+  http.put(`/api/v1/priorities/${id}`, data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
 const getStatuses = () => http.get('/api/v1/statuses')
 const createStatus = (data) => http.post('/api/v1/statuses', data)
 const updateStatus = (id, data) => http.put(`/api/v1/statuses/${id}`, data)
@@ -337,6 +343,8 @@ const updateConversationPriority = (uuid, data) =>
       'Content-Type': 'application/json'
     }
   })
+const promoteConversationPriority = (uuid) =>
+  http.post(`/api/v1/conversations/${uuid}/priority/promote`)
 const updateAssigneeLastSeen = (uuid, messageUUID) => http.put(`/api/v1/conversations/${uuid}/last-seen`, { message_uuid: messageUUID })
 const markConversationAsUnread = (uuid) => http.put(`/api/v1/conversations/${uuid}/mark-unread`)
 const getConversationMessage = (cuuid, uuid) =>
@@ -772,6 +780,7 @@ export default {
   updateAssignee,
   updateConversationStatus,
   updateConversationPriority,
+  promoteConversationPriority,
   upsertTags,
   updateConversationCustomAttribute,
   updateContactCustomAttribute,
@@ -824,6 +833,7 @@ export default {
   deleteTag,
   getStatuses,
   getPriorities,
+  updatePriority,
   createStatus,
   updateStatus,
   deleteStatus,

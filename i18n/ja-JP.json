@@ -1894,5 +1894,14 @@
   "widget.replyTeam": "返信をチームに振り分ける",
   "widget.searchArticles": "ヘルプを検索",
   "widget.showHelpTab": "ヘルプタブを表示",
-  "widget.urlPatternsHint": "1行に1つのURLまたはパス。*を使うと任意の文字列に一致します。空欄のIncludeはすべてのページに一致します。"
+  "widget.urlPatternsHint": "1行に1つのURLまたはパス。*を使うと任意の文字列に一致します。空欄のIncludeはすべてのページに一致します。",
+  "errors.priorityAlreadyHighest": "この会話はすでに最高優先度です。",
+  "errors.priorityNotConfigured": "会話の優先度が設定されていません。",
+  "validation.notFoundPriority": "優先度が見つかりません",
+  "sla.priorityMappingTitle": "優先度と SLA のマッピング",
+  "sla.priorityMappingDescription": "会話がこの優先度になったときに SLA ポリシーを自動適用します。自動化ルールで上書きできます。",
+  "sla.priorityMappingNoPolicy": "SLA ポリシーなし",
+  "priority.promoteTo": "優先度を {priority} に上げる",
+  "priority.promotedTo": "優先度を {priority} に上げました",
+  "priority.alreadyHighest": "すでに最高優先度です"
 }

@@ -1894,5 +1894,14 @@
   "widget.replyTeam": "Reacties naar team routeren",
   "widget.searchArticles": "Zoek hulp",
   "widget.showHelpTab": "Help-tabblad tonen",
-  "widget.urlPatternsHint": "Eén URL of pad per regel. Gebruik * om willekeurige tekens te matchen. Een lege 'includes'-regel komt met elke pagina overeen."
+  "widget.urlPatternsHint": "Eén URL of pad per regel. Gebruik * om willekeurige tekens te matchen. Een lege 'includes'-regel komt met elke pagina overeen.",
+  "errors.priorityAlreadyHighest": "Dit gesprek heeft al de hoogste prioriteit.",
+  "errors.priorityNotConfigured": "Er zijn geen gespreksprioriteiten geconfigureerd.",
+  "validation.notFoundPriority": "Prioriteit niet gevonden",
+  "sla.priorityMappingTitle": "Prioriteit-SLA-koppeling",
+  "sla.priorityMappingDescription": "Pas automatisch een SLA-beleid toe wanneer een gesprek deze prioriteit krijgt. Automatiseringsregels kunnen dit nog steeds overschrijven.",
+  "sla.priorityMappingNoPolicy": "Geen SLA-beleid",
+  "priority.promoteTo": "Prioriteit verhogen naar {priority}",
+  "priority.promotedTo": "Prioriteit verhoogd naar {priority}",
+  "priority.alreadyHighest": "Al de hoogste prioriteit"
 }

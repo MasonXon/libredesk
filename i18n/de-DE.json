@@ -1894,5 +1894,14 @@
   "widget.replyTeam": "Antworten an Team weiterleiten",
   "widget.searchArticles": "Hilfe suchen",
   "widget.showHelpTab": "Hilfe-Reiter anzeigen",
-  "widget.urlPatternsHint": "Eine URL oder ein Pfad pro Zeile. Mit * beliebige Zeichen abgleichen. Ein leerer Einbeziehen-Eintrag passt auf jede Seite."
+  "widget.urlPatternsHint": "Eine URL oder ein Pfad pro Zeile. Mit * beliebige Zeichen abgleichen. Ein leerer Einbeziehen-Eintrag passt auf jede Seite.",
+  "errors.priorityAlreadyHighest": "Diese Konversation hat bereits die höchste Priorität.",
+  "errors.priorityNotConfigured": "Es sind keine Konversationsprioritäten konfiguriert.",
+  "validation.notFoundPriority": "Priorität nicht gefunden",
+  "sla.priorityMappingTitle": "Prioritäts-SLA-Zuordnung",
+  "sla.priorityMappingDescription": "Wenden Sie automatisch eine SLA-Richtlinie an, wenn eine Konversation auf diese Priorität gesetzt wird. Automatisierungsregeln können sie weiterhin überschreiben.",
+  "sla.priorityMappingNoPolicy": "Keine SLA-Richtlinie",
+  "priority.promoteTo": "Priorität auf {priority} erhöhen",
+  "priority.promotedTo": "Priorität auf {priority} erhöht",
+  "priority.alreadyHighest": "Bereits höchste Priorität"
 }

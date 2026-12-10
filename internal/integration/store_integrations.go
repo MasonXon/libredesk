@@ -63,7 +63,7 @@ func (m *Manager) GetIntegration(id int) (models.Integration, error) {
 	return row, nil
 }
 
-// CreateIntegration stores a new GitLab or GitHub connection.
+// CreateIntegration stores a new GitLab, GitHub or Scion connection.
 func (m *Manager) CreateIntegration(row models.Integration) (models.Integration, error) {
 	if err := m.normalizeIntegration(&row); err != nil {
 		return models.Integration{}, err
@@ -325,6 +325,25 @@ func (m *Manager) checkIntegrationConflicts(tx *sqlx.Tx, row models.Integration,
 		if conflicts > 0 {
 			return envelope.NewError(envelope.ConflictError, m.i18n.T("globals.messages.errorAlreadyExists"), nil)
 		}
+	case providerScion:
+		var cfg scionConfig
+		if err := json.Unmarshal(row.Config, &cfg); err != nil {
+			return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		if len(cfg.Repositories) == 0 {
+			return nil
+		}
+		var conflicts int
+		if err := tx.Get(&conflicts, `SELECT count(*) FROM integrations
+			WHERE provider = 'scion' AND id <> $2
+			  AND jsonb_exists_any(COALESCE(config->'repositories', '[]'::jsonb), $1::text[])`,
+			pq.Array(cfg.Repositories), excludeID); err != nil {
+			m.lo.Error("error checking Scion repository conflict", "error", err)
+			return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		if conflicts > 0 {
+			return envelope.NewError(envelope.ConflictError, m.i18n.T("globals.messages.errorAlreadyExists"), nil)
+		}
 	}
 	return nil
 }
@@ -472,6 +491,68 @@ func (m *Manager) normalizeIntegration(row *models.Integration) error {
 		}
 		if row.Enabled && row.APIToken == "" {
 			return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`api_token`"), nil)
+		}
+		if row.Enabled && len(cfg.Repositories) == 0 {
+			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.sync.repositories.required"), nil)
+		}
+		if row.Enabled && inboundOn && row.InboxID <= 0 {
+			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.inbound.inboxRequired"), nil)
+		}
+		if row.Enabled && outboundOn {
+			for _, rule := range cfg.outboundRulesEffective() {
+				if triggerEmpty(rule.Trigger) {
+					return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.trigger.required"), nil)
+				}
+				if rule.Target == "" {
+					return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.required"), nil)
+				}
+				if !slices.Contains(cfg.Repositories, rule.Target) {
+					return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.outbound.target.invalid"), nil)
+				}
+			}
+		}
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		row.Config = raw
+	case providerScion:
+		cfg := scionConfig{}
+		if len(row.Config) > 0 {
+			if err := json.Unmarshal(row.Config, &cfg); err != nil {
+				return envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+			}
+		}
+		rules, err := normalizeRedactionRules(cfg.RedactionRules)
+		if err != nil {
+			return m.redactionRulesInputError(err)
+		}
+		cfg.RedactionRules = rules
+		cfg.BaseURL = trimScionBaseURL(cfg.BaseURL)
+		cfg.Repositories = trimProjects(cfg.Repositories)
+		cfg.Labels = nonNil(cfg.Labels)
+		cfg.TriggerTag = strings.TrimSpace(cfg.TriggerTag)
+		cfg.OutboundRepository = strings.TrimSpace(cfg.OutboundRepository)
+		cfg.Tags = nonNil(cfg.Tags)
+		cfg.CACert = strings.TrimSpace(cfg.CACert)
+		if cfg.BaseURL != "" && !httputil.IsValidHTTPURL(cfg.BaseURL) {
+			return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidUrl"), nil)
+		}
+		inboundOn := cfg.InboundEnabled != nil && *cfg.InboundEnabled
+		outboundOn := cfg.OutboundEnabled != nil && *cfg.OutboundEnabled
+		if outboundOn && !inboundOn {
+			cfg.Repositories = outboundOnlyTargets(cfg.outboundRulesEffective(), cfg.Repositories)
+		}
+		cfg.OpenedStatus = strings.TrimSpace(cfg.OpenedStatus)
+		normalizeTrigger(cfg.Trigger)
+		if err := m.normalizeStatusMap(cfg.StatusMap, cfg.OpenedStatus); err != nil {
+			return err
+		}
+		if row.Enabled && row.APIToken == "" {
+			return envelope.NewError(envelope.InputError, m.i18n.Ts("globals.messages.empty", "name", "`api_token`"), nil)
+		}
+		if row.Enabled && cfg.BaseURL == "" {
+			return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidUrl"), nil)
 		}
 		if row.Enabled && len(cfg.Repositories) == 0 {
 			return envelope.NewError(envelope.InputError, m.i18n.T("admin.integrations.sync.repositories.required"), nil)

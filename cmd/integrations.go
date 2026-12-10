@@ -57,8 +57,8 @@ func integrationWebhookBody(r *fastglue.Request) ([]byte, error) {
 	return append([]byte(nil), body...), nil
 }
 
-// handleIntegrationWebhook routes an inbound GitLab or GitHub webhook to the
-// instance named in the URL.
+// handleIntegrationWebhook routes an inbound GitLab, GitHub or Scion webhook to
+// the instance named in the URL.
 func handleIntegrationWebhook(r *fastglue.Request) error {
 	var (
 		app      = r.Context.(*App)
@@ -81,8 +81,11 @@ func handleIntegrationWebhook(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.T("globals.messages.notFound"), nil, envelope.NotFoundError)
 	}
 	secret := cfg.GitLabWebhookSecret
-	if provider == "github" {
+	switch provider {
+	case "github":
 		secret = cfg.GitHubWebhookSecret
+	case "scion":
+		secret = cfg.ScionWebhookSecret
 	}
 	if secret == "" {
 		app.lo.Warn("integration webhook rejected: no secret configured", "id", id, "provider", provider)
@@ -110,6 +113,13 @@ func handleIntegrationWebhook(r *fastglue.Request) error {
 		}
 		event := string(r.RequestCtx.Request.Header.Peek("X-GitHub-Event"))
 		err = app.integration.HandleGitHubWebhook(r.RequestCtx, cfg, event, body)
+	case "scion":
+		signature := string(r.RequestCtx.Request.Header.Peek("X-Scion-Signature-256"))
+		if !integration.VerifyScionSignature(body, signature, secret) {
+			app.lo.Warn("Scion webhook rejected: signature mismatch", "id", id)
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "invalid webhook signature", nil, envelope.PermissionError)
+		}
+		err = app.integration.HandleScionWebhook(r.RequestCtx, cfg, body)
 	}
 	if errors.Is(err, integration.ErrWebhookNotConfigured) {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "integration sync is disabled", nil, envelope.PermissionError)
@@ -383,6 +393,12 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 		providerConfig["base_url"] = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
 		providerConfig["projects"] = nonNilStrings(req.Projects)
 		providerConfig["outbound_project"] = strings.TrimSpace(req.OutboundProject)
+	case "scion":
+		providerConfig["base_url"] = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+		providerConfig["repositories"] = nonNilStrings(req.Repositories)
+		providerConfig["outbound_repository"] = strings.TrimSpace(req.OutboundRepository)
+		providerConfig["tls_insecure"] = req.TLSInsecure
+		providerConfig["ca_cert"] = strings.TrimSpace(req.CACert)
 	case "github":
 		providerConfig["base_url"] = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
 		providerConfig["repositories"] = nonNilStrings(req.Repositories)
@@ -469,7 +485,7 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 	providerConfig["inbound_enabled"] = inbound
 	providerConfig["outbound_enabled"] = outbound
 
-	if provider == "gitlab" {
+	if provider == "gitlab" || provider == "scion" {
 		baseline, ok := providerConfig["baseline_on_first_run"].(bool)
 		if !ok {
 			baseline = true
@@ -629,7 +645,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		if row.Provider == "gitlab" && cfg.OutboundProject == "" && len(cfg.Projects) > 0 {
 			cfg.OutboundProject = cfg.Projects[0]
 		}
-		if row.Provider == "github" && cfg.OutboundRepository == "" && len(cfg.Repositories) > 0 {
+		if (row.Provider == "github" || row.Provider == "scion") && cfg.OutboundRepository == "" && len(cfg.Repositories) > 0 {
 			cfg.OutboundRepository = cfg.Repositories[0]
 		}
 	}
@@ -648,7 +664,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	outboundRules := cfg.OutboundRules
 	if len(outboundRules) == 0 {
 		target := cfg.OutboundProject
-		if row.Provider == "github" {
+		if row.Provider == "github" || row.Provider == "scion" {
 			target = cfg.OutboundRepository
 		}
 		if target != "" {
@@ -730,7 +746,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 }
 
 func validIntegrationProvider(provider string) bool {
-	return provider == "gitlab" || provider == "github"
+	return provider == "gitlab" || provider == "github" || provider == "scion"
 }
 
 func newRuleID() string {
@@ -764,7 +780,7 @@ func nonNilStatusRules(in []integrationStatusRule) []integrationStatusRule {
 }
 
 func providerDirectionDefaults(provider string) (inbound, outbound bool) {
-	if provider == "gitlab" {
+	if provider == "gitlab" || provider == "scion" {
 		return false, true
 	}
 	return true, false

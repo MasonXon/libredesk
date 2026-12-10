@@ -50,7 +50,8 @@ const DIRECTION_FIELDS = [
 
 const PROVIDER_FIELDS = {
   gitlab: ['base_url', 'projects', 'outbound_project'],
-  github: ['base_url', 'repositories', 'outbound_repository', 'tls_insecure', 'ca_cert']
+  github: ['base_url', 'repositories', 'outbound_repository', 'tls_insecure', 'ca_cert'],
+  scion: ['base_url', 'repositories', 'outbound_repository', 'tls_insecure', 'ca_cert']
 }
 
 const ARRAY_FIELDS = new Set([
@@ -239,8 +240,18 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
             t,
             provider === 'gitlab'
               ? 'admin.integrations.gitlab.token'
-              : 'admin.integrations.github.token'
+              : provider === 'scion'
+                ? 'admin.integrations.scion.token'
+                : 'admin.integrations.github.token'
           )
+        })
+      }
+
+      if (provider === 'scion' && !values.base_url) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['base_url'],
+          message: requiredMessage(t, 'admin.integrations.scion.baseURL')
         })
       }
 

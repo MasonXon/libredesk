@@ -22,7 +22,7 @@ func TestHTTPStatus(t *testing.T) {
 // A create call may fail after GitLab already opened the issue. Only a
 // definitive refusal lets the caller drop the claim and try again; everything
 // else must stay inconclusive so the next pass adopts the issue first.
-func TestGitLabCreateRejected(t *testing.T) {
+func TestCreateRejected(t *testing.T) {
 	cases := []struct {
 		name string
 		err  error
@@ -42,8 +42,8 @@ func TestGitLabCreateRejected(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := gitlabCreateRejected(tc.err); got != tc.want {
-				t.Fatalf("gitlabCreateRejected() = %v, want %v", got, tc.want)
+			if got := createRejected(tc.err); got != tc.want {
+				t.Fatalf("createRejected() = %v, want %v", got, tc.want)
 			}
 		})
 	}

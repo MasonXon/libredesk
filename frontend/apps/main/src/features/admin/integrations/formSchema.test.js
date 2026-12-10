@@ -57,6 +57,30 @@ describe('Integrations Form Schema', () => {
     expect(issuePaths(result)).toEqual(expect.arrayContaining(['repositories', 'api_token']))
   })
 
+  test('requires Scion repositories and token when enabled on create', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const result = schema.safeParse({ ...baseForm, sync_direction: 'inbound', inbox_id: 1 })
+    expect(result.success).toBe(false)
+    expect(issuePaths(result)).toEqual(expect.arrayContaining(['repositories', 'api_token']))
+  })
+
+  test('accepts a valid Scion integration and sends only its fields', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const parsed = schema.parse({
+      ...baseForm,
+      sync_direction: 'inbound',
+      repositories: ['team/project'],
+      api_token: 'token',
+      base_url: 'https://scion.example.com',
+      inbox_id: 1
+    })
+    const payload = buildIntegrationPayload(parsed, 'scion')
+    expect(payload.provider).toBe('scion')
+    expect(payload.repositories).toEqual(['team/project'])
+    expect(payload.base_url).toBe('https://scion.example.com')
+    expect(payload).not.toHaveProperty('projects')
+  })
+
   test('validates only the active provider connection fields', () => {
     const gitlabSchema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
     expect(
@@ -82,7 +106,7 @@ describe('Integrations Form Schema', () => {
   })
 
   test('does not require connection fields when the integration is disabled', () => {
-    for (const provider of ['gitlab', 'github']) {
+    for (const provider of ['gitlab', 'github', 'scion']) {
       const schema = createFormSchema(mockT, { provider, isNew: true })
       expect(schema.safeParse({ ...baseForm, enabled: false, inbox_id: 1 }).success).toBe(true)
     }

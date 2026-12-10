@@ -1,0 +1,818 @@
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"html"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/dbutil"
+	"github.com/abhinavxd/libredesk/internal/integration/models"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/volatiletech/null/v9"
+)
+
+// scionEmailUnsafeRE matches characters that are not safe in an email local
+// part. Scion author names are free-form, so they never go into an address raw.
+var scionEmailUnsafeRE = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+
+// scionContactEmail builds the contact email for a Scion author. The invalid
+// TLD guarantees the address is never mailed by mistake.
+func scionContactEmail(integrationID int, author string) string {
+	local := strings.Trim(scionEmailUnsafeRE.ReplaceAllString(author, "-"), "-.")
+	if local == "" {
+		local = "unknown"
+	}
+	return fmt.Sprintf("%s@scion-%d.invalid", local, integrationID)
+}
+
+// reconcileScion runs one pass over the configured repositories.
+func (m *Manager) reconcileScion(ctx context.Context, cfg Config) {
+	for _, repo := range cfg.ScionRepositories {
+		sc, err := newScionClient(cfg, repo)
+		if err != nil {
+			m.lo.Error("error creating Scion client", "repo", repo, "error", err)
+			continue
+		}
+		m.reconcileScionRepo(ctx, cfg, sc, repo)
+	}
+}
+
+// reconcileScionRepo imports issues when inbound is on and creates issues plus
+// SLA reminders when outbound is on. Mapped issues always mirror comments.
+func (m *Manager) reconcileScionRepo(ctx context.Context, cfg Config, sc *scionClient, repo string) {
+	if cfg.ScionInboundEnabled {
+		issues, err := sc.listIssues(ctx)
+		if err != nil {
+			m.lo.Error("error listing Scion issues", "repo", repo, "error", err)
+		}
+		if len(issues) >= scionMaxIssuePages*scionPageSize {
+			m.lo.Warn("Scion issue listing hit the page limit, older issues may not be synced", "repo", repo, "issues", len(issues))
+		}
+		m.importScionIssues(ctx, cfg, sc, repo, issues)
+	}
+
+	if cfg.ScionOutboundEnabled {
+		for _, rule := range cfg.outboundRulesEffective() {
+			ruleCfg := cfg.forRule(rule)
+			if repo != ruleCfg.scionOutboundRepository() || triggerEmpty(ruleCfg.Trigger) {
+				continue
+			}
+			for page := 1; page <= 100; page++ {
+				uuids, err := m.listConversationsForOutbound(ruleCfg.Trigger, page, pageSize)
+				if err != nil {
+					m.lo.Error("error listing conversations for the Scion outbound trigger", "error", err)
+					break
+				}
+				for _, uuid := range uuids {
+					conv, err := m.convo.GetConversation(0, uuid, "")
+					if err != nil {
+						continue
+					}
+					m.syncTicketToScion(ctx, ruleCfg, sc, conv, repo)
+				}
+				if len(uuids) < pageSize {
+					break
+				}
+			}
+		}
+	}
+
+	mappings, err := m.listScionIssues()
+	if err != nil {
+		m.lo.Error("error listing Scion issue mappings", "error", err)
+		return
+	}
+	for _, mapping := range mappings {
+		if mapping.IssueNumber == 0 || mapping.Repo != repo {
+			continue
+		}
+		unlock := m.locks.lock(gitlabIssueLockKey(mapping.Repo, mapping.IssueNumber))
+		m.syncScionIssue(ctx, cfg, sc, mapping)
+		if cfg.ScionOutboundEnabled {
+			if conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, ""); err == nil {
+				m.syncSLAForScionConversation(ctx, cfg.ruleConfigForMapping(mapping.RuleID), sc, conv, mapping)
+			}
+		}
+		unlock()
+	}
+}
+
+// syncScionConversation schedules outbound work for a single conversation right
+// after an event. Comments keep arriving through the periodic pass.
+func (m *Manager) syncScionConversation(ctx context.Context, cfg Config, conv cmodels.Conversation) {
+	if cfg.ScionOutboundEnabled {
+		for _, rule := range cfg.outboundRulesEffective() {
+			ruleCfg := cfg.forRule(rule)
+			repo := ruleCfg.scionOutboundRepository()
+			if repo == "" {
+				continue
+			}
+			sc, err := newScionClient(ruleCfg, repo)
+			if err != nil {
+				m.lo.Error("error creating Scion client", "repo", repo, "error", err)
+				continue
+			}
+			m.syncTicketToScion(ctx, ruleCfg, sc, conv, repo)
+		}
+	}
+
+	mappings, err := m.listScionIssuesByConversation(conv.UUID)
+	if err != nil {
+		m.lo.Error("error reading Scion mappings", "conversation_uuid", conv.UUID, "error", err)
+		return
+	}
+	for _, mapping := range mappings {
+		if mapping.IssueNumber == 0 || !slices.Contains(cfg.ScionRepositories, mapping.Repo) {
+			continue
+		}
+		mappingCfg := cfg.ruleConfigForMapping(mapping.RuleID)
+		sc, err := newScionClient(mappingCfg, mapping.Repo)
+		if err != nil {
+			m.lo.Error("error creating Scion client", "repo", mapping.Repo, "error", err)
+			continue
+		}
+		unlock := m.locks.lock(gitlabIssueLockKey(mapping.Repo, mapping.IssueNumber))
+		m.syncSLAForScionConversation(ctx, mappingCfg, sc, conv, mapping)
+		unlock()
+	}
+}
+
+// scionIssueWithinInboundWindow applies the first-run baseline.
+func scionIssueWithinInboundWindow(cfg Config, createdAt time.Time) bool {
+	if !cfg.ScionBaselineOnFirstRun {
+		return true
+	}
+	if cfg.ScionInboundSince.IsZero() {
+		return false
+	}
+	return !createdAt.Before(cfg.ScionInboundSince)
+}
+
+// importScionIssues imports open issues that are not tracked yet.
+func (m *Manager) importScionIssues(ctx context.Context, cfg Config, sc *scionClient, repo string, issues []scionIssue) {
+	if !cfg.ScionInboundEnabled {
+		return
+	}
+	if cfg.ScionBaselineOnFirstRun && cfg.ScionInboundSince.IsZero() {
+		return
+	}
+	for _, issue := range issues {
+		unlock := m.locks.lock(gitlabIssueLockKey(repo, issue.Number))
+		m.importScionIssue(ctx, cfg, sc, repo, issue)
+		unlock()
+	}
+}
+
+// scionIssueNeedsImport filters issues before any mapping lookup. Outbound
+// issues carry the marker and must never come back as tickets, only open issues
+// matching the label filter are imported, and the first-run baseline skips
+// older issues.
+func scionIssueNeedsImport(cfg Config, issue scionIssue) bool {
+	if issue.Number <= 0 || hasAnyConversationMarker(issue.Body) {
+		return false
+	}
+	// The listing asks for open issues only, so an omitted state (proto3 drops
+	// default values) still means open.
+	if issue.State != "" && issue.State != "open" {
+		return false
+	}
+	if !scionIssueWithinInboundWindow(cfg, issue.created()) {
+		return false
+	}
+	return gitlabIssueMatchesLabels(cfg.ScionInboundLabels, issue.Labels)
+}
+
+// importScionIssue creates one ticket for an issue, unless it is already
+// mapped, was created by the outbound sync, or falls before the baseline.
+func (m *Manager) importScionIssue(ctx context.Context, cfg Config, sc *scionClient, repo string, issue scionIssue) {
+	if !scionIssueNeedsImport(cfg, issue) {
+		return
+	}
+
+	existing, err := m.findScionIssue(repo, issue.Number)
+	if err != nil {
+		m.lo.Error("error reading Scion issue mapping", "repo", repo, "issue_number", issue.Number, "error", err)
+		return
+	}
+	if existing != nil {
+		return
+	}
+
+	// An earlier import may have created the conversation (and stored the issue
+	// URL on it) before it crashed. Adopt that conversation instead of creating
+	// a duplicate ticket.
+	if conversationUUID, err := m.findScionConversationByIssueURL(sc.issueURL(issue.Number)); err != nil {
+		m.lo.Error("error looking up the conversation of a Scion issue", "repo", repo, "issue_number", issue.Number, "error", err)
+		return
+	} else if conversationUUID != "" {
+		m.adoptScionConversation(ctx, cfg, sc, conversationUUID, repo, issue)
+		return
+	}
+
+	if cfg.InboxID <= 0 {
+		m.lo.Error("integration inbox is not configured, cannot import Scion issues")
+		return
+	}
+
+	actor, err := m.systemUser()
+	if err != nil {
+		m.lo.Error("error fetching system user for Scion import", "error", err)
+		return
+	}
+
+	author := strings.TrimSpace(issue.Author)
+	if author == "" {
+		author = "unknown"
+	}
+	contact := umodels.User{
+		Email:            null.StringFrom(scionContactEmail(cfg.ID, author)),
+		FirstName:        author,
+		ExternalUserID:   null.StringFrom(fmt.Sprintf("scion:%d:%s", cfg.ID, author)),
+		CustomAttributes: json.RawMessage(`{}`),
+	}
+	if err := m.users.ResolveContact(&contact, umodels.ContactSync); err != nil {
+		m.lo.Error("error resolving Scion contact", "repo", repo, "issue_number", issue.Number, "error", err)
+		return
+	}
+
+	title := strings.TrimSpace(issue.Title)
+	if title == "" {
+		title = "(无标题)"
+	}
+	url := sc.issueURL(issue.Number)
+	subject := fmt.Sprintf("[Scion %s#%d] %s", repo, issue.Number, title)
+	attributes := map[string]any{
+		"scion_issue":        url,
+		"scion_repo":         repo,
+		"scion_issue_number": issue.Number,
+		"source":             "scion",
+	}
+	_, conversationUUID, err := m.convo.CreateConversation(
+		contact.ID,
+		cfg.InboxID,
+		"",
+		time.Now(),
+		subject,
+		false,
+		nil,
+		attributes,
+		0,
+		0,
+	)
+	if err != nil {
+		m.lo.Error("error creating conversation for Scion issue", "repo", repo, "issue_number", issue.Number, "error", err)
+		return
+	}
+
+	findings, err := m.writeScionIssueBody(ctx, cfg, actor, contact.ID, conversationUUID, repo, issue, url, true)
+	if err != nil {
+		m.lo.Error("error writing Scion issue body into conversation", "conversation_uuid", conversationUUID, "error", err)
+		return
+	}
+
+	linked, err := m.insertScionIssue(cfg.ID, conversationUUID, cfg.RuleID, repo, issue.Number, url, issue.State, 0, "")
+	if err != nil {
+		if dbutil.IsUniqueViolationError(err) {
+			m.lo.Warn("Scion issue is already mapped to another conversation, removing the new conversation",
+				"conversation_uuid", conversationUUID,
+				"repo", repo,
+				"issue_number", issue.Number)
+			if deleteErr := m.convo.DeleteConversation(conversationUUID); deleteErr != nil {
+				m.lo.Error("error deleting conversation after Scion mapping conflict", "conversation_uuid", conversationUUID, "error", deleteErr)
+			}
+			return
+		}
+		m.lo.Error("error storing Scion issue mapping", "conversation_uuid", conversationUUID, "issue_number", issue.Number, "error", err)
+		return
+	}
+	if linked == nil {
+		m.lo.Warn("Scion issue mapping was linked by another attempt", "conversation_uuid", conversationUUID, "issue_number", issue.Number)
+		return
+	}
+
+	if conv, err := m.convo.GetConversation(0, conversationUUID, ""); err == nil {
+		m.addTags(conv, actor, cfg.ScionTags)
+	}
+	target, _ := statusMappingTarget(cfg, issue.State, issue.Labels)
+	if target != "" {
+		if err := m.setConversationStatus(conversationUUID, target, actor); err != nil {
+			m.lo.Error("error applying Scion mapped status", "conversation_uuid", conversationUUID, "error", err)
+		} else if err := m.updateScionMappedStatus(linked.ID, target); err != nil {
+			m.lo.Error("error recording Scion mapped status", "conversation_uuid", conversationUUID, "error", err)
+		}
+	}
+	m.auditRedaction(actor, conversationUUID, findings, fmt.Sprintf("Scion %s#%d", repo, issue.Number))
+	m.lo.Info("imported Scion issue", "repo", repo, "issue_number", issue.Number, "conversation_uuid", conversationUUID)
+}
+
+// findScionConversationByIssueURL finds a conversation left behind by an import
+// that crashed before writing its mapping.
+func (m *Manager) findScionConversationByIssueURL(issueURL string) (string, error) {
+	if issueURL == "" {
+		return "", nil
+	}
+	for page := 1; page <= 100; page++ {
+		rows, err := m.listConversationsWithAttr("scion_issue", page, pageSize)
+		if err != nil {
+			return "", err
+		}
+		for _, row := range rows {
+			attrs := map[string]any{}
+			if len(row.CustomAttributes) == 0 || json.Unmarshal(row.CustomAttributes, &attrs) != nil {
+				continue
+			}
+			if url, _ := attrs["scion_issue"].(string); url == issueURL {
+				return row.UUID, nil
+			}
+		}
+		if len(rows) < pageSize {
+			break
+		}
+	}
+	return "", nil
+}
+
+// adoptScionConversation links an issue to the conversation a crashed import
+// already created, baselining its comments so the history is not replayed.
+func (m *Manager) adoptScionConversation(ctx context.Context, cfg Config, sc *scionClient, conversationUUID, repo string, issue scionIssue) {
+	actor, err := m.systemUser()
+	if err != nil {
+		m.lo.Error("error fetching system user for Scion import", "error", err)
+		return
+	}
+	conv, err := m.convo.GetConversation(0, conversationUUID, "")
+	if err != nil {
+		m.lo.Error("error reading conversation of adopted Scion issue", "conversation_uuid", conversationUUID, "issue_number", issue.Number, "error", err)
+		return
+	}
+	url := sc.issueURL(issue.Number)
+	findings, err := m.writeScionIssueBody(ctx, cfg, actor, conv.ContactID, conversationUUID, repo, issue, url, false)
+	if err != nil {
+		m.lo.Error("error writing Scion issue body into adopted conversation", "conversation_uuid", conversationUUID, "issue_number", issue.Number, "error", err)
+		return
+	}
+
+	var lastCommentID int64
+	if comments, err := sc.listComments(ctx, issue.Number); err == nil {
+		for _, comment := range comments {
+			lastCommentID = max(lastCommentID, comment.ID)
+		}
+	}
+
+	linked, err := m.insertScionIssue(cfg.ID, conversationUUID, cfg.RuleID, repo, issue.Number, url, issue.State, lastCommentID, "")
+	if err != nil {
+		m.lo.Error("error storing adopted Scion issue mapping", "conversation_uuid", conversationUUID, "issue_number", issue.Number, "error", err)
+		return
+	}
+	if linked == nil {
+		m.lo.Warn("adopted Scion issue mapping was linked by another attempt", "conversation_uuid", conversationUUID, "issue_number", issue.Number)
+		return
+	}
+	m.addTags(conv, actor, cfg.ScionTags)
+	m.auditRedaction(actor, conversationUUID, findings, fmt.Sprintf("Scion %s#%d", repo, issue.Number))
+	m.lo.Info("adopted Scion issue for existing conversation", "conversation_uuid", conversationUUID, "issue_number", issue.Number)
+}
+
+// writeScionIssueBody stores the issue description as the opening contact
+// message, unless the conversation already has a public incoming message from
+// an earlier import attempt that crashed before linking its mapping.
+func (m *Manager) writeScionIssueBody(ctx context.Context, cfg Config, actor umodels.User, contactID int, conversationUUID, repo string, issue scionIssue, url string, isNew bool) ([]string, error) {
+	body, findings := m.redactText(ctx, cfg, strings.TrimSpace(issue.Body))
+	if body == "" {
+		body = "（issue 正文为空）"
+	}
+
+	messages, _, err := m.convo.GetConversationMessages(conversationUUID, 1, 1, boolPtr(false), []string{cmodels.MessageIncoming})
+	if err != nil {
+		return findings, err
+	}
+	if len(messages) > 0 {
+		return findings, nil
+	}
+
+	content := fmt.Sprintf(
+		"%s<br/><br/>---<br/>来源：Scion %s#%d<br/>链接：%s",
+		strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(body)), "\n", "<br/>"),
+		html.EscapeString(repo),
+		issue.Number,
+		html.EscapeString(url),
+	)
+	if _, err := m.convo.CreateContactMessage(nil, contactID, conversationUUID, content, cmodels.ContentTypeHTML, isNew, "", actor.ID); err != nil {
+		return findings, err
+	}
+	return findings, nil
+}
+
+// syncScionIssue imports new comments into the conversation and mirrors the
+// issue state.
+func (m *Manager) syncScionIssue(ctx context.Context, cfg Config, sc *scionClient, mapping models.ScionIssue) {
+	conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, "")
+	if err != nil {
+		m.lo.Debug("integration skipping unavailable conversation", "conversation_uuid", mapping.ConversationUUID, "error", err)
+		return
+	}
+
+	lastCommentID := mapping.LastCommentID
+	if cfg.ScionSyncComments {
+		comments, err := sc.listComments(ctx, mapping.IssueNumber)
+		if err != nil {
+			if httpStatus(err) == http.StatusNotFound {
+				m.removeStaleScionMapping(ctx, sc, mapping)
+				return
+			}
+			m.lo.Error("error listing Scion comments", "repo", mapping.Repo, "issue_number", mapping.IssueNumber, "error", err)
+			return
+		}
+		for _, comment := range comments {
+			if comment.ID <= lastCommentID {
+				continue
+			}
+			text := strings.TrimSpace(comment.Body)
+			if text == "" || strings.Contains(text, autoMarker) {
+				lastCommentID = comment.ID
+				continue
+			}
+			if err := m.importScionComment(ctx, cfg, mapping, comment, sc.issueURL(mapping.IssueNumber)); err != nil {
+				m.lo.Error("error writing Scion comment into conversation", "conversation_uuid", conv.UUID, "comment_id", comment.ID, "error", err)
+				break
+			}
+			lastCommentID = comment.ID
+		}
+	}
+
+	issueState := mapping.IssueState
+	cursorState := issueState
+	issueLabels := []string{}
+	issueFetched := false
+	issue, err := sc.getIssue(ctx, mapping.IssueNumber)
+	if err != nil {
+		if httpStatus(err) == http.StatusNotFound {
+			m.removeStaleScionMapping(ctx, sc, mapping)
+			return
+		}
+		m.lo.Error("error fetching Scion issue state", "repo", mapping.Repo, "issue_number", mapping.IssueNumber, "error", err)
+	} else {
+		issueFetched = true
+		issueState = issue.State
+		cursorState = issueState
+		issueLabels = issue.Labels
+		if issue.State == "closed" && mapping.IssueState != "closed" {
+			_, closesByRule := statusMappingTarget(cfg, issue.State, issue.Labels)
+			ruleApplied := closesByRule && mapping.MappedStatus != ""
+			closeErr := m.notifyScionIssueClosed(ctx, cfg, sc, mapping, issue, !ruleApplied)
+			if closeErr != nil {
+				m.lo.Error("error writing Scion close note", "conversation_uuid", conv.UUID, "error", closeErr)
+			} else if !ruleApplied && !closesByRule && cfg.CloseOnClose {
+				if err := m.updateScionMappedStatus(mapping.ID, cfg.ClosedStatus); err != nil {
+					m.lo.Error("error recording the Scion closed status", "issue_number", mapping.IssueNumber, "error", err)
+				}
+			}
+		}
+	}
+
+	if issueFetched {
+		if _, err := m.applyScionStatusMapping(cfg, mapping, issueState, issueLabels); err != nil {
+			m.lo.Error("error applying Scion status mapping", "issue_number", mapping.IssueNumber, "error", err)
+		}
+	}
+	if err := m.updateScionCursor(mapping.ID, lastCommentID, cursorState); err != nil {
+		m.lo.Error("error updating Scion issue cursor", "issue_number", mapping.IssueNumber, "error", err)
+	}
+}
+
+// importScionComment writes a Scion comment into the conversation, as a customer
+// reply when mailing the customer is enabled, otherwise as a private note.
+func (m *Manager) importScionComment(ctx context.Context, cfg Config, mapping models.ScionIssue, comment scionComment, issueURL string) error {
+	conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, "")
+	if err != nil {
+		return err
+	}
+	actor, err := m.systemUser()
+	if err != nil {
+		return err
+	}
+
+	safe, findings := m.redactText(ctx, cfg, strings.TrimSpace(comment.Body))
+	if safe == "" {
+		return nil
+	}
+	author := strings.TrimSpace(comment.Author)
+	if author == "" {
+		author = "unknown"
+	}
+
+	body := strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(safe)), "\n", "<br/>")
+	meta := redactionMeta(cfg)
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	meta["source_label"] = fmt.Sprintf("Scion %s#%d %s评论", mapping.Repo, mapping.IssueNumber, author)
+	meta["source_url"] = issueURL
+
+	var to []string
+	if cfg.MailCustomer && conv.Contact.Email.Valid && conv.Contact.Email.String != "" &&
+		!strings.HasSuffix(strings.ToLower(conv.Contact.Email.String), ".invalid") {
+		to = []string{conv.Contact.Email.String}
+	}
+	if len(to) > 0 {
+		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, body, to, nil, nil, "", meta)
+	} else {
+		_, err = m.convo.SendPrivateNoteWithMeta(nil, actor.ID, conv.UUID, body, nil, meta)
+	}
+	if err != nil {
+		return err
+	}
+
+	m.auditRedaction(actor, conv.UUID, findings, fmt.Sprintf("Scion %s#%d 评论", mapping.Repo, mapping.IssueNumber))
+	return nil
+}
+
+// notifyScionIssueClosed records the closed issue and optionally closes the
+// conversation.
+func (m *Manager) notifyScionIssueClosed(ctx context.Context, cfg Config, sc *scionClient, mapping models.ScionIssue, issue scionIssue, closeConversation bool) error {
+	actor, err := m.systemUser()
+	if err != nil {
+		return err
+	}
+	note := fmt.Sprintf("Scion issue #%d 已关闭：%s", mapping.IssueNumber, html.EscapeString(sc.issueURL(issue.Number)))
+	if _, err := m.convo.SendPrivateNote(nil, actor.ID, mapping.ConversationUUID, note, nil); err != nil {
+		return err
+	}
+	if cfg.CloseOnClose && closeConversation {
+		return m.closeConversation(cfg, mapping.ConversationUUID, actor)
+	}
+	return nil
+}
+
+// scionRepoReadable distinguishes a deleted issue from a repository the token
+// can no longer read. Without this probe a 404 on the issue endpoint could be
+// mistaken for a deleted issue and unlink a valid mapping.
+func (m *Manager) scionRepoReadable(ctx context.Context, sc *scionClient) error {
+	return sc.ping(ctx)
+}
+
+// removeStaleScionMapping unlinks a deleted issue so the next pass can create a
+// fresh issue for the ticket.
+func (m *Manager) removeStaleScionMapping(ctx context.Context, sc *scionClient, mapping models.ScionIssue) {
+	if err := m.scionRepoReadable(ctx, sc); err != nil {
+		m.lo.Debug("keeping Scion mapping while repository access is uncertain",
+			"repo", sc.repo, "issue_number", mapping.IssueNumber, "error", err)
+		return
+	}
+	if err := m.deleteScionIssue(mapping.ID); err != nil {
+		m.lo.Error("error removing stale Scion issue mapping", "issue_number", mapping.IssueNumber, "error", err)
+		return
+	}
+	if err := m.clearScionAttrs(mapping); err != nil {
+		m.lo.Error("error clearing stale Scion issue attributes", "conversation_uuid", mapping.ConversationUUID, "error", err)
+	}
+}
+
+// clearScionAttrs removes the issue URL stored on the conversation so the next
+// pass can create a fresh issue.
+func (m *Manager) clearScionAttrs(mapping models.ScionIssue) error {
+	conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, "")
+	if err != nil {
+		return err
+	}
+	attrs := conversationCustomAttributes(conv)
+	if attrs["scion_issue"] == nil {
+		return nil
+	}
+	delete(attrs, "scion_issue")
+	return m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs)
+}
+
+// applyScionStatusMapping moves the conversation to the mapped status and
+// records the cursor.
+func (m *Manager) applyScionStatusMapping(cfg Config, mapping models.ScionIssue, issueState string, labels []string) (closedByRule bool, err error) {
+	target, closedByRule := statusMappingTarget(cfg, issueState, labels)
+	if target == "" {
+		return false, nil
+	}
+	if target == mapping.MappedStatus {
+		return closedByRule, nil
+	}
+	if mapping.MappedStatus == "" {
+		return closedByRule, m.updateScionMappedStatus(mapping.ID, target)
+	}
+	actor, err := m.systemUser()
+	if err != nil {
+		return closedByRule, err
+	}
+	if err := m.setConversationStatus(mapping.ConversationUUID, target, actor); err != nil {
+		return closedByRule, err
+	}
+	return closedByRule, m.updateScionMappedStatus(mapping.ID, target)
+}
+
+// syncSLAForScionConversation mirrors SLA warnings and breaches into the issue.
+func (m *Manager) syncSLAForScionConversation(ctx context.Context, cfg Config, sc *scionClient, conv cmodels.Conversation, mapping models.ScionIssue) {
+	if !cfg.ScionOutboundEnabled {
+		return
+	}
+	for _, notice := range m.pendingSLANotices(cfg, conv) {
+		m.publishSLANotice(ctx, cfg, conv, notice, func(body string) error {
+			return sc.createComment(ctx, mapping.IssueNumber, autoMarker+"\n"+body)
+		}, fmt.Sprintf("Scion %s#%d", mapping.Repo, mapping.IssueNumber))
+	}
+}
+
+// scionIssueLinked reports whether a conversation already has a real issue
+// mapping. A pending claim is not linked: it is recovered.
+func scionIssueLinked(issue *models.ScionIssue) bool {
+	return issue != nil && issue.IssueNumber > 0
+}
+
+// syncTicketToScion creates a Scion issue for a conversation that matches the
+// outbound trigger.
+func (m *Manager) syncTicketToScion(ctx context.Context, cfg Config, sc *scionClient, conv cmodels.Conversation, repo string) {
+	if !cfg.ScionOutboundEnabled {
+		return
+	}
+	attrs := conversationCustomAttributes(conv)
+	// A conversation imported from any tracker must not become an issue in
+	// another one.
+	if isGitLabSourced(attrs) || isGitHubSourced(attrs) || isScionSourced(attrs) {
+		return
+	}
+
+	existing, err := m.getScionIssue(cfg.ID, conv.UUID, cfg.RuleID)
+	if err != nil {
+		m.lo.Error("error reading Scion mapping", "conversation_uuid", conv.UUID, "error", err)
+		return
+	}
+	if scionIssueLinked(existing) {
+		return
+	}
+
+	if !triggerMatches(cfg.Trigger, conv) {
+		return
+	}
+
+	claim, owned, recovered, err := m.acquireScionClaim(cfg.ID, conv.UUID, cfg.RuleID, repo)
+	if err != nil {
+		m.lo.Error("error claiming Scion issue creation", "conversation_uuid", conv.UUID, "error", err)
+		return
+	}
+	if !owned {
+		return
+	}
+
+	subject := strings.TrimSpace(conv.Subject.String)
+	if subject == "" {
+		subject = "(无标题)"
+	}
+	title := fmt.Sprintf("[LibreDesk #%s] %s", reference(conv), subject)
+
+	if recovered {
+		issue, lookedUp := m.findRecoveredScionIssue(ctx, sc, conv, title)
+		if !lookedUp {
+			return
+		}
+		if issue != nil {
+			m.adoptScionIssue(ctx, cfg, sc, conv, *issue, claim.ClaimToken)
+			return
+		}
+		m.lo.Warn("no Scion issue found for an interrupted import, creating one", "conversation_uuid", conv.UUID)
+	}
+
+	messages, err := m.convo.GetAllConversationMessages(conv.UUID, boolPtr(false), []string{cmodels.MessageIncoming}, 100)
+	if err != nil {
+		m.lo.Error("error loading conversation messages for Scion", "conversation_uuid", conv.UUID, "error", err)
+		m.releaseScionClaim(cfg.ID, conv.UUID, cfg.RuleID, claim.ClaimToken)
+		return
+	}
+	message := firstIncomingMessage(messages)
+	body, findings := m.redactText(ctx, cfg, messageText(message))
+	if body == "" {
+		body = "（客户正文为空）"
+	}
+
+	issue, err := sc.createIssue(ctx, title, scionIssueDescription(conv, cfg.RootURL, subject, body, redactionOn(cfg)), cfg.ScionLabels)
+	if err != nil {
+		m.lo.Error("error creating Scion issue", "conversation_uuid", conv.UUID, "error", err)
+		if createRejected(err) {
+			m.releaseScionClaim(cfg.ID, conv.UUID, cfg.RuleID, claim.ClaimToken)
+			return
+		}
+		m.lo.Warn("keeping the Scion issue claim after an inconclusive create failure", "conversation_uuid", conv.UUID)
+		return
+	}
+	if issue.Number == 0 {
+		m.lo.Error("Scion issue response has no number, keeping the claim", "conversation_uuid", conv.UUID)
+		return
+	}
+
+	linked, err := m.insertScionIssue(cfg.ID, conv.UUID, cfg.RuleID, repo, issue.Number, sc.issueURL(issue.Number), issue.State, 0, claim.ClaimToken)
+	if err != nil {
+		m.lo.Error("error storing Scion issue mapping", "conversation_uuid", conv.UUID, "error", err)
+		return
+	}
+	if linked == nil {
+		m.lo.Warn("Scion issue mapping was linked by another attempt", "conversation_uuid", conv.UUID, "issue_number", issue.Number)
+		return
+	}
+	m.setScionAttrs(conv, repo, issue.Number, sc.issueURL(issue.Number))
+	m.lo.Info("created Scion issue for conversation", "conversation_uuid", conv.UUID, "issue_number", issue.Number)
+
+	if actor, err := m.systemUser(); err == nil {
+		m.auditRedaction(actor, conv.UUID, findings, "工单正文")
+	}
+}
+
+// setScionAttrs records the created issue on the conversation. A failure is
+// logged by the caller's next pass; the mapping is already the source of truth.
+func (m *Manager) setScionAttrs(conv cmodels.Conversation, repo string, number int, url string) {
+	attrs := conversationCustomAttributes(conv)
+	attrs["scion_issue"] = url
+	attrs["scion_repo"] = repo
+	attrs["scion_issue_number"] = number
+	if err := m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs); err != nil {
+		m.lo.Error("error storing Scion issue attributes", "conversation_uuid", conv.UUID, "error", err)
+	}
+}
+
+// findRecoveredScionIssue locates the issue a crashed import may have created.
+// lookedUp is false when the tracker could not be queried, in which case the
+// caller must keep the claim and retry.
+func (m *Manager) findRecoveredScionIssue(ctx context.Context, sc *scionClient, conv cmodels.Conversation, title string) (issue *scionIssue, lookedUp bool) {
+	found, err := sc.findIssueByConversation(ctx, conv.UUID)
+	if err != nil {
+		m.lo.Error("error looking up Scion issue by conversation marker after a crashed import",
+			"conversation_uuid", conv.UUID, "error", err)
+		return nil, false
+	}
+	if found != nil {
+		return found, true
+	}
+
+	found, err = sc.findIssueByTitle(ctx, title)
+	if err != nil {
+		m.lo.Error("error looking up Scion issue by title after a crashed import",
+			"conversation_uuid", conv.UUID, "error", err)
+		return nil, false
+	}
+	return found, true
+}
+
+// adoptScionIssue attaches an issue created by an earlier, interrupted import
+// and baselines its comments so the history is not replayed.
+func (m *Manager) adoptScionIssue(ctx context.Context, cfg Config, sc *scionClient, conv cmodels.Conversation, issue scionIssue, claimToken string) {
+	comments, err := sc.listComments(ctx, issue.Number)
+	if err != nil {
+		m.lo.Error("error reading comments of the recovered Scion issue", "conversation_uuid", conv.UUID, "issue_number", issue.Number, "error", err)
+		return
+	}
+	var lastCommentID int64
+	for _, comment := range comments {
+		lastCommentID = max(lastCommentID, comment.ID)
+	}
+
+	linked, err := m.insertScionIssue(cfg.ID, conv.UUID, cfg.RuleID, sc.repo, issue.Number, sc.issueURL(issue.Number), issue.State, lastCommentID, claimToken)
+	if err != nil {
+		m.lo.Error("error storing recovered Scion issue mapping", "conversation_uuid", conv.UUID, "issue_number", issue.Number, "error", err)
+		return
+	}
+	if linked == nil {
+		m.lo.Warn("recovered Scion issue mapping was linked by another attempt", "conversation_uuid", conv.UUID, "issue_number", issue.Number)
+		return
+	}
+	m.setScionAttrs(conv, sc.repo, issue.Number, sc.issueURL(issue.Number))
+	m.lo.Info("adopted Scion issue created by an interrupted import",
+		"conversation_uuid", conv.UUID,
+		"issue_number", issue.Number,
+		"last_comment_id", lastCommentID)
+}
+
+// scionIssueDescription builds the issue body. The conversation marker comes
+// first so an interrupted import can always find the issue it already created.
+func scionIssueDescription(conv cmodels.Conversation, rootURL, subject, body string, redacted bool) string {
+	note := "说明：请通过工单系统回复客户。"
+	if redacted {
+		note = "说明：客户联系方式与敏感信息已脱敏，请通过工单系统回复客户。"
+	}
+	meta := strings.Join([]string{
+		fmt.Sprintf("LibreDesk 工单：%s（%s）", reference(conv), html.EscapeString(subject)),
+		fmt.Sprintf("工单链接：%s/inboxes/all/conversation/%s", rootURL, conv.UUID),
+		note,
+	}, "\n")
+	return scionConversationMarker(conv.UUID) + "\n\n" + body + "\n\n---\n\n" + meta
+}
+
+// isScionSourced reports whether a conversation was imported from Scion and
+// therefore must not create another tracker issue.
+func isScionSourced(attrs map[string]any) bool {
+	if source, _ := attrs["source"].(string); source == "scion" {
+		return true
+	}
+	url, _ := attrs["scion_issue"].(string)
+	return url != ""
+}

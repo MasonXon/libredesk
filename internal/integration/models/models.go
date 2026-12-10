@@ -8,8 +8,8 @@ import (
 	"github.com/volatiletech/null/v9"
 )
 
-// Integration is one GitLab or GitHub connection. Provider-specific connection
-// fields live in Config; the columns shared by both providers are kept separate.
+// Integration is one GitLab, GitHub or Scion connection. Provider-specific connection
+// fields live in Config; the columns shared by all providers are kept separate.
 type Integration struct {
 	ID                    int             `db:"id" json:"id"`
 	CreatedAt             time.Time       `db:"created_at" json:"created_at"`
@@ -91,6 +91,26 @@ type GitHubIssue struct {
 	LastOutgoingMessageID int64     `db:"last_outgoing_message_id" json:"last_outgoing_message_id"`
 	ClaimToken            string    `db:"claim_token" json:"-"`
 	ClaimedAt             null.Time `db:"claimed_at" json:"-"`
+}
+
+// ScionIssue maps a conversation to the Scion issue created for it. A row with
+// IssueNumber == 0 is a pending import claim, recovered after a crash by its
+// claim token.
+type ScionIssue struct {
+	ID               int64     `db:"id" json:"id"`
+	CreatedAt        time.Time `db:"created_at" json:"created_at"`
+	UpdatedAt        time.Time `db:"updated_at" json:"updated_at"`
+	IntegrationID    int       `db:"integration_id" json:"integration_id"`
+	RuleID           string    `db:"rule_id" json:"rule_id"`
+	ConversationUUID string    `db:"conversation_uuid" json:"conversation_uuid"`
+	Repo             string    `db:"repo" json:"repo"`
+	IssueNumber      int       `db:"issue_number" json:"issue_number"`
+	IssueURL         string    `db:"issue_url" json:"issue_url"`
+	IssueState       string    `db:"issue_state" json:"issue_state"`
+	MappedStatus     string    `db:"mapped_status" json:"mapped_status"`
+	LastCommentID    int64     `db:"last_comment_id" json:"last_comment_id"`
+	ClaimToken       string    `db:"claim_token" json:"-"`
+	ClaimedAt        null.Time `db:"claimed_at" json:"-"`
 }
 
 // GitHubRepo tracks whether a repository already had its first-run baseline.

@@ -10,12 +10,13 @@ describe('admin navigation', () => {
     expect(integrationsGroup.children.map((child) => child.href)).toEqual([
       '/admin/integrations/gitlab',
       '/admin/integrations/github',
+      '/admin/integrations/scion',
       '/admin/webhooks',
       '/admin/context-links'
     ])
   })
 
-  it('configures GitLab and GitHub integration entries', () => {
+  it('configures GitLab, GitHub and Scion integration entries', () => {
     expect(integrationsGroup.children[0]).toEqual({
       titleKey: 'admin.integrations.gitlab',
       href: '/admin/integrations/gitlab',
@@ -29,6 +30,13 @@ describe('admin navigation', () => {
       createRouteName: 'new-github-integration',
       permission: 'integrations:manage',
       icon: 'Github'
+    })
+    expect(integrationsGroup.children[2]).toEqual({
+      titleKey: 'admin.integrations.scion',
+      href: '/admin/integrations/scion',
+      createRouteName: 'new-scion-integration',
+      permission: 'integrations:manage',
+      icon: 'GitBranch'
     })
   })
 

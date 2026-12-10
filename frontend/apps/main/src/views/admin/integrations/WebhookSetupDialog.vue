@@ -9,7 +9,9 @@
               provider:
                 provider === 'gitlab'
                   ? t('admin.integrations.gitlab')
-                  : t('admin.integrations.github')
+                  : provider === 'scion'
+                    ? t('admin.integrations.scion')
+                    : t('admin.integrations.github')
             })
           }}
         </DialogDescription>

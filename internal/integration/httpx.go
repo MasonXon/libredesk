@@ -186,19 +186,30 @@ func truncate(s string, n int) string {
 // newGitHubHTTPClient builds a client that trusts a configured CA bundle, or
 // skips verification when explicitly allowed for TLS-intercepting proxies.
 func newGitHubHTTPClient(cfg Config) (*http.Client, error) {
-	if cfg.GitHubCACert == "" && !cfg.GitHubTLSInsecure {
+	return newTrackerHTTPClient(cfg.GitHubCACert, cfg.GitHubTLSInsecure, "github")
+}
+
+// newScionHTTPClient is the Scion counterpart of newGitHubHTTPClient.
+func newScionHTTPClient(cfg Config) (*http.Client, error) {
+	return newTrackerHTTPClient(cfg.ScionCACert, cfg.ScionTLSInsecure, "scion")
+}
+
+// newTrackerHTTPClient builds a client that trusts a configured CA bundle, or
+// skips verification when explicitly allowed for TLS-intercepting proxies.
+func newTrackerHTTPClient(caCert string, insecure bool, provider string) (*http.Client, error) {
+	if caCert == "" && !insecure {
 		return newHTTPClient(), nil
 	}
 
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-	if cfg.GitHubCACert != "" {
+	if caCert != "" {
 		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM([]byte(cfg.GitHubCACert)) {
-			return nil, fmt.Errorf("github CA certificate is not valid PEM")
+		if !pool.AppendCertsFromPEM([]byte(caCert)) {
+			return nil, fmt.Errorf("%s CA certificate is not valid PEM", provider)
 		}
 		tlsConfig.RootCAs = pool
 	}
-	if cfg.GitHubTLSInsecure {
+	if insecure {
 		tlsConfig.InsecureSkipVerify = true
 	}
 

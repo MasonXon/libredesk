@@ -90,7 +90,7 @@ func (m *Manager) syncGitHubOutboundIssue(ctx context.Context, cfg Config, gh *g
 	if repo == "" {
 		return
 	}
-	if isGitLabSourced(attrs) {
+	if isGitLabSourced(attrs) || isScionSourced(attrs) {
 		return
 	}
 

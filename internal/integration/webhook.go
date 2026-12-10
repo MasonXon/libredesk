@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // ErrWebhookNotConfigured is returned when inbound webhooks are not enabled.
@@ -129,6 +130,27 @@ func VerifyGitLabToken(token, secret string) bool {
 
 // VerifyGitHubSignature checks the X-Hub-Signature-256 header against the body.
 func VerifyGitHubSignature(body []byte, signature, secret string) bool {
+	return verifySHA256Signature(body, signature, secret)
+}
+
+// VerifyScionSignature checks the X-Scion-Signature-256 header against the body.
+// Scion signs with HMAC-SHA256 in GitHub's "sha256=<hex>" format. Scion gives
+// every repository subscription its own signing secret, so a multi-repository
+// integration accepts any of the secrets listed in the field, separated by
+// commas or whitespace.
+func VerifyScionSignature(body []byte, signature, secrets string) bool {
+	for _, secret := range strings.FieldsFunc(secrets, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	}) {
+		if verifySHA256Signature(body, signature, secret) {
+			return true
+		}
+	}
+	return false
+}
+
+// verifySHA256Signature verifies a "sha256=<hex>" HMAC of the raw body.
+func verifySHA256Signature(body []byte, signature, secret string) bool {
 	if secret == "" || signature == "" {
 		return false
 	}
@@ -445,6 +467,90 @@ func (m *Manager) handleGitHubIssueEvent(ctx context.Context, cfg Config, payloa
 			}
 		}
 		return m.updateGitHubIssueState(repo, mapping.RuleID, payload.Issue.Number, "closed", mapping.IssueURL)
+	}
+	return nil
+}
+
+// scionWebhookPayload is the scion.hub.event/v1 collaboration event a repository
+// webhook delivers. Only issue events are used; the rest are ignored.
+type scionWebhookPayload struct {
+	Schema      string      `json:"schema"`
+	ID          string      `json:"id"`
+	Type        string      `json:"type"`
+	Repo        string      `json:"repo"`
+	Actor       string      `json:"actor"`
+	SubjectKind string      `json:"subject_kind"`
+	Number      scionInt    `json:"number"`
+	Title       string      `json:"title"`
+	Body        string      `json:"body"`
+	Labels      scionLabels `json:"labels"`
+	URL         string      `json:"url"`
+}
+
+// HandleScionWebhook handles a Hub collaboration webhook. The event is used as
+// a trigger only: the issue and its comments are read from the API, so the
+// webhook path and the polling pass share one source of truth and the comment
+// cursor stays correct. Delivery is at least once, so every action here is
+// idempotent.
+func (m *Manager) HandleScionWebhook(ctx context.Context, cfg Config, body []byte) error {
+	if !cfg.ScionEnabled {
+		return ErrWebhookNotConfigured
+	}
+
+	var payload scionWebhookPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return fmt.Errorf("decoding Scion webhook payload: %w", err)
+	}
+	if payload.Schema != "" && payload.Schema != "scion.hub.event/v1" {
+		return nil
+	}
+	if payload.SubjectKind != "" && payload.SubjectKind != "issue" {
+		return nil
+	}
+	repo := strings.TrimSpace(payload.Repo)
+	number := int(payload.Number)
+	if repo == "" || number <= 0 || !slicesContains(cfg.ScionRepositories, repo) {
+		return nil
+	}
+
+	sc, err := newScionClient(cfg, repo)
+	if err != nil {
+		return err
+	}
+
+	unlock := m.locks.lock(gitlabIssueLockKey(repo, number))
+	defer unlock()
+
+	switch payload.Type {
+	case "issue.created":
+		if !cfg.ScionInboundEnabled {
+			return nil
+		}
+		issue, err := sc.getIssue(ctx, number)
+		if err != nil {
+			return err
+		}
+		m.importScionIssue(ctx, cfg, sc, repo, issue)
+		return nil
+	case "issue.updated", "issue.commented", "issue.closed", "issue.reopened":
+		mapping, err := m.findScionIssue(repo, number)
+		if err != nil {
+			return err
+		}
+		if mapping == nil || mapping.IssueNumber == 0 {
+			// An update may have made an issue eligible for import (its labels,
+			// for example). Import applies the same filters as the polling pass.
+			if payload.Type == "issue.updated" && cfg.ScionInboundEnabled {
+				issue, err := sc.getIssue(ctx, number)
+				if err != nil {
+					return err
+				}
+				m.importScionIssue(ctx, cfg, sc, repo, issue)
+			}
+			return nil
+		}
+		m.syncScionIssue(ctx, cfg, sc, *mapping)
+		return nil
 	}
 	return nil
 }

@@ -28,6 +28,9 @@ func (m *Manager) reconcile(ctx context.Context, cfg Config) {
 	if cfg.GitHubEnabled {
 		m.reconcileGitHub(ctx, cfg)
 	}
+	if cfg.ScionEnabled && m.scionReachable(ctx, cfg) {
+		m.reconcileScion(ctx, cfg)
+	}
 }
 
 // syncConversation handles a single conversation right after an event.
@@ -78,6 +81,9 @@ func (m *Manager) syncConversation(ctx context.Context, cfg Config, uuid string)
 		} else {
 			m.lo.Error("error creating GitHub client", "error", err)
 		}
+	}
+	if cfg.ScionEnabled {
+		m.syncScionConversation(ctx, cfg, conv)
 	}
 }
 
@@ -150,7 +156,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	}
 	attrs := conversationCustomAttributes(conv)
 	issueURL, _ := attrs["gitlab_issue"].(string)
-	if isGitHubSourced(attrs) || gitlabConversationSourced(cfg, project, attrs, issueURL) {
+	if isGitHubSourced(attrs) || isScionSourced(attrs) || gitlabConversationSourced(cfg, project, attrs, issueURL) {
 		return
 	}
 
@@ -236,7 +242,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	issue, err := gl.createIssue(ctx, title, gitlabIssueDescription(conv, cfg.RootURL, subject, body, redactionOn(cfg)), cfg.GitLabLabels)
 	if err != nil {
 		m.lo.Error("error creating GitLab issue", "conversation_uuid", conv.UUID, "error", err)
-		if gitlabCreateRejected(err) {
+		if createRejected(err) {
 			// GitLab refused the request, so no issue exists: release the claim
 			// and let the next pass start over.
 			m.releaseGitLabClaim(cfg.ID, conv.UUID, cfg.RuleID, claim.ClaimToken)

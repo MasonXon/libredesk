@@ -13,6 +13,7 @@ import (
 const (
 	providerGitLab = "gitlab"
 	providerGitHub = "github"
+	providerScion  = "scion"
 
 	defaultSyncInterval  = time.Minute
 	defaultSLAWarnBefore = 30 * time.Minute
@@ -80,6 +81,24 @@ type Config struct {
 	GitHubTriggerTag         string
 	GitHubLabels             []string
 	GitHubOutboundRepository string
+
+	ScionEnabled            bool
+	ScionBaseURL            string
+	ScionToken              string
+	ScionRepositories       []string
+	ScionLabels             []string
+	ScionInboundLabels      []string
+	ScionTriggerTag         string
+	ScionInboundEnabled     bool
+	ScionOutboundEnabled    bool
+	ScionBaselineOnFirstRun bool
+	ScionSyncComments       bool
+	ScionTags               []string
+	ScionInboundSince       time.Time
+	ScionOutboundRepository string
+	ScionTLSInsecure        bool
+	ScionCACert             string
+	ScionWebhookSecret      string
 
 	OpenedStatus       string
 	RedactionEnabled   bool
@@ -178,6 +197,31 @@ type githubConfig struct {
 	OutboundEnabled *bool    `json:"outbound_enabled,omitempty"`
 	TriggerTag      string   `json:"trigger_tag,omitempty"`
 	Labels          []string `json:"labels,omitempty"`
+}
+
+// scionConfig is the provider-specific part of a Scion instance.
+type scionConfig struct {
+	BaseURL            string          `json:"base_url"`
+	Repositories       []string        `json:"repositories"`
+	InboundLabels      []string        `json:"inbound_labels,omitempty"`
+	OpenedStatus       string          `json:"opened_status,omitempty"`
+	OutboundRepository string          `json:"outbound_repository,omitempty"`
+	StatusMap          []statusRule    `json:"status_map,omitempty"`
+	Trigger            *triggerConfig  `json:"trigger,omitempty"`
+	OutboundRules      []outboundRule  `json:"outbound_rules,omitempty"`
+	RedactionPrompt    string          `json:"redaction_prompt,omitempty"`
+	RedactionRules     []RedactionRule `json:"redaction_rules"`
+	TLSInsecure        bool            `json:"tls_insecure"`
+	CACert             string          `json:"ca_cert"`
+	BaselineOnFirstRun *bool           `json:"baseline_on_first_run,omitempty"`
+	SyncComments       *bool           `json:"sync_comments,omitempty"`
+	Tags               []string        `json:"tags,omitempty"`
+
+	InboundEnabled  *bool     `json:"inbound_enabled,omitempty"`
+	OutboundEnabled *bool     `json:"outbound_enabled,omitempty"`
+	TriggerTag      string    `json:"trigger_tag,omitempty"`
+	Labels          []string  `json:"labels,omitempty"`
+	InboundSince    time.Time `json:"inbound_since"`
 }
 
 // loadIntegrations reads every instance and turns it into a runtime config.
@@ -298,6 +342,34 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.OutboundRules = providerCfg.OutboundRules
 		cfg.RedactionPrompt = providerCfg.RedactionPrompt
 		cfg.RedactionRules = providerCfg.RedactionRules
+	case providerScion:
+		var providerCfg scionConfig
+		if err := json.Unmarshal(row.Config, &providerCfg); err != nil {
+			return Config{}, err
+		}
+		cfg.ScionEnabled = row.Enabled
+		cfg.ScionBaseURL = trimScionBaseURL(providerCfg.BaseURL)
+		cfg.ScionToken = row.APIToken
+		cfg.ScionRepositories = nonNil(providerCfg.Repositories)
+		cfg.ScionLabels = nonNil(providerCfg.Labels)
+		cfg.ScionInboundLabels = nonNil(providerCfg.InboundLabels)
+		cfg.ScionTriggerTag = providerCfg.TriggerTag
+		cfg.ScionInboundEnabled = boolValue(providerCfg.InboundEnabled, false)
+		cfg.ScionOutboundEnabled = boolValue(providerCfg.OutboundEnabled, true)
+		cfg.ScionBaselineOnFirstRun = boolValue(providerCfg.BaselineOnFirstRun, defaultBaselineOnFirstRun)
+		cfg.ScionSyncComments = boolValue(providerCfg.SyncComments, defaultSyncComments)
+		cfg.ScionTags = nonNil(providerCfg.Tags)
+		cfg.ScionInboundSince = providerCfg.InboundSince
+		cfg.ScionOutboundRepository = strings.TrimSpace(providerCfg.OutboundRepository)
+		cfg.ScionTLSInsecure = providerCfg.TLSInsecure
+		cfg.ScionCACert = providerCfg.CACert
+		cfg.ScionWebhookSecret = row.WebhookSecret
+		cfg.OpenedStatus = providerCfg.OpenedStatus
+		cfg.StatusMap = providerCfg.StatusMap
+		cfg.Trigger = triggerFromConfig(providerCfg.Trigger, providerCfg.TriggerTag)
+		cfg.OutboundRules = providerCfg.OutboundRules
+		cfg.RedactionPrompt = providerCfg.RedactionPrompt
+		cfg.RedactionRules = providerCfg.RedactionRules
 	default:
 		return Config{}, fmt.Errorf("invalid integration provider: %s", row.Provider)
 	}
@@ -326,7 +398,8 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 
 	cfg.GitLabEnabled = cfg.GitLabEnabled && cfg.GitLabToken != "" && len(cfg.GitLabProjects) > 0
 	cfg.GitHubEnabled = cfg.GitHubEnabled && cfg.GitHubToken != "" && len(cfg.GitHubRepositories) > 0
-	cfg.Enabled = cfg.GitLabEnabled || cfg.GitHubEnabled
+	cfg.ScionEnabled = cfg.ScionEnabled && cfg.ScionToken != "" && cfg.ScionBaseURL != "" && len(cfg.ScionRepositories) > 0
+	cfg.Enabled = cfg.GitLabEnabled || cfg.GitHubEnabled || cfg.ScionEnabled
 	return cfg, nil
 }
 
@@ -366,6 +439,9 @@ func (cfg Config) outboundRulesEffective() []outboundRule {
 	case providerGitHub:
 		legacy.Target = cfg.gitHubOutboundRepository()
 		legacy.Labels = cfg.GitHubLabels
+	case providerScion:
+		legacy.Target = cfg.scionOutboundRepository()
+		legacy.Labels = cfg.ScionLabels
 	}
 	legacy.Labels = nonNil(legacy.Labels)
 	return []outboundRule{legacy}
@@ -380,6 +456,18 @@ func (cfg gitlabConfig) outboundRulesEffective() []outboundRule {
 	return []outboundRule{{
 		Trigger: trigger,
 		Target:  strings.TrimSpace(cfg.OutboundProject),
+		Labels:  nonNil(cfg.Labels),
+	}}
+}
+
+func (cfg scionConfig) outboundRulesEffective() []outboundRule {
+	if len(cfg.OutboundRules) > 0 {
+		return cfg.OutboundRules
+	}
+	trigger := triggerFromConfig(cfg.Trigger, cfg.TriggerTag)
+	return []outboundRule{{
+		Trigger: trigger,
+		Target:  strings.TrimSpace(cfg.OutboundRepository),
 		Labels:  nonNil(cfg.Labels),
 	}}
 }
@@ -410,6 +498,9 @@ func (cfg Config) forRule(rule outboundRule) Config {
 	case providerGitHub:
 		ruleCfg.GitHubLabels = nonNil(rule.Labels)
 		ruleCfg.GitHubOutboundRepository = rule.Target
+	case providerScion:
+		ruleCfg.ScionLabels = nonNil(rule.Labels)
+		ruleCfg.ScionOutboundRepository = rule.Target
 	}
 	return ruleCfg
 }
@@ -432,6 +523,22 @@ func (cfg Config) gitHubOutboundRepository() string {
 	}
 	if len(cfg.GitHubRepositories) > 0 {
 		return cfg.GitHubRepositories[0]
+	}
+	return ""
+}
+
+// trimScionBaseURL normalises the instance root, tolerating a pasted /api/v1
+// suffix instead of appending it twice.
+func trimScionBaseURL(raw string) string {
+	return strings.TrimSuffix(trimRightSlash(raw), "/api/v1")
+}
+
+func (cfg Config) scionOutboundRepository() string {
+	if repo := strings.TrimSpace(cfg.ScionOutboundRepository); repo != "" {
+		return repo
+	}
+	if len(cfg.ScionRepositories) > 0 {
+		return cfg.ScionRepositories[0]
 	}
 	return ""
 }

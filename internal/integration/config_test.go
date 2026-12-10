@@ -461,3 +461,64 @@ func TestConfigFromModelRedactionRules(t *testing.T) {
 		t.Fatalf("custom rule = %+v", rule)
 	}
 }
+
+func TestConfigFromModelScion(t *testing.T) {
+	m := &Manager{}
+	row := models.Integration{
+		ID:       11,
+		Provider: providerScion,
+		Name:     "Scion",
+		Enabled:  true,
+		APIToken: "scn_pat_x",
+		Config: json.RawMessage(`{
+			"base_url":"https://scion.example.com/",
+			"repositories":["team/project"],
+			"labels":["ticket"],
+			"inbound_enabled":true,
+			"outbound_enabled":false,
+			"sync_comments":true
+		}`),
+		RedactionTerms: pq.StringArray{},
+	}
+
+	cfg, err := m.configFromModel(row)
+	if err != nil {
+		t.Fatalf("configFromModel: %v", err)
+	}
+	if !cfg.ScionEnabled || cfg.GitLabEnabled || cfg.GitHubEnabled || !cfg.Enabled {
+		t.Fatalf("enabled flags = gitlab=%v github=%v scion=%v any=%v",
+			cfg.GitLabEnabled, cfg.GitHubEnabled, cfg.ScionEnabled, cfg.Enabled)
+	}
+	if cfg.ScionBaseURL != "https://scion.example.com" {
+		t.Fatalf("base url = %q", cfg.ScionBaseURL)
+	}
+	if len(cfg.ScionRepositories) != 1 || cfg.ScionRepositories[0] != "team/project" {
+		t.Fatalf("repositories = %v", cfg.ScionRepositories)
+	}
+	if !cfg.ScionInboundEnabled || cfg.ScionOutboundEnabled || !cfg.ScionSyncComments {
+		t.Fatalf("direction = inbound=%v outbound=%v comments=%v",
+			cfg.ScionInboundEnabled, cfg.ScionOutboundEnabled, cfg.ScionSyncComments)
+	}
+}
+
+func TestScionConfigDefaultsAndRuleTarget(t *testing.T) {
+	m := &Manager{}
+	cfg, err := m.configFromModel(models.Integration{
+		Provider: providerScion,
+		Enabled:  true,
+		APIToken: "token",
+		Config:   json.RawMessage(`{"base_url":"https://scion.example.com","repositories":["team/project"]}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel: %v", err)
+	}
+	if cfg.ScionInboundEnabled || !cfg.ScionOutboundEnabled {
+		t.Fatalf("direction defaults = inbound=%v outbound=%v", cfg.ScionInboundEnabled, cfg.ScionOutboundEnabled)
+	}
+	if !cfg.ScionBaselineOnFirstRun || !cfg.ScionSyncComments {
+		t.Fatalf("sync defaults = baseline=%v comments=%v", cfg.ScionBaselineOnFirstRun, cfg.ScionSyncComments)
+	}
+	if got := cfg.scionOutboundRepository(); got != "team/project" {
+		t.Fatalf("outbound repository = %q, want team/project", got)
+	}
+}

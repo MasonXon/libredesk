@@ -33,7 +33,9 @@
                 {{
                   provider === 'gitlab'
                     ? $t('admin.integrations.gitlab.baseURL')
-                    : $t('admin.integrations.github.baseURL')
+                    : provider === 'scion'
+                      ? $t('admin.integrations.scion.baseURL')
+                      : $t('admin.integrations.github.baseURL')
                 }}
               </FormLabel>
               <FormControl>
@@ -41,6 +43,9 @@
               </FormControl>
               <FormDescription v-if="provider === 'github'">
                 {{ $t('admin.integrations.github.baseURL.description') }}
+              </FormDescription>
+              <FormDescription v-else-if="provider === 'scion'">
+                {{ $t('admin.integrations.scion.baseURL.description') }}
               </FormDescription>
               <FormMessage />
             </FormItem>
@@ -53,7 +58,9 @@
                   {{
                     provider === 'gitlab'
                       ? $t('admin.integrations.gitlab.token')
-                      : $t('admin.integrations.github.token')
+                      : provider === 'scion'
+                        ? $t('admin.integrations.scion.token')
+                        : $t('admin.integrations.github.token')
                   }}
                 </FormLabel>
                 <Badge v-if="hasToken" variant="secondary" class="text-xs">
@@ -72,7 +79,7 @@
             </FormItem>
           </FormField>
 
-          <template v-if="provider === 'github'">
+          <template v-if="provider === 'github' || provider === 'scion'">
             <FormField v-slot="{ componentField, handleChange }" name="tls_insecure">
               <FormItem>
                 <SwitchField
@@ -117,6 +124,9 @@
                   :disabled="!componentField.modelValue"
                 />
               </div>
+              <FormDescription v-if="provider === 'scion'">
+                {{ $t('admin.integrations.scion.webhookSecret.description') }}
+              </FormDescription>
               <FormMessage />
             </FormItem>
           </FormField>
@@ -140,11 +150,16 @@
               {{
                 provider === 'gitlab'
                   ? $t('admin.integrations.webhookInstructions.gitlab')
-                  : $t('admin.integrations.webhookInstructions.github')
+                  : provider === 'scion'
+                    ? $t('admin.integrations.webhookInstructions.scion')
+                    : $t('admin.integrations.webhookInstructions.github')
               }}
             </li>
             <li>{{ $t('admin.integrations.webhookInstructions.contentType') }}</li>
             <li>{{ $t('admin.integrations.webhookInstructions.rootUrl') }}</li>
+            <li v-if="provider === 'scion'">
+              {{ $t('admin.integrations.scion.polling') }}
+            </li>
             <li v-if="!isNewForm" class="text-muted-foreground">
               {{ $t('admin.integrations.webhookInstructions.upgrade') }}
             </li>
@@ -234,7 +249,11 @@
           <div class="border-b border-border bg-muted/30 px-4 py-3">
             <h5 class="ui-subheading">{{ $t('admin.integrations.direction.inbound') }}</h5>
             <p class="mt-1 text-sm text-muted-foreground">
-              {{ $t('admin.integrations.direction.inbound.description') }}
+              {{
+                provider === 'scion'
+                  ? $t('admin.integrations.scion.inbound.description')
+                  : $t('admin.integrations.direction.inbound.description')
+              }}
             </p>
           </div>
           <div class="p-4">
@@ -1143,14 +1162,16 @@ const outboundRules = computed(() => props.form.values.outbound_rules || [])
 const enabledRedactionRuleCount = computed(
   () => redactionRules.value.filter((rule) => rule.enabled).length
 )
-const outboundTargetPlaceholder = computed(() =>
-  props.provider === 'gitlab' ? 'group/project' : 'owner/repo'
-)
-const baseURLPlaceholder = computed(() =>
-  props.provider === 'gitlab'
-    ? 'https://gitlab.example.com'
-    : 'https://api.github.com'
-)
+const outboundTargetPlaceholder = computed(() => {
+  if (props.provider === 'gitlab') return 'group/project'
+  if (props.provider === 'scion') return 'namespace/repo'
+  return 'owner/repo'
+})
+const baseURLPlaceholder = computed(() => {
+  if (props.provider === 'gitlab') return 'https://gitlab.example.com'
+  if (props.provider === 'scion') return 'https://scion.example.com'
+  return 'https://api.github.com'
+})
 
 const tokenPlaceholder = computed(() =>
   props.hasToken

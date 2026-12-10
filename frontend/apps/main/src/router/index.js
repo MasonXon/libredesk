@@ -301,6 +301,31 @@ const routes = [
             ]
           },
           {
+            path: 'integrations/scion',
+            component: () => import('@main/views/admin/integrations/IntegrationShell.vue'),
+            meta: { titleKey: 'admin.integrations.scion', provider: 'scion' },
+            children: [
+              {
+                path: '',
+                name: 'scion-integration-list',
+                component: () => import('@main/views/admin/integrations/IntegrationList.vue')
+              },
+              {
+                path: 'new',
+                name: 'new-scion-integration',
+                component: () => import('@main/views/admin/integrations/CreateEditIntegration.vue'),
+                meta: { titleKey: 'admin.integrations.new' }
+              },
+              {
+                path: ':id/edit',
+                props: true,
+                name: 'edit-scion-integration',
+                component: () => import('@main/views/admin/integrations/CreateEditIntegration.vue'),
+                meta: { titleKey: 'admin.integrations.edit' }
+              }
+            ]
+          },
+          {
             path: 'ai',
             redirect: { name: 'ai-providers' }
           },

@@ -41,6 +41,18 @@ type queries struct {
 	GetGitHubRepo             *sqlx.Stmt `query:"get-github-repo"`
 	UpsertGitHubRepoBaselined *sqlx.Stmt `query:"upsert-github-repo-baselined"`
 
+	GetScionIssueByConversation   *sqlx.Stmt `query:"get-scion-issue-by-conversation"`
+	ListScionIssuesByConversation *sqlx.Stmt `query:"list-scion-issues-by-conversation"`
+	ListScionIssues               *sqlx.Stmt `query:"list-scion-issues"`
+	GetScionIssueByRepoNumber     *sqlx.Stmt `query:"get-scion-issue-by-repo-number"`
+	InsertScionIssue              *sqlx.Stmt `query:"insert-scion-issue"`
+	ClaimScionIssue               *sqlx.Stmt `query:"claim-scion-issue"`
+	TakeScionClaim                *sqlx.Stmt `query:"take-scion-claim"`
+	DeleteScionClaim              *sqlx.Stmt `query:"delete-scion-claim"`
+	DeleteScionIssue              *sqlx.Stmt `query:"delete-scion-issue"`
+	UpdateScionIssueCursor        *sqlx.Stmt `query:"update-scion-issue-cursor"`
+	UpdateScionMappedStatus       *sqlx.Stmt `query:"update-scion-mapped-status"`
+
 	InsertSLANotice *sqlx.Stmt `query:"insert-sla-notice"`
 	DeleteSLANotice *sqlx.Stmt `query:"delete-sla-notice"`
 
@@ -324,6 +336,166 @@ func (m *Manager) releaseGitLabClaim(integrationID int, conversationUUID, ruleID
 	}
 	if _, err := m.q.DeleteGitLabClaim.Exec(integrationID, conversationUUID, ruleID, token); err != nil {
 		m.lo.Error("error releasing GitLab issue claim", "conversation_uuid", conversationUUID, "error", err)
+	}
+}
+
+// getScionIssue returns one integration's mapping for a conversation, or nil
+// when absent.
+func (m *Manager) getScionIssue(integrationID int, conversationUUID, ruleID string) (*models.ScionIssue, error) {
+	var issue models.ScionIssue
+	if err := m.q.GetScionIssueByConversation.Get(&issue, conversationUUID, integrationID, ruleID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &issue, nil
+}
+
+// listScionIssuesByConversation returns every integration's Scion mappings for
+// a conversation.
+func (m *Manager) listScionIssuesByConversation(conversationUUID string) ([]models.ScionIssue, error) {
+	issues := []models.ScionIssue{}
+	if err := m.q.ListScionIssuesByConversation.Select(&issues, conversationUUID); err != nil {
+		return nil, err
+	}
+	return issues, nil
+}
+
+// listScionIssues returns every Scion mapping.
+func (m *Manager) listScionIssues() ([]models.ScionIssue, error) {
+	issues := []models.ScionIssue{}
+	if err := m.q.ListScionIssues.Select(&issues); err != nil {
+		return nil, err
+	}
+	return issues, nil
+}
+
+// findScionIssue returns the mapping for a repository issue, or nil when absent.
+func (m *Manager) findScionIssue(repo string, number int) (*models.ScionIssue, error) {
+	var issue models.ScionIssue
+	if err := m.q.GetScionIssueByRepoNumber.Get(&issue, repo, number); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &issue, nil
+}
+
+// insertScionIssue links an issue to a conversation. It returns nil when the
+// write was fenced out by a live claim.
+func (m *Manager) insertScionIssue(
+	integrationID int,
+	conversationUUID, ruleID, repo string,
+	number int,
+	url, state string,
+	lastCommentID int64,
+	claimToken string,
+) (*models.ScionIssue, error) {
+	var issue models.ScionIssue
+	if err := m.q.InsertScionIssue.Get(
+		&issue,
+		integrationID,
+		ruleID,
+		conversationUUID,
+		repo,
+		number,
+		url,
+		state,
+		lastCommentID,
+		claimToken,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &issue, nil
+}
+
+// deleteScionIssue removes a stale issue mapping by id.
+func (m *Manager) deleteScionIssue(id int64) error {
+	_, err := m.q.DeleteScionIssue.Exec(id)
+	return err
+}
+
+// updateScionCursor persists how far the issue comments were consumed.
+func (m *Manager) updateScionCursor(id, lastCommentID int64, state string) error {
+	_, err := m.q.UpdateScionIssueCursor.Exec(id, lastCommentID, state)
+	return err
+}
+
+// updateScionMappedStatus records the last status derived from the issue.
+func (m *Manager) updateScionMappedStatus(id int64, status string) error {
+	_, err := m.q.UpdateScionMappedStatus.Exec(id, status)
+	return err
+}
+
+// acquireScionClaim reserves a conversation for Scion issue creation. owned is
+// false when the conversation already has an issue or another worker holds a
+// live claim. recovered reports that a crashed import's claim was taken over.
+func (m *Manager) acquireScionClaim(integrationID int, conversationUUID, ruleID, repo string) (claim *models.ScionIssue, owned, recovered bool, err error) {
+	existing, err := m.getScionIssue(integrationID, conversationUUID, ruleID)
+	if err != nil {
+		return nil, false, false, err
+	}
+	if existing != nil {
+		return m.recoverScionClaim(existing, repo)
+	}
+
+	token, err := newClaimToken()
+	if err != nil {
+		return nil, false, false, err
+	}
+
+	var inserted models.ScionIssue
+	if err := m.q.ClaimScionIssue.Get(&inserted, integrationID, ruleID, conversationUUID, repo, token); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, false, false, err
+		}
+		existing, err = m.getScionIssue(integrationID, conversationUUID, ruleID)
+		if err != nil || existing == nil {
+			return nil, false, false, err
+		}
+		return m.recoverScionClaim(existing, repo)
+	}
+	return &inserted, true, false, nil
+}
+
+// recoverScionClaim takes over a stale pending claim under the repository
+// configured now, so a replaced repository cannot pin a claim forever.
+func (m *Manager) recoverScionClaim(existing *models.ScionIssue, repo string) (*models.ScionIssue, bool, bool, error) {
+	if existing.IssueNumber > 0 {
+		return nil, false, false, nil
+	}
+	if !claimLeaseExpired(existing.ClaimToken, existing.ClaimedAt, time.Now(), importClaimLease) {
+		return nil, false, false, nil
+	}
+
+	token, err := newClaimToken()
+	if err != nil {
+		return nil, false, false, err
+	}
+
+	var claim models.ScionIssue
+	if err := m.q.TakeScionClaim.Get(&claim, existing.IntegrationID, existing.ConversationUUID, existing.RuleID, token, existing.ClaimToken, repo); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, err
+	}
+	return &claim, true, true, nil
+}
+
+// releaseScionClaim drops this attempt's pending claim, leaving the conversation
+// free for the next pass.
+func (m *Manager) releaseScionClaim(integrationID int, conversationUUID, ruleID, token string) {
+	if token == "" {
+		return
+	}
+	if _, err := m.q.DeleteScionClaim.Exec(integrationID, conversationUUID, ruleID, token); err != nil {
+		m.lo.Error("error releasing Scion issue claim", "conversation_uuid", conversationUUID, "error", err)
 	}
 }
 

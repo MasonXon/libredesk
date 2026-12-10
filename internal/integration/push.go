@@ -12,7 +12,7 @@ import (
 const pushTimeout = 20 * time.Second
 
 // PushConversationLabels adds the conversation's tags as labels to every linked
-// GitLab and GitHub issue. It is how AI classification reaches the issue
+// GitLab, GitHub and Scion issue. It is how AI classification reaches the issue
 // tracker, so a classified conversation and its issue never disagree.
 //
 // Labels are merged, never replaced: labels added by hand on the issue survive.
@@ -43,6 +43,9 @@ func (m *Manager) PushConversationLabels(conversationUUID string) error {
 		}
 		if cfg.GitHubEnabled {
 			m.pushGitHubLabels(ctx, cfg, conversationUUID, labels)
+		}
+		if cfg.ScionEnabled {
+			m.pushScionLabels(ctx, cfg, conversationUUID, labels)
 		}
 	}
 	return nil
@@ -123,6 +126,59 @@ func (m *Manager) pushGitHubLabels(ctx context.Context, cfg Config, conversation
 				"error", err)
 		}
 	}
+}
+
+// pushScionLabels adds the labels to the conversation's Scion issues, if any.
+func (m *Manager) pushScionLabels(ctx context.Context, cfg Config, conversationUUID string, labels []string) {
+	mappings, err := m.listScionIssuesByConversation(conversationUUID)
+	if err != nil {
+		m.lo.Error("error reading Scion mappings for label push", "conversation_uuid", conversationUUID, "error", err)
+		return
+	}
+	for _, mapping := range mappings {
+		if mapping.IssueNumber == 0 || !slices.Contains(cfg.ScionRepositories, mapping.Repo) {
+			continue
+		}
+		sc, err := newScionClient(cfg, mapping.Repo)
+		if err != nil {
+			m.lo.Error("error creating Scion client for label push", "repo", mapping.Repo, "error", err)
+			continue
+		}
+		// Scion refuses the whole edit when one label is not defined in the
+		// repository, so only labels that already exist are pushed.
+		available, err := sc.listLabels(ctx)
+		if err != nil {
+			m.lo.Error("error reading Scion labels for label push", "repo", mapping.Repo, "error", err)
+			continue
+		}
+		known := knownLabels(labels, available)
+		if len(known) == 0 {
+			continue
+		}
+		if err := sc.addIssueLabels(ctx, mapping.IssueNumber, known); err != nil {
+			m.lo.Error("error pushing labels to Scion issue",
+				"conversation_uuid", conversationUUID,
+				"repo", mapping.Repo,
+				"issue_number", mapping.IssueNumber,
+				"error", err)
+		}
+	}
+}
+
+// knownLabels returns the wanted labels the repository has defined.
+func knownLabels(wanted, available []string) []string {
+	have := make(map[string]bool, len(available))
+	for _, label := range available {
+		have[strings.TrimSpace(label)] = true
+	}
+	out := make([]string, 0, len(wanted))
+	for _, label := range wanted {
+		label = strings.TrimSpace(label)
+		if label != "" && have[label] {
+			out = append(out, label)
+		}
+	}
+	return out
 }
 
 // hasAllLabels reports whether every wanted label is already present.

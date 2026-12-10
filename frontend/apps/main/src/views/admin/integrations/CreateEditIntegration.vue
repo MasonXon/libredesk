@@ -114,7 +114,7 @@ const initialValues = {
   ca_cert: '',
   baseline_on_first_run: true,
   sync_comments: true,
-  tags: provider.value === 'github' ? ['GitHub'] : []
+  tags: provider.value === 'github' ? ['GitHub'] : provider.value === 'scion' ? ['Scion'] : []
 }
 
 const form = useForm({
@@ -141,6 +141,13 @@ const onSubmit = form.handleSubmit(async (values) => {
     } else {
       const resp = await api.createIntegration(payload)
       const created = resp.data.data
+      if (provider.value === 'scion') {
+        // Scion generates the signing secret itself, so the admin creates the
+        // subscription first and pastes that secret on the edit page, which
+        // shows both the webhook URL and the secret field.
+        router.push({ name: 'edit-scion-integration', params: { id: created.id } })
+        return
+      }
       createdWebhookUrl.value = created.webhook_url
       createdWebhookSecret.value = created.webhook_secret
       showWebhookDialog.value = true

@@ -10,7 +10,9 @@
         {{
           provider === 'gitlab'
             ? $t('admin.integrations.gitlab.help')
-            : $t('admin.integrations.github.help')
+            : provider === 'scion'
+              ? $t('admin.integrations.scion.help')
+              : $t('admin.integrations.github.help')
         }}
       </p>
     </template>

@@ -1153,7 +1153,7 @@ CREATE TABLE integrations (
 	id BIGSERIAL PRIMARY KEY,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-	provider TEXT NOT NULL CHECK (provider IN ('gitlab', 'github')),
+	provider TEXT NOT NULL CHECK (provider IN ('gitlab', 'github', 'scion')),
 	name TEXT NOT NULL,
 	enabled BOOLEAN NOT NULL DEFAULT FALSE,
 	sync_interval TEXT NOT NULL DEFAULT '60s',
@@ -1199,6 +1199,30 @@ CREATE UNIQUE INDEX index_integration_gitlab_issues_on_integration_conversation_
 	ON integration_gitlab_issues (integration_id, conversation_uuid, rule_id);
 CREATE UNIQUE INDEX index_integration_gitlab_issues_on_project_iid
 	ON integration_gitlab_issues (project, issue_iid) WHERE issue_iid > 0;
+
+DROP TABLE IF EXISTS integration_scion_issues CASCADE;
+CREATE TABLE integration_scion_issues (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	integration_id BIGINT NOT NULL DEFAULT 0,
+	rule_id TEXT NOT NULL DEFAULT '',
+	conversation_uuid UUID NOT NULL REFERENCES conversations(uuid) ON DELETE CASCADE ON UPDATE CASCADE,
+	repo TEXT NOT NULL,
+	issue_number INT NOT NULL,
+	issue_url TEXT NOT NULL DEFAULT '',
+	issue_state TEXT NOT NULL DEFAULT 'open',
+	mapped_status TEXT NOT NULL DEFAULT '',
+	last_comment_id BIGINT NOT NULL DEFAULT 0,
+	claim_token TEXT,
+	claimed_at TIMESTAMPTZ
+);
+-- Pending imports use issue_number = 0 until the issue exists, so they are
+-- excluded from the uniqueness guarantee.
+CREATE UNIQUE INDEX index_integration_scion_issues_on_integration_conversation_rule
+	ON integration_scion_issues (integration_id, conversation_uuid, rule_id);
+CREATE UNIQUE INDEX index_integration_scion_issues_on_repo_number
+	ON integration_scion_issues (repo, issue_number) WHERE issue_number > 0;
 
 DROP TABLE IF EXISTS integration_github_issues CASCADE;
 CREATE TABLE integration_github_issues (

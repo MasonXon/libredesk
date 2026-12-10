@@ -1,4 +1,4 @@
-// Package integration syncs conversations with GitLab issues and GitHub
+// Package integration syncs conversations with GitLab, GitHub and Scion
 // issues, and applies the redaction rules configured in the admin UI.
 package integration
 
@@ -181,6 +181,55 @@ func (m *Manager) gitLabReachable(ctx context.Context, cfg Config) bool {
 	if shouldLogConnectivity(state, now) {
 		m.lo.Error("GitLab API is unreachable, skipping the sync pass",
 			"integration_id", cfg.ID, "base_url", cfg.GitLabBaseURL, "error", err)
+	}
+	m.conn[cfg.ID] = connState{down: true, lastLog: now}
+	return false
+}
+
+// scionReachable probes the configured Scion instance before a sync pass. An
+// unreachable instance would otherwise make every pass do nothing without a
+// single log line to show the integration is broken.
+func (m *Manager) scionReachable(ctx context.Context, cfg Config) bool {
+	if len(cfg.ScionRepositories) == 0 {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, connectivityProbeTimeout)
+	defer cancel()
+
+	reachable := false
+	var probeErr error
+	for _, repo := range cfg.ScionRepositories {
+		sc, err := newScionClient(cfg, repo)
+		if err != nil {
+			probeErr = err
+			continue
+		}
+		if err := sc.ping(probeCtx); err != nil {
+			probeErr = err
+			continue
+		}
+		reachable = true
+		break
+	}
+
+	m.connMu.Lock()
+	defer m.connMu.Unlock()
+	if m.conn == nil {
+		m.conn = map[int]connState{}
+	}
+
+	now := time.Now()
+	state := m.conn[cfg.ID]
+	if reachable {
+		if state.down {
+			m.lo.Info("Scion API is reachable again", "integration_id", cfg.ID, "base_url", cfg.ScionBaseURL)
+		}
+		m.conn[cfg.ID] = connState{}
+		return true
+	}
+	if shouldLogConnectivity(state, now) {
+		m.lo.Error("Scion API is unreachable, skipping the sync pass",
+			"integration_id", cfg.ID, "base_url", cfg.ScionBaseURL, "error", probeErr)
 	}
 	m.conn[cfg.ID] = connState{down: true, lastLog: now}
 	return false

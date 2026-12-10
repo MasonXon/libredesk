@@ -1,0 +1,262 @@
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"testing"
+)
+
+func TestScionListIssuesUsesBearerAndPages(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "scn_pat_x"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	pages := []string{}
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.EscapedPath(), "/api/v1/repos/team/project/-/issues"; got != want {
+			t.Errorf("path = %q, want %q", got, want)
+		}
+		if got, want := r.Header.Get("Authorization"), "Bearer scn_pat_x"; got != want {
+			t.Errorf("Authorization = %q, want %q", got, want)
+		}
+		query := r.URL.Query()
+		if got := query.Get("state"); got != "open" {
+			t.Errorf("state = %q, want open", got)
+		}
+		if got := query.Get("pageSize"); got != strconv.Itoa(scionPageSize) {
+			t.Errorf("pageSize = %q, want %d", got, scionPageSize)
+		}
+		pages = append(pages, query.Get("pageToken"))
+		w.Header().Set("Content-Type", "application/json")
+		if query.Get("pageToken") == "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issues": []map[string]any{{
+					"number":      1,
+					"title":       "First",
+					"body":        "Body",
+					"author":      "alice",
+					"state":       "open",
+					"labels":      []string{"bug"},
+					"createdAtMs": 1767225600000,
+				}},
+				"nextPageToken": "next",
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issues": []map[string]any{{
+				"number": 2,
+				"title":  "Second",
+				"state":  "open",
+			}},
+		})
+	}))
+
+	issues, err := client.listIssues(context.Background())
+	if err != nil {
+		t.Fatalf("listIssues: %v", err)
+	}
+	if len(issues) != 2 {
+		t.Fatalf("issues = %d, want 2", len(issues))
+	}
+	if len(pages) != 2 || pages[0] != "" || pages[1] != "next" {
+		t.Fatalf("requested page tokens = %v, want [\"\" next]", pages)
+	}
+	if issues[0].Author != "alice" || issues[0].created().IsZero() || issues[0].Labels[0] != "bug" {
+		t.Fatalf("issue payload was not decoded: %+v", issues[0])
+	}
+}
+
+func TestScionDecodesProtoJSON(t *testing.T) {
+	// Scion serialises 64-bit integers as strings and enums as names.
+	payload := `{
+		"issues": [{
+			"number": "12",
+			"title": "Proto",
+			"body": "Body",
+			"author": {"name": "alice"},
+			"state": "ISSUE_STATE_CLOSED",
+			"labels": [{"name": "bug"}, "ui"],
+			"createdAtMs": "1767225600000",
+			"updatedAtMs": "1767225600001",
+			"closedAtMs": "1767225600002"
+		}],
+		"totalCount": "1"
+	}`
+	var list scionIssueList
+	if err := json.Unmarshal([]byte(payload), &list); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(list.Issues) != 1 {
+		t.Fatalf("issues = %d, want 1", len(list.Issues))
+	}
+	issue := list.Issues[0]
+	if issue.Number != 12 || issue.State != "closed" || issue.Author != "alice" {
+		t.Fatalf("issue = %+v", issue)
+	}
+	if len(issue.Labels) != 2 || issue.Labels[0] != "bug" || issue.Labels[1] != "ui" {
+		t.Fatalf("labels = %v", issue.Labels)
+	}
+	if issue.CreatedAtMs != 1767225600000 || issue.UpdatedAtMs != 1767225600001 || issue.CreatedAtMs <= 0 {
+		t.Fatalf("timestamps = %d/%d", issue.CreatedAtMs, issue.UpdatedAtMs)
+	}
+
+	var comment scionCommentList
+	if err := json.Unmarshal([]byte(`{"comments":[{"id":"9","body":"hi","author":"bob","createdAtMs":"1"}]}`), &comment); err != nil {
+		t.Fatalf("comment unmarshal: %v", err)
+	}
+	if comment.Comments[0].ID != 9 || comment.Comments[0].Author != "bob" {
+		t.Fatalf("comment = %+v", comment.Comments[0])
+	}
+}
+
+func TestScionCreateIssueAndComment(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	var createBody, commentBody map[string]any
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/team/project/-/issues":
+			_ = json.NewDecoder(r.Body).Decode(&createBody)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issue": map[string]any{"number": 7, "title": createBody["title"], "state": "open"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/team/project/-/issues/7/comments":
+			_ = json.NewDecoder(r.Body).Decode(&commentBody)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"comment": map[string]any{"id": 3, "body": commentBody["body"]}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	issue, err := client.createIssue(context.Background(), "Title", "Body", []string{"bug"})
+	if err != nil {
+		t.Fatalf("createIssue: %v", err)
+	}
+	if issue.Number != 7 || createBody["body"] != "Body" {
+		t.Fatalf("created issue = %+v, body = %+v", issue, createBody)
+	}
+	labels, ok := createBody["labels"].([]any)
+	if !ok || len(labels) != 1 || labels[0] != "bug" {
+		t.Fatalf("labels = %#v, want [bug]", createBody["labels"])
+	}
+	if want := "http://scion.test/team/project/issues/7"; client.issueURL(7) != want {
+		t.Errorf("issueURL = %q, want %q", client.issueURL(7), want)
+	}
+
+	if err := client.createComment(context.Background(), 7, "hello"); err != nil {
+		t.Fatalf("createComment: %v", err)
+	}
+	if commentBody["body"] != "hello" {
+		t.Fatalf("comment body = %#v", commentBody["body"])
+	}
+}
+
+func TestScionIssueURLFollowsWebRoutes(t *testing.T) {
+	cases := []struct {
+		repo string
+		want string
+	}{
+		{"team/project", "http://scion.test/team/project/issues/3"},
+		{"user/alice/app", "http://scion.test/alice/app/issues/3"},
+		{"acme/dept/app", "http://scion.test/acme/dept/app/issues/3"},
+		{"admin/app", "http://scion.test/src/admin/app/issues/3"},
+		{"orgs/team/app", "http://scion.test/src/orgs/team/app/issues/3"},
+		{"team/my app", "http://scion.test/team/my%20app/issues/3"},
+	}
+	for _, tc := range cases {
+		client, err := newScionClient(Config{ScionBaseURL: "http://scion.test/api/v1/", ScionToken: "token"}, tc.repo)
+		if err != nil {
+			t.Fatalf("newScionClient(%q): %v", tc.repo, err)
+		}
+		if got := client.issueURL(3); got != tc.want {
+			t.Errorf("issueURL(%q) = %q, want %q", tc.repo, got, tc.want)
+		}
+	}
+}
+
+func TestScionAddIssueLabelsMerges(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	var method, path string
+	var body map[string]any
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method, path = r.Method, r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issue":{"number":7}}`))
+	}))
+
+	if err := client.addIssueLabels(context.Background(), 7, []string{"bug", "ui"}); err != nil {
+		t.Fatalf("addIssueLabels: %v", err)
+	}
+	if method != http.MethodPatch || path != "/api/v1/repos/team/project/-/issues/7" {
+		t.Fatalf("request = %s %s", method, path)
+	}
+	labels, ok := body["addLabels"].([]any)
+	if !ok || len(labels) != 2 || labels[0] != "bug" || labels[1] != "ui" {
+		t.Fatalf("addLabels = %#v", body["addLabels"])
+	}
+	if _, replaced := body["labels"]; replaced {
+		t.Fatalf("labels replacement must not be sent: %#v", body)
+	}
+}
+
+func TestScionListCommentsSortsByID(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"comments": []map[string]any{
+				{"id": 9, "body": "later"},
+				{"id": 4, "body": "earlier"},
+			},
+		})
+	}))
+
+	comments, err := client.listComments(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("listComments: %v", err)
+	}
+	if len(comments) != 2 || comments[0].ID != 4 || comments[1].ID != 9 {
+		t.Fatalf("comments = %+v, want ascending ids", comments)
+	}
+}
+
+func TestScionFindIssueByConversationVerifiesMarker(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("query"); got != "conv-uuid" {
+			t.Errorf("query = %q, want conv-uuid", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issues": []map[string]any{
+				{"number": 1, "body": "unrelated match"},
+				{"number": 2, "body": scionConversationMarker("conv-uuid")},
+			},
+		})
+	}))
+
+	issue, err := client.findIssueByConversation(context.Background(), "conv-uuid")
+	if err != nil {
+		t.Fatalf("findIssueByConversation: %v", err)
+	}
+	if issue == nil || issue.Number != 2 {
+		t.Fatalf("issue = %+v, want #2", issue)
+	}
+}

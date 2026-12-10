@@ -261,6 +261,13 @@ export const adminNavItems = [
         icon: 'Github'
       },
       {
+        titleKey: 'admin.integrations.scion',
+        href: '/admin/integrations/scion',
+        createRouteName: 'new-scion-integration',
+        permission: 'integrations:manage',
+        icon: 'GitBranch'
+      },
+      {
         titleKey: 'globals.terms.webhook',
         href: '/admin/webhooks',
         createRouteName: 'new-webhook',

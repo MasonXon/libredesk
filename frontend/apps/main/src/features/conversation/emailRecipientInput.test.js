@@ -6,6 +6,7 @@ const searchContacts = vi.fn()
 
 vi.mock('@/api', () => ({ default: { searchContacts } }))
 vi.mock('@main/composables/useEmitter', () => ({ useEmitter: () => ({ emit: vi.fn() }) }))
+vi.mock('@main/stores/user', () => ({ useUserStore: () => ({ can: () => true }) }))
 vi.mock('@shared-ui/components/ui/tags-input', () => {
   const container = (tag = 'div') => ({
     props: ['modelValue'],

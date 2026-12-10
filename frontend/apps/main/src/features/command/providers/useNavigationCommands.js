@@ -24,7 +24,12 @@ import { SECTIONS } from '../sections'
 const INBOX_TYPES = [
   { type: 'assigned', labelKey: 'conversation.myInbox', icon: Inbox },
   { type: 'mentioned', labelKey: 'conversation.mentions', icon: AtSign },
-  { type: 'unassigned', labelKey: 'globals.terms.unassigned', icon: UserX },
+  {
+    type: 'unassigned',
+    labelKey: 'globals.terms.unassigned',
+    icon: UserX,
+    permission: permissions.CONVERSATIONS_READ_UNASSIGNED
+  },
   { type: 'all', labelKey: 'globals.messages.all', icon: Layers }
 ]
 
@@ -67,13 +72,14 @@ export function useNavigationCommands() {
     }))
 
   return computed(() => [
-    ...INBOX_TYPES.map(({ type, labelKey, icon }) => ({
+    ...INBOX_TYPES.map(({ type, labelKey, icon, permission }) => ({
       id: `goto.inbox.${type}`,
       label: t(labelKey),
       hint: t('globals.terms.inbox', 2),
       keywords: [t('globals.terms.inbox', 2)],
       section: SECTIONS.GOTO,
       icon,
+      permission,
       run: () => navigateToInbox(type)
     })),
     ...userStore.teams.map((team) => ({

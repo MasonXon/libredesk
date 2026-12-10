@@ -188,6 +188,8 @@ import {
   DropdownMenuTrigger
 } from '@shared-ui/components/ui/dropdown-menu'
 import { useConversationStore } from '@/stores/conversation'
+import { useUserStore } from '@main/stores/user'
+import { permissions as perms } from '@main/constants/permissions'
 import { CONVERSATION_LIST_TYPE } from '@/constants/conversation'
 import { useTeamStore } from '@/stores/team'
 import { useBulkActionPermissions } from '@/composables/useBulkActionPermissions'
@@ -199,6 +201,7 @@ import ConversationListItemSkeleton from '@/features/conversation/list/Conversat
 
 const conversationStore = useConversationStore()
 const teamStore = useTeamStore()
+const userStore = useUserStore()
 const { canBulkAct } = useBulkActionPermissions()
 const route = useRoute()
 const { t } = useI18n()
@@ -212,7 +215,7 @@ const chipSwipeClass = computed(() =>
 )
 
 const navigateToInboxWithSwipe = async (type) => {
-  const order = ['all', 'assigned', 'unassigned', 'mentioned']
+  const order = ['assigned', 'mentioned', 'unassigned', 'all']
   swipeDirection.value =
     order.indexOf(type) > order.indexOf(route.params.type) ? 'right' : 'left'
   clearTimeout(swipeTimer)
@@ -235,10 +238,13 @@ const hasSelection = computed(() => conversationStore.selectedCount > 0)
 
 const isInboxTypeRoute = computed(() => ['inbox', 'inbox-conversation'].includes(route.name))
 const inboxChips = computed(() => [
-  { type: 'all', label: t('globals.messages.all') },
   { type: 'assigned', label: t('conversation.myInbox') },
-  { type: 'unassigned', label: t('globals.terms.unassigned') },
-  { type: 'mentioned', label: t('conversation.mentions') }
+  { type: 'mentioned', label: t('conversation.mentions') },
+  // Unassigned conversations are hidden from agents who cannot read them.
+  ...(userStore.can(perms.CONVERSATIONS_READ_UNASSIGNED)
+    ? [{ type: 'unassigned', label: t('globals.terms.unassigned') }]
+    : []),
+  { type: 'all', label: t('globals.messages.all') }
 ])
 
 const CHIP_CLASS =

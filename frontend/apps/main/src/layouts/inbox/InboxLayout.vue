@@ -113,10 +113,10 @@ const isTeamOrViewInbox = computed(() =>
 const stats = computed(() => {
   if (isTypeInbox.value) {
     return [
-      { label: t('globals.messages.all'), value: conversationStore.sidebarCounts.all },
       { label: t('conversation.myInbox'), value: conversationStore.sidebarCounts.assigned },
+      { label: t('conversation.mentions'), value: conversationStore.sidebarCounts.mentioned },
       { label: t('globals.terms.unassigned'), value: conversationStore.sidebarCounts.unassigned },
-      { label: t('conversation.mentions'), value: conversationStore.sidebarCounts.mentioned }
+      { label: t('globals.messages.all'), value: conversationStore.sidebarCounts.all }
     ]
   }
   if (isLivechat.value) {

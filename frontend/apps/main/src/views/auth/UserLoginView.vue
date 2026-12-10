@@ -7,10 +7,18 @@
       ref="cardRef"
     >
       <CardContent class="p-6 space-y-5">
-        <div class="space-y-1 text-center">
-          <CardTitle class="ui-display-heading">
-            {{ brandName }}
-          </CardTitle>
+        <div class="space-y-3 text-center">
+          <div class="flex items-center justify-center gap-2">
+            <img
+              v-if="logoUrl"
+              :src="logoUrl"
+              :alt="siteName"
+              class="h-8 w-auto max-w-[120px] object-contain"
+            />
+            <span class="text-[20px] font-semibold tracking-tight text-ink">
+              {{ siteName }}
+            </span>
+          </div>
           <p class="text-sm text-muted-foreground">{{ t('auth.signIn') }}</p>
         </div>
 
@@ -126,7 +134,7 @@ import { validateEmail } from '@shared-ui/utils/string'
 import { applyTemporaryClass } from '@/utils/temporary-class'
 import { Button } from '@shared-ui/components/ui/button'
 import { Error } from '@shared-ui/components/ui/error'
-import { Card, CardContent, CardTitle } from '@shared-ui/components/ui/card'
+import { Card, CardContent } from '@shared-ui/components/ui/card'
 import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -152,11 +160,10 @@ const loginForm = ref({
 })
 const oidcProviders = ref([])
 const appSettingsStore = useAppSettingsStore()
-const brandName = computed(() =>
-  appSettingsStore.public_config?.['app.brand_name'] ||
-  appSettingsStore.public_config?.['app.site_name'] ||
-  'libredesk'
+const siteName = computed(() =>
+  appSettingsStore.public_config?.['app.site_name'] || 'libredesk'
 )
+const logoUrl = computed(() => appSettingsStore.public_config?.['app.logo_url'] || '')
 
 // Demo build has the credentials prefilled.
 const isDemoBuild = import.meta.env.VITE_DEMO_BUILD === 'true'

@@ -34,7 +34,7 @@ func handleGetConfig(r *fastglue.Request) error {
 		"app.logo_url":     settings["app.logo_url"],
 		"app.site_name":    settings["app.site_name"],
 		"app.brand_name":   settings["app.brand_name"],
-		"app.login_footer": settings["app.login_footer"],
+		"app.login_footer": app.consts.Load().(*constants).LoginFooterHTML(),
 	}
 
 	// Get all OIDC providers

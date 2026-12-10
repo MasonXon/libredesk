@@ -91,3 +91,38 @@ func TestEmailFooterHTML(t *testing.T) {
 		})
 	}
 }
+
+func TestLoginFooterHTML(t *testing.T) {
+	tests := []struct {
+		name   string
+		consts constants
+		want   string
+	}{
+		{
+			name:   "empty disables footer",
+			consts: constants{BrandName: "CSGHub"},
+			want:   "",
+		},
+		{
+			name: "html is inserted as-is",
+			consts: constants{
+				BrandName:   "CSGHub",
+				LoginFooter: `<span>Powered by <a href="https://example.com">CSGHub</a></span>`,
+			},
+			want: `<span>Powered by <a href="https://example.com">CSGHub</a></span>`,
+		},
+		{
+			name:   "upstream brand is replaced",
+			consts: constants{BrandName: "CSGHub", LoginFooter: `<span>Powered by libredesk</span>`},
+			want:   `<span>Powered by CSGHub</span>`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := string(tt.consts.LoginFooterHTML()); got != tt.want {
+				t.Errorf("LoginFooterHTML() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

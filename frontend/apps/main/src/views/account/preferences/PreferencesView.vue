@@ -13,15 +13,15 @@
           v-for="theme in themes"
           :key="theme.id"
           type="button"
-          :aria-pressed="theme.id === themeId"
+          :aria-pressed="theme.id === selectedThemeId"
           :aria-label="`${theme.primary} / ${theme.accent}`"
           class="flex items-center gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           :class="
-            theme.id === themeId
+            theme.id === selectedThemeId
               ? 'border-primary ring-1 ring-primary'
               : 'border-border can-hover:hover:border-primary-border'
           "
-          @click="setTheme(theme.id)"
+          @click="selectedThemeId = theme.id"
         >
           <span
             class="flex size-9 shrink-0 overflow-hidden rounded-full border border-border"
@@ -40,7 +40,7 @@
           >
             {{ $t('account.preferences.default') }}
           </span>
-          <Check v-if="theme.id === themeId" class="size-4 shrink-0 text-primary" aria-hidden="true" />
+          <Check v-if="theme.id === selectedThemeId" class="size-4 shrink-0 text-primary" aria-hidden="true" />
         </button>
       </div>
 
@@ -51,8 +51,8 @@
         <label class="flex cursor-pointer items-start gap-3">
           <Checkbox
             class="mt-0.5"
-            :checked="privateNoteByDefault"
-            @update:checked="setPrivateNoteByDefault"
+            :checked="draftPrivateNoteByDefault"
+            @update:checked="(value) => (draftPrivateNoteByDefault = value)"
           />
           <span class="min-w-0 space-y-1">
             <span class="block text-sm text-foreground">
@@ -64,19 +64,44 @@
           </span>
         </label>
       </div>
+
+      <div class="flex justify-end border-t border-border pt-5">
+        <Button type="button" @click="savePreferences">
+          {{ $t('globals.messages.save') }}
+        </Button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
+import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Check } from 'lucide-vue-next'
+import { Button } from '@shared-ui/components/ui/button'
 import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import { DEFAULT_COLOR_THEME_ID } from '@shared-ui/constants/colorThemes.js'
 import { useColorTheme } from '@shared-ui/composables/useColorTheme.js'
 import { useReplyPreferences } from '@main/composables/useReplyPreferences'
+import { useEmitter } from '@main/composables/useEmitter'
+import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 
 defineOptions({ name: 'AccountPreferences' })
 
+const { t } = useI18n()
+const emitter = useEmitter()
 const { themes, themeId, setTheme } = useColorTheme()
 const { privateNoteByDefault, setPrivateNoteByDefault } = useReplyPreferences()
+
+// Edits stay local until Save so the page behaves like the other settings forms.
+const selectedThemeId = ref(themeId.value)
+const draftPrivateNoteByDefault = ref(privateNoteByDefault.value)
+
+const savePreferences = () => {
+  setTheme(selectedThemeId.value)
+  setPrivateNoteByDefault(draftPrivateNoteByDefault.value)
+  emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+    description: t('globals.messages.savedSuccessfully')
+  })
+}
 </script>

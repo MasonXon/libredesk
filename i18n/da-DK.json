@@ -588,7 +588,7 @@
   "admin.sla.resolutionTime": "Løsningstid",
   "admin.sla.triggerTiming": "Udløsertiming",
   "admin.sla.warning": "Advarsel",
-  "admin.sso.logoURLDescription": "Tilpasset logo-URL til visning på login-siden.",
+  "admin.sso.logoURLDescription": "Logo-URL til visning på login-siden. Lad feltet være tomt for at bruge udbyderens standardlogo.",
   "admin.sso.setThisUrlForCallback": "Indstil denne URI som reserve (callback).",
   "admin.sso.verifyEmailDescription": "At slå dette fra tillader login uden bekræftelse af e-mail-ejerskab.",
   "admin.status.help": "Opret tilpassede samtalestatusser for at udvide standardarbejdsgangen.",

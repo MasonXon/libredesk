@@ -588,7 +588,7 @@
   "admin.sla.resolutionTime": "Zeit bis zur endgültigen Lösung",
   "admin.sla.triggerTiming": "Auslösezeit",
   "admin.sla.warning": "Warnung",
-  "admin.sso.logoURLDescription": "Benutzerdefinierte Logo-URL zur Anzeige auf der Anmeldeseite.",
+  "admin.sso.logoURLDescription": "Logo-URL zur Anzeige auf der Anmeldeseite. Leer lassen, um das Standardlogo des Anbieters zu verwenden.",
   "admin.sso.setThisUrlForCallback": "Diese URI für Callback festlegen.",
   "admin.sso.verifyEmailDescription": "Wenn Sie dies deaktivieren, ist eine Anmeldung ohne Bestätigung der E-Mail-Adresse möglich.",
   "admin.status.help": "Erstellen Sie benutzerdefinierte Konversationsstatus, um den Standard-Workflow zu erweitern.",

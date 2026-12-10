@@ -588,7 +588,7 @@
   "admin.sla.resolutionTime": "Oplostijd",
   "admin.sla.triggerTiming": "Triggertiming",
   "admin.sla.warning": "Waarschuwing",
-  "admin.sso.logoURLDescription": "Aangepaste logo-URL om weer te geven op de inlogpagina.",
+  "admin.sso.logoURLDescription": "Logo-URL om weer te geven op de inlogpagina. Laat leeg om het standaardlogo van de provider te gebruiken.",
   "admin.sso.setThisUrlForCallback": "Stel deze URI in voor callback.",
   "admin.sso.verifyEmailDescription": "Als je dit uitzet, is inloggen mogelijk zonder bevestiging van het e-mailadres.",
   "admin.status.help": "Maak aangepaste gespreksstatussen om de standaardworkflow uit te breiden.",

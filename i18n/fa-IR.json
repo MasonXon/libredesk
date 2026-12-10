@@ -588,7 +588,7 @@
   "admin.sla.resolutionTime": "زمان حل",
   "admin.sla.triggerTiming": "زمان‌بندی محرک",
   "admin.sla.warning": "هشدار",
-  "admin.sso.logoURLDescription": "URL لوگوی سفارشی برای نمایش در صفحه ورود.",
+  "admin.sso.logoURLDescription": "URL لوگویی که در صفحه ورود نمایش داده می‌شود. برای استفاده از لوگوی پیش‌فرض ارائه‌دهنده خالی بگذارید.",
   "admin.sso.setThisUrlForCallback": "این URI را برای بازگشت تنظیم کنید.",
   "admin.sso.verifyEmailDescription": "غیرفعال کردن این گزینه امکان ورود بدون تأیید مالکیت ایمیل را فراهم میکند.",
   "admin.status.help": "وضعیت‌های سفارشی مکالمه برای گسترش گردش کار پیش‌فرض ایجاد کنید.",

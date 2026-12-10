@@ -588,7 +588,7 @@
   "admin.sla.resolutionTime": "Date de résolution",
   "admin.sla.triggerTiming": "Déclencheur temporel",
   "admin.sla.warning": "Avertissement",
-  "admin.sso.logoURLDescription": "URL du logo personnalisé à afficher sur la page de connexion.",
+  "admin.sso.logoURLDescription": "URL du logo affiché sur la page de connexion. Laissez vide pour utiliser le logo par défaut du fournisseur.",
   "admin.sso.setThisUrlForCallback": "Définir cet URI pour le rappel.",
   "admin.sso.verifyEmailDescription": "La désactivation de cette option permet aux agents de se connecter sans avoir confirmé la propriété de leur adresse email au préalable.",
   "admin.status.help": "Créez des statuts de conversation personnalisés pour étendre le flux de travail par défaut.",

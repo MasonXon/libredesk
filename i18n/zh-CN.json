@@ -805,7 +805,7 @@
   "admin.sla.resolutionTime": "解决时间",
   "admin.sla.triggerTiming": "触发时机",
   "admin.sla.warning": "预警",
-  "admin.sso.logoURLDescription": "在登录页面上显示的自定义 Logo URL。",
+  "admin.sso.logoURLDescription": "登录页上显示的 Logo URL，留空则使用提供商的默认 Logo。",
   "admin.sso.setThisUrlForCallback": "将此 URI 设置为回调。",
   "admin.sso.verifyEmailDescription": "禁用后，无需确认邮箱所有权即可登录。",
   "admin.status.help": "创建自定义会话状态以扩展默认工作流。",

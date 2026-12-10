@@ -588,7 +588,7 @@
   "admin.sla.resolutionTime": "Lösningstid",
   "admin.sla.triggerTiming": "När aviseringen triggas",
   "admin.sla.warning": "Varning",
-  "admin.sso.logoURLDescription": "URL till egen logotyp som visas på inloggningssidan.",
+  "admin.sso.logoURLDescription": "URL till logotypen som visas på inloggningssidan. Lämna tomt för att använda leverantörens standardlogotyp.",
   "admin.sso.setThisUrlForCallback": "Ange den här URI:n för återanrop.",
   "admin.sso.verifyEmailDescription": "Om du inaktiverar detta går det att logga in utan att bekräfta att e-postadressen tillhör användaren.",
   "admin.status.help": "Skapa egna konversationsstatusar som utökar standardarbetsflödet.",

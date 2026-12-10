@@ -588,7 +588,7 @@
   "admin.sla.resolutionTime": "解決時間",
   "admin.sla.triggerTiming": "トリガータイミング",
   "admin.sla.warning": "警告",
-  "admin.sso.logoURLDescription": "ログインページに表示するカスタムロゴURLです。",
+  "admin.sso.logoURLDescription": "ログインページに表示するロゴの URL です。空欄の場合はプロバイダーの既定のロゴを使用します。",
   "admin.sso.setThisUrlForCallback": "コールバック用の URI を設定します。",
   "admin.sso.verifyEmailDescription": "これを無効にすると、メールアドレスの確認なしでサインインできます。",
   "admin.status.help": "デフォルトのワークフローを拡張するカスタム会話ステータスを作成します。",

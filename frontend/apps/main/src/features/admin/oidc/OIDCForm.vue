@@ -59,11 +59,7 @@
         </FormItem>
       </FormField>
 
-      <FormField
-        v-slot="{ componentField }"
-        name="logo_url"
-        v-if="form.values.provider === 'Custom'"
-      >
+      <FormField v-slot="{ componentField }" name="logo_url">
         <FormItem>
           <FormLabel>{{ $t('globals.terms.logoUrl') }}</FormLabel>
           <FormControl>
@@ -197,25 +193,19 @@ const onSubmit = form.handleSubmit((values) => {
 watch(
   () => props.initialValues,
   (newValues) => {
+    // Built-in provider logos are a fallback, not a saved choice: keep the
+    // field empty so the provider default stays in effect until a custom URL
+    // is set.
+    const logoURL = newValues?.logo_url || ''
     form.setValues(
       {
         ...newValues,
-        logo_url: newValues?.provider !== 'Custom' ? '' : newValues.logo_url,
+        logo_url: logoURL.startsWith('/images/') ? '' : logoURL,
         verify_email: newValues?.verify_email ?? true
       },
       false
     )
   },
   { deep: true, immediate: true }
-)
-
-// Clear logo_url when switching to Custom if current value is a built-in logo.
-watch(
-  () => form.values.provider,
-  () => {
-    if (form.values.provider === 'Custom' && form.values.logo_url?.startsWith('/images/')) {
-      form.setFieldValue('logo_url', '', false)
-    }
-  }
 )
 </script>

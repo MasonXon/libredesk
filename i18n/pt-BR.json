@@ -588,7 +588,7 @@
   "admin.sla.resolutionTime": "Tempo de resolução",
   "admin.sla.triggerTiming": "Tempo de disparo",
   "admin.sla.warning": "Aviso",
-  "admin.sso.logoURLDescription": "URL de logo personalizado para exibir na página de login.",
+  "admin.sso.logoURLDescription": "URL do logo para exibir na página de login. Deixe em branco para usar o logo padrão do provedor.",
   "admin.sso.setThisUrlForCallback": "Defina este URI para callback.",
   "admin.sso.verifyEmailDescription": "Desativar isso permite entrar sem confirmar a propriedade do e-mail.",
   "admin.status.help": "Crie status de conversa personalizados para estender o fluxo de trabalho padrão.",

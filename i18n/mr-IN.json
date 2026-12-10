@@ -588,7 +588,7 @@
   "admin.sla.resolutionTime": "समाधान वेळ",
   "admin.sla.triggerTiming": "ट्रिगर वेळ",
   "admin.sla.warning": "वॉर्निंग",
-  "admin.sso.logoURLDescription": "लॉगिन पृष्ठावर दाखवायचा कस्टम लोगो URL.",
+  "admin.sso.logoURLDescription": "लॉगिन पृष्ठावर दाखवायच्या लोगोचा URL. प्रदात्याचा डीफॉल्ट लोगो वापरण्यासाठी रिकामे ठेवा.",
   "admin.sso.setThisUrlForCallback": "कॉलबॅकसाठी हे URI सेट करा.",
   "admin.sso.verifyEmailDescription": "हे बंद केल्यास ईमेल मालकी निश्चित न करताही साइन इन करता येते.",
   "admin.status.help": "डीफॉल्ट वर्कफ्लो वाढवण्यासाठी कस्टम संभाषण स्थिती तयार करा.",

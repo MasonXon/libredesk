@@ -10,6 +10,25 @@ const optionalUrl = (t) =>
     .url({ message: t('validation.invalidUrl') })
     .optional()
     .or(z.literal(''))
+// Image fields rendered in the widget accept absolute URLs and root-relative
+// paths, matching the built-in launcher logo and the backend validation.
+const optionalAssetUrl = (t) =>
+  z
+    .string()
+    .optional()
+    .refine(
+      (value) => {
+        if (!value) return true
+        if (value.startsWith('/')) return !value.startsWith('//')
+        try {
+          const { protocol } = new URL(value)
+          return protocol === 'http:' || protocol === 'https:'
+        } catch {
+          return false
+        }
+      },
+      { message: t('validation.invalidUrl') }
+    )
 const rangeNumber = (t, min, max) => {
   const msg = t('validation.minmaxNumber', { min, max })
   return z.coerce
@@ -32,9 +51,9 @@ const branding = (t) =>
     colors: z.object({
       primary: hexColor(t)
     }),
-    logo_url: optionalUrl(t),
+    logo_url: optionalAssetUrl(t),
     launcher: z.object({
-      logo_url: optionalUrl(t),
+      logo_url: optionalAssetUrl(t),
       color: hexColor(t)
     }),
     home_screen: z.object({

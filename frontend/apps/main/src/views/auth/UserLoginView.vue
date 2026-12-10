@@ -12,11 +12,11 @@
             <img
               v-if="logoUrl"
               :src="logoUrl"
-              :alt="siteName"
+              :alt="brandName"
               class="h-8 w-auto max-w-[120px] object-contain"
             />
             <span class="text-[20px] font-semibold tracking-tight text-ink">
-              {{ siteName }}
+              {{ brandName }}
             </span>
           </div>
           <p class="text-sm text-muted-foreground">{{ t('auth.signIn') }}</p>
@@ -144,6 +144,7 @@ import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { useAppSettingsStore } from '@main/stores/appSettings'
 import AuthLayout from '@/layouts/auth/AuthLayout.vue'
 import { Eye, EyeOff } from 'lucide-vue-next'
+import { resolveBrandName } from '@shared-ui/utils/brand'
 
 const emitter = useEmitter()
 const { t } = useI18n()
@@ -160,9 +161,7 @@ const loginForm = ref({
 })
 const oidcProviders = ref([])
 const appSettingsStore = useAppSettingsStore()
-const siteName = computed(() =>
-  appSettingsStore.public_config?.['app.site_name'] || 'libredesk'
-)
+const brandName = computed(() => resolveBrandName(appSettingsStore.public_config))
 const logoUrl = computed(() => appSettingsStore.public_config?.['app.logo_url'] || '')
 
 // Demo build has the credentials prefilled.

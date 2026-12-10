@@ -58,9 +58,13 @@ describe('General Form Schema', () => {
         expect(() => schema.parse({ ...validForm, root_url: 'http://localhost:9000/desk' })).not.toThrow()
     })
 
-    test('favicon_url missing', () => {
+    test('favicon_url optional', () => {
         const { favicon_url, ...form } = validForm
-        expect(() => schema.parse(form)).toThrow()
+        expect(() => schema.parse(form)).not.toThrow()
+    })
+
+    test('favicon_url empty string accepted', () => {
+        expect(() => schema.parse({ ...validForm, favicon_url: '' })).not.toThrow()
     })
 
     test('favicon_url not a url', () => {

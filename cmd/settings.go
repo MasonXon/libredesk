@@ -60,6 +60,14 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	req.FaviconURL = strings.TrimSpace(req.FaviconURL)
 	req.LogoURL = strings.TrimSpace(req.LogoURL)
 	req.Timezone = strings.TrimSpace(req.Timezone)
+	// Logos and favicons are rendered in emails and cross-origin pages, so
+	// relative paths are not allowed. Keep this in sync with the admin form.
+	if req.LogoURL != "" && !httputil.IsValidHTTPURL(req.LogoURL) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("validation.invalidUrl"), nil, envelope.InputError)
+	}
+	if req.FaviconURL != "" && !httputil.IsValidHTTPURL(req.FaviconURL) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("validation.invalidUrl"), nil, envelope.InputError)
+	}
 	if req.Timezone != "" && !stringutil.IsValidTimezone(req.Timezone) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Invalid timezone.", nil, envelope.InputError)
 	}

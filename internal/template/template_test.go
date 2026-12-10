@@ -280,6 +280,44 @@ func TestRenderNotificationEmailUsesSystemLayout(t *testing.T) {
 	}
 }
 
+func TestEmailHeaderUsesBrandNameWithoutLogo(t *testing.T) {
+	i18n := testutil.NewI18n(t)
+	for _, tt := range []struct {
+		name    string
+		logoURL string
+		wantImg bool
+	}{
+		{name: "configured logo", logoURL: "https://support.example.com/logo.png", wantImg: true},
+		{name: "no logo", logoURL: "", wantImg: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			funcs := template.FuncMap{
+				"RootURL":     func() string { return "https://support.example.com" },
+				"SiteName":    func() string { return "Support" },
+				"BrandName":   func() string { return "Support" },
+				"LogoURL":     func() string { return tt.logoURL },
+				"EmailFooter": func() template.HTML { return template.HTML("") },
+				"T":           TranslationFunc(i18n),
+				"Lang":        func() string { return i18n.Code() },
+			}
+			tmpl, err := template.New("emails").Funcs(funcs).ParseFiles("../../static/email-templates/base.html")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			if err := tmpl.ExecuteTemplate(&out, "header", nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(out.String(), "<img"); got != tt.wantImg {
+				t.Fatalf("header has image = %v, want %v", got, tt.wantImg)
+			}
+			if !tt.wantImg && !strings.Contains(out.String(), ">Support<") {
+				t.Fatal("header lost the brand name fallback")
+			}
+		})
+	}
+}
+
 func TestRenderNotificationEmailUsesCurrentFunctions(t *testing.T) {
 	layout := template.Must(template.New("emails").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
 	m := &Manager{}

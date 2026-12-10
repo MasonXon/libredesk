@@ -583,8 +583,10 @@ func validateInbox(app *App, inbox imodels.Inbox, isUpdate bool) error {
 			if branding.HomeScreen.Background.ImageURL != "" && !httputil.IsValidHTTPURL(branding.HomeScreen.Background.ImageURL) {
 				return envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidUrl"), nil)
 			}
+			// Widget logos are rendered in the iframe, where both absolute and
+			// root-relative URLs work (the built-in default is root-relative).
 			for _, u := range []string{branding.LogoURL, branding.Launcher.LogoURL} {
-				if u != "" && !httputil.IsValidHTTPURL(u) {
+				if u != "" && !httputil.IsValidAssetURL(u) {
 					return envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidUrl"), nil)
 				}
 			}

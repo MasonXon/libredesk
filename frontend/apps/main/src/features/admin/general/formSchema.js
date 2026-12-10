@@ -26,12 +26,12 @@ export const createFormSchema = (t) => z.object({
       message: t('admin.general.rootURL.valid')
     }).url(),
   favicon_url: z
-    .string({
-      required_error: t('globals.messages.required')
-    })
+    .string()
     .url({
       message: t('admin.general.faviconURL.valid')
-    }).url(),
+    })
+    .or(z.literal(''))
+    .optional(),
   max_file_upload_size: z
     .number({
       required_error: t('globals.messages.required')

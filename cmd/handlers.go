@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"mime"
 	"net/http"
 	"path"
@@ -589,8 +590,30 @@ func serveFrontendStaticFiles(r *fastglue.Request) error {
 	return nil
 }
 
+// serveManifest serves the PWA manifest with the deployment's display name,
+// since the bundled file cannot know the configured brand.
 func serveManifest(r *fastglue.Request) error {
-	return serveMainFrontendFile(r, "manifest.webmanifest", "application/manifest+json", "no-cache")
+	app := r.Context.(*App)
+	file, err := app.fs.Get(filepath.Join(frontendDir, "manifest.webmanifest"))
+	if err != nil {
+		return r.SendErrorEnvelope(http.StatusNotFound, app.i18n.T("validation.notFoundFile"), nil, envelope.NotFoundError)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(file.ReadBytes(), &manifest); err != nil {
+		return serveMainFrontendFile(r, "manifest.webmanifest", "application/manifest+json", "no-cache")
+	}
+	if consts, ok := app.consts.Load().(*constants); ok && consts != nil && consts.BrandName != "" {
+		manifest["name"] = consts.BrandName
+		manifest["short_name"] = consts.BrandName
+	}
+	body, err := json.Marshal(manifest)
+	if err != nil {
+		return serveMainFrontendFile(r, "manifest.webmanifest", "application/manifest+json", "no-cache")
+	}
+	r.RequestCtx.Response.Header.Set("Content-Type", "application/manifest+json")
+	r.RequestCtx.Response.Header.Set("Cache-Control", "no-cache")
+	r.RequestCtx.SetBody(body)
+	return nil
 }
 
 func serveServiceWorker(r *fastglue.Request) error {

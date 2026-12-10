@@ -141,6 +141,40 @@ describe('Livechat Inbox Form Schema', () => {
     ).toThrow()
   })
 
+  test('branding logos accept root-relative paths', () => {
+    expect(() =>
+      schema.parse({
+        ...validForm,
+        config: {
+          ...validConfig,
+          branding: {
+            light: {
+              ...validBranding,
+              logo_url: '/static/public/launcher-logo.png',
+              launcher: { ...validBranding.launcher, logo_url: '/static/public/launcher-logo.png' }
+            },
+            dark: validBranding
+          }
+        }
+      })
+    ).not.toThrow()
+  })
+
+  test('branding logos reject protocol-relative paths', () => {
+    expect(() =>
+      schema.parse({
+        ...validForm,
+        config: {
+          ...validConfig,
+          branding: {
+            light: { ...validBranding, logo_url: '//cdn.example.com/logo.png' },
+            dark: validBranding
+          }
+        }
+      })
+    ).toThrow()
+  })
+
   test('valid complete form', () => {
     expect(() =>
       schema.parse({

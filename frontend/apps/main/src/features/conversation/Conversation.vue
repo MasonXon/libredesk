@@ -17,6 +17,21 @@
         <h2 class="min-w-0 truncate text-base font-semibold tracking-[-0.02em] text-ink" :title="headerTitle">
           {{ headerTitle }}
         </h2>
+        <Tooltip v-if="canRewriteTitle && conversationStore.current">
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              class="-ml-0.5 flex size-5 shrink-0 items-center justify-center self-center rounded text-muted-foreground/60 transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-40"
+              :disabled="isRewritingTitle"
+              :aria-label="t('conversation.rewriteTitle')"
+              @click="rewriteTitle"
+            >
+              <Loader2 v-if="isRewritingTitle" class="size-3 animate-spin" aria-hidden="true" />
+              <Sparkles v-else class="size-3" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{{ t('conversation.rewriteTitle') }}</TooltipContent>
+        </Tooltip>
       </div>
       <p class="col-start-1 min-w-0 truncate text-xs text-muted-foreground" :title="headerByline">
         {{ headerByline }}
@@ -125,7 +140,9 @@ import {
   ChevronDown,
   ChevronLeft,
   PanelRightDashed,
-  PanelRightClose
+  PanelRightClose,
+  Sparkles,
+  Loader2
 } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { useIsMobile } from '@shared-ui/composables'
@@ -241,6 +258,44 @@ const isWhatsAppChannel = computed(
 )
 
 const isSummarizing = ref(false)
+const isRewritingTitle = ref(false)
+const canRewriteTitle = computed(() => userStore.can(perms.MESSAGES_WRITE_PRIVATE))
+
+const rewriteTitle = async () => {
+  const conversation = conversationStore.current
+  if (!conversation || isRewritingTitle.value) return
+  try {
+    isRewritingTitle.value = true
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'info',
+      description: t('conversation.rewritingTitle')
+    })
+    const { data } = await api.aiRewriteConversationSubject({
+      conversation_uuid: conversation.uuid
+    })
+    const result = data?.data || {}
+    if (result.changed && result.subject) {
+      conversationStore.mergeConversationUpdate({
+        uuid: conversation.uuid,
+        subject: result.subject
+      })
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        description: t('conversation.rewriteTitleUpdated')
+      })
+    } else {
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        description: t('conversation.rewriteTitleKept')
+      })
+    }
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    isRewritingTitle.value = false
+  }
+}
 
 const summarize = async () => {
   const conversation = conversationStore.current

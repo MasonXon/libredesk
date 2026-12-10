@@ -309,6 +309,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	// AI assistant: reply drafting + copilot chat.
 	g.POST("/api/v1/ai/generate-reply", auth(handleAIGenerateReply))
 	g.POST("/api/v1/ai/summarize", perm(handleAISummarizeConversation, "messages:write_private"))
+	g.POST("/api/v1/ai/rewrite-subject", perm(handleAIRewriteConversationSubject, "messages:write_private"))
 	g.POST("/api/v1/ai/suggest-tags", auth(handleAISuggestTags))
 	g.POST("/api/v1/ai/copilot", auth(handleAICopilot))
 	g.POST("/api/v1/ai/tool-runs/{id}/approve", auth(handleApproveAIToolRun))

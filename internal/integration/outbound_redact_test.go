@@ -132,6 +132,25 @@ func TestOutboundRedactAuditsUndredactedWhenAIFailsWithoutRuleHits(t *testing.T)
 	}
 }
 
+// TestOutboundRedactKeepsPlaceholderWhenFullyRedacted covers a reply that the
+// rules remove in full: the customer gets an explanation instead of a blank
+// email, and the audit notes the full redaction.
+func TestOutboundRedactKeepsPlaceholderWhenFullyRedacted(t *testing.T) {
+	m, db, conversationUUID, store := newOutboundRedactFixture(t, "outbound_redact_fully")
+	insertRedactionIntegration(t, db, providerGitLab,
+		`{"projects":["team/project"],"redaction_rules":[{"pattern":"(?s).*","replacement":"","enabled":true}]}`,
+		true, false, 0)
+	insertGitLabMapping(t, db, conversationUUID, "team/project", 7)
+
+	out := redactOutboundReply(t, m, conversationUUID, "replace everything")
+	if out != emptyRedactedComment {
+		t.Fatalf("redacted reply = %q, want the placeholder", out)
+	}
+	if len(store.notes) == 0 || !strings.Contains(store.notes[0], fullyRedactedFinding) {
+		t.Fatalf("audit notes = %v", store.notes)
+	}
+}
+
 func TestOutboundRedactHistorySkipsAudit(t *testing.T) {
 	m, db, conversationUUID, store := newOutboundRedactFixture(t, "outbound_redact_history")
 	insertRedactionIntegration(t, db, providerGitLab, `{"projects":["team/project"]}`, true, false, 0)

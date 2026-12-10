@@ -845,7 +845,7 @@
   "admin.template.outgoingEmailTemplates": "Outgoing email templates",
   "admin.webhook.events.description": "Select the events you want to subscribe to.",
   "admin.webhook.help": "Configure webhooks to receive real-time notifications when events occur in your desk.",
-  "admin.webhook.secret.description": "Optional secret key for webhook signature verification.",
+  "admin.webhook.secret.description": "Optional. When set, each delivery carries X-Libredesk-Signature: sha256=<hex>, an HMAC-SHA256 of the raw request body. Verify it with the same secret.",
   "admin.whatsappTemplates.bodyText.description": "Add placeholders for values you fill in when sending - either numbered ({'{{1}}'}, {'{{2}}'}) or named ({'{{order_id}}'}), but don't mix the two styles in one template. Example: Hi {'{{1}}'}, your order {'{{2}}'} is now {'{{3}}'}.",
   "admin.whatsappTemplates.category.description": "Category affects approval time and pricing.",
   "admin.whatsappTemplates.confirmDelete": "Delete this template on libredesk and Meta?",

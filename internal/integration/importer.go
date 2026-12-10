@@ -41,7 +41,7 @@ func (m *Manager) importGitLabNote(ctx context.Context, cfg Config, mapping mode
 		return err
 	}
 
-	safe, findings := m.redactText(ctx, cfg, text)
+	safe, findings := m.redactComment(ctx, cfg, text)
 	if safe == "" {
 		return nil
 	}
@@ -87,7 +87,7 @@ func (m *Manager) importGitHubComment(ctx context.Context, cfg Config, mapping m
 		return err
 	}
 
-	safe, findings := m.redactText(ctx, cfg, text)
+	safe, findings := m.redactComment(ctx, cfg, text)
 	if safe == "" {
 		return nil
 	}

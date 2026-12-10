@@ -277,6 +277,133 @@ func TestRedactSkipsTheAIPassWithoutAProvider(t *testing.T) {
 	}
 }
 
+// TestRedactSkipsAIWhenRulesLeaveNothing covers a rule that removes the whole
+// text: the model must not be asked to redact an empty string, because it
+// answers with a request for the content, which would then become the body.
+func TestRedactSkipsAIWhenRulesLeaveNothing(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	ai := &fakeAIProviderResolver{out: "请提供需要脱敏的具体评论内容"}
+	m := &Manager{lo: &lo, ai: ai}
+
+	cfg := Config{
+		RedactionEnabled:   true,
+		RedactionRules:     []RedactionRule{{Pattern: `(?s).*`, Replacement: "", Enabled: true}},
+		AIRedactionEnabled: true,
+		AIProviderID:       12,
+	}
+	out, _ := m.redactText(context.Background(), cfg, "everything here is sensitive")
+
+	if ai.calls != 0 || ai.promptCalls != 0 {
+		t.Fatalf("the AI was asked to redact an empty string: %d/%d", ai.calls, ai.promptCalls)
+	}
+	if out != "" {
+		t.Fatalf("redacted text = %q, want empty", out)
+	}
+}
+
+// TestRedactRejectsAIClarification covers a provider that answers with a
+// request for the content instead of a redaction: the rule-based result is
+// kept and the audit reports the failed AI pass.
+func TestRedactRejectsAIClarification(t *testing.T) {
+	cases := map[string]string{
+		"ready to redact":    "您好！我已准备好对 GitLab 评论进行脱敏处理。请提供需要脱敏的具体评论内容。",
+		"asking for details": "收到。请提供需要处理的具体问题内容或工单信息，以便进行脱敏处理。",
+		"different wording":  "我已经准备好进行脱敏了，请把要处理的评论发送过来。",
+	}
+	for name, reply := range cases {
+		t.Run(name, func(t *testing.T) {
+			lo := logf.New(logf.Opts{})
+			ai := &fakeAIProviderResolver{out: reply}
+			m := &Manager{lo: &lo, ai: ai}
+
+			cfg := Config{RedactionEnabled: true, AIRedactionEnabled: true, AIProviderID: 12}
+			out, findings := m.redactText(context.Background(), cfg, "contact alice@example.com")
+
+			if out == reply {
+				t.Fatalf("the clarification reply replaced the text: %q", out)
+			}
+			if !strings.Contains(out, redactedEmail) {
+				t.Fatalf("the rule-based result was lost: %q", out)
+			}
+			if !contains(findings, aiFailureFinding) {
+				t.Fatalf("findings = %v, want the AI failure label", findings)
+			}
+		})
+	}
+}
+
+// TestRedactKeepsAHarmlessCommentWhenTheAIAsksForContent covers the reported
+// incident: a plain Chinese comment with nothing to redact reached the model,
+// which answered with a request for content instead of a redaction.
+func TestRedactKeepsAHarmlessCommentWhenTheAIAsksForContent(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	ai := &fakeAIProviderResolver{out: "您好！我已准备好对 GitLab 评论进行脱敏处理。\n请提供需要脱敏的具体评论内容，我会删除或替换其中的：\n- 客户标识\n- 其他客户名称\n- 其他环境名称\n- IP/域名\n- 账号、邮箱、手机号\n- 密码、token、密钥\n- 内网地址\n\n保留技术问题的可操作描述。"}
+	m := &Manager{lo: &lo, ai: ai}
+
+	const comment = "这是一条来自gitlab的测试评论"
+	cfg := Config{RedactionEnabled: true, AIRedactionEnabled: true, AIProviderID: 4}
+	out, findings := m.redactText(context.Background(), cfg, comment)
+
+	if out != comment {
+		t.Fatalf("redacted comment = %q, want the original %q", out, comment)
+	}
+	if !contains(findings, aiFailureFinding) {
+		t.Fatalf("findings = %v, want the AI failure label", findings)
+	}
+}
+
+// TestRedactRejectsEmptyAIOutput covers a provider that returns nothing for a
+// non-empty input.
+func TestRedactRejectsEmptyAIOutput(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	ai := &fakeAIProviderResolver{out: "   "}
+	m := &Manager{lo: &lo, ai: ai}
+
+	cfg := Config{RedactionEnabled: true, AIRedactionEnabled: true, AIProviderID: 12}
+	out, findings := m.redactText(context.Background(), cfg, "contact alice@example.com")
+
+	if !strings.Contains(out, redactedEmail) {
+		t.Fatalf("the rule-based result was lost: %q", out)
+	}
+	if !contains(findings, aiFailureFinding) {
+		t.Fatalf("findings = %v, want the AI failure label", findings)
+	}
+}
+
+// TestAIAssistantRequestInTheInputIsKept covers a comment that itself asks for
+// content: a reply echoing that wording is a valid redaction, not a refusal.
+func TestAIAssistantRequestInTheInputIsKept(t *testing.T) {
+	if aiAskedForContent("请提供日志文件", "客户说：请提供日志文件") {
+		t.Fatal("a request quoted from the input was treated as an AI refusal")
+	}
+	if !aiAskedForContent("请提供需要脱敏的内容", "server 10.0.0.1") {
+		t.Fatal("an AI request for content was not detected")
+	}
+}
+
+// TestRedactCommentKeepsPlaceholder covers a comment redacted down to nothing:
+// the ticket keeps a placeholder instead of losing the comment entirely.
+func TestRedactCommentKeepsPlaceholder(t *testing.T) {
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo}
+
+	cfg := Config{
+		RedactionEnabled: true,
+		RedactionRules:   []RedactionRule{{Pattern: `(?s).*`, Replacement: "", Enabled: true}},
+	}
+	out, findings := m.redactComment(context.Background(), cfg, "sensitive comment")
+	if out != emptyRedactedComment {
+		t.Fatalf("comment text = %q, want the placeholder", out)
+	}
+	if !contains(findings, fullyRedactedFinding) {
+		t.Fatalf("findings = %v, want the fully-redacted label", findings)
+	}
+
+	if out, _ := m.redactComment(context.Background(), cfg, "  "); out != "" {
+		t.Fatalf("empty comment text = %q, want empty", out)
+	}
+}
+
 func TestRedactionApplied(t *testing.T) {
 	cases := []struct {
 		name     string

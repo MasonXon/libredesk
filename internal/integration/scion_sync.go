@@ -499,7 +499,7 @@ func (m *Manager) importScionComment(ctx context.Context, cfg Config, mapping mo
 		return err
 	}
 
-	safe, findings := m.redactText(ctx, cfg, strings.TrimSpace(comment.Body))
+	safe, findings := m.redactComment(ctx, cfg, strings.TrimSpace(comment.Body))
 	if safe == "" {
 		return nil
 	}

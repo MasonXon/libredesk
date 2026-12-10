@@ -76,6 +76,12 @@ func (r *OutboundRedaction) RedactReply(content string) string {
 		redacted, applied = r.manager.redactText(r.ctx, cfg, redacted)
 		findings = append(findings, applied...)
 	}
+	// A reply redacted down to nothing must not leave the customer with an
+	// empty email; say that the content was removed instead of sending blank.
+	if strings.TrimSpace(redacted) == "" && strings.TrimSpace(content) != "" {
+		redacted = emptyRedactedComment
+		findings = append(findings, fullyRedactedFinding)
+	}
 	if len(findings) > 0 {
 		r.manager.auditOutboundRedaction(r.conversationUUID, findings)
 	}

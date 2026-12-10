@@ -510,7 +510,7 @@ func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *github
 			continue
 		}
 
-		safe, findings := m.redactText(ctx, cfg, text)
+		safe, findings := m.redactComment(ctx, cfg, text)
 		if safe == "" {
 			cursor = int64(message.ID)
 			continue

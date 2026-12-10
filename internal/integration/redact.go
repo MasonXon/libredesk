@@ -8,6 +8,12 @@ import (
 
 const (
 	aiFailureFinding = "AI失败"
+	// emptyRedactedComment stands in for a tracker comment whose text was
+	// removed in full, so the ticket still shows the comment instead of
+	// silently losing it.
+	emptyRedactedComment = "（评论内容已全部脱敏）"
+	// fullyRedactedFinding marks the audit note of such a comment.
+	fullyRedactedFinding = "内容已全部脱敏"
 )
 
 // promptRedactor is implemented by the AI manager, which can run a custom
@@ -47,7 +53,7 @@ func redactionMeta(cfg Config) map[string]any {
 // leaves for an external tracker or the customer. It returns the sanitised
 // text and the labels of the rules that matched, for the audit note.
 func (m *Manager) redactText(ctx context.Context, cfg Config, text string) (string, []string) {
-	if text == "" {
+	if strings.TrimSpace(text) == "" {
 		return "", nil
 	}
 	aiOn := cfg.AIRedactionEnabled && cfg.AIProviderID > 0
@@ -68,12 +74,23 @@ func (m *Manager) redactText(ctx context.Context, cfg Config, text string) (stri
 
 	// Re-checking AI output guards against identifiers the model leaves in.
 	if aiOn {
+		// Handing the model an empty string makes it answer with a request for
+		// the text ("请提供需要脱敏的内容"), which would become the comment body.
+		if strings.TrimSpace(out) == "" {
+			return "", findings
+		}
 		aiOut, err := m.redactWithAI(ctx, cfg, out)
-		if err != nil {
+		switch {
+		case err != nil:
 			m.lo.Warn("AI redaction unavailable, falling back to rule-based redaction", "error", err)
 			out, findings = applyRedactionRules(cfg, text, withTerms)
 			findings = append(findings, aiFailureFinding)
-		} else {
+		case strings.TrimSpace(aiOut) == "" || aiAskedForContent(aiOut, out):
+			m.lo.Warn("AI redaction returned no usable text, falling back to rule-based redaction",
+				"input_bytes", len(out), "reply_bytes", len(aiOut))
+			out, findings = applyRedactionRules(cfg, text, withTerms)
+			findings = append(findings, aiFailureFinding)
+		default:
 			rechecked, recheckFindings := applyRedactionRules(cfg, aiOut, false)
 			out = rechecked
 			for _, finding := range recheckFindings {
@@ -83,6 +100,51 @@ func (m *Manager) redactText(ctx context.Context, cfg Config, text string) (stri
 	}
 
 	return strings.TrimSpace(out), findings
+}
+
+// redactComment redacts a tracker comment. A non-empty comment that redaction
+// removes in full keeps a placeholder body, so the ticket shows that the
+// comment exists instead of losing it; an empty comment stays empty.
+func (m *Manager) redactComment(ctx context.Context, cfg Config, text string) (string, []string) {
+	safe, findings := m.redactText(ctx, cfg, text)
+	if safe == "" && strings.TrimSpace(text) != "" {
+		return emptyRedactedComment, append(findings, fullyRedactedFinding)
+	}
+	return safe, findings
+}
+
+// aiAskedForContent reports whether the model answered with a request for the
+// text instead of a redaction. Small models do that when they decide the
+// message carried no content; such a reply must never replace real text.
+// Requests already present in the input do not count, so a quoted customer
+// question cannot trigger the fallback.
+func aiAskedForContent(reply, input string) bool {
+	has := func(text, phrase string) bool {
+		return strings.Contains(strings.ToLower(text), phrase)
+	}
+	for _, phrase := range []string{
+		"请提供", "请发送", "请粘贴", "请给出", "请附上", "请告知具体", "发给我",
+		"需要您提供", "需要你提供", "以便进行脱敏", "以便脱敏",
+		"please provide", "please share", "please paste", "please send",
+		"provide the content", "provide the text",
+		"no content provided", "no text provided",
+	} {
+		if has(reply, phrase) && !has(input, phrase) {
+			return true
+		}
+	}
+	// A reply that talks about redaction while asking for material is a
+	// request for the text, even when its wording differs from the phrases
+	// above. Inputs that discuss both words are left alone.
+	for _, pair := range [][2]string{
+		{"脱敏", "提供"}, {"脱敏", "发送"},
+		{"redact", "provide"}, {"redact", "send"},
+	} {
+		if has(reply, pair[0]) && has(reply, pair[1]) && !(has(input, pair[0]) && has(input, pair[1])) {
+			return true
+		}
+	}
+	return false
 }
 
 // redactWithAI runs the AI redaction pass, with the instance's own prompt when

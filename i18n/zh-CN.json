@@ -845,7 +845,7 @@
   "admin.template.outgoingEmailTemplates": "发送电子邮件模板",
   "admin.webhook.events.description": "选择您要订阅的事件。",
   "admin.webhook.help": "配置 Webhooks，以便在您的帮助台中发生事件时接收实时通知。",
-  "admin.webhook.secret.description": "用于 Webhook 签名验证的可选密钥。",
+  "admin.webhook.secret.description": "可选。设置后每次投递都会带 X-Libredesk-Signature: sha256=<hex>（对原始请求体做 HMAC-SHA256），接收方用同一密钥校验。",
   "admin.whatsappTemplates.bodyText.description": "为发送时填写的值添加占位符：可使用编号形式（{'{{1}}'}、{'{{2}}'}）或命名形式（{'{{order_id}}'}），但不要在同一模板中混用两种形式。示例：你好 {'{{1}}'}，你的订单 {'{{2}}'} 当前为 {'{{3}}'}。",
   "admin.whatsappTemplates.category.description": "类别会影响审核时间和定价。",
   "admin.whatsappTemplates.confirmDelete": "是否删除 libredesk 和 Meta 上的此模板？",

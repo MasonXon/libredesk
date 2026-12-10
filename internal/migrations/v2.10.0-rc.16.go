@@ -6,13 +6,11 @@ import (
 	"github.com/knadh/stuffbin"
 )
 
-// V2_10_0_RC16 adds admin-configurable login page footer settings.
+// V2_10_0_RC16 adds the admin-configurable login page footer.
 func V2_10_0_RC16(db *sqlx.DB, fs stuffbin.FileSystem, ko *koanf.Koanf) error {
 	_, err := db.Exec(`
 		INSERT INTO settings (key, value) VALUES
-			('app.login_footer_show', 'true'::jsonb),
-			('app.login_footer_text', '""'::jsonb),
-			('app.login_footer_url', '""'::jsonb)
+			('app.login_footer', '"<span>Powered by <a href=\"https://libredesk.io/\" target=\"_blank\" rel=\"noopener\" style=\"color: #71717a; text-decoration: none;\">libredesk</a></span>"'::jsonb)
 		ON CONFLICT (key) DO NOTHING;
 	`)
 	return err

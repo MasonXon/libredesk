@@ -6,11 +6,10 @@ import (
 	"github.com/abhinavxd/libredesk/internal/testutil"
 )
 
-func TestV2_10_0_RC16AddsLoginFooterSettings(t *testing.T) {
+func TestV2_10_0_RC16AddsLoginFooterSetting(t *testing.T) {
 	db := testutil.NewDB(t, "migration_v2_10_0_rc16")
 
-	db.MustExec(`DELETE FROM settings WHERE key IN
-		('app.login_footer_show', 'app.login_footer_text', 'app.login_footer_url')`)
+	db.MustExec(`DELETE FROM settings WHERE key = 'app.login_footer'`)
 
 	for run := 1; run <= 2; run++ {
 		if err := V2_10_0_RC16(db, nil, nil); err != nil {
@@ -19,29 +18,18 @@ func TestV2_10_0_RC16AddsLoginFooterSettings(t *testing.T) {
 	}
 
 	var count int
-	if err := db.Get(&count, `SELECT count(*) FROM settings WHERE key IN
-		('app.login_footer_show', 'app.login_footer_text', 'app.login_footer_url')`); err != nil {
+	if err := db.Get(&count, `SELECT count(*) FROM settings WHERE key = 'app.login_footer'`); err != nil {
 		t.Fatal(err)
 	}
-	if count != 3 {
-		t.Fatalf("login footer settings = %d, want 3", count)
+	if count != 1 {
+		t.Fatalf("login footer settings = %d, want 1", count)
 	}
 
-	var show bool
-	if err := db.Get(&show, `SELECT value::text::boolean FROM settings WHERE key = 'app.login_footer_show'`); err != nil {
+	var value string
+	if err := db.Get(&value, `SELECT value::text FROM settings WHERE key = 'app.login_footer'`); err != nil {
 		t.Fatal(err)
 	}
-	if !show {
-		t.Fatal("app.login_footer_show = false, want true")
-	}
-
-	for _, key := range []string{"app.login_footer_text", "app.login_footer_url"} {
-		var value string
-		if err := db.Get(&value, `SELECT value::text FROM settings WHERE key = $1`, key); err != nil {
-			t.Fatal(err)
-		}
-		if value != `""` {
-			t.Fatalf("%s = %s, want \"\"", key, value)
-		}
+	if value == `""` {
+		t.Fatal("app.login_footer is empty, want default footer HTML")
 	}
 }

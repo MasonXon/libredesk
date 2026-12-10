@@ -90,6 +90,7 @@ type constants struct {
 	SiteName                    string
 	BrandName                   string
 	EmailFooter                 string
+	LoginFooter                 string
 	UploadProvider              string
 	AllowedUploadFileExtensions []string
 	MaxFileUploadSizeMB         int
@@ -127,6 +128,16 @@ func (c *constants) EmailFooterHTML() template.HTML {
 		return ""
 	}
 	return template.HTML(c.BrandString(c.EmailFooter))
+}
+
+// LoginFooterHTML returns the admin-configured HTML footer shown on auth pages.
+// Upstream brand mentions are replaced with the configured brand name. An empty
+// string disables the footer.
+func (c *constants) LoginFooterHTML() template.HTML {
+	if c.LoginFooter == "" {
+		return ""
+	}
+	return template.HTML(c.BrandString(c.LoginFooter))
 }
 
 // EmailLogoURL returns the logo used in email layouts, falling back to the
@@ -227,6 +238,7 @@ func initConstants() *constants {
 		SiteName:                    siteName,
 		BrandName:                   cmp.Or(ko.String("app.brand_name"), siteName, "libredesk"),
 		EmailFooter:                 ko.String("app.email_footer"),
+		LoginFooter:                 ko.String("app.login_footer"),
 		UploadProvider:              ko.MustString("upload.provider"),
 		AllowedUploadFileExtensions: ko.Strings("app.allowed_file_upload_extensions"),
 		MaxFileUploadSizeMB:         ko.Int("app.max_file_upload_size"),

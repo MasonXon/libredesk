@@ -213,6 +213,12 @@ const routes = [
             meta: { titleKey: 'account.editProfile' }
           },
           {
+            path: 'preferences',
+            name: 'account-preferences',
+            component: () => import('@main/views/account/preferences/PreferencesView.vue'),
+            meta: { titleKey: 'globals.terms.preferences' }
+          },
+          {
             path: 'notifications',
             name: 'account-notifications',
             component: () =>

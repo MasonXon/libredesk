@@ -287,6 +287,11 @@ export const accountNavItems = [
     icon: 'CircleUser'
   },
   {
+    titleKey: 'globals.terms.preferences',
+    href: '/account/preferences',
+    icon: 'Palette'
+  },
+  {
     titleKey: 'globals.terms.notification',
     href: '/account/notifications',
     isTitleKeyPlural: true,

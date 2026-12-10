@@ -15,6 +15,8 @@ import { useColorMode } from '@vueuse/core'
 import { RouterView } from 'vue-router'
 import { Toaster } from '@shared-ui/components/ui/sonner'
 import { TooltipProvider } from '@shared-ui/components/ui/tooltip'
+import { initColorTheme } from '@shared-ui/composables/useColorTheme.js'
 
 const mode = useColorMode()
+initColorTheme()
 </script>

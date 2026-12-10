@@ -22,7 +22,13 @@
     <Sidebar v-if="isMobile" collapsible="offcanvas">
       <div class="flex h-full flex-col bg-surface text-foreground">
         <div class="flex h-14 shrink-0 items-center border-b border-border px-4">
-          <span class="text-[15px] font-bold tracking-tight text-ink">{{ brandName }}</span>
+          <img
+            v-if="logoUrl"
+            :src="logoUrl"
+            :alt="brandName"
+            class="h-8 w-auto max-w-[180px] object-contain"
+          />
+          <span v-else class="text-[15px] font-bold tracking-tight text-ink">{{ brandName }}</span>
         </div>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 py-3">
           <PrimaryNavItems />
@@ -87,6 +93,7 @@ const openViewForm = ref(false)
 const editingView = ref({})
 
 const brandName = computed(() => appSettingsStore.public_config['app.brand_name'] || 'LibreDesk')
+const logoUrl = computed(() => appSettingsStore.public_config['app.logo_url'] || '')
 
 const isInboxRoute = computed(() => route.path.startsWith('/inboxes') && route.name !== 'search')
 

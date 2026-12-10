@@ -236,7 +236,7 @@ const routes = [
             path: 'general',
             name: 'general',
             component: () => import('@main/views/admin/general/General.vue'),
-            meta: { titleKey: 'globals.terms.general' }
+            meta: { titleKey: 'globals.terms.general', descriptionKey: 'admin.general.help' }
           },
           {
             path: 'integrations',

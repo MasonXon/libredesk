@@ -19,14 +19,10 @@ import { computed } from 'vue'
 import { useAppSettingsStore } from '@/stores/appSettings'
 import PoweredBy from '@shared-ui/components/PoweredBy.vue'
 import LegalLinks from '@shared-ui/components/LegalLinks.vue'
+import { resolveBrandName } from '@shared-ui/utils/brand'
 
 const appSettingsStore = useAppSettingsStore()
-const brandName = computed(
-  () =>
-    appSettingsStore.public_config?.['app.brand_name'] ||
-    appSettingsStore.public_config?.['app.site_name'] ||
-    ''
-)
+const brandName = computed(() => resolveBrandName(appSettingsStore.public_config))
 const loginFooter = computed(() => ({
   show: appSettingsStore.public_config?.['app.login_footer_show'] !== false,
   text: appSettingsStore.public_config?.['app.login_footer_text'] || '',

@@ -38,14 +38,24 @@ func TestEmailLogoURL(t *testing.T) {
 			want:   "https://cdn.example.com/logo.png",
 		},
 		{
-			name:   "fallback uses bundled asset",
-			consts: constants{AppBaseURL: "https://support.example.com/"},
-			want:   "https://support.example.com/static/public/launcher-logo.png",
+			name:   "relative logo is made absolute",
+			consts: constants{AppBaseURL: "https://support.example.com/", LogoURL: "/uploads/logo.png"},
+			want:   "https://support.example.com/uploads/logo.png",
 		},
 		{
-			name:   "fallback without root URL",
-			consts: constants{},
-			want:   "/static/public/launcher-logo.png",
+			name:   "unconfigured logo renders no image",
+			consts: constants{AppBaseURL: "https://support.example.com/"},
+			want:   "",
+		},
+		{
+			name:   "relative logo without root stays relative",
+			consts: constants{LogoURL: "/uploads/logo.png"},
+			want:   "/uploads/logo.png",
+		},
+		{
+			name:   "whitespace only logo is ignored",
+			consts: constants{AppBaseURL: "https://support.example.com/", LogoURL: "  "},
+			want:   "",
 		},
 	}
 	for _, tt := range tests {

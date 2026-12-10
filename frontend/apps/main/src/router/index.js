@@ -4,6 +4,7 @@ import { useUserStore } from '@main/stores/user'
 import { adminNavItems, reportsNavItems } from '@main/constants/navigation'
 import { getI18n } from '@main/i18n'
 import { abortRouteScope } from '@main/api'
+import { resolveBrandName } from '@shared-ui/utils/brand'
 
 // Every admin/report page is listed in the navigation with the permission it
 // needs, so the guard reuses that mapping instead of duplicating it per route.
@@ -828,14 +829,14 @@ router.beforeEach(async (to, from, next) => {
   }
 
   const appSettingsStore = useAppSettingsStore()
-  const siteName = appSettingsStore.settings?.['app.site_name'] || 'libredesk'
+  const appName = resolveBrandName(appSettingsStore.settings)
   const i18n = getI18n()
   const typeKey = typeof to.meta?.typeKey === 'function' ? to.meta.typeKey(to) : ''
   const titleKey = typeKey || to.meta?.titleKey
   const pageTitle = titleKey && i18n
     ? i18n.global.t(titleKey, to.meta?.titleCount || 1)
     : ''
-  document.title = `${pageTitle} - ${siteName}`
+  document.title = pageTitle && appName ? `${pageTitle} - ${appName}` : pageTitle || appName
   next()
 })
 

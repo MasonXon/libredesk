@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -29,8 +30,10 @@ func TestServePWAFiles(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			app := &App{fs: fs}
+			app.consts.Store(&constants{BrandName: "Support"})
 			ctx := &fasthttp.RequestCtx{}
-			req := &fastglue.Request{RequestCtx: ctx, Context: &App{fs: fs}}
+			req := &fastglue.Request{RequestCtx: ctx, Context: app}
 			if err := tc.handler(req); err != nil {
 				t.Fatalf("serving file: %v", err)
 			}
@@ -45,6 +48,15 @@ func TestServePWAFiles(t *testing.T) {
 			}
 			if strings.TrimSpace(string(ctx.Response.Body())) == "" {
 				t.Error("response body is empty")
+			}
+			if tc.name == "manifest" {
+				var manifest map[string]any
+				if err := json.Unmarshal(ctx.Response.Body(), &manifest); err != nil {
+					t.Fatalf("decoding manifest: %v", err)
+				}
+				if manifest["name"] != "Support" || manifest["short_name"] != "Support" {
+					t.Errorf("manifest name = %v / %v, want Support", manifest["name"], manifest["short_name"])
+				}
 			}
 		})
 	}

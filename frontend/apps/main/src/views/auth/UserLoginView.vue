@@ -134,6 +134,7 @@ import { useUserStore } from '@main/stores/user'
 import { useI18n } from 'vue-i18n'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { useAppSettingsStore } from '@main/stores/appSettings'
+import { resolveBrandName } from '@shared-ui/utils/brand'
 import AuthLayout from '@/layouts/auth/AuthLayout.vue'
 import { Eye, EyeOff } from 'lucide-vue-next'
 
@@ -152,11 +153,7 @@ const loginForm = ref({
 })
 const oidcProviders = ref([])
 const appSettingsStore = useAppSettingsStore()
-const brandName = computed(() =>
-  appSettingsStore.public_config?.['app.brand_name'] ||
-  appSettingsStore.public_config?.['app.site_name'] ||
-  'libredesk'
-)
+const brandName = computed(() => resolveBrandName(appSettingsStore.public_config))
 
 // Demo build has the credentials prefilled.
 const isDemoBuild = import.meta.env.VITE_DEMO_BUILD === 'true'

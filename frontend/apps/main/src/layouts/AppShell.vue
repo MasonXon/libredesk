@@ -75,6 +75,7 @@ import { useConversationStore } from '@main/stores/conversation'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import { CONVERSATION_LIST_TYPE } from '@main/constants/conversation'
+import { resolveBrandName } from '@shared-ui/utils/brand'
 
 const route = useRoute()
 const isMobile = useIsMobile()
@@ -86,7 +87,7 @@ const emitter = useEmitter()
 const openViewForm = ref(false)
 const editingView = ref({})
 
-const brandName = computed(() => appSettingsStore.public_config['app.brand_name'] || 'LibreDesk')
+const brandName = computed(() => resolveBrandName(appSettingsStore.public_config))
 
 const isInboxRoute = computed(() => route.path.startsWith('/inboxes') && route.name !== 'search')
 

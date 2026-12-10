@@ -3,8 +3,13 @@ package httputil
 import (
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 )
+
+// assetURLRe allows absolute http(s) URLs or root-relative paths, while
+// excluding characters that could escape an HTML attribute or CSS url().
+var assetURLRe = regexp.MustCompile(`^(?:https?://[^"'()\s\\<>;{}]+|/[^"'()\s\\<>;{}]*)$`)
 
 func IsValidHTTPURL(raw string) bool {
 	u, err := url.ParseRequestURI(raw)
@@ -12,6 +17,14 @@ func IsValidHTTPURL(raw string) bool {
 		return false
 	}
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// IsValidAssetURL reports whether raw is safe to render in an img src or a CSS
+// url(). Absolute http(s) and root-relative paths are accepted; protocol
+// relative (//host) and attribute-breaking characters are not.
+func IsValidAssetURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	return assetURLRe.MatchString(raw) && !strings.HasPrefix(raw, "//")
 }
 
 // IsOriginTrusted checks if the given origin is trusted based on the trusted domains list

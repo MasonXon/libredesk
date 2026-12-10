@@ -129,17 +129,15 @@ func (c *constants) EmailFooterHTML() template.HTML {
 	return template.HTML(c.BrandString(c.EmailFooter))
 }
 
-// EmailLogoURL returns the logo used in email layouts, falling back to the
-// bundled asset because the old /images/logo.png path is not shipped.
+// EmailLogoURL returns the configured logo as an absolute URL, or an empty
+// string when none is configured so layouts fall back to the brand name.
+// Email clients cannot resolve root-relative image paths.
 func (c *constants) EmailLogoURL() string {
-	if c.LogoURL != "" {
-		return c.LogoURL
+	logo := strings.TrimSpace(c.LogoURL)
+	if logo == "" {
+		return ""
 	}
-	root := strings.TrimRight(c.AppBaseURL, "/")
-	if root == "" {
-		return "/static/public/launcher-logo.png"
-	}
-	return root + "/static/public/launcher-logo.png"
+	return absoluteURL(strings.TrimRight(c.AppBaseURL, "/"), logo)
 }
 
 // Config loads config from files and environment variables into koanf.

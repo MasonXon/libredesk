@@ -653,6 +653,33 @@ func handleUpdateConversationPriority(r *fastglue.Request) error {
 	return r.SendEnvelope(true)
 }
 
+// handlePromoteConversationPriority raises a conversation to its next priority.
+func handlePromoteConversationPriority(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		uuid  = r.RequestCtx.UserValue("uuid").(string)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+	)
+
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if _, err := enforceConversationAccess(app, uuid, user); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	priority, err := app.conversation.PromoteConversationPriority(uuid, user)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+
+	return r.SendEnvelope(map[string]any{
+		"priority":    priority.Name,
+		"priority_id": priority.ID,
+	})
+}
+
 // handleUpdateConversationStatus updates the status of a conversation.
 func handleUpdateConversationStatus(r *fastglue.Request) error {
 	var (

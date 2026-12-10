@@ -2195,5 +2195,14 @@
   "widget.replyTeam": "Route replies to team",
   "widget.searchArticles": "Search for help",
   "widget.showHelpTab": "Show Help tab",
-  "widget.urlPatternsHint": "One URL or path per line. Use * to match any characters. Empty includes match every page."
+  "widget.urlPatternsHint": "One URL or path per line. Use * to match any characters. Empty includes match every page.",
+  "errors.priorityAlreadyHighest": "This conversation is already at the highest priority.",
+  "errors.priorityNotConfigured": "No conversation priorities are configured.",
+  "validation.notFoundPriority": "Priority not found",
+  "sla.priorityMappingTitle": "Priority SLA mapping",
+  "sla.priorityMappingDescription": "Apply an SLA policy automatically when a conversation is set to this priority. Automation rules can still override it.",
+  "sla.priorityMappingNoPolicy": "No SLA policy",
+  "priority.promoteTo": "Increase priority to {priority}",
+  "priority.promotedTo": "Priority increased to {priority}",
+  "priority.alreadyHighest": "Already at the highest priority"
 }

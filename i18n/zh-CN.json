@@ -2191,5 +2191,14 @@
   "widget.replyTeam": "将回复路由至团队",
   "widget.searchArticles": "搜索帮助",
   "widget.showHelpTab": "显示帮助标签页",
-  "widget.urlPatternsHint": "每行一个 URL 或路径。使用 * 匹配任意字符。留空的包含规则将匹配所有页面。"
+  "widget.urlPatternsHint": "每行一个 URL 或路径。使用 * 匹配任意字符。留空的包含规则将匹配所有页面。",
+  "errors.priorityAlreadyHighest": "该工单已是最高优先级。",
+  "errors.priorityNotConfigured": "尚未配置工单优先级。",
+  "validation.notFoundPriority": "优先级不存在",
+  "sla.priorityMappingTitle": "优先级 SLA 映射",
+  "sla.priorityMappingDescription": "当工单设为该优先级时自动应用对应的 SLA 策略。自动化规则仍可覆盖。",
+  "sla.priorityMappingNoPolicy": "不应用 SLA 策略",
+  "priority.promoteTo": "提升优先级至 {priority}",
+  "priority.promotedTo": "优先级已提升至 {priority}",
+  "priority.alreadyHighest": "已是最高优先级"
 }

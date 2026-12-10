@@ -1894,5 +1894,14 @@
   "widget.replyTeam": "هدایت پاسخها به تیم",
   "widget.searchArticles": "جستجوی راهنما",
   "widget.showHelpTab": "نمایش تب Help",
-  "widget.urlPatternsHint": "هر خط شامل یک URL یا مسیر باشد. از * برای مطابقت با هر کاراکتر استفاده کنید. ورودی خالی شامل همه صفحات میشود."
+  "widget.urlPatternsHint": "هر خط شامل یک URL یا مسیر باشد. از * برای مطابقت با هر کاراکتر استفاده کنید. ورودی خالی شامل همه صفحات میشود.",
+  "errors.priorityAlreadyHighest": "این گفتگو در حال حاضر بالاترین اولویت را دارد.",
+  "errors.priorityNotConfigured": "هیچ اولویتی برای گفتگو پیکربندی نشده است.",
+  "validation.notFoundPriority": "اولویت یافت نشد",
+  "sla.priorityMappingTitle": "نگاشت اولویت به SLA",
+  "sla.priorityMappingDescription": "هنگامی که اولویت یک گفتگو روی این مقدار تنظیم شود، خط‌مشی SLA به‌صورت خودکار اعمال می‌شود. قواعد خودکارسازی هنوز می‌توانند آن را بازنویسی کنند.",
+  "sla.priorityMappingNoPolicy": "بدون خط‌مشی SLA",
+  "priority.promoteTo": "افزایش اولویت به {priority}",
+  "priority.promotedTo": "اولویت به {priority} افزایش یافت",
+  "priority.alreadyHighest": "در حال حاضر بالاترین اولویت است"
 }

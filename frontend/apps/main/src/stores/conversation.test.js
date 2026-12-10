@@ -12,6 +12,7 @@ const { api, route } = vi.hoisted(() => ({ route: { value: { params: { uuid: 'co
   getConversationMessage: vi.fn(), getConversationMessages: vi.fn(), getConversationFirstMessage: vi.fn(),
   getAllConversations: vi.fn(), updateAssigneeLastSeen: vi.fn(),
   markConversationAsUnread: vi.fn(), getConversation: vi.fn(), getUsersCompact: vi.fn(),
+  promoteConversationPriority: vi.fn(),
   updateConversationStatus: vi.fn(), updateAssignee: vi.fn(), removeAssignee: vi.fn(),
   getSidebarCounts: vi.fn(), deleteMessage: vi.fn()
 } }))
@@ -1028,5 +1029,30 @@ describe('customer message hydration', () => {
     ])
 
     expect(api.getConversationFirstMessage).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('promotePriority', () => {
+  it('merges the promoted priority into the current conversation', async () => {
+    const store = setup()
+    store.conversation.data.priority = 'Low'
+    store.conversation.data.priority_id = 1
+    const promoted = { priority: 'Medium', priority_id: 2 }
+    api.promoteConversationPriority.mockResolvedValue({ data: { data: promoted } })
+
+    const result = await store.promotePriority()
+
+    expect(api.promoteConversationPriority).toHaveBeenCalledWith('conversation-a')
+    expect(result).toEqual(promoted)
+    expect(store.conversation.data.priority).toBe('Medium')
+    expect(store.conversation.data.priority_id).toBe(2)
+  })
+
+  it('does nothing without an open conversation', async () => {
+    const store = useConversationStore()
+    store.conversation.data = null
+
+    expect(await store.promotePriority()).toBeUndefined()
+    expect(api.promoteConversationPriority).not.toHaveBeenCalled()
   })
 })

@@ -23,7 +23,8 @@ import { useI18n } from 'vue-i18n'
 const PRIORITY_MARKERS = {
   low: { level: 1, class: 'text-muted-foreground' },
   medium: { level: 2, class: 'text-warning-600' },
-  high: { level: 3, class: 'text-destructive' }
+  high: { level: 3, class: 'text-destructive' },
+  urgent: { level: 4, class: 'text-destructive' }
 }
 const UNKNOWN_MARKER = { level: 0, class: 'text-muted-foreground' }
 

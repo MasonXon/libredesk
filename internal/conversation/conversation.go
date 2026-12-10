@@ -202,6 +202,8 @@ type statusStore interface {
 
 type priorityStore interface {
 	Get(int) (pmodels.Priority, error)
+	GetAll() ([]pmodels.Priority, error)
+	GetByName(string) (pmodels.Priority, bool, error)
 }
 
 type teamStore interface {
@@ -1103,12 +1105,23 @@ func (c *Manager) UpdateConversationPriority(uuid string, priorityID int, priori
 		return err
 	}
 
+	var slaPolicyID null.Int
 	if priorityID > 0 {
 		p, err := c.priorityStore.Get(priorityID)
 		if err != nil {
 			return envelope.NewError(envelope.InputError, err.Error(), nil)
 		}
 		priority = p.Name
+		slaPolicyID = p.SLAPolicyID
+	} else {
+		p, found, err := c.priorityStore.GetByName(priority)
+		if err != nil {
+			return err
+		}
+		if found {
+			priority = p.Name
+			slaPolicyID = p.SLAPolicyID
+		}
 	}
 
 	// Return early on a no-op write, else automation rules acting on the priority change event re-trigger themselves.
@@ -1122,8 +1135,20 @@ func (c *Manager) UpdateConversationPriority(uuid string, priorityID int, priori
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
-	conversation, err := c.GetConversation(0, uuid, "")
-	if err == nil {
+	conversation, fetchErr := c.GetConversation(0, uuid, "")
+	if fetchErr != nil {
+		conversation = previousConversation
+	}
+
+	// Apply the priority's mapped SLA policy before automation runs, so explicit
+	// automation actions can still override it.
+	if slaPolicyID.Valid && conversation.SLAPolicyID.Int != slaPolicyID.Int {
+		if err := c.ApplySLA(conversation, slaPolicyID.Int, actor); err != nil {
+			c.lo.Error("error applying mapped SLA policy for priority", "uuid", uuid, "priority", priority, "sla_policy_id", slaPolicyID.Int, "error", err)
+		}
+	}
+
+	if fetchErr == nil {
 		c.automation.EvaluateConversationUpdateRules(conversation, amodels.EventConversationPriorityChange, amodels.PreviousValues(previousConversation), actor)
 	}
 
@@ -1131,8 +1156,46 @@ func (c *Manager) UpdateConversationPriority(uuid string, priorityID int, priori
 	if err := c.RecordPriorityChange(priority, uuid, actor); err != nil {
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	c.BroadcastConversationUpdate(uuid, map[string]any{"priority": priority})
+	update := map[string]any{"priority": priority}
+	if fetchErr == nil {
+		update["priority_id"] = conversation.PriorityID
+	}
+	c.BroadcastConversationUpdate(uuid, update)
 	return nil
+}
+
+// PromoteConversationPriority moves a conversation to the next priority in the
+// configured order and returns the priority it was moved to.
+func (c *Manager) PromoteConversationPriority(uuid string, actor umodels.User) (pmodels.Priority, error) {
+	conversation, err := c.GetConversation(0, uuid, "")
+	if err != nil {
+		return pmodels.Priority{}, err
+	}
+
+	priorities, err := c.priorityStore.GetAll()
+	if err != nil {
+		return pmodels.Priority{}, err
+	}
+	if len(priorities) == 0 {
+		return pmodels.Priority{}, envelope.NewError(envelope.InputError, c.i18n.T("errors.priorityNotConfigured"), nil)
+	}
+
+	current := -1
+	for i, p := range priorities {
+		if strings.EqualFold(p.Name, conversation.Priority.String) {
+			current = i
+			break
+		}
+	}
+	if current == len(priorities)-1 {
+		return pmodels.Priority{}, envelope.NewError(envelope.InputError, c.i18n.T("errors.priorityAlreadyHighest"), nil)
+	}
+
+	next := priorities[current+1]
+	if err := c.UpdateConversationPriority(uuid, next.ID, next.Name, actor); err != nil {
+		return pmodels.Priority{}, err
+	}
+	return next, nil
 }
 
 // UpdateConversationSubject updates the subject of a conversation and broadcasts the change.

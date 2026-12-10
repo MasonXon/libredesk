@@ -2,12 +2,12 @@
   <svg :width="size" :height="size" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
     <template v-if="level">
       <rect
-        v-for="bar in 3"
+        v-for="bar in 4"
         :key="bar"
-        :x="1 + (bar - 1) * 5"
-        :y="14 - bar * 4"
+        :x="1 + (bar - 1) * 4"
+        :y="14 - bar * 3.5"
         width="3"
-        :height="bar * 4"
+        :height="bar * 3.5"
         rx="0.8"
         :class="bar <= level ? 'fill-current' : 'fill-border'"
       />

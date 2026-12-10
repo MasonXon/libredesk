@@ -84,25 +84,43 @@
             </template>
           </SelectTeamCombobox>
 
-          <SelectComboBox
-            v-model="conversationStore.current.priority_id"
-            :items="priorityOptions"
-            :placeholder="t('placeholders.selectPriority')"
-            type="priority"
-            @select="selectPriority"
-          >
-            <template #trigger="{ selected }">
-              <button type="button" :class="KV_ROW_CLASS">
-                <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.priority') }}</span>
-                <span class="flex min-w-0 items-center gap-1 font-semibold">
-                  <span class="truncate">{{
-                    selected?.label ? localizePriority(t, selected.label) : t('globals.terms.none')
-                  }}</span>
-                  <ChevronsUpDown class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                </span>
-              </button>
-            </template>
-          </SelectComboBox>
+          <div class="flex items-center gap-1">
+            <SelectComboBox
+              v-model="conversationStore.current.priority_id"
+              :items="priorityOptions"
+              :placeholder="t('placeholders.selectPriority')"
+              type="priority"
+              @select="selectPriority"
+            >
+              <template #trigger="{ selected }">
+                <button type="button" :class="[KV_ROW_CLASS, 'min-w-0 flex-1']">
+                  <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.priority') }}</span>
+                  <span class="flex min-w-0 items-center gap-1 font-semibold">
+                    <span class="truncate">{{
+                      selected?.label ? localizePriority(t, selected.label) : t('globals.terms.none')
+                    }}</span>
+                    <ChevronsUpDown class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </span>
+                </button>
+              </template>
+            </SelectComboBox>
+            <Tooltip v-if="canUpdatePriority && priorityOptions.length">
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  class="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/60 transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  :class="{ 'cursor-not-allowed opacity-40': !nextPriority || isPromoting }"
+                  :aria-disabled="!nextPriority || isPromoting"
+                  :aria-label="promoteLabel"
+                  @click="promotePriority"
+                >
+                  <Loader2 v-if="isPromoting" class="size-3 animate-spin" aria-hidden="true" />
+                  <ArrowUp v-else class="size-3" :stroke-width="2" aria-hidden="true" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{{ promoteLabel }}</TooltipContent>
+            </Tooltip>
+          </div>
 
           <div class="flex justify-between gap-3 text-[13px]">
             <span class="shrink-0 text-muted-foreground">{{ t('globals.terms.channel') }}</span>
@@ -271,7 +289,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
-import { Search, X, Sparkles, Loader2, Plus, ChevronsUpDown, ChevronDown } from 'lucide-vue-next'
+import { Search, X, Sparkles, Loader2, Plus, ChevronsUpDown, ChevronDown, ArrowUp } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
 import { Input } from '@shared-ui/components/ui/input'
 import {
@@ -526,6 +544,34 @@ const applySuggestedTag = (tag) => {
 }
 
 const priorityOptions = computed(() => conversationStore.priorityOptions)
+const canUpdatePriority = computed(() => userStore.can(perms.CONVERSATIONS_UPDATE_PRIORITY))
+const nextPriority = computed(() => {
+  const options = priorityOptions.value
+  if (!options.length) return null
+  const current = String(conversationStore.current?.priority || '').toLowerCase()
+  const index = options.findIndex(option => String(option.label).toLowerCase() === current)
+  return options[index + 1] || null
+})
+const promoteLabel = computed(() =>
+  nextPriority.value
+    ? t('priority.promoteTo', { priority: localizePriority(t, nextPriority.value.label) })
+    : t('priority.alreadyHighest')
+)
+const isPromoting = ref(false)
+const promotePriority = async () => {
+  if (!nextPriority.value || isPromoting.value) return
+  isPromoting.value = true
+  try {
+    const result = await conversationStore.promotePriority()
+    if (result) {
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        description: t('priority.promotedTo', { priority: localizePriority(t, result.priority) })
+      })
+    }
+  } finally {
+    isPromoting.value = false
+  }
+}
 
 const handleAssignedUserChange = (id) => {
   conversationStore.updateAssignee('user', {

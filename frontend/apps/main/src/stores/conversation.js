@@ -984,6 +984,26 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
+  async function promotePriority () {
+    const uuid = conversation.data?.uuid
+    if (!uuid) return
+    try {
+      const response = await api.promoteConversationPriority(uuid)
+      const result = response?.data?.data
+      if (result && conversation.data?.uuid === uuid) {
+        conversation.data.priority = result.priority
+        conversation.data.priority_id = result.priority_id
+      }
+      return result
+    } catch (error) {
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        variant: 'destructive',
+        description: handleHTTPError(error).message
+      })
+      return null
+    }
+  }
+
   async function updateStatus (uuid, v) {
     if (!uuid) return
     const isCurrent = () => conversation.data?.uuid === uuid
@@ -1504,6 +1524,7 @@ export const useConversationStore = defineStore('conversation', () => {
     updateConversationTags,
     updateAssignee,
     updatePriority,
+    promotePriority,
     updateStatus,
     refreshConversationList,
     resetConversations,

@@ -30,6 +30,11 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/oidc/{id}/login", rateLimit(handleOIDCLogin, "auth"))
 	g.GET("/api/v1/oidc/{id}/finish", rateLimit(sessionLogin(handleOIDCCallback), "auth"))
 
+	// Customer portal sign-in and session. These share the agent session cookie and CSRF cookie.
+	g.GET("/api/v1/portal/session", rateLimit(portalEnabled(handlePortalSession), "portal"))
+	g.POST("/api/v1/portal/login/code", rateLimit(portalEnabled(portalCSRF(handlePortalLoginCode)), "portal_auth"))
+	g.POST("/api/v1/portal/login/verify", rateLimit(portalEnabled(portalCSRF(handlePortalLoginVerify)), "portal_auth"))
+
 	// i18n.
 	g.GET("/api/v1/lang", handleGetAvailableLanguages)
 	g.GET("/api/v1/lang/{lang}", handleGetI18nLang)

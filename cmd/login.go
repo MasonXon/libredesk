@@ -4,6 +4,7 @@ import (
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -57,6 +58,7 @@ func handleLogin(r *fastglue.Request) error {
 		Email:     user.Email.String,
 		FirstName: user.FirstName,
 		LastName:  user.LastName,
+		Type:      user.Type,
 	}, r); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
@@ -71,11 +73,13 @@ func handleLogin(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	app.user.InvalidateAgentCache(user.ID)
+	if user.Type == umodels.UserTypeAgent {
+		app.user.InvalidateAgentCache(user.ID)
 
-	// Insert activity log.
-	if err := app.activityLog.Login(user.ID, user.Email.String, ip); err != nil {
-		app.lo.Error("error creating login activity log", "error", err)
+		// Insert activity log.
+		if err := app.activityLog.Login(user.ID, user.Email.String, ip); err != nil {
+			app.lo.Error("error creating login activity log", "error", err)
+		}
 	}
 
 	return r.SendEnvelope(user)

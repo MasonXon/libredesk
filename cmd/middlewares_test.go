@@ -6,6 +6,7 @@ import (
 
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
@@ -14,6 +15,41 @@ import (
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
+
+func TestAuthenticateUserRejectsContactSession(t *testing.T) {
+	app := newValidatorTestApp(t)
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	var err error
+	app.auth, err = auth_.New(auth_.Config{SessionLifetime: time.Hour}, app.i18n, rd, app.lo, nil /** dialControl **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initializedRequest := func(uri string) *fastglue.Request {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+		ctx.Request.SetRequestURI(uri)
+		return &fastglue.Request{RequestCtx: ctx, Context: app}
+	}
+	login := initializedRequest(testAppBaseURL + "/")
+	if err := app.auth.SaveSession(amodels.User{ID: 9, Type: "contact"}, login); err != nil {
+		t.Fatal(err)
+	}
+	var cookie fasthttp.Cookie
+	cookie.SetKey("libredesk_session")
+	if !login.RequestCtx.Response.Header.Cookie(&cookie) {
+		t.Fatal("missing session cookie")
+	}
+
+	r := initializedRequest(testAppBaseURL + "/api/v1/users/me")
+	r.RequestCtx.Request.Header.SetCookie("libredesk_session", string(cookie.Value()))
+	_, err = authenticateUser(r, app)
+	envErr, ok := err.(envelope.Error)
+	if !ok || envErr.ErrorType != envelope.PermissionError {
+		t.Fatalf("contact session error = %#v, want PermissionError", err)
+	}
+}
 
 func TestAgentAccessRefusedOnHelpCenterDomain(t *testing.T) {
 	db := testutil.NewDB(t, "cmd_middlewares")

@@ -70,7 +70,11 @@ func authenticateUser(r *fastglue.Request, app *App) (models.User, error) {
 		return user, envelope.NewError(envelope.GeneralError, app.i18n.T("auth.invalidOrExpiredSession"), nil)
 	}
 
-	// Get agent user from cache or load it.
+	// Get agent user from cache or load it. Contacts use the same session but must not
+	// reach the agent API surface.
+	if sessUser.Type != models.UserTypeAgent {
+		return user, envelope.NewError(envelope.PermissionError, app.i18n.T("status.deniedPermission"), nil)
+	}
 	user, err = app.user.GetAgentCachedOrLoad(sessUser.ID)
 	if err != nil {
 		return user, err

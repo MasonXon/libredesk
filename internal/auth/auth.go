@@ -337,6 +337,11 @@ func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) error {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
+	// Sessions written before role support carry no type; they all belong to agents.
+	if user.Type == "" {
+		user.Type = models.UserTypeAgent
+	}
+
 	sess, err := a.sess.NewSession(r, r)
 	if err != nil {
 		a.logger.Error("error creating login session", "user_id", user.ID, "error", err)
@@ -359,6 +364,7 @@ func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) error {
 		"email":      user.Email,
 		"first_name": user.FirstName,
 		"last_name":  user.LastName,
+		"type":       user.Type,
 	}); err != nil {
 		a.logger.Error("error setting login session", "user_id", user.ID, "error", err)
 		return err
@@ -446,7 +452,7 @@ func (a *Auth) ValidateSession(r *fastglue.Request) (models.User, error) {
 		return models.User{}, err
 	}
 
-	sessVals, err := sess.GetMulti("id", "email", "first_name", "last_name", "indexed")
+	sessVals, err := sess.GetMulti("id", "email", "first_name", "last_name", "indexed", "type")
 	if err != nil {
 		a.logger.Error("error fetching session variables", "error", err)
 		return models.User{}, err
@@ -457,6 +463,7 @@ func (a *Auth) ValidateSession(r *fastglue.Request) (models.User, error) {
 		email, _     = sess.String(sessVals["email"], nil)
 		firstName, _ = sess.String(sessVals["first_name"], nil)
 		lastName, _  = sess.String(sessVals["last_name"], nil)
+		userType, _  = sess.String(sessVals["type"], nil)
 	)
 
 	if userID > 0 {
@@ -466,11 +473,17 @@ func (a *Auth) ValidateSession(r *fastglue.Request) (models.User, error) {
 		}
 	}
 
+	// Sessions written before role support carry no type; they all belong to agents.
+	if userType == "" {
+		userType = models.UserTypeAgent
+	}
+
 	return models.User{
 		ID:        userID,
 		Email:     null.NewString(email, email != ""),
 		FirstName: firstName,
 		LastName:  lastName,
+		Type:      userType,
 	}, nil
 }
 

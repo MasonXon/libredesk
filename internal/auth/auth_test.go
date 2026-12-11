@@ -12,6 +12,7 @@ import (
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/redis/go-redis/v9"
@@ -207,6 +208,39 @@ func TestRemovedProviderStaysDisabledWhenReloadFails(t *testing.T) {
 	}
 	if _, _, err := a.ExchangeOIDCToken(t.Context(), 1, "code", "" /** code_verifier **/, "" /** nonce **/); err == nil {
 		t.Fatal("removed provider still accepts callbacks")
+	}
+}
+
+func TestSessionValidationPreservesUserType(t *testing.T) {
+	a, _, _ := sessionAuthForTest(t, time.Hour)
+	r := sessionRequest("" /** cookie **/)
+	if err := a.SaveSession(amodels.User{ID: 42, Type: "contact"}, r); err != nil {
+		t.Fatal(err)
+	}
+	var cookie fasthttp.Cookie
+	cookie.SetKey("libredesk_session")
+	if !r.RequestCtx.Response.Header.Cookie(&cookie) {
+		t.Fatal("missing session cookie")
+	}
+	user, err := a.ValidateSession(sessionRequest(string(cookie.Value())))
+	if err != nil || user.ID != 42 || user.Type != "contact" {
+		t.Fatalf("session user=%+v err=%v", user, err)
+	}
+}
+
+func TestLegacySessionWithoutTypeDefaultsToAgent(t *testing.T) {
+	a, _, _ := sessionAuthForTest(t, time.Hour)
+	r := sessionRequest("" /** cookie **/)
+	sess, err := a.sess.NewSession(r, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.SetMulti(map[string]any{"id": 7, "indexed": true}); err != nil {
+		t.Fatal(err)
+	}
+	user, err := a.ValidateSession(sessionRequest(sess.ID()))
+	if err != nil || user.ID != 7 || user.Type != models.UserTypeAgent {
+		t.Fatalf("legacy session user=%+v err=%v", user, err)
 	}
 }
 

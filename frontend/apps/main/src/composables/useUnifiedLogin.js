@@ -1,0 +1,146 @@
+import { ref } from 'vue'
+import { handleHTTPError } from '@shared-ui/utils/http.js'
+import { validateEmail } from '@shared-ui/utils/string'
+
+// Shared state for the one login page: agents and customers sign in with a
+// password, and customers can switch to an emailed code instead.
+export function useUnifiedLogin ({
+  api,
+  router,
+  portalStore,
+  userStore,
+  appSettingsStore,
+  t,
+  te,
+  passwordForm,
+  onFailure
+}) {
+  const loginMode = ref('password')
+  const codeStep = ref('email')
+  const otpForm = ref({ email: '', code: '' })
+  const isLoading = ref(false)
+  const errorMessage = ref('')
+  const infoMessage = ref('')
+
+  const label = (key, fallback) => (te(key) ? t(key) : fallback)
+  const routeReturn = () => router.currentRoute.value.query.next || ''
+
+  const loginFailure = (error) => {
+    errorMessage.value = handleHTTPError(error).message
+    onFailure?.()
+  }
+
+  const finishLogin = async (payload) => {
+    const user = payload?.user || payload
+    await portalStore.fetchSession(true).catch(() => {})
+    if (user?.type === 'contact') {
+      router.push(payload?.redirect_to || '/portal')
+      return
+    }
+    if (user) {
+      userStore.setCurrentUser(user)
+    }
+    // Also fetch general setting as user's logged in.
+    appSettingsStore.fetchSettings('general')
+
+    const nextParam = router.currentRoute.value.query.next
+    if (nextParam) {
+      router.push(nextParam)
+    } else {
+      router.push({ name: 'inboxes' })
+    }
+  }
+
+  const loginWithPassword = async ({ email, password }) => {
+    errorMessage.value = ''
+    infoMessage.value = ''
+    isLoading.value = true
+    try {
+      const response = await api.login({ email, password })
+      await finishLogin(response?.data?.data)
+    } catch (error) {
+      loginFailure(error)
+    } finally {
+      isLoading.value = false
+    }
+  }
+
+  const switchMode = (mode) => {
+    loginMode.value = mode
+    errorMessage.value = ''
+    infoMessage.value = ''
+    if (mode === 'code') {
+      otpForm.value.email = passwordForm.value.email
+      otpForm.value.code = ''
+      codeStep.value = 'email'
+    } else {
+      passwordForm.value.email = otpForm.value.email || passwordForm.value.email
+    }
+  }
+
+  const validateCodeEmail = () => {
+    if (!validateEmail(otpForm.value.email)) {
+      errorMessage.value = t('validation.invalidEmail')
+      onFailure?.()
+      return false
+    }
+    return true
+  }
+
+  const sendCodeAction = async () => {
+    if (isLoading.value || !validateCodeEmail()) return
+    errorMessage.value = ''
+    infoMessage.value = ''
+    isLoading.value = true
+    try {
+      await api.sendPortalCode({ email: otpForm.value.email, return: routeReturn() })
+      codeStep.value = 'code'
+      infoMessage.value = te('portal.codeSentTo')
+        ? t('portal.codeSentTo', { email: otpForm.value.email })
+        : `If ${otpForm.value.email} is reachable, a 6-digit code is on its way.`
+    } catch (error) {
+      loginFailure(error)
+    } finally {
+      isLoading.value = false
+    }
+  }
+
+  const verifyCodeAction = async () => {
+    if (isLoading.value || !validateCodeEmail()) return
+    if (!otpForm.value.code) {
+      errorMessage.value = te('portal.invalidCode')
+        ? t('portal.invalidCode')
+        : 'Enter the code from the email.'
+      return
+    }
+    errorMessage.value = ''
+    infoMessage.value = ''
+    isLoading.value = true
+    try {
+      const response = await api.verifyPortalCode({
+        email: otpForm.value.email,
+        code: otpForm.value.code,
+        return: routeReturn()
+      })
+      await finishLogin(response?.data?.data)
+    } catch (error) {
+      loginFailure(error)
+    } finally {
+      isLoading.value = false
+    }
+  }
+
+  return {
+    loginMode,
+    codeStep,
+    otpForm,
+    isLoading,
+    errorMessage,
+    infoMessage,
+    label,
+    loginWithPassword,
+    switchMode,
+    sendCodeAction,
+    verifyCodeAction
+  }
+}

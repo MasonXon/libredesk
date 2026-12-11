@@ -22,7 +22,11 @@
           <p class="text-sm text-muted-foreground">{{ t('auth.signIn') }}</p>
         </div>
 
-        <form v-if="localLoginEnabled" @submit.prevent="loginAction" class="space-y-3">
+        <form
+          v-if="localLoginEnabled && loginMode === 'password'"
+          @submit.prevent="loginAction"
+          class="space-y-3"
+        >
           <div class="space-y-2">
             <Label for="email" class="text-muted-foreground">{{ t('globals.terms.email') }}</Label>
             <Input
@@ -73,6 +77,14 @@
             >
               {{ t('auth.forgotPassword') }}
             </router-link>
+            <button
+              v-if="portalEnabled"
+              type="button"
+              class="text-sm text-muted-foreground hover:text-foreground transition-colors"
+              @click="switchMode('code')"
+            >
+              {{ label('globals.terms.emailCode', 'Email code') }}
+            </button>
           </div>
 
           <Button class="w-full" :disabled="isLoading" type="submit">
@@ -84,6 +96,73 @@
             </span>
             <span v-else>{{ t('auth.signInButton') }}</span>
           </Button>
+        </form>
+
+        <form
+          v-else-if="loginMode === 'code'"
+          @submit.prevent="codeStep === 'email' ? sendCodeAction() : verifyCodeAction()"
+          class="space-y-3"
+        >
+          <div class="space-y-2">
+            <Label for="portal-email" class="text-muted-foreground">
+              {{ t('globals.terms.email') }}
+            </Label>
+            <Input
+              id="portal-email"
+              type="text"
+              autofocus
+              autocomplete="email"
+              autocapitalize="none"
+              spellcheck="false"
+              v-model.trim="otpForm.email"
+              :disabled="codeStep === 'code'"
+            />
+          </div>
+
+          <div v-if="codeStep === 'code'" class="space-y-2">
+            <Label for="portal-code" class="text-muted-foreground">
+              {{ label('globals.terms.emailCode', 'Email code') }}
+            </Label>
+            <Input
+              id="portal-code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              v-model.trim="otpForm.code"
+            />
+          </div>
+
+          <p v-if="infoMessage" class="text-sm text-muted-foreground">{{ infoMessage }}</p>
+
+          <Button class="w-full" :disabled="isLoading" type="submit">
+            <span v-if="isLoading" class="flex items-center justify-center">
+              <div
+                class="w-5 h-5 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin mr-3"
+              ></div>
+              {{ t('auth.loggingIn') }}
+            </span>
+            <span v-else>{{ t('auth.signInButton') }}</span>
+          </Button>
+
+          <div class="flex items-center justify-between">
+            <button
+              type="button"
+              class="text-sm text-muted-foreground hover:text-foreground transition-colors"
+              @click="switchMode('password')"
+            >
+              {{ label('globals.terms.password', 'Password') }}
+            </button>
+            <button
+              v-if="codeStep === 'code'"
+              type="button"
+              class="text-sm text-muted-foreground hover:text-foreground transition-colors"
+              :disabled="isLoading"
+              @click="sendCodeAction"
+            >
+              {{ label('auth.resendCode', 'Resend code') }}
+            </button>
+          </div>
         </form>
 
         <Error
@@ -138,7 +217,9 @@ import { Card, CardContent } from '@shared-ui/components/ui/card'
 import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
 import { useEmitter } from '@main/composables/useEmitter'
+import { useUnifiedLogin } from '@main/composables/useUnifiedLogin'
 import { useUserStore } from '@main/stores/user'
+import { usePortalStore } from '@main/stores/portal'
 import { useI18n } from 'vue-i18n'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { useAppSettingsStore } from '@main/stores/appSettings'
@@ -147,11 +228,10 @@ import { Eye, EyeOff } from 'lucide-vue-next'
 import { resolveBrandName } from '@shared-ui/utils/brand'
 
 const emitter = useEmitter()
-const { t } = useI18n()
-const errorMessage = ref('')
-const isLoading = ref(false)
+const { t, te } = useI18n()
 const router = useRouter()
 const userStore = useUserStore()
+const portalStore = usePortalStore()
 const shakeCard = ref(false)
 const submitted = ref(false)
 const showPassword = ref(false)
@@ -159,8 +239,36 @@ const loginForm = ref({
   email: '',
   password: ''
 })
-const oidcProviders = ref([])
 const appSettingsStore = useAppSettingsStore()
+const onLoginFailure = () => applyTemporaryClass('login-container', 'animate-shake')
+const {
+  loginMode,
+  codeStep,
+  otpForm,
+  isLoading,
+  errorMessage,
+  infoMessage,
+  label,
+  loginWithPassword,
+  switchMode: switchLoginMode,
+  sendCodeAction,
+  verifyCodeAction
+} = useUnifiedLogin({
+  api,
+  router,
+  portalStore,
+  userStore,
+  appSettingsStore,
+  t,
+  te,
+  passwordForm: loginForm,
+  onFailure: onLoginFailure
+})
+const switchMode = (mode) => {
+  submitted.value = false
+  switchLoginMode(mode)
+}
+const oidcProviders = ref([])
 const brandName = computed(() => resolveBrandName(appSettingsStore.public_config))
 // The login title shows the site name so it stays distinct from the logo,
 // which usually already carries the brand name.
@@ -252,37 +360,10 @@ const validateForm = () => {
 const loginAction = () => {
   submitted.value = true
   if (!validateForm()) return
-
-  errorMessage.value = ''
-  isLoading.value = true
-
-  api
-    .login({
-      email: loginForm.value.email,
-      password: loginForm.value.password
-    })
-    .then((resp) => {
-      if (resp?.data?.data) {
-        userStore.setCurrentUser(resp.data.data)
-      }
-      // Also fetch general setting as user's logged in.
-      appSettingsStore.fetchSettings('general')
-
-      // Redirect to the 'next' parameter if it exists
-      const nextParam = router.currentRoute.value.query.next
-      if (nextParam) {
-        router.push(nextParam)
-      } else {
-        router.push({ name: 'inboxes' })
-      }
-    })
-    .catch((error) => {
-      errorMessage.value = handleHTTPError(error).message
-      applyTemporaryClass('login-container', 'animate-shake')
-    })
-    .finally(() => {
-      isLoading.value = false
-    })
+  loginWithPassword({
+    email: loginForm.value.email,
+    password: loginForm.value.password
+  })
 }
 
 const enabledOIDCProviders = computed(() => {
@@ -291,6 +372,10 @@ const enabledOIDCProviders = computed(() => {
 
 const localLoginEnabled = computed(
   () => appSettingsStore.public_config?.['auth.local_login_enabled'] !== false
+)
+
+const portalEnabled = computed(
+  () => appSettingsStore.public_config?.['app.customer_portal_enabled'] === true
 )
 
 const emailHasError = computed(() => {

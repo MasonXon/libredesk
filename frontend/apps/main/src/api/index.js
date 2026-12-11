@@ -34,7 +34,11 @@ http.interceptors.request.use((request) => {
     request.headers['X-CSRFTOKEN'] = token
   }
 
-  if ((request.method === 'post' || request.method === 'put') && !request.headers['Content-Type']) {
+  if (
+    (request.method === 'post' || request.method === 'put') &&
+    !request.headers['Content-Type'] &&
+    !(request.data instanceof FormData)
+  ) {
     request.headers['Content-Type'] = 'application/json'
   }
 
@@ -181,6 +185,28 @@ const login = (data) =>
     }
   })
 const logout = () => http.post(`/api/v1/auth/logout`)
+const getPortalSession = () => http.get(`/api/v1/portal/session`)
+const sendPortalCode = (data) =>
+  http.post(`/api/v1/portal/login/code`, data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const verifyPortalCode = (data) =>
+  http.post(`/api/v1/portal/login/verify`, data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const getPortalConfig = () => http.get(`/api/v1/portal/config`)
+const getPortalTickets = (params) => http.get(`/api/v1/portal/tickets`, { params })
+const getPortalTicket = (number, params) =>
+  http.get(`/api/v1/portal/tickets/${number}`, { params })
+const createPortalTicket = (data) => http.post(`/api/v1/portal/tickets`, data)
+const replyPortalTicket = (number, data) =>
+  http.post(`/api/v1/portal/tickets/${number}/reply`, data)
+const markPortalTicketRead = (number) => http.post(`/api/v1/portal/tickets/${number}/read`)
+const getPortalTicketForm = (id) => http.get(`/api/v1/portal/forms/${id}`)
 const getAutomationRules = (type) =>
   http.get(`/api/v1/automations/rules`, {
     params: { type: type }
@@ -754,6 +780,16 @@ export default {
   getCampaignStats,
   login,
   logout,
+  getPortalSession,
+  sendPortalCode,
+  verifyPortalCode,
+  getPortalConfig,
+  getPortalTickets,
+  getPortalTicket,
+  createPortalTicket,
+  replyPortalTicket,
+  markPortalTicketRead,
+  getPortalTicketForm,
   deleteUser,
   importAgents,
   getAgentImportStatus,

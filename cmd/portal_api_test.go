@@ -1,0 +1,519 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	authpkg "github.com/abhinavxd/libredesk/internal/auth"
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	"github.com/abhinavxd/libredesk/internal/conversation"
+	"github.com/abhinavxd/libredesk/internal/media"
+	"github.com/abhinavxd/libredesk/internal/setting"
+	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/user"
+	"github.com/abhinavxd/libredesk/internal/ws"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/jmoiron/sqlx"
+	"github.com/knadh/koanf/v2"
+	"github.com/knadh/stuffbin"
+	"github.com/redis/go-redis/v9"
+	"github.com/valyala/fasthttp"
+	"github.com/zerodha/fastglue"
+	"github.com/zerodha/logf"
+)
+
+type portalAPIFixture struct {
+	app *App
+	db  *sqlx.DB
+	mr  *miniredis.Miniredis
+}
+
+func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
+	t.Helper()
+	db := testutil.NewDB(t, dbName)
+	lo := logf.New(logf.Opts{Writer: io.Discard})
+	lcl := testutil.NewI18n(t)
+	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n")
+	if err != nil {
+		t.Fatalf("creating test filesystem: %v", err)
+	}
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour}, lcl, rd, &lo, nil /** dialControl **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediaMgr, err := media.New(media.Opts{Store: portalAPIMediaStore{}, Lo: &lo, DB: db, I18n: lcl, RootURL: func() string { return testAppBaseURL }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversations, err := conversation.New(
+		ws.NewHub(&lo, nil), lcl, nil /** slaStore **/, nil /** statusStore **/, nil, /** priorityStore **/
+		nil /** inboxStore **/, nil /** userStore **/, nil /** teamStore **/, mediaMgr, nil, /** settingsStore **/
+		nil /** csatStore **/, nil /** automation **/, nil /** template **/, nil, /** webhook **/
+		nil /** dispatcher **/, conversation.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := setting.New(setting.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{auth: auth, user: users, conversation: conversations, setting: settings, redis: rd, i18n: lcl, lo: &lo, fs: fs}
+	app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL})
+
+	original := ko
+	t.Cleanup(func() { ko = original })
+	ko = koanf.New(".")
+	if err := ko.Set("app.lang", "en-US"); err != nil {
+		t.Fatal(err)
+	}
+	return portalAPIFixture{app: app, db: db, mr: mr}
+}
+
+func (f portalAPIFixture) newUser(t *testing.T, typ, email string, enabled bool, password string) int {
+	t.Helper()
+	var id int
+	err := f.db.Get(&id,
+		`INSERT INTO users (type, email, first_name, last_name, enabled, "password")
+		 VALUES ($1, $2, 'Test', '', $3, NULLIF($4, '')) RETURNING id`,
+		typ, email, enabled, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (f portalAPIFixture) request(method, uri, body string, cookies map[string]string, csrf string) *fastglue.Request {
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+	ctx.Request.Header.SetMethod(method)
+	ctx.Request.SetRequestURI(uri)
+	if body != "" {
+		ctx.Request.Header.SetContentType("application/json")
+		ctx.Request.SetBodyString(body)
+	}
+	for name, value := range cookies {
+		ctx.Request.Header.SetCookie(name, value)
+	}
+	if csrf != "" {
+		ctx.Request.Header.SetCookie("csrf_token", csrf)
+		ctx.Request.Header.Set("X-CSRFTOKEN", csrf)
+	}
+	return &fastglue.Request{RequestCtx: ctx, Context: f.app}
+}
+
+func portalAPIHandler(h fastglue.FastRequestHandler) fastglue.FastRequestHandler {
+	return portalEnabled(portalCSRF(h))
+}
+
+func requireStatus(t *testing.T, r *fastglue.Request, want int) {
+	t.Helper()
+	if got := r.RequestCtx.Response.StatusCode(); got != want {
+		t.Fatalf("status = %d, want %d; body=%s", got, want, r.RequestCtx.Response.Body())
+	}
+}
+
+func responseCookie(t *testing.T, r *fastglue.Request, key string) string {
+	t.Helper()
+	var cookie fasthttp.Cookie
+	cookie.SetKey(key)
+	if !r.RequestCtx.Response.Header.Cookie(&cookie) {
+		t.Fatalf("missing %s cookie", key)
+	}
+	return string(cookie.Value())
+}
+
+func TestPortalAPILoginVerifyCreatesSharedSession(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_verify")
+	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
+	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+"jane@example.com", `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify",
+		`{"email":" Jane@Example.com ","code":"123456"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginVerify)(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+
+	var body struct {
+		Data struct {
+			User       portalJSONUser `json:"user"`
+			RedirectTo string         `json:"redirect_to"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Data.User.ID != contactID || body.Data.User.Type != "contact" || body.Data.RedirectTo != "/portal" {
+		t.Fatalf("unexpected response: %+v", body.Data)
+	}
+
+	sessionCookie := responseCookie(t, r, "libredesk_session")
+	user, err := f.app.auth.ValidateSession(f.request("GET", testAppBaseURL+"/", "", map[string]string{"libredesk_session": sessionCookie}, ""))
+	if err != nil || user.ID != contactID || user.Type != "contact" {
+		t.Fatalf("shared session user=%+v err=%v", user, err)
+	}
+}
+
+func TestPortalAPILoginVerifyRejectsAgentEmail(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_agent")
+	f.newUser(t, "agent", "agent@example.com", true, "")
+	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+"agent@example.com", `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify", `{"email":"agent@example.com","code":"123456"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginVerify)(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusForbidden)
+	if len(r.RequestCtx.Response.Header.Peek("Set-Cookie")) > 0 {
+		t.Fatalf("agent email received a session cookie: %s", r.RequestCtx.Response.Header.Peek("Set-Cookie"))
+	}
+}
+
+func TestPortalAPILoginVerifyRejectsDisabledContact(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_disabled")
+	f.newUser(t, "contact", "disabled@example.com", false, "")
+	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+"disabled@example.com", `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify", `{"email":"disabled@example.com","code":"123456"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginVerify)(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusForbidden)
+}
+
+func TestPortalAPILoginVerifyAttemptLimit(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_attempts")
+	f.newUser(t, "contact", "jane@example.com", true, "")
+	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+"jane@example.com", `{"code":"123456","attempts":2}`, portalOTPTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	wrong := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify", `{"email":"jane@example.com","code":"000000"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginVerify)(wrong); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, wrong, fasthttp.StatusBadRequest)
+
+	// The third wrong guess exhausts the code, so the correct one no longer works.
+	right := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify", `{"email":"jane@example.com","code":"123456"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginVerify)(right); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, right, fasthttp.StatusBadRequest)
+}
+
+func TestPortalAPILoginVerifyRequiresCSRF(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_csrf")
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify", `{"email":"jane@example.com","code":"123456"}`, nil, "")
+	if err := portalAPIHandler(handlePortalLoginVerify)(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusForbidden)
+}
+
+func TestPortalAPILoginCodeRejectsInvalidEmail(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_email")
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/code", `{"email":"not-an-email"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginCode)(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusBadRequest)
+}
+
+func TestPortalAPILoginCodeHonorsSendCapAndResendThrottle(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_sends")
+
+	if err := f.app.redis.Set(t.Context(), portalOTPSendsPrefix+"capped@example.com", 3, portalOTPSendsTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+	capped := f.request("POST", testAppBaseURL+"/api/v1/portal/login/code", `{"email":"capped@example.com"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginCode)(capped); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, capped, fasthttp.StatusTooManyRequests)
+
+	// A held resend reservation answers success without sending anything new.
+	if err := f.app.redis.Set(t.Context(), portalOTPResendPrefix+"throttled@example.com", "held", portalOTPResendTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+	throttled := f.request("POST", testAppBaseURL+"/api/v1/portal/login/code", `{"email":"throttled@example.com"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginCode)(throttled); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, throttled, fasthttp.StatusOK)
+}
+
+func TestPortalAPISessionReportsRole(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_session")
+	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
+	agentID := f.newUser(t, "agent", "agent@example.com", true, "")
+
+	anonymous := f.request("GET", testAppBaseURL+"/api/v1/portal/session", "", nil, "")
+	if err := portalEnabled(handlePortalSession)(anonymous); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, anonymous, fasthttp.StatusOK)
+	if !jsonHasField(t, anonymous, "authenticated", false) {
+		t.Fatalf("anonymous session reported as authenticated: %s", anonymous.RequestCtx.Response.Body())
+	}
+
+	save := func(id int, typ string) string {
+		t.Helper()
+		r := f.request("GET", testAppBaseURL+"/", "", nil, "")
+		if err := f.app.auth.SaveSession(amodels.User{ID: id, Type: typ}, r); err != nil {
+			t.Fatal(err)
+		}
+		return responseCookie(t, r, "libredesk_session")
+	}
+
+	check := func(cookie, wantType string, wantID int) {
+		t.Helper()
+		r := f.request("GET", testAppBaseURL+"/api/v1/portal/session", "", map[string]string{"libredesk_session": cookie}, "")
+		if err := portalEnabled(handlePortalSession)(r); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, fasthttp.StatusOK)
+		var body struct {
+			Data struct {
+				Authenticated bool           `json:"authenticated"`
+				User          portalJSONUser `json:"user"`
+				RedirectTo    string         `json:"redirect_to"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if !body.Data.Authenticated || body.Data.User.ID != wantID || body.Data.User.Type != wantType {
+			t.Fatalf("session = %+v, want type %s id %d", body.Data, wantType, wantID)
+		}
+	}
+	check(save(contactID, "contact"), "contact", contactID)
+	check(save(agentID, "agent"), "agent", agentID)
+}
+
+func (f portalAPIFixture) session(t *testing.T, id int, typ string) string {
+	t.Helper()
+	r := f.request("GET", testAppBaseURL+"/", "", nil, "")
+	if err := f.app.auth.SaveSession(amodels.User{ID: id, Type: typ}, r); err != nil {
+		t.Fatal(err)
+	}
+	return responseCookie(t, r, "libredesk_session")
+}
+
+func (f portalAPIFixture) conversation(t *testing.T, contactID int, subject string) (int, string, string) {
+	t.Helper()
+	inboxID := 0
+	if err := f.db.Get(&inboxID, `SELECT id FROM inboxes WHERE channel = 'email' LIMIT 1`); err != nil {
+		if _, insertErr := f.db.Exec(`INSERT INTO inboxes (name, channel) VALUES ('Support', 'email')`); insertErr != nil {
+			t.Fatal(insertErr)
+		}
+		if err := f.db.Get(&inboxID, `SELECT id FROM inboxes WHERE channel = 'email' LIMIT 1`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var (
+		id   int
+		uuid string
+		ref  string
+	)
+	if err := f.db.QueryRow(`INSERT INTO conversations (contact_id, inbox_id, subject, status_id)
+		VALUES ($1, $2, $3, (SELECT id FROM conversation_statuses LIMIT 1)) RETURNING id, uuid, reference_number`,
+		contactID, inboxID, subject).Scan(&id, &uuid, &ref); err != nil {
+		t.Fatal(err)
+	}
+	return id, uuid, ref
+}
+
+func (f portalAPIFixture) message(t *testing.T, conversationID, senderID int, senderType, typ, content string, private bool, meta string) {
+	t.Helper()
+	if meta == "" {
+		meta = "{}"
+	}
+	if _, err := f.db.Exec(`INSERT INTO conversation_messages
+		(conversation_id, sender_id, sender_type, type, status, private, content, text_content, content_type, meta, created_at)
+		VALUES ($1, $2, $3, $4, 'sent', $5, $6, $6, 'text', $7, NOW())`,
+		conversationID, senderID, senderType, typ, private, content, meta); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPortalSPARoutes(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_spa_routes")
+	dir := t.TempDir()
+	index := []byte(`<!doctype html><html><body><div id="app"></div></body></html>`)
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), index, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := stuffbin.NewLocalFS("/", dir+":frontend/dist/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.fs = fs
+
+	for _, uri := range []string{
+		"/portal",
+		"/portal/login",
+		"/portal/verify",
+		"/portal/tickets",
+		"/portal/tickets/new",
+		"/portal/tickets/123",
+	} {
+		t.Run(uri, func(t *testing.T) {
+			r := f.request("GET", testAppBaseURL+uri, "", nil, "")
+			if err := portalEnabled(serveIndexPage)(r); err != nil {
+				t.Fatal(err)
+			}
+			requireStatus(t, r, fasthttp.StatusOK)
+			if got := string(r.RequestCtx.Response.Header.ContentType()); !strings.HasPrefix(got, "text/html") {
+				t.Fatalf("content type = %q, want text/html", got)
+			}
+			body := string(r.RequestCtx.Response.Body())
+			if !strings.Contains(body, `id="app"`) {
+				t.Fatalf("portal route did not serve the SPA shell: %s", body)
+			}
+			if strings.Contains(body, "pt-auth-card") {
+				t.Fatalf("portal route still renders the legacy template: %s", body)
+			}
+		})
+	}
+}
+
+func TestPortalDataAPIRequiresContactSession(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_data_auth")
+	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
+	agentID := f.newUser(t, "agent", "agent@example.com", true, "")
+
+	call := func(cookie string) *fastglue.Request {
+		r := f.request("GET", testAppBaseURL+"/api/v1/portal/tickets", "", nil, "")
+		if cookie != "" {
+			r.RequestCtx.Request.Header.SetCookie("libredesk_session", cookie)
+		}
+		if err := portalEnabled(portalContactAuth(handlePortalDataTickets))(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	requireStatus(t, call(""), fasthttp.StatusUnauthorized)
+	requireStatus(t, call(f.session(t, agentID, "agent")), fasthttp.StatusForbidden)
+	requireStatus(t, call(f.session(t, contactID, "contact")), fasthttp.StatusOK)
+}
+
+func TestPortalDataAPIScopesTicketsToContact(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_data_scope")
+	contactA := f.newUser(t, "contact", "a@example.com", true, "")
+	contactB := f.newUser(t, "contact", "b@example.com", true, "")
+	f.conversation(t, contactA, "Mine")
+	_, _, otherRef := f.conversation(t, contactB, "Theirs")
+
+	list := f.request("GET", testAppBaseURL+"/api/v1/portal/tickets", "", map[string]string{"libredesk_session": f.session(t, contactA, "contact")}, "")
+	if err := portalEnabled(portalContactAuth(handlePortalDataTickets))(list); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, list, fasthttp.StatusOK)
+	var body struct {
+		Data struct {
+			Tickets []portalTicketDTO `json:"tickets"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(list.RequestCtx.Response.Body(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Data.Tickets) != 1 || body.Data.Tickets[0].Subject != "Mine" {
+		t.Fatalf("tickets = %+v, want only the caller's ticket", body.Data.Tickets)
+	}
+
+	detail := f.request("GET", testAppBaseURL+"/api/v1/portal/tickets/"+otherRef, "", map[string]string{"libredesk_session": f.session(t, contactA, "contact")}, "")
+	detail.RequestCtx.SetUserValue("number", otherRef)
+	if err := portalEnabled(portalContactAuth(handlePortalDataTicket))(detail); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, detail, fasthttp.StatusNotFound)
+}
+
+func TestPortalDataAPIHidesPrivateAndContinuityMessages(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_data_messages")
+	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
+	agentID := f.newUser(t, "agent", "agent@example.com", true, "")
+	conversationID, _, ref := f.conversation(t, contactID, "Help")
+	f.message(t, conversationID, contactID, "contact", "incoming", "hello", false, "")
+	f.message(t, conversationID, agentID, "agent", "outgoing", "visible reply", false, "")
+	f.message(t, conversationID, agentID, "agent", "outgoing", "private secret", true, "")
+	f.message(t, conversationID, agentID, "agent", "outgoing", "email copy", false, `{"continuity_email":true}`)
+
+	r := f.request("GET", testAppBaseURL+"/api/v1/portal/tickets/"+ref, "", map[string]string{"libredesk_session": f.session(t, contactID, "contact")}, "")
+	r.RequestCtx.SetUserValue("number", ref)
+	if err := portalEnabled(portalContactAuth(handlePortalDataTicket))(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+	raw := string(r.RequestCtx.Response.Body())
+	for _, hidden := range []string{"private secret", "email copy"} {
+		if strings.Contains(raw, hidden) {
+			t.Fatalf("response leaked %q: %s", hidden, raw)
+		}
+	}
+	for _, visible := range []string{"hello", "visible reply"} {
+		if !strings.Contains(raw, visible) {
+			t.Fatalf("response missing %q: %s", visible, raw)
+		}
+	}
+}
+
+func TestPortalDataAPIMutationsRequireCSRF(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_data_csrf")
+	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
+	_, _, ref := f.conversation(t, contactID, "Help")
+	cookie := f.session(t, contactID, "contact")
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/tickets/"+ref+"/reply", "message=hi", map[string]string{"libredesk_session": cookie}, "")
+	r.RequestCtx.SetUserValue("number", ref)
+	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalDataReply)))(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusForbidden)
+}
+
+type portalAPIMediaStore struct{}
+
+func (portalAPIMediaStore) Put(name, contentType string, content io.ReadSeeker) (string, error) {
+	return name, nil
+}
+func (portalAPIMediaStore) Delete(name string) error { return nil }
+func (portalAPIMediaStore) GetURL(name, disposition, fileName string) string {
+	return testAppBaseURL + "/uploads/" + name
+}
+func (portalAPIMediaStore) GetBlob(name string) ([]byte, error) { return nil, nil }
+func (portalAPIMediaStore) Name() string                        { return "test" }
+func (portalAPIMediaStore) SignedURLValidator() func(name, sig string, exp int64) bool {
+	return nil
+}
+
+func jsonHasField(t *testing.T, r *fastglue.Request, field string, want any) bool {
+	t.Helper()
+	var body struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+		t.Fatalf("decoding response: %v", err)
+	}
+	return body.Data[field] == want
+}

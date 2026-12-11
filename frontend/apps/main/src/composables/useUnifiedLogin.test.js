@@ -1,0 +1,142 @@
+import { describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
+import { useUnifiedLogin } from './useUnifiedLogin'
+
+vi.mock('@shared-ui/utils/http.js', () => ({
+  handleHTTPError: (error) => ({ message: error.message })
+}))
+
+const i18n = {
+  t: (key, values) => (values ? `${key}:${values.email || ''}` : key),
+  te: () => false
+}
+
+function makeLogin ({ query = {}, api = {} } = {}) {
+  const router = {
+    currentRoute: { value: { query } },
+    push: vi.fn()
+  }
+  const portalStore = { fetchSession: vi.fn().mockResolvedValue(true) }
+  const userStore = { setCurrentUser: vi.fn() }
+  const appSettingsStore = { fetchSettings: vi.fn() }
+  const passwordForm = ref({ email: '', password: '' })
+  const login = useUnifiedLogin({
+    api,
+    router,
+    portalStore,
+    userStore,
+    appSettingsStore,
+    t: i18n.t,
+    te: i18n.te,
+    passwordForm,
+    onFailure: vi.fn()
+  })
+  return { login, router, portalStore, userStore, appSettingsStore, passwordForm }
+}
+
+describe('useUnifiedLogin', () => {
+  it('defaults to password login', () => {
+    const { login } = makeLogin()
+    expect(login.loginMode.value).toBe('password')
+  })
+
+  it('sends a customer with a password to the portal', async () => {
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: { data: { id: 7, type: 'contact', email: 'jane@example.com' } }
+      })
+    }
+    const { login, router, userStore } = makeLogin({ api })
+
+    await login.loginWithPassword({ email: 'jane@example.com', password: 'secret' })
+
+    expect(api.login).toHaveBeenCalledWith({ email: 'jane@example.com', password: 'secret' })
+    expect(userStore.setCurrentUser).not.toHaveBeenCalled()
+    expect(router.push).toHaveBeenCalledWith('/portal')
+  })
+
+  it('returns a customer to the portal deep link in next', async () => {
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: { data: { id: 7, type: 'contact', email: 'jane@example.com' } }
+      })
+    }
+    const { login, router } = makeLogin({ api, query: { next: '/portal/tickets/123' } })
+
+    await login.loginWithPassword({ email: 'jane@example.com', password: 'secret' })
+
+    expect(router.push).toHaveBeenCalledWith('/portal/tickets/123')
+  })
+
+  it('ignores non-portal next targets for customers', async () => {
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: { data: { id: 7, type: 'contact', email: 'jane@example.com' } }
+      })
+    }
+    const { login, router } = makeLogin({ api, query: { next: '/admin/general' } })
+
+    await login.loginWithPassword({ email: 'jane@example.com', password: 'secret' })
+
+    expect(router.push).toHaveBeenCalledWith('/portal')
+  })
+
+  it('sends an agent to the inbox and honours next', async () => {
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: { data: { id: 1, type: 'agent', email: 'agent@example.com' } }
+      })
+    }
+    const { login, router, userStore, appSettingsStore } = makeLogin({
+      api,
+      query: { next: '/inboxes/all' }
+    })
+
+    await login.loginWithPassword({ email: 'agent@example.com', password: 'secret' })
+
+    expect(userStore.setCurrentUser).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
+    expect(appSettingsStore.fetchSettings).toHaveBeenCalledWith('general')
+    expect(router.push).toHaveBeenCalledWith('/inboxes/all')
+  })
+
+  it('switches to the code flow and verifies a contact session', async () => {
+    const api = {
+      sendPortalCode: vi.fn().mockResolvedValue({}),
+      verifyPortalCode: vi.fn().mockResolvedValue({
+        data: { data: { user: { id: 9, type: 'contact' }, redirect_to: '/portal/tickets' } }
+      })
+    }
+    const { login, router, passwordForm } = makeLogin({ api })
+    passwordForm.value.email = 'jane@example.com'
+
+    login.switchMode('code')
+    expect(login.loginMode.value).toBe('code')
+    expect(login.otpForm.value.email).toBe('jane@example.com')
+
+    await login.sendCodeAction()
+    expect(api.sendPortalCode).toHaveBeenCalledWith({
+      email: 'jane@example.com',
+      return: ''
+    })
+    expect(login.codeStep.value).toBe('code')
+    expect(login.infoMessage.value).toContain('jane@example.com')
+
+    login.otpForm.value.code = '123456'
+    await login.verifyCodeAction()
+    expect(api.verifyPortalCode).toHaveBeenCalledWith({
+      email: 'jane@example.com',
+      code: '123456',
+      return: ''
+    })
+    expect(router.push).toHaveBeenCalledWith('/portal/tickets')
+  })
+
+  it('reports login failures', async () => {
+    const api = { login: vi.fn().mockRejectedValue(new Error('invalid credentials')) }
+    const { login } = makeLogin({ api })
+
+    await login.loginWithPassword({ email: 'jane@example.com', password: 'wrong' })
+
+    expect(login.errorMessage.value).toBe('invalid credentials')
+  })
+})

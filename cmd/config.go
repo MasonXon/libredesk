@@ -29,12 +29,13 @@ func handleGetConfig(r *fastglue.Request) error {
 
 	// Filter to only include public fields needed for initial app load
 	publicSettings := map[string]any{
-		"app.lang":         settings["app.lang"],
-		"app.favicon_url":  settings["app.favicon_url"],
-		"app.logo_url":     settings["app.logo_url"],
-		"app.site_name":    settings["app.site_name"],
-		"app.brand_name":   settings["app.brand_name"],
-		"app.login_footer": app.consts.Load().(*constants).LoginFooterHTML(),
+		"app.lang":                    settings["app.lang"],
+		"app.favicon_url":             settings["app.favicon_url"],
+		"app.logo_url":                settings["app.logo_url"],
+		"app.site_name":               settings["app.site_name"],
+		"app.brand_name":              settings["app.brand_name"],
+		"app.login_footer":            app.consts.Load().(*constants).LoginFooterHTML(),
+		"app.customer_portal_enabled": app.consts.Load().(*constants).PortalEnabled,
 	}
 
 	// Get all OIDC providers
@@ -48,14 +49,15 @@ func handleGetConfig(r *fastglue.Request) error {
 	for _, provider := range oidcProviders {
 		if provider.Enabled {
 			providerMap := map[string]any{
-				"id":           provider.ID,
-				"name":         provider.Name,
-				"provider":     provider.Provider,
-				"provider_url": provider.ProviderURL,
-				"client_id":    provider.ClientID,
-				"logo_url":     provider.LogoURL,
-				"enabled":      provider.Enabled,
-				"redirect_uri": provider.RedirectURI,
+				"id":                 provider.ID,
+				"name":               provider.Name,
+				"provider":           provider.Provider,
+				"provider_url":       provider.ProviderURL,
+				"client_id":          provider.ClientID,
+				"logo_url":           provider.LogoURL,
+				"enabled":            provider.Enabled,
+				"enabled_for_portal": provider.EnabledForPortal,
+				"redirect_uri":       provider.RedirectURI,
 			}
 			enabledProviders = append(enabledProviders, providerMap)
 		}

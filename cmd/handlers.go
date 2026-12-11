@@ -26,9 +26,23 @@ const (
 func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	// Authentication.
 	g.POST("/api/v1/auth/login", rateLimit(sessionLogin(handleLogin), "auth"))
-	g.POST("/api/v1/auth/logout", auth(handleLogout))
+	g.POST("/api/v1/auth/logout", sharedSessionAuth(handleLogout))
 	g.GET("/api/v1/oidc/{id}/login", rateLimit(handleOIDCLogin, "auth"))
 	g.GET("/api/v1/oidc/{id}/finish", rateLimit(sessionLogin(handleOIDCCallback), "auth"))
+
+	// Customer portal sign-in and session. These share the agent session cookie and CSRF cookie.
+	g.GET("/api/v1/portal/session", rateLimit(portalEnabled(handlePortalSession), "portal"))
+	g.POST("/api/v1/portal/login/code", rateLimit(portalEnabled(portalCSRF(handlePortalLoginCode)), "portal_auth"))
+	g.POST("/api/v1/portal/login/verify", rateLimit(portalEnabled(portalCSRF(handlePortalLoginVerify)), "portal_auth"))
+
+	// Customer portal data. Every route here is contact-only and scoped to the signed-in contact.
+	g.GET("/api/v1/portal/config", rateLimit(portalEnabled(handlePortalDataConfig), "portal"))
+	g.GET("/api/v1/portal/forms/{id}", rateLimit(portalEnabled(portalContactAuth(handlePortalDataForm)), "portal"))
+	g.GET("/api/v1/portal/tickets", rateLimit(portalEnabled(portalContactAuth(handlePortalDataTickets)), "portal"))
+	g.POST("/api/v1/portal/tickets", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataCreateTicket))), "portal"))
+	g.GET("/api/v1/portal/tickets/{number}", rateLimit(portalEnabled(portalContactAuth(handlePortalDataTicket)), "portal"))
+	g.POST("/api/v1/portal/tickets/{number}/reply", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataReply))), "portal"))
+	g.POST("/api/v1/portal/tickets/{number}/read", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataRead))), "portal"))
 
 	// i18n.
 	g.GET("/api/v1/lang", handleGetAvailableLanguages)
@@ -490,20 +504,16 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	getAndHead("/hc/{slug}/{locale}/collections/{collection_slug}", rateLimit(cachedHCPage(handleShowHelpCenterCollection), "public"))
 	getAndHead("/hc/{slug}/{locale}/articles/{article_slug}", rateLimit(countArticleView(cachedHCPage(handleShowHelpCenterArticle)), "public"))
 
-	// Customer portal.
-	getAndHead("/portal", rateLimit(portalPage(handlePortalTickets), "portal"))
-	getAndHead("/portal/login", rateLimit(portalGuestPage(handlePortalLoginPage), "portal"))
-	g.POST("/portal/login", rateLimit(portalGuestPage(handlePortalSendCode), "portal_auth"))
-	g.GET("/portal/verify", rateLimit(portalGuestPage(handlePortalVerifyPage), "portal"))
-	g.POST("/portal/verify", rateLimit(portalGuestPage(handlePortalVerifyCode), "portal_auth"))
-	g.POST("/portal/logout", rateLimit(portalPage(handlePortalLogout), "portal"))
-	g.GET("/portal/locale", rateLimit(handlePortalSetLocale, "portal"))
+	// Customer portal. The pages are SPA deep links; data and mutations live under /api/v1/portal.
+	getAndHead("/portal", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/login", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/verify", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/tickets", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/tickets/new", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/tickets/{number}", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	g.POST("/portal/logout", rateLimit(portalLogoutAuth(handlePortalLogout), "portal"))
 	g.GET("/portal/oidc/{id}/login", rateLimit(handlePortalOIDCLogin, "portal_auth"))
 	g.GET("/portal/widget-session", rateLimit(handlePortalWidgetSession, "portal"))
-	getAndHead("/portal/tickets/new", rateLimit(portalPage(handlePortalNewTicket), "portal"))
-	g.POST("/portal/tickets", rateLimit(portalPage(handlePortalCreateTicket), "portal"))
-	getAndHead("/portal/tickets/{number}", rateLimit(portalPage(handlePortalTicketView), "portal"))
-	g.POST("/portal/tickets/{number}/reply", rateLimit(portalPage(handlePortalTicketReply), "portal"))
 
 	g.GET("/csat/{uuid}", rateLimit(handleShowCSAT, "public"))
 	g.GET("/csat/{uuid}/widget", rateLimit(handleShowCSATWidget, "public"))

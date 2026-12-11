@@ -78,6 +78,33 @@ func TestHelpCenterCustomCodeAllowedHosts(t *testing.T) {
 	}
 }
 
+func TestHelpCenterPortalPathsRespectCustomDomain(t *testing.T) {
+	app := newValidatorTestApp(t)
+	app.consts.Store(&constants{AppBaseURL: testAppBaseURL, PortalEnabled: true, PortalHelpCenterID: 1})
+	r := request(testAppBaseURL+"/hc/docs/en", "" /** ifNoneMatch **/)
+
+	data := helpCenterTemplateData(app, r, hcmodels.HelpCenter{ID: 1, Slug: "docs"}, "en")
+	if got := data["PortalPath"]; got != testAppBaseURL+"/portal" {
+		t.Fatalf("app host portal path = %v", got)
+	}
+	if got := data["WidgetSessionPath"]; got != "" {
+		t.Fatalf("app host widget session path = %v", got)
+	}
+
+	data = helpCenterTemplateData(app, r, hcmodels.HelpCenter{
+		ID: 1, Slug: "docs", CustomDomain: "https://help.example.com",
+	}, "en")
+	if got := data["PortalPath"]; got != testAppBaseURL+"/portal" {
+		t.Fatalf("custom domain portal path = %v", got)
+	}
+	if got := data["NewTicketPath"]; got != "" {
+		t.Fatalf("custom domain new ticket path = %v", got)
+	}
+	if got := data["WidgetSessionPath"]; got != "" {
+		t.Fatalf("custom domain widget session path = %v", got)
+	}
+}
+
 func TestHelpCenterPreviewShowsCSSWithoutJS(t *testing.T) {
 	app := newValidatorTestApp(t)
 	for _, allowAppDomain := range []bool{false, true} {

@@ -274,13 +274,25 @@ describe('portal session lookup', () => {
 
   test.each(['empty', 'http', 'network'])('does not install another contact cookie after a portal lookup failure: %s', async (failure) => {
     widget.config.sessionPath = '/portal/widget-session'
-    vi.spyOn(widget, 'getCookie').mockImplementation((name) => name === widget.getCookieName('session') ? 'other-contact-token' : null)
+    const sessionCookie = widget.getCookieName('session')
+    vi.spyOn(widget, 'getCookie').mockImplementation((name) => name === sessionCookie ? 'other-contact-token' : null)
     vi.stubGlobal('fetch', vi.fn(() => failure === 'network'
       ? Promise.reject(new Error('offline'))
       : Promise.resolve({ ok: failure !== 'http', json: async () => ({ data: { session_token: '' } }) })))
     const writeCookie = vi.spyOn(widget, 'setCookie')
     await widget.handleVueAppReady()
     expect(widget.postToIframe).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA' }))
+    expect(writeCookie).not.toHaveBeenCalled()
+  })
+
+  test.each(['empty', 'http', 'network'])('initializes an anonymous visitor after a portal lookup failure: %s', async (failure) => {
+    widget.config.sessionPath = '/portal/widget-session'
+    vi.stubGlobal('fetch', vi.fn(() => failure === 'network'
+      ? Promise.reject(new Error('offline'))
+      : Promise.resolve({ ok: failure !== 'http', json: async () => ({ data: { session_token: '' } }) })))
+    const writeCookie = vi.spyOn(widget, 'setCookie')
+    await widget.handleVueAppReady()
+    expect(widget.postToIframe).toHaveBeenCalledWith(expect.objectContaining({ type: 'SESSION_DATA', sessionToken: '' }))
     expect(writeCookie).not.toHaveBeenCalled()
   })
 

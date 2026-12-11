@@ -22,9 +22,13 @@ func TestCreateArticleTranslation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	db.MustExec(`INSERT INTO portal_forms (name, ask_subject, fields) VALUES ('Support', false, '[]')`)
+	var formID int
+	db.Get(&formID, `SELECT id FROM portal_forms WHERE name = 'Support'`)
 
 	source, err := mgr.CreateArticle(1, ArticleRequest{
 		Slug: "billing", Locale: "en", Title: "Billing", Content: "English", Status: models.ArticleStatusPublished,
+		PortalFormID: &formID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +39,9 @@ func TestCreateArticleTranslation(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !translation.PortalFormID.Valid || translation.PortalFormID.Int != formID {
+		t.Fatalf("translation did not inherit portal form: %#v", translation.PortalFormID)
 	}
 	if source.TranslationGroupID != translation.TranslationGroupID {
 		t.Fatal("translation was created in a different group")

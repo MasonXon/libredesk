@@ -161,7 +161,7 @@ RETURNING id, created_at, updated_at, collection_id, author_id, created_by,
 -- name: update-article
 UPDATE help_articles
 SET collection_id = COALESCE($10, collection_id), slug = $2, locale = $3, title = $4, content = $5, sort_order = $6, status = $7, ai_enabled = $8,
-    portal_form_id = $9, excerpt = $11, meta_title = $12, meta_description = $13, meta_image_url = $14, author_id = $15, updated_at = NOW()
+    portal_form_id = COALESCE($9, portal_form_id), excerpt = $11, meta_title = $12, meta_description = $13, meta_image_url = $14, author_id = $15, updated_at = NOW()
 WHERE id = $1
 RETURNING id, created_at, updated_at, collection_id, author_id, created_by,
     translation_group_id, slug, locale, title, content, excerpt, meta_title,

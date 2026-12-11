@@ -710,7 +710,7 @@ const toFormValues = () => {
     collection_id: String(article?.collection_id || props.collectionId || ''),
     sort_order: article?.sort_order || 0,
     ai_enabled: article?.ai_enabled || false,
-    portal_form_id: String(article?.portal_form_id || 0),
+    portal_form_id: String(article?.portal_form_id || props.translationSource?.portal_form_id || 0),
     author_id: String(article?.author_id || (props.article ? '' : userStore.userID) || ''),
     locale:
       article?.locale ||

@@ -706,6 +706,10 @@ func (m *Manager) CreateArticle(collectionID int, req ArticleRequest) (models.Ar
 			return article, envelope.NewError(envelope.InputError, m.i18n.T("helpCenter.invalidCollection"), nil)
 		}
 		translationGroupID = source.TranslationGroupID
+		if req.PortalFormID == nil && source.PortalFormID.Valid {
+			formID := source.PortalFormID.Int
+			req.PortalFormID = &formID
+		}
 	}
 
 	// Slug uniqueness is per help center but the DB index is per collection, so the

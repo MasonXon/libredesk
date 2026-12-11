@@ -1906,11 +1906,16 @@ func helpCenterTemplateData(app *App, r *fastglue.Request, hc hcmodels.HelpCente
 	widgetInboxUUID := livechatWidgetInboxUUID(app, hc)
 	portalPath, newTicketPath, widgetSessionPath := "", "", ""
 	if consts := app.consts.Load().(*constants); consts.PortalEnabled && consts.PortalHelpCenterID == hc.ID {
-		portalPath = "/portal"
+		// Portal routes live on the app host. An absolute URL keeps them working when the
+		// help center is served from a custom domain.
+		portalRoot := helpCenterRootURL(app)
+		portalPath = portalRoot + portalBasePath
 		if portalTicketInboxReady(app) {
-			newTicketPath = "/portal/tickets/new"
+			newTicketPath = portalRoot + portalNewTicketPath
 		}
-		if widgetInboxUUID != "" {
+		// Portal sessions are same-origin cookies. Don't ask the widget to fetch them from
+		// a help center custom domain, where the endpoint and cookie are both unavailable.
+		if widgetInboxUUID != "" && helpCenterCustomOrigin(hc) == "" {
 			widgetSessionPath = portalWidgetSessionPath
 		}
 	}

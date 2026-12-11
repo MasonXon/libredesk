@@ -603,8 +603,12 @@
 
             var self = this;
             var generation = this.identityGeneration;
+            var staleCookieToken = this.config.sessionPath ? this.getCookie(this.getCookieName('session')) : '';
             return this.resolveSessionToken(generation).then(function (sessionToken) {
-                if (generation !== self.identityGeneration || (self.config.sessionPath && sessionToken === null)) return;
+                if (generation !== self.identityGeneration) return;
+                // A failed lookup only invalidates an identity that was previously installed.
+                // Anonymous visitors still need SESSION_DATA to initialize the widget.
+                if (self.config.sessionPath && sessionToken === null && staleCookieToken) return;
                 self.postToIframe({
                     type: 'SESSION_DATA',
                     sessionToken: sessionToken || '',

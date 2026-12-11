@@ -56,6 +56,8 @@ const (
 	portalOTPResendPrefix       = "portal:otp:resend:"
 	portalOIDCStatePrefix       = "portal-"
 	portalOIDCFlowPrefix        = "portal:oidc:"
+	portalBasePath              = "/portal"
+	portalNewTicketPath         = "/portal/tickets/new"
 	portalWidgetSessionPath     = "/portal/widget-session"
 	portalViaCode               = "code"
 	portalViaOIDC               = "sso"
@@ -667,7 +669,7 @@ func handlePortalSendCode(r *fastglue.Request) error {
 		if sends > portalOTPMaxSends {
 			return loginPage("portal.tooManyCodeRequests")
 		}
-		if err := sendPortalLoginCode(app, email); err != nil {
+		if err := sendPortalLoginCode(app, email, portalLocale(app, r)); err != nil {
 			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
 				app.lo.Error("error releasing failed portal code reservation", "error", cleanupErr)
 			}
@@ -931,7 +933,7 @@ func finishPortalLogin(r *fastglue.Request, contactID int, returnTo, via string)
 	return r.Redirect(returnTo, fasthttp.StatusSeeOther, nil, "")
 }
 
-func sendPortalLoginCode(app *App, email string) error {
+func sendPortalLoginCode(app *App, email, locale string) error {
 	code, err := stringutil.RandomNumeric(6)
 	if err != nil {
 		return err
@@ -940,7 +942,7 @@ func sendPortalLoginCode(app *App, email string) error {
 	if err != nil {
 		return err
 	}
-	lcl := localeI18n(app, portalDefaultLocale(app))
+	lcl := localeI18n(app, locale)
 	content, err := app.tmpl.RenderInMemoryTemplate(tmpl.TmplPortalLoginCode, map[string]string{
 		"Code":    code,
 		"Heading": lcl.T("portal.loginCodeEmailSubject"),

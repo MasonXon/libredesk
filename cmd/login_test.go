@@ -8,6 +8,7 @@ import (
 
 	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	authpkg "github.com/abhinavxd/libredesk/internal/auth"
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
@@ -98,6 +99,54 @@ func TestLoginIssuesRoleAwareSharedSession(t *testing.T) {
 				t.Fatalf("session user=%+v err=%v, want type %q", sessUser, err, typ)
 			}
 		})
+	}
+}
+
+func TestSharedLogoutClearsContactSession(t *testing.T) {
+	lo := logf.New(logf.Opts{Writer: io.Discard})
+	lcl := testutil.NewI18n(t)
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour}, lcl, rd, &lo, nil /** dialControl **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{auth: auth, i18n: lcl, lo: &lo}
+
+	login := &fasthttp.RequestCtx{}
+	login.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+	login.Request.SetRequestURI(testAppBaseURL + "/")
+	if err := auth.SaveSession(amodels.User{ID: 5, Type: "contact"}, &fastglue.Request{RequestCtx: login, Context: app}); err != nil {
+		t.Fatal(err)
+	}
+	var sessionCookie fasthttp.Cookie
+	sessionCookie.SetKey("libredesk_session")
+	if !login.Response.Header.Cookie(&sessionCookie) {
+		t.Fatal("missing session cookie")
+	}
+
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+	ctx.Request.Header.SetMethod("POST")
+	ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/auth/logout")
+	ctx.Request.Header.SetCookie("libredesk_session", string(sessionCookie.Value()))
+	ctx.Request.Header.SetCookie("csrf_token", "csrf")
+	ctx.Request.Header.Set("X-CSRFTOKEN", "csrf")
+	r := &fastglue.Request{RequestCtx: ctx, Context: app}
+	if err := sharedSessionAuth(handleLogout)(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctx.Response.StatusCode(); got != fasthttp.StatusOK {
+		t.Fatalf("logout status = %d, body=%s", got, ctx.Response.Body())
+	}
+
+	check := &fasthttp.RequestCtx{}
+	check.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+	check.Request.SetRequestURI(testAppBaseURL + "/")
+	check.Request.Header.SetCookie("libredesk_session", string(sessionCookie.Value()))
+	if _, err := auth.ValidateSession(&fastglue.Request{RequestCtx: check, Context: app}); err == nil {
+		t.Fatal("contact session survived logout")
 	}
 }
 

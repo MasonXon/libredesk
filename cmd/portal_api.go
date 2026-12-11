@@ -11,9 +11,9 @@ import (
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
 	"github.com/zerodha/simplesessions/v3"
-	"github.com/volatiletech/null/v9"
 )
 
 type portalLoginRequest struct {
@@ -55,6 +55,33 @@ func portalCSRF(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler
 				return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("auth.csrfTokenMismatch"), nil, envelope.PermissionError)
 			}
 		}
+		return handler(r)
+	}
+}
+
+// sharedSessionAuth accepts either role for endpoints both sides share, such as logout.
+func sharedSessionAuth(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
+	return func(r *fastglue.Request) error {
+		app := r.Context.(*App)
+		method := string(r.RequestCtx.Method())
+		if method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete {
+			cookieToken := string(r.RequestCtx.Request.Header.Cookie("csrf_token"))
+			hdrToken := string(r.RequestCtx.Request.Header.Peek("X-CSRFTOKEN"))
+			if cookieToken == "" || hdrToken == "" || cookieToken != hdrToken {
+				return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("auth.csrfTokenMismatch"), nil, envelope.PermissionError)
+			}
+		}
+		sessUser, err := app.auth.ValidateSession(r)
+		if err != nil || sessUser.ID <= 0 {
+			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("auth.invalidOrExpiredSession"), nil, envelope.GeneralError)
+		}
+		r.RequestCtx.SetUserValue("user", amodels.User{
+			ID:        sessUser.ID,
+			Email:     sessUser.Email.String,
+			FirstName: sessUser.FirstName,
+			LastName:  sessUser.LastName,
+			Type:      sessUser.Type,
+		})
 		return handler(r)
 	}
 }

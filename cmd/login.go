@@ -93,9 +93,11 @@ func handleLogout(r *fastglue.Request) error {
 		ip    = httputil.ClientIP(r.RequestCtx, app.clientIPHeader)
 	)
 
-	// Insert activity log.
-	if err := app.activityLog.Logout(auser.ID, auser.Email, ip); err != nil {
-		app.lo.Error("error creating logout activity log", "error", err)
+	// Insert activity log for agents only; contacts have no agent activity feed.
+	if auser.Type == umodels.UserTypeAgent {
+		if err := app.activityLog.Logout(auser.ID, auser.Email, ip); err != nil {
+			app.lo.Error("error creating logout activity log", "error", err)
+		}
 	}
 
 	if err := app.auth.DestroySession(r); err != nil {

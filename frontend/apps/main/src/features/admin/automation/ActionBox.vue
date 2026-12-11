@@ -201,6 +201,7 @@ const MESSAGE_VARIABLES = [
   '.Conversation.ReferenceNumber',
   '.Conversation.Subject',
   '.Conversation.Priority',
+  '.Conversation.PortalURL',
   '.Contact.FirstName',
   '.Contact.LastName',
   '.Contact.FullName',

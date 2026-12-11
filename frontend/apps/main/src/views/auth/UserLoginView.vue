@@ -297,7 +297,9 @@ const oidcErrorKeys = {
   oidc_no_account: 'auth.oidcNoAccount',
   oidc_account_disabled: 'user.accountDisabled',
   oidc_email_not_verified: 'auth.oidcEmailNotVerified',
-  oidc_login_failed: 'auth.oidcLoginFailed'
+  oidc_login_failed: 'auth.oidcLoginFailed',
+  agent_email: 'portal.agentEmail',
+  disabled: 'portal.accountDisabled'
 }
 
 onMounted(async () => {
@@ -335,6 +337,11 @@ const fetchOIDCProviders = async () => {
 }
 
 const redirectToOIDC = (provider) => {
+  // Portal logins use the portal OIDC flow, which only issues contact sessions.
+  if (router.currentRoute.value.path.startsWith('/portal')) {
+    window.location.href = `/portal/oidc/${provider.id}/login?return=${encodeURIComponent('/portal')}`
+    return
+  }
   // Pass the 'next' parameter to OIDC login if it exists
   const nextParam = router.currentRoute.value.query.next
   const url = nextParam

@@ -99,6 +99,14 @@ func handleLogout(r *fastglue.Request) error {
 			app.lo.Error("error creating logout activity log", "error", err)
 		}
 	}
+	// Drop widget credentials minted for this shared contact session.
+	if auser.Type == umodels.UserTypeContact {
+		if token := string(r.RequestCtx.Request.Header.Cookie("libredesk_session")); token != "" {
+			if err := deletePortalWidgetSessions(app, portalSharedWidgetKey(token)); err != nil {
+				app.lo.Error("error revoking contact widget session", "error", err)
+			}
+		}
+	}
 
 	if err := app.auth.DestroySession(r); err != nil {
 		app.lo.Error("error destroying session", "error", err)

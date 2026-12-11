@@ -58,9 +58,9 @@ func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
 		t.Fatal(err)
 	}
 	conversations, err := conversation.New(
-		ws.NewHub(&lo, nil), lcl, nil /** slaStore **/, nil /** statusStore **/, nil /** priorityStore **/,
-		nil /** inboxStore **/, nil /** userStore **/, nil /** teamStore **/, mediaMgr, nil /** settingsStore **/,
-		nil /** csatStore **/, nil /** automation **/, nil /** template **/, nil /** webhook **/,
+		ws.NewHub(&lo, nil), lcl, nil /** slaStore **/, nil /** statusStore **/, nil, /** priorityStore **/
+		nil /** inboxStore **/, nil /** userStore **/, nil /** teamStore **/, mediaMgr, nil, /** settingsStore **/
+		nil /** csatStore **/, nil /** automation **/, nil /** template **/, nil, /** webhook **/
 		nil /** dispatcher **/, conversation.Opts{DB: db, Lo: &lo})
 	if err != nil {
 		t.Fatal(err)
@@ -385,8 +385,12 @@ func TestPortalSPARoutes(t *testing.T) {
 			if got := string(r.RequestCtx.Response.Header.ContentType()); !strings.HasPrefix(got, "text/html") {
 				t.Fatalf("content type = %q, want text/html", got)
 			}
-			if !strings.Contains(string(r.RequestCtx.Response.Body()), `id="app"`) {
-				t.Fatalf("portal route did not serve the SPA shell: %s", r.RequestCtx.Response.Body())
+			body := string(r.RequestCtx.Response.Body())
+			if !strings.Contains(body, `id="app"`) {
+				t.Fatalf("portal route did not serve the SPA shell: %s", body)
+			}
+			if strings.Contains(body, "pt-auth-card") {
+				t.Fatalf("portal route still renders the legacy template: %s", body)
 			}
 		})
 	}
@@ -498,7 +502,7 @@ func (portalAPIMediaStore) GetURL(name, disposition, fileName string) string {
 	return testAppBaseURL + "/uploads/" + name
 }
 func (portalAPIMediaStore) GetBlob(name string) ([]byte, error) { return nil, nil }
-func (portalAPIMediaStore) Name() string                       { return "test" }
+func (portalAPIMediaStore) Name() string                        { return "test" }
 func (portalAPIMediaStore) SignedURLValidator() func(name, sig string, exp int64) bool {
 	return nil
 }

@@ -112,6 +112,38 @@ func portalContactAuth(handler fastglue.FastRequestHandler) fastglue.FastRequest
 	}
 }
 
+// portalLogoutAuth signs out both legacy portal sessions and shared SPA sessions.
+// It reads the CSRF token from the header or the form so old help centre forms still work.
+func portalLogoutAuth(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
+	return func(r *fastglue.Request) error {
+		app := r.Context.(*App)
+		if !app.consts.Load().(*constants).PortalEnabled {
+			r.RequestCtx.NotFound()
+			return nil
+		}
+		if token := string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie)); token != "" {
+			if _, csrf, err := loadPortalSession(app, token); err == nil {
+				if string(r.RequestCtx.FormValue("csrf")) == csrf {
+					return handler(r)
+				}
+				return r.RedirectURI("/portal/login", fasthttp.StatusSeeOther, nil, "")
+			}
+		}
+		cookieToken := string(r.RequestCtx.Request.Header.Cookie("csrf_token"))
+		reqToken := string(r.RequestCtx.Request.Header.Peek("X-CSRFTOKEN"))
+		if reqToken == "" {
+			reqToken = string(r.RequestCtx.FormValue("csrf"))
+		}
+		if cookieToken == "" || reqToken == "" || cookieToken != reqToken {
+			return r.RedirectURI("/portal/login", fasthttp.StatusSeeOther, nil, "")
+		}
+		if sessUser, err := app.auth.ValidateSession(r); err != nil || sessUser.ID <= 0 {
+			return r.RedirectURI("/portal/login", fasthttp.StatusSeeOther, nil, "")
+		}
+		return handler(r)
+	}
+}
+
 // handlePortalLoginCode sends a customer sign-in code. The response never reveals whether the address exists.
 func handlePortalLoginCode(r *fastglue.Request) error {
 	var (

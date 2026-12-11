@@ -46,6 +46,7 @@ import (
 	"github.com/valyala/fasthttp"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
+	"github.com/zerodha/simplesessions/v3"
 	"golang.org/x/oauth2"
 )
 
@@ -729,6 +730,10 @@ func handlePortalLogout(r *fastglue.Request) error {
 		app.lo.Error("error deleting portal session", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
+	// The SPA signs in through the shared session; clear both so old bookmarks and templates work too.
+	if err := app.auth.DestroySession(r); err != nil && !errors.Is(err, simplesessions.ErrInvalidSession) {
+		app.lo.Error("error deleting shared session", "error", err)
+	}
 	clearPortalSessionCookie(r)
 	return r.RedirectURI("/portal/login", fasthttp.StatusSeeOther, nil, "")
 }
@@ -756,8 +761,25 @@ func handlePortalWidgetSession(r *fastglue.Request) error {
 		r.RequestCtx.NotFound()
 		return nil
 	}
-	token := string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie))
-	return r.SendEnvelope(map[string]any{"session_token": portalWidgetSessionToken(app, token)})
+	if token := string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie)); token != "" {
+		return r.SendEnvelope(map[string]any{"session_token": portalWidgetSessionToken(app, token)})
+	}
+	// The SPA signs in with the shared session, which has no legacy portal token.
+	sessUser, err := app.auth.ValidateSession(r)
+	if err != nil || sessUser.Type != umodels.UserTypeContact {
+		return r.SendEnvelope(map[string]any{"session_token": ""})
+	}
+	sessionToken := string(r.RequestCtx.Request.Header.Cookie("libredesk_session"))
+	if sessionToken == "" {
+		return r.SendEnvelope(map[string]any{"session_token": ""})
+	}
+	return r.SendEnvelope(map[string]any{
+		"session_token": portalWidgetSessionTokenForContact(app, portalSharedWidgetKey(sessionToken), sessUser.ID),
+	})
+}
+
+func portalSharedWidgetKey(sessionToken string) string {
+	return portalSessionPrefix + "shared:" + sessionToken
 }
 
 func handlePortalOIDCLogin(r *fastglue.Request) error {
@@ -916,7 +938,16 @@ func startPortalSession(r *fastglue.Request, email, via, returnTo string) error 
 		return redirectPortalLoginError(r, "disabled")
 	}
 
-	return finishPortalLogin(r, user.ID, returnTo, via)
+	if err := app.auth.SaveSession(portalSessionUser(u), r); err != nil {
+		app.lo.Error("error saving portal session", "error", err)
+		return renderPortalError(r, fasthttp.StatusInternalServerError)
+	}
+	if err := app.auth.SetCSRFCookie(r); err != nil {
+		app.lo.Error("error setting csrf cookie", "error", err)
+		return renderPortalError(r, fasthttp.StatusInternalServerError)
+	}
+	app.lo.Info("portal login successful", "contact_id", u.ID, "via", via)
+	return r.Redirect(returnTo, fasthttp.StatusSeeOther, nil, "")
 }
 
 func finishPortalLogin(r *fastglue.Request, contactID int, returnTo, via string) error {
@@ -1587,14 +1618,20 @@ func portalLivechatInboxUUID(app *App) string {
 	return inboxRecord.UUID
 }
 
-// portalWidgetSessionToken issues credentials owned by this portal session and linked inbox.
+// portalWidgetSessionToken issues credentials owned by this legacy portal session and linked inbox.
 func portalWidgetSessionToken(app *App, portalToken string) string {
-	app.portalSessionsMu.Lock()
-	defer app.portalSessionsMu.Unlock()
 	contactID, _, err := loadPortalSession(app, portalToken)
 	if err != nil {
 		return ""
 	}
+	return portalWidgetSessionTokenForContact(app, portalSessionPrefix+portalToken, contactID)
+}
+
+// portalWidgetSessionTokenForContact issues widget credentials for a signed-in contact and caches
+// them under key so logout can revoke them.
+func portalWidgetSessionTokenForContact(app *App, key string, contactID int) string {
+	app.portalSessionsMu.Lock()
+	defer app.portalSessionsMu.Unlock()
 	u, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
 	if err != nil || !u.Enabled {
 		return ""
@@ -1609,7 +1646,6 @@ func portalWidgetSessionToken(app *App, portalToken string) string {
 		return ""
 	}
 	ctx := context.Background()
-	key := portalSessionPrefix + portalToken
 	field := "widget_" + strconv.Itoa(inboxRecord.ID)
 	existing, err := app.redis.HGet(ctx, key, field).Result()
 	if err != nil && !errors.Is(err, redis.Nil) {
@@ -1633,6 +1669,7 @@ func portalWidgetSessionToken(app *App, portalToken string) string {
 		app.lo.Error("error indexing portal widget session", "error", err)
 		return ""
 	}
+	app.redis.Expire(ctx, key, portalSessionTTL)
 	return token
 }
 
@@ -1722,10 +1759,17 @@ func deletePortalSession(app *App, token string) error {
 	if token == "" {
 		return nil
 	}
+	return deletePortalWidgetSessions(app, portalSessionPrefix+token)
+}
+
+// deletePortalWidgetSessions revokes every widget credential cached under a portal session key.
+func deletePortalWidgetSessions(app *App, key string) error {
+	if app.redis == nil {
+		return nil
+	}
 	app.portalSessionsMu.Lock()
 	defer app.portalSessionsMu.Unlock()
 	ctx := context.Background()
-	key := portalSessionPrefix + token
 	fields, err := app.redis.HGetAll(ctx, key).Result()
 	if err != nil {
 		return err

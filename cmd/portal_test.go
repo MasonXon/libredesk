@@ -293,20 +293,20 @@ func TestPortalOIDCVerifiedLogin(t *testing.T) {
 		r.RequestCtx.Response.Header.VisitAllCookie(func(key, value []byte) {
 			c := fasthttp.AcquireCookie()
 			defer fasthttp.ReleaseCookie(c)
-			if c.ParseBytes(value) == nil && string(key) == portalSessionCookie && string(c.Path()) == "/" && len(c.Value()) > 0 {
+			if c.ParseBytes(value) == nil && string(key) == "libredesk_session" && len(c.Value()) > 0 {
 				token = string(c.Value())
 			}
 		})
-		contactID, _, err := loadPortalSession(f.app, token)
-		if err != nil {
-			t.Fatalf("no usable session cookie: %v", err)
+		if token == "" {
+			t.Fatal("no shared session cookie issued")
 		}
-		var email, userType string
-		if err := f.db.QueryRow(`SELECT email, type FROM users WHERE id = $1`, contactID).Scan(&email, &userType); err != nil || email != "customer@example.com" || userType != "contact" {
-			t.Fatalf("session user = %q %q, %v", email, userType, err)
-		}
-		if via := f.mr.HGet(portalSessionPrefix+token, "via"); via != portalViaOIDC {
-			t.Fatalf("session via = %q", via)
+		sessCtx := &fasthttp.RequestCtx{}
+		sessCtx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+		sessCtx.Request.SetRequestURI("https://app.example.com/")
+		sessCtx.Request.Header.SetCookie("libredesk_session", token)
+		sessUser, err := f.app.auth.ValidateSession(&fastglue.Request{RequestCtx: sessCtx, Context: f.app})
+		if err != nil || sessUser.Type != "contact" || sessUser.Email.String != "customer@example.com" {
+			t.Fatalf("session user = %+v, %v", sessUser, err)
 		}
 
 		again := f.callback(t, "verified", "")

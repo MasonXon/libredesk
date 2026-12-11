@@ -83,6 +83,7 @@ func handlePortalDataConfig(r *fastglue.Request) error {
 		"tickets_from_article_only": consts.PortalTicketsFromArticleOnly,
 		"max_attachments":           maxFiles,
 		"max_attachment_size_mb":    maxSizeMB,
+		"form_id":                   consts.PortalFormID,
 		"languages":                 languages,
 	})
 }

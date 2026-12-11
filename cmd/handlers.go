@@ -35,6 +35,15 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/api/v1/portal/login/code", rateLimit(portalEnabled(portalCSRF(handlePortalLoginCode)), "portal_auth"))
 	g.POST("/api/v1/portal/login/verify", rateLimit(portalEnabled(portalCSRF(handlePortalLoginVerify)), "portal_auth"))
 
+	// Customer portal data. Every route here is contact-only and scoped to the signed-in contact.
+	g.GET("/api/v1/portal/config", rateLimit(portalEnabled(handlePortalDataConfig), "portal"))
+	g.GET("/api/v1/portal/forms/{id}", rateLimit(portalEnabled(portalContactAuth(handlePortalDataForm)), "portal"))
+	g.GET("/api/v1/portal/tickets", rateLimit(portalEnabled(portalContactAuth(handlePortalDataTickets)), "portal"))
+	g.POST("/api/v1/portal/tickets", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataCreateTicket))), "portal"))
+	g.GET("/api/v1/portal/tickets/{number}", rateLimit(portalEnabled(portalContactAuth(handlePortalDataTicket)), "portal"))
+	g.POST("/api/v1/portal/tickets/{number}/reply", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataReply))), "portal"))
+	g.POST("/api/v1/portal/tickets/{number}/read", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataRead))), "portal"))
+
 	// i18n.
 	g.GET("/api/v1/lang", handleGetAvailableLanguages)
 	g.GET("/api/v1/lang/{lang}", handleGetI18nLang)

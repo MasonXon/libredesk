@@ -1483,6 +1483,9 @@ func portalArticle(app *App, articleSlug, locale string) hcmodels.Article {
 
 // portalCSATWidgetURL is empty when no survey was sent for the conversation.
 func portalCSATWidgetURL(app *App, conversationID int) string {
+	if app.csat == nil {
+		return ""
+	}
 	csat, err := app.csat.GetByConversationID(conversationID)
 	if err != nil {
 		return ""

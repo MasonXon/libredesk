@@ -55,6 +55,32 @@ describe('useUnifiedLogin', () => {
     expect(router.push).toHaveBeenCalledWith('/portal')
   })
 
+  it('returns a customer to the portal deep link in next', async () => {
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: { data: { id: 7, type: 'contact', email: 'jane@example.com' } }
+      })
+    }
+    const { login, router } = makeLogin({ api, query: { next: '/portal/tickets/123' } })
+
+    await login.loginWithPassword({ email: 'jane@example.com', password: 'secret' })
+
+    expect(router.push).toHaveBeenCalledWith('/portal/tickets/123')
+  })
+
+  it('ignores non-portal next targets for customers', async () => {
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: { data: { id: 7, type: 'contact', email: 'jane@example.com' } }
+      })
+    }
+    const { login, router } = makeLogin({ api, query: { next: '/admin/general' } })
+
+    await login.loginWithPassword({ email: 'jane@example.com', password: 'secret' })
+
+    expect(router.push).toHaveBeenCalledWith('/portal')
+  })
+
   it('sends an agent to the inbox and honours next', async () => {
     const api = {
       login: vi.fn().mockResolvedValue({

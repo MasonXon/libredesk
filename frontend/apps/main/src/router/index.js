@@ -52,6 +52,11 @@ const routes = [
         name: 'portal-login',
         component: () => import('@main/views/portal/PortalLoginView.vue'),
         meta: { titleKey: 'auth.signInButton' }
+      },
+      {
+        // Older portal emails linked here before the SPA absorbed the code form.
+        path: 'portal/verify',
+        redirect: { name: 'portal-login' }
       }
     ]
   },

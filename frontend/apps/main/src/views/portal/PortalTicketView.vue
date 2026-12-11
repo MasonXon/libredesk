@@ -28,6 +28,19 @@
     </div>
 
     <template v-else-if="ticket">
+      <div v-if="ticket.page < ticket.total_pages" class="flex justify-center">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          :disabled="loadingEarlier"
+          @click="loadEarlier"
+        >
+          <Spinner v-if="loadingEarlier" class="mr-2 h-4 w-4" />
+          {{ label('portal.loadEarlierMessages', 'Load earlier messages') }}
+        </Button>
+      </div>
+
       <div class="space-y-3">
         <div
           v-for="message in ticket.messages"
@@ -104,6 +117,7 @@ const label = (key, fallback) => (te(key) ? t(key) : fallback)
 
 const ticket = ref(null)
 const loading = ref(true)
+const loadingEarlier = ref(false)
 const sending = ref(false)
 const errorMessage = ref('')
 const replyMessage = ref('')
@@ -119,6 +133,28 @@ const load = async () => {
     errorMessage.value = handleHTTPError(error).message
   } finally {
     loading.value = false
+  }
+}
+
+const loadEarlier = async () => {
+  const nextPage = (ticket.value?.page || 1) + 1
+  if (nextPage > (ticket.value?.total_pages || 1)) return
+  loadingEarlier.value = true
+  errorMessage.value = ''
+  try {
+    const response = await api.getPortalTicket(route.params.number, { page: nextPage })
+    const data = response?.data?.data
+    if (data?.messages?.length) {
+      const seen = new Set((ticket.value.messages || []).map((message) => message.id))
+      const earlier = data.messages.filter((message) => !seen.has(message.id))
+      ticket.value.messages = [...earlier, ...(ticket.value.messages || [])]
+    }
+    ticket.value.page = data?.page || nextPage
+    ticket.value.total_pages = data?.total_pages || ticket.value.total_pages
+  } catch (error) {
+    errorMessage.value = handleHTTPError(error).message
+  } finally {
+    loadingEarlier.value = false
   }
 }
 

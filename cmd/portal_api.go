@@ -101,6 +101,11 @@ func portalContactAuth(handler fastglue.FastRequestHandler) fastglue.FastRequest
 			return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("status.deniedPermission"), nil, envelope.PermissionError)
 		}
 		contact, err := app.user.Get(sessUser.ID, "", []string{umodels.UserTypeContact})
+		if err != nil && !userNotFound(err) {
+			// A transient lookup failure must not sign the customer out.
+			app.lo.Error("error loading portal contact", "error", err)
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
+		}
 		if err != nil || !contact.Enabled {
 			if err := app.auth.DestroySession(r); err != nil {
 				app.lo.Error("error destroying disabled portal session", "error", err)
@@ -110,6 +115,13 @@ func portalContactAuth(handler fastglue.FastRequestHandler) fastglue.FastRequest
 		r.RequestCtx.SetUserValue(ctxPortalContactID, contact.ID)
 		return handler(r)
 	}
+}
+
+// userNotFound reports whether the lookup failed because the user row is gone,
+// as opposed to a transient database failure.
+func userNotFound(err error) bool {
+	e, ok := err.(envelope.Error)
+	return ok && e.ErrorType == envelope.NotFoundError
 }
 
 // portalLogoutAuth signs out both legacy portal sessions and shared SPA sessions.
@@ -234,6 +246,7 @@ func handlePortalLoginVerify(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, lcl.T("portal.accountDisabled"), nil, envelope.PermissionError)
 	}
 
+	dropLegacyPortalSession(r)
 	if err := app.auth.SaveSession(portalSessionUser(contact), r); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
@@ -261,6 +274,10 @@ func handlePortalSession(r *fastglue.Request) error {
 	switch sessUser.Type {
 	case umodels.UserTypeAgent:
 		agent, err := app.user.GetAgentCachedOrLoad(sessUser.ID)
+		if err != nil && !userNotFound(err) {
+			app.lo.Error("error loading agent session user", "error", err)
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
+		}
 		if err != nil || !agent.Enabled {
 			app.auth.DestroySession(r)
 			return r.SendEnvelope(map[string]any{"authenticated": false})
@@ -272,6 +289,10 @@ func handlePortalSession(r *fastglue.Request) error {
 		})
 	case umodels.UserTypeContact:
 		contact, err := app.user.Get(sessUser.ID, "", []string{umodels.UserTypeContact})
+		if err != nil && !userNotFound(err) {
+			app.lo.Error("error loading contact session user", "error", err)
+			return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.GeneralError)
+		}
 		if err != nil || !contact.Enabled {
 			app.auth.DestroySession(r)
 			return r.SendEnvelope(map[string]any{"authenticated": false})

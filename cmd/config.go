@@ -49,14 +49,15 @@ func handleGetConfig(r *fastglue.Request) error {
 	for _, provider := range oidcProviders {
 		if provider.Enabled {
 			providerMap := map[string]any{
-				"id":           provider.ID,
-				"name":         provider.Name,
-				"provider":     provider.Provider,
-				"provider_url": provider.ProviderURL,
-				"client_id":    provider.ClientID,
-				"logo_url":     provider.LogoURL,
-				"enabled":      provider.Enabled,
-				"redirect_uri": provider.RedirectURI,
+				"id":                 provider.ID,
+				"name":               provider.Name,
+				"provider":           provider.Provider,
+				"provider_url":       provider.ProviderURL,
+				"client_id":          provider.ClientID,
+				"logo_url":           provider.LogoURL,
+				"enabled":            provider.Enabled,
+				"enabled_for_portal": provider.EnabledForPortal,
+				"redirect_uri":       provider.RedirectURI,
 			}
 			enabledProviders = append(enabledProviders, providerMap)
 		}

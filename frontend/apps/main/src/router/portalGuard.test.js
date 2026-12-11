@@ -15,8 +15,12 @@ const targets = {
 
 describe('portalRedirect', () => {
   it('sends anonymous visitors from portal pages to the portal login', () => {
-    expect(portalRedirect(targets.portalHome, anonymous)).toBe('/portal/login')
-    expect(portalRedirect(targets.portalTicket, anonymous)).toBe('/portal/login')
+    expect(portalRedirect(targets.portalHome, anonymous)).toBe(
+      '/portal/login?next=%2Fportal'
+    )
+    expect(portalRedirect(targets.portalTicket, anonymous)).toBe(
+      '/portal/login?next=%2Fportal%2Ftickets%2F123'
+    )
   })
 
   it('keeps anonymous visitors on the login pages', () => {

@@ -731,11 +731,28 @@ func handlePortalLogout(r *fastglue.Request) error {
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
 	// The SPA signs in through the shared session; clear both so old bookmarks and templates work too.
+	if sessionToken := string(r.RequestCtx.Request.Header.Cookie("libredesk_session")); sessionToken != "" {
+		if err := deletePortalWidgetSessions(app, portalSharedWidgetKey(sessionToken)); err != nil {
+			app.lo.Error("error revoking contact widget session", "error", err)
+		}
+	}
 	if err := app.auth.DestroySession(r); err != nil && !errors.Is(err, simplesessions.ErrInvalidSession) {
 		app.lo.Error("error deleting shared session", "error", err)
 	}
 	clearPortalSessionCookie(r)
 	return r.RedirectURI("/portal/login", fasthttp.StatusSeeOther, nil, "")
+}
+
+// dropLegacyPortalSession removes an old portal session left in the browser so it can't be
+// mistaken for the shared session that replaced it.
+func dropLegacyPortalSession(r *fastglue.Request) {
+	app := r.Context.(*App)
+	if token := string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie)); token != "" {
+		if err := deletePortalSession(app, token); err != nil {
+			app.lo.Error("error deleting legacy portal session", "error", err)
+		}
+	}
+	clearPortalSessionCookie(r)
 }
 
 func handlePortalSetLocale(r *fastglue.Request) error {
@@ -761,21 +778,20 @@ func handlePortalWidgetSession(r *fastglue.Request) error {
 		r.RequestCtx.NotFound()
 		return nil
 	}
+	// The shared session wins so a stale legacy cookie can't post as another contact.
+	sessUser, err := app.auth.ValidateSession(r)
+	if err == nil && sessUser.Type == umodels.UserTypeContact {
+		sessionToken := string(r.RequestCtx.Request.Header.Cookie("libredesk_session"))
+		if sessionToken != "" {
+			return r.SendEnvelope(map[string]any{
+				"session_token": portalWidgetSessionTokenForContact(app, portalSharedWidgetKey(sessionToken), sessUser.ID),
+			})
+		}
+	}
 	if token := string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie)); token != "" {
 		return r.SendEnvelope(map[string]any{"session_token": portalWidgetSessionToken(app, token)})
 	}
-	// The SPA signs in with the shared session, which has no legacy portal token.
-	sessUser, err := app.auth.ValidateSession(r)
-	if err != nil || sessUser.Type != umodels.UserTypeContact {
-		return r.SendEnvelope(map[string]any{"session_token": ""})
-	}
-	sessionToken := string(r.RequestCtx.Request.Header.Cookie("libredesk_session"))
-	if sessionToken == "" {
-		return r.SendEnvelope(map[string]any{"session_token": ""})
-	}
-	return r.SendEnvelope(map[string]any{
-		"session_token": portalWidgetSessionTokenForContact(app, portalSharedWidgetKey(sessionToken), sessUser.ID),
-	})
+	return r.SendEnvelope(map[string]any{"session_token": ""})
 }
 
 func portalSharedWidgetKey(sessionToken string) string {
@@ -938,6 +954,7 @@ func startPortalSession(r *fastglue.Request, email, via, returnTo string) error 
 		return redirectPortalLoginError(r, "disabled")
 	}
 
+	dropLegacyPortalSession(r)
 	if err := app.auth.SaveSession(portalSessionUser(u), r); err != nil {
 		app.lo.Error("error saving portal session", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)

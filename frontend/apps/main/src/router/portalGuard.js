@@ -11,7 +11,8 @@ export function portalRedirect (to, session) {
 
   if (isPortalPath) {
     if (session.isContact) return null
-    return session.isAgent ? '/inboxes/assigned' : '/portal/login'
+    if (session.isAgent) return '/inboxes/assigned'
+    return `/portal/login?next=${encodeURIComponent(to.fullPath || to.path)}`
   }
 
   return session.isContact ? '/portal' : null

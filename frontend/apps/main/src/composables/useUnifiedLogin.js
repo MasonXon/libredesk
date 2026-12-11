@@ -24,6 +24,14 @@ export function useUnifiedLogin ({
 
   const label = (key, fallback) => (te(key) ? t(key) : fallback)
   const routeReturn = () => router.currentRoute.value.query.next || ''
+  // Only portal deep links may be restored after a customer signs in.
+  const portalReturn = () => {
+    const next = routeReturn()
+    if (typeof next !== 'string') return ''
+    return next === '/portal' || next.startsWith('/portal/') || next.startsWith('/portal?')
+      ? next
+      : ''
+  }
 
   const loginFailure = (error) => {
     errorMessage.value = handleHTTPError(error).message
@@ -34,7 +42,7 @@ export function useUnifiedLogin ({
     const user = payload?.user || payload
     await portalStore.fetchSession(true).catch(() => {})
     if (user?.type === 'contact') {
-      router.push(payload?.redirect_to || '/portal')
+      router.push(payload?.redirect_to || portalReturn() || '/portal')
       return
     }
     if (user) {

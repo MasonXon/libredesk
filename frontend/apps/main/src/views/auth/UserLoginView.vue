@@ -99,7 +99,7 @@
         </form>
 
         <form
-          v-else-if="loginMode === 'code'"
+          v-else-if="portalEnabled && loginMode === 'code'"
           @submit.prevent="codeStep === 'email' ? sendCodeAction() : verifyCodeAction()"
           class="space-y-3"
         >
@@ -147,6 +147,7 @@
 
           <div class="flex items-center justify-between">
             <button
+              v-if="localLoginEnabled"
               type="button"
               class="text-sm text-muted-foreground hover:text-foreground transition-colors"
               @click="switchMode('password')"
@@ -338,8 +339,13 @@ const fetchOIDCProviders = async () => {
 
 const redirectToOIDC = (provider) => {
   // Portal logins use the portal OIDC flow, which only issues contact sessions.
-  if (router.currentRoute.value.path.startsWith('/portal')) {
-    window.location.href = `/portal/oidc/${provider.id}/login?return=${encodeURIComponent('/portal')}`
+  if (isPortalLogin.value) {
+    const next = router.currentRoute.value.query.next
+    const returnTo =
+      typeof next === 'string' && (next === '/portal' || next.startsWith('/portal/'))
+        ? next
+        : '/portal'
+    window.location.href = `/portal/oidc/${provider.id}/login?return=${encodeURIComponent(returnTo)}`
     return
   }
   // Pass the 'next' parameter to OIDC login if it exists
@@ -373,8 +379,13 @@ const loginAction = () => {
   })
 }
 
+const isPortalLogin = computed(() => router.currentRoute.value.path.startsWith('/portal'))
+
 const enabledOIDCProviders = computed(() => {
-  return oidcProviders.value.filter((provider) => !provider.disabled)
+  // Portal logins only accept providers explicitly enabled for the portal.
+  return oidcProviders.value.filter(
+    (provider) => !provider.disabled && (!isPortalLogin.value || provider.enabled_for_portal)
+  )
 })
 
 const localLoginEnabled = computed(
@@ -383,6 +394,15 @@ const localLoginEnabled = computed(
 
 const portalEnabled = computed(
   () => appSettingsStore.public_config?.['app.customer_portal_enabled'] === true
+)
+
+// SSO-only deployments still let customers use the email-code form.
+watch(
+  [localLoginEnabled, portalEnabled],
+  ([local, portal]) => {
+    if (!local && portal) switchLoginMode('code')
+  },
+  { immediate: true }
 )
 
 const emailHasError = computed(() => {

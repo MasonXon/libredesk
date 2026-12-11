@@ -51,6 +51,49 @@ func TestAuthenticateUserRejectsContactSession(t *testing.T) {
 	}
 }
 
+func TestValidatePageSessionKeepsContactSession(t *testing.T) {
+	app := newValidatorTestApp(t)
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	var err error
+	app.auth, err = auth_.New(auth_.Config{SessionLifetime: time.Hour}, app.i18n, rd, app.lo, nil /** dialControl **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initializedRequest := func(uri string) *fastglue.Request {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+		ctx.Request.SetRequestURI(uri)
+		return &fastglue.Request{RequestCtx: ctx, Context: app}
+	}
+	login := initializedRequest(testAppBaseURL + "/")
+	if err := app.auth.SaveSession(amodels.User{ID: 9, Type: "contact"}, login); err != nil {
+		t.Fatal(err)
+	}
+	var cookie fasthttp.Cookie
+	cookie.SetKey("libredesk_session")
+	if !login.RequestCtx.Response.Header.Cookie(&cookie) {
+		t.Fatal("missing session cookie")
+	}
+
+	r := initializedRequest(testAppBaseURL + "/")
+	r.RequestCtx.Request.Header.SetCookie("libredesk_session", string(cookie.Value()))
+	user, err := validatePageSession(r, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.ID != 9 || user.Type != "contact" {
+		t.Fatalf("page session user = %+v, want contact 9", user)
+	}
+
+	check := initializedRequest(testAppBaseURL + "/")
+	check.RequestCtx.Request.Header.SetCookie("libredesk_session", string(cookie.Value()))
+	if _, err := app.auth.ValidateSession(check); err != nil {
+		t.Fatalf("contact session was destroyed: %v", err)
+	}
+}
+
 func TestAgentAccessRefusedOnHelpCenterDomain(t *testing.T) {
 	db := testutil.NewDB(t, "cmd_middlewares")
 	db.MustExec(`INSERT INTO help_centers (name, slug, custom_domain) VALUES ('Docs', 'docs', 'https://help.example.com')`)

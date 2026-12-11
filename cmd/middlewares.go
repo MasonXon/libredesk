@@ -242,7 +242,9 @@ func notAuthPage(handler fastglue.FastRequestHandler) fastglue.FastRequestHandle
 
 		if user.ID != 0 {
 			nextURI := string(r.RequestCtx.QueryArgs().Peek("next"))
-			if nextURI == "" {
+			if user.Type == models.UserTypeContact {
+				nextURI = "/portal"
+			} else if nextURI == "" {
 				nextURI = "/inboxes/assigned"
 			}
 			return r.RedirectURI(nextURI, fasthttp.StatusFound, nil, "")
@@ -321,9 +323,10 @@ func authOrSignedURL(handler fastglue.FastRequestHandler) fastglue.FastRequestHa
 }
 
 // validatePageSession returns the session user and clears a revoked or expired session.
+// Contact sessions are left untouched: the SPA routes them to the portal.
 func validatePageSession(r *fastglue.Request, app *App) (models.User, error) {
 	user, err := app.auth.ValidateSession(r)
-	if err == nil && user.ID > 0 {
+	if err == nil && user.ID > 0 && user.Type == models.UserTypeAgent {
 		agent, lookupErr := app.user.GetAgentCachedOrLoad(user.ID)
 		if lookupErr != nil {
 			if e, ok := lookupErr.(envelope.Error); ok && e.ErrorType == envelope.NotFoundError {

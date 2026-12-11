@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAppSettingsStore } from '@main/stores/appSettings'
 import { useUserStore } from '@main/stores/user'
+import { usePortalStore } from '@main/stores/portal'
+import { portalRedirect } from '@main/router/portalGuard'
 import { adminNavItems, reportsNavItems } from '@main/constants/navigation'
 import { permissions } from '@main/constants/permissions'
 import { getI18n } from '@main/i18n'
@@ -44,6 +46,42 @@ const routes = [
         name: 'set-password',
         component: () => import('@main/views/auth/SetPasswordView.vue'),
         meta: { titleKey: 'auth.setNewPassword' }
+      },
+      {
+        path: 'portal/login',
+        name: 'portal-login',
+        component: () => import('@main/views/portal/PortalLoginView.vue'),
+        meta: { titleKey: 'auth.signInButton' }
+      }
+    ]
+  },
+  {
+    path: '/portal',
+    component: () => import('@main/layouts/portal/PortalLayout.vue'),
+    meta: { portalAuth: true },
+    children: [
+      {
+        path: '',
+        name: 'portal-tickets',
+        component: () => import('@main/views/portal/PortalTicketsView.vue'),
+        meta: { titleKey: 'globals.terms.myTicket' }
+      },
+      {
+        path: 'tickets',
+        redirect: { name: 'portal-tickets' }
+      },
+      {
+        path: 'tickets/new',
+        name: 'portal-new-ticket',
+        component: () => import('@main/views/portal/PortalNewTicketView.vue'),
+        meta: { titleKey: 'globals.messages.newTicket' }
+      },
+      {
+        path: 'tickets/:number',
+        name: 'portal-ticket',
+        props: true,
+        component: () => import('@main/views/portal/PortalTicketView.vue'),
+        meta: { titleKey: 'globals.terms.myTicket' }
       }
     ]
   },
@@ -853,6 +891,15 @@ router.beforeEach(async (to, from, next) => {
   if (to.fullPath !== from.fullPath) {
     abortRouteScope()
   }
+
+  // The shared session decides which app a visitor may use; contacts never
+  // reach agent routes and agents never reach portal pages.
+  const portalStore = usePortalStore()
+  if (!portalStore.loaded) {
+    await portalStore.fetchSession()
+  }
+  const portalTarget = portalRedirect(to, portalStore)
+  if (portalTarget) return next(portalTarget)
 
   const permission = requiredPermission(to.path)
   if (permission) {

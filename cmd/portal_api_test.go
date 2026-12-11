@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -350,6 +352,43 @@ func (f portalAPIFixture) message(t *testing.T, conversationID, senderID int, se
 		VALUES ($1, $2, $3, $4, 'sent', $5, $6, $6, 'text', $7, NOW())`,
 		conversationID, senderID, senderType, typ, private, content, meta); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPortalSPARoutes(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_spa_routes")
+	dir := t.TempDir()
+	index := []byte(`<!doctype html><html><body><div id="app"></div></body></html>`)
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), index, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := stuffbin.NewLocalFS("/", dir+":frontend/dist/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.fs = fs
+
+	for _, uri := range []string{
+		"/portal",
+		"/portal/login",
+		"/portal/verify",
+		"/portal/tickets",
+		"/portal/tickets/new",
+		"/portal/tickets/123",
+	} {
+		t.Run(uri, func(t *testing.T) {
+			r := f.request("GET", testAppBaseURL+uri, "", nil, "")
+			if err := portalEnabled(serveIndexPage)(r); err != nil {
+				t.Fatal(err)
+			}
+			requireStatus(t, r, fasthttp.StatusOK)
+			if got := string(r.RequestCtx.Response.Header.ContentType()); !strings.HasPrefix(got, "text/html") {
+				t.Fatalf("content type = %q, want text/html", got)
+			}
+			if !strings.Contains(string(r.RequestCtx.Response.Body()), `id="app"`) {
+				t.Fatalf("portal route did not serve the SPA shell: %s", r.RequestCtx.Response.Body())
+			}
+		})
 	}
 }
 

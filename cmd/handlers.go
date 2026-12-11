@@ -504,20 +504,17 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	getAndHead("/hc/{slug}/{locale}/collections/{collection_slug}", rateLimit(cachedHCPage(handleShowHelpCenterCollection), "public"))
 	getAndHead("/hc/{slug}/{locale}/articles/{article_slug}", rateLimit(countArticleView(cachedHCPage(handleShowHelpCenterArticle)), "public"))
 
-	// Customer portal.
-	getAndHead("/portal", rateLimit(portalPage(handlePortalTickets), "portal"))
-	getAndHead("/portal/login", rateLimit(portalGuestPage(handlePortalLoginPage), "portal"))
-	g.POST("/portal/login", rateLimit(portalGuestPage(handlePortalSendCode), "portal_auth"))
-	g.GET("/portal/verify", rateLimit(portalGuestPage(handlePortalVerifyPage), "portal"))
-	g.POST("/portal/verify", rateLimit(portalGuestPage(handlePortalVerifyCode), "portal_auth"))
+	// Customer portal. The pages are SPA deep links; data and mutations live under /api/v1/portal.
+	getAndHead("/portal", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/login", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/verify", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/tickets", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/tickets/new", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/tickets/{number}", rateLimit(portalEnabled(serveIndexPage), "portal"))
 	g.POST("/portal/logout", rateLimit(portalPage(handlePortalLogout), "portal"))
 	g.GET("/portal/locale", rateLimit(handlePortalSetLocale, "portal"))
 	g.GET("/portal/oidc/{id}/login", rateLimit(handlePortalOIDCLogin, "portal_auth"))
 	g.GET("/portal/widget-session", rateLimit(handlePortalWidgetSession, "portal"))
-	getAndHead("/portal/tickets/new", rateLimit(portalPage(handlePortalNewTicket), "portal"))
-	g.POST("/portal/tickets", rateLimit(portalPage(handlePortalCreateTicket), "portal"))
-	getAndHead("/portal/tickets/{number}", rateLimit(portalPage(handlePortalTicketView), "portal"))
-	g.POST("/portal/tickets/{number}/reply", rateLimit(portalPage(handlePortalTicketReply), "portal"))
 
 	g.GET("/csat/{uuid}", rateLimit(handleShowCSAT, "public"))
 	g.GET("/csat/{uuid}/widget", rateLimit(handleShowCSATWidget, "public"))

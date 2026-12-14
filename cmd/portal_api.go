@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"net/http"
-	"net/mail"
 	"strings"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
@@ -168,7 +167,7 @@ func handlePortalLoginCode(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 	email := normalizePortalEmail(req.Email)
-	if _, err := mail.ParseAddress(email); err != nil {
+	if !validPortalEmail(email) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidEmail"), nil, envelope.InputError)
 	}
 
@@ -213,7 +212,7 @@ func handlePortalLoginVerify(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 	email := normalizePortalEmail(req.Email)
-	if _, err := mail.ParseAddress(email); err != nil {
+	if !validPortalEmail(email) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidEmail"), nil, envelope.InputError)
 	}
 	code := strings.TrimSpace(req.Code)

@@ -420,6 +420,17 @@ func main() {
 		ReadBufferSize:       ko.Int("app.server.read_buffer_size"),
 	}
 
+	// The app only sees plain HTTP from the reverse proxy, but fasthttp builds redirect
+	// Locations from the request URI. Trust the proxy's X-Forwarded-Proto so trailing-slash
+	// redirects keep the external https scheme instead of downgrading to http.
+	handler := g.Handler()
+	s.Handler = func(ctx *fasthttp.RequestCtx) {
+		if string(ctx.Request.Header.Peek("X-Forwarded-Proto")) == "https" {
+			ctx.URI().SetScheme("https")
+		}
+		handler(ctx)
+	}
+
 	go func() {
 		lo.Info("server starting", "address", ko.String("app.server.address"))
 		if ko.String("app.server.socket") != "" {

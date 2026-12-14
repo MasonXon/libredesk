@@ -647,7 +647,7 @@ func handlePortalSendCode(r *fastglue.Request) error {
 			})
 		}
 	)
-	if _, err := mail.ParseAddress(email); err != nil {
+	if !validPortalEmail(email) {
 		return loginPage("portal.invalidEmail")
 	}
 
@@ -700,7 +700,7 @@ func handlePortalVerifyCode(r *fastglue.Request) error {
 		returnTo = portalReturnPath(r, string(r.RequestCtx.FormValue("return")))
 		ctx      = context.Background()
 	)
-	if _, err := mail.ParseAddress(email); err != nil {
+	if !validPortalEmail(email) {
 		return redirectPortalLogin(r)
 	}
 
@@ -922,7 +922,7 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 	}
 
 	email := normalizePortalEmail(claims.Email)
-	if _, err := mail.ParseAddress(email); err != nil {
+	if !validPortalEmail(email) {
 		app.lo.Warn("portal oidc claims carry no usable email", "provider_id", providerID)
 		return redirectPortalLoginError(r, "oidc")
 	}
@@ -1711,6 +1711,24 @@ func portalReturnPath(r *fastglue.Request, raw string) string {
 
 func normalizePortalEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
+}
+
+// validPortalEmail enforces the RFC 5321 address length limits before parsing. The mail
+// package accepts arbitrarily long local parts, which only fail later in the SMTP path.
+func validPortalEmail(email string) bool {
+	if len(email) > 254 {
+		return false
+	}
+	at := strings.LastIndexByte(email, '@')
+	if at <= 0 || at > 64 {
+		return false
+	}
+	domain := len(email) - at - 1
+	if domain == 0 || domain > 255 {
+		return false
+	}
+	_, err := mail.ParseAddress(email)
+	return err == nil
 }
 
 func redirectPortalLogin(r *fastglue.Request) error {

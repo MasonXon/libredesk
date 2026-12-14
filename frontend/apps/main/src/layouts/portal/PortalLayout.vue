@@ -44,7 +44,7 @@
           :disabled="loggingOut"
           @click="logout"
         >
-          {{ label('auth.logout', 'Sign out') }}
+          {{ label('navigation.logout', 'Sign out') }}
         </Button>
       </div>
     </header>
@@ -52,7 +52,7 @@
     <div class="flex min-h-0 flex-1 overflow-hidden bg-surface">
       <aside v-if="!isMobile" class="flex h-full w-[204px] shrink-0 flex-col bg-surface">
         <div class="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-          <nav class="flex flex-col gap-1" aria-label="Portal navigation">
+          <nav class="flex flex-col gap-1" :aria-label="label('portal.navigation', 'Portal navigation')">
             <p class="app-nav-label">{{ label('globals.terms.workspace', 'Workspace') }}</p>
 
             <router-link
@@ -74,7 +74,7 @@
             <button
               type="button"
               class="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-surface-3 hover:text-ink"
-              :aria-label="label('auth.logout', 'Sign out')"
+              :aria-label="label('navigation.logout', 'Sign out')"
               :disabled="loggingOut"
               @click="logout"
             >
@@ -108,7 +108,7 @@
           <span v-else class="text-[15px] font-bold tracking-tight text-ink">{{ siteName }}</span>
         </div>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-          <nav class="flex flex-col gap-1" aria-label="Portal navigation">
+          <nav class="flex flex-col gap-1" :aria-label="label('portal.navigation', 'Portal navigation')">
             <p class="app-nav-label">{{ label('globals.terms.workspace', 'Workspace') }}</p>
             <router-link
               v-for="item in navItems"
@@ -124,7 +124,7 @@
         </div>
         <div class="shrink-0 border-t border-border p-2">
           <Button variant="outline" class="w-full" :disabled="loggingOut" @click="logout">
-            {{ label('auth.logout', 'Sign out') }}
+            {{ label('navigation.logout', 'Sign out') }}
           </Button>
         </div>
       </div>
@@ -151,8 +151,12 @@ import { usePortalStore } from '@main/stores/portal'
 
 const route = useRoute()
 const router = useRouter()
-const { t, te } = useI18n()
-const label = (key, fallback) => (te(key) ? t(key) : fallback)
+const { t } = useI18n()
+const label = (key, fallback) => {
+  // Plural messages make te() return false, so resolve with a count.
+  const translated = t(key, 1)
+  return translated && translated !== key ? translated : fallback
+}
 const appSettingsStore = useAppSettingsStore()
 const portal = usePortalStore()
 const isMobile = useIsMobile()

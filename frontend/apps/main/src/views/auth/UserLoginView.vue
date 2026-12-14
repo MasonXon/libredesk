@@ -161,7 +161,7 @@
               :disabled="isLoading"
               @click="sendCodeAction"
             >
-              {{ label('auth.resendCode', 'Resend code') }}
+              {{ label('globals.messages.resend', 'Resend code') }}
             </button>
           </div>
         </form>

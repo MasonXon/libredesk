@@ -6,7 +6,7 @@
           {{ label('globals.terms.myTicket', 'My tickets') }}
         </h1>
         <p class="text-sm text-muted-foreground">
-          {{ label('portal.signInText', 'Track the tickets you raised with support.') }}
+          {{ label('portal.ticketsSubtitle', 'Track the tickets you raised with support.') }}
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -56,7 +56,7 @@
         <div class="mt-2 flex items-center gap-3 text-xs text-muted-foreground">
           <span>{{ formatDate(ticket.last_activity_at) }}</span>
           <span v-if="ticket.unread_count > 0" class="font-medium text-ink">
-            {{ ticket.unread_count }} {{ label('globals.messages.unread', 'unread') }}
+            {{ t('globals.messages.unreadCount', { count: ticket.unread_count }) }}
           </span>
         </div>
       </router-link>
@@ -64,11 +64,11 @@
 
     <div v-if="totalPages > 1" class="flex items-center justify-between">
       <Button variant="outline" size="sm" :disabled="page <= 1" @click="load(page - 1)">
-        {{ label('globals.messages.previous', 'Previous') }}
+        {{ label('globals.messages.previousPage', 'Previous') }}
       </Button>
       <span class="text-sm text-muted-foreground">{{ page }} / {{ totalPages }}</span>
       <Button variant="outline" size="sm" :disabled="page >= totalPages" @click="load(page + 1)">
-        {{ label('globals.messages.next', 'Next') }}
+        {{ label('globals.messages.nextPage', 'Next') }}
       </Button>
     </div>
   </section>
@@ -86,8 +86,11 @@ import { Spinner } from '@shared-ui/components/ui/spinner'
 import { usePortalStore } from '@main/stores/portal'
 
 const router = useRouter()
-const { t, te } = useI18n()
-const label = (key, fallback) => (te(key) ? t(key) : fallback)
+const { t } = useI18n()
+const label = (key, fallback) => {
+  const translated = t(key, 1)
+  return translated && translated !== key ? translated : fallback
+}
 const portal = usePortalStore()
 
 const tickets = ref([])

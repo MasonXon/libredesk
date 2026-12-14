@@ -22,7 +22,12 @@ export function useUnifiedLogin ({
   const errorMessage = ref('')
   const infoMessage = ref('')
 
-  const label = (key, fallback) => (te(key) ? t(key) : fallback)
+  // Plural messages make te() return false, so resolve with a count and fall back
+  // only when the key is genuinely missing.
+  const label = (key, fallback) => {
+    const translated = t(key, 1)
+    return translated && translated !== key ? translated : fallback
+  }
   const routeReturn = () => router.currentRoute.value.query.next || ''
   // Only portal deep links may be restored after a customer signs in.
   const portalReturn = () => {

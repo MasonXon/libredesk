@@ -1513,6 +1513,7 @@
   "globals.terms.label": "标签 | 标签",
   "globals.terms.language": "语言 | 语言",
   "globals.terms.lastActive": "最后活跃",
+  "globals.terms.lastActivity": "最后活动",
   "globals.terms.lastInteractionAt": "最后一次互动于",
   "globals.terms.lastInteractionBy": "最后互动人",
   "globals.terms.lastLogin": "最后登录",
@@ -2287,6 +2288,7 @@
   "portal.noTickets": "您还没有创建任何工单。",
   "portal.oidcEmailUnverified": "登录提供商未验证您的邮箱地址。请先在提供商处验证或联系支持，然后重试。",
   "portal.oidcFailed": "登录未完成，您尚未登录。请重试。",
+  "portal.rateTicket": "评价此工单",
   "portal.searchPlaceholder": "搜索工单",
   "portal.signInText": "输入您的邮箱地址，我们会发送一次性验证码以便查看工单。",
   "portal.subjectTooLong": "主题过长，工单未创建。请缩短后重试。",
@@ -2294,5 +2296,6 @@
   "portal.ticketRequesterOnly": "请使用创建此工单的邮箱地址登录。",
   "portal.ticketsSubtitle": "查看您提交给客服的工单。",
   "portal.tooManyAttachments": "附件过多，无法发送。请减少到 {count} 个或更少后重试。",
-  "portal.tooManyCodeRequests": "该邮箱请求验证码过于频繁，暂时停止发送新验证码。请 30 分钟后重试。"
+  "portal.tooManyCodeRequests": "该邮箱请求验证码过于频繁，暂时停止发送新验证码。请 30 分钟后重试。",
+  "portal.unread": "未读"
 }

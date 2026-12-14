@@ -229,7 +229,7 @@ import { Eye, EyeOff } from 'lucide-vue-next'
 import { resolveBrandName } from '@shared-ui/utils/brand'
 
 const emitter = useEmitter()
-const { t, te } = useI18n()
+const { t } = useI18n()
 const router = useRouter()
 const userStore = useUserStore()
 const portalStore = usePortalStore()
@@ -261,7 +261,6 @@ const {
   userStore,
   appSettingsStore,
   t,
-  te,
   passwordForm: loginForm,
   onFailure: onLoginFailure
 })

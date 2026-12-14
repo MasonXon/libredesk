@@ -11,7 +11,6 @@ export function useUnifiedLogin ({
   userStore,
   appSettingsStore,
   t,
-  te,
   passwordForm,
   onFailure
 }) {
@@ -47,6 +46,7 @@ export function useUnifiedLogin ({
     const user = payload?.user || payload
     await portalStore.fetchSession(true).catch(() => {})
     if (user?.type === 'contact') {
+      portalStore.resetTickets()
       router.push(payload?.redirect_to || portalReturn() || '/portal')
       return
     }
@@ -108,9 +108,7 @@ export function useUnifiedLogin ({
     try {
       await api.sendPortalCode({ email: otpForm.value.email, return: routeReturn() })
       codeStep.value = 'code'
-      infoMessage.value = te('portal.codeSentTo')
-        ? t('portal.codeSentTo', { email: otpForm.value.email })
-        : `If ${otpForm.value.email} is reachable, a 6-digit code is on its way.`
+      infoMessage.value = t('portal.codeSentTo', { email: otpForm.value.email })
     } catch (error) {
       loginFailure(error)
     } finally {
@@ -121,9 +119,7 @@ export function useUnifiedLogin ({
   const verifyCodeAction = async () => {
     if (isLoading.value || !validateCodeEmail()) return
     if (!otpForm.value.code) {
-      errorMessage.value = te('portal.invalidCode')
-        ? t('portal.invalidCode')
-        : 'Enter the code from the email.'
+      errorMessage.value = t('portal.invalidCode')
       return
     }
     errorMessage.value = ''

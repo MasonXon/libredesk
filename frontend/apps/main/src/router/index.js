@@ -71,26 +71,33 @@ const routes = [
         children: [
           {
             path: '',
-            name: 'portal-tickets',
-            component: () => import('@main/views/portal/PortalTicketsView.vue'),
-            meta: { titleKey: 'globals.terms.myTicket', hidePageHeader: true }
+            component: () => import('@main/layouts/portal/PortalInboxLayout.vue'),
+            meta: { hidePageHeader: true },
+            children: [
+              {
+                path: '',
+                name: 'portal-tickets',
+                component: () => import('@main/views/portal/PortalTicketListView.vue'),
+                meta: { titleKey: 'globals.terms.myTicket', hidePageHeader: true }
+              },
+              {
+                path: 'tickets/new',
+                name: 'portal-new-ticket',
+                component: () => import('@main/views/portal/PortalNewTicketView.vue'),
+                meta: { titleKey: 'globals.messages.newTicket', hidePageHeader: true }
+              },
+              {
+                path: 'tickets/:number',
+                name: 'portal-ticket',
+                props: true,
+                component: () => import('@main/views/portal/PortalTicketDetailView.vue'),
+                meta: { titleKey: 'globals.terms.myTicket', hidePageHeader: true }
+              }
+            ]
           },
           {
             path: 'tickets',
             redirect: { name: 'portal-tickets' }
-          },
-          {
-            path: 'tickets/new',
-            name: 'portal-new-ticket',
-            component: () => import('@main/views/portal/PortalNewTicketView.vue'),
-            meta: { titleKey: 'globals.messages.newTicket', hidePageHeader: true }
-          },
-          {
-            path: 'tickets/:number',
-            name: 'portal-ticket',
-            props: true,
-            component: () => import('@main/views/portal/PortalTicketView.vue'),
-            meta: { titleKey: 'globals.terms.myTicket', hidePageHeader: true }
           },
           {
             path: 'account',

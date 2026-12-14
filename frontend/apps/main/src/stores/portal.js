@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import api from '@main/api'
+import { usePortalTicketsStore } from '@main/stores/portalTickets'
 
 export const usePortalStore = defineStore('portal', {
   state: () => ({
@@ -48,12 +49,16 @@ export const usePortalStore = defineStore('portal', {
       try {
         await api.logout()
       } finally {
+        this.resetTickets()
         this.loaded = true
         this.authenticated = false
         this.user = null
         this.redirectTo = ''
         this.config = null
       }
+    },
+    resetTickets () {
+      usePortalTicketsStore().reset()
     }
   }
 })

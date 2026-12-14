@@ -16,7 +16,10 @@ function makeLogin ({ query = {}, api = {} } = {}) {
     currentRoute: { value: { query } },
     push: vi.fn()
   }
-  const portalStore = { fetchSession: vi.fn().mockResolvedValue(true) }
+  const portalStore = {
+    fetchSession: vi.fn().mockResolvedValue(true),
+    resetTickets: vi.fn()
+  }
   const userStore = { setCurrentUser: vi.fn() }
   const appSettingsStore = { fetchSettings: vi.fn() }
   const passwordForm = ref({ email: '', password: '' })

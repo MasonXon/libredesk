@@ -46,6 +46,7 @@ export function useUnifiedLogin ({
     const user = payload?.user || payload
     await portalStore.fetchSession(true).catch(() => {})
     if (user?.type === 'contact') {
+      portalStore.resetTickets()
       router.push(payload?.redirect_to || portalReturn() || '/portal')
       return
     }

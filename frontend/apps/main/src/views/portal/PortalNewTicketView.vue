@@ -1,96 +1,102 @@
 <template>
-  <div class="flex h-full min-h-0 flex-col">
-    <PageTitleBar
-      :title="label('globals.messages.newTicket', 'New ticket')"
-      :description="label('globals.terms.myTicket', 'My tickets')"
-    />
-    <div class="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2.5">
-      <section class="space-y-4">
-        <router-link to="/portal" class="text-sm text-muted-foreground hover:text-foreground">
-          ← {{ label('globals.terms.myTicket', 'My tickets') }}
-        </router-link>
+  <div class="h-full min-h-0 overflow-y-auto rounded-xl border border-border bg-card p-4">
+    <section class="space-y-4">
+      <Error v-if="errorMessage" :errorMessage="errorMessage" :border="true" />
 
-        <Error v-if="errorMessage" :errorMessage="errorMessage" :border="true" />
-
-    <div v-if="loading" class="flex justify-center py-10">
-      <Spinner />
-    </div>
-
-    <div v-else-if="!canCreate" class="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground">
-      {{ label('portal.newTicketUnavailable', 'New tickets are not available right now. Reply to an existing ticket instead.') }}
-    </div>
-
-    <form v-else class="space-y-4 rounded-lg border border-border bg-card p-4" @submit.prevent="submit">
-      <div v-if="form?.ask_subject" class="space-y-2">
-        <Label for="subject">{{ label('globals.terms.subject', 'Subject') }}</Label>
-        <Input id="subject" v-model.trim="subject" required />
+      <div v-if="loading" class="flex justify-center py-10">
+        <Spinner />
       </div>
 
-      <div v-for="field in form?.fields || []" :key="field.key" class="space-y-2">
-        <Label :for="`field-${field.key}`">
-          {{ field.label }}
-          <span v-if="field.required" class="text-destructive">*</span>
-        </Label>
-
-        <Textarea
-          v-if="field.type === 'textarea'"
-          :id="`field-${field.key}`"
-          v-model="values[field.key]"
-          rows="3"
-          :placeholder="field.placeholder"
-          :required="field.required"
-        />
-
-        <select
-          v-else-if="field.type === 'select'"
-          :id="`field-${field.key}`"
-          v-model="values[field.key]"
-          class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-          :required="field.required"
-        >
-          <option value="">—</option>
-          <option v-for="option in field.options || []" :key="option" :value="option">
-            {{ option }}
-          </option>
-        </select>
-
-        <label
-          v-else-if="field.type === 'checkbox'"
-          class="flex items-center gap-2 text-sm text-ink"
-        >
-          <input :id="`field-${field.key}`" v-model="values[field.key]" type="checkbox" />
-          {{ field.placeholder || field.label }}
-        </label>
-
-        <Input
-          v-else
-          :id="`field-${field.key}`"
-          v-model="values[field.key]"
-          :type="field.type === 'link' ? 'url' : field.type"
-          :placeholder="field.placeholder"
-          :required="field.required"
-        />
+      <div
+        v-else-if="!canCreate"
+        class="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground"
+      >
+        {{
+          label(
+            'portal.newTicketUnavailable',
+            'New tickets are not available right now. Reply to an existing ticket instead.'
+          )
+        }}
       </div>
 
-      <div class="space-y-2">
-        <Label for="message">{{ label('globals.terms.message', 'Message') }}</Label>
-        <Textarea id="message" v-model="message" rows="6" required />
-      </div>
+      <form
+        v-else
+        class="space-y-4 rounded-lg border border-border bg-card p-4"
+        @submit.prevent="submit"
+      >
+        <div v-if="form?.ask_subject" class="space-y-2">
+          <Label for="subject">{{ label('globals.terms.subject', 'Subject') }}</Label>
+          <Input id="subject" v-model.trim="subject" required />
+        </div>
 
-      <div class="space-y-2">
-        <Label for="files">{{ label('globals.terms.attachment', 'Attachments') }}</Label>
-        <input id="files" ref="fileInput" type="file" multiple class="text-sm" />
-      </div>
+        <div v-for="field in form?.fields || []" :key="field.key" class="space-y-2">
+          <Label :for="`field-${field.key}`">
+            {{ field.label }}
+            <span v-if="field.required" class="text-destructive">*</span>
+          </Label>
 
-      <div class="flex justify-end">
-        <Button type="submit" :disabled="sending">
-          <Spinner v-if="sending" class="mr-2 h-4 w-4" />
-          {{ sending ? label('globals.messages.sending', 'Sending...') : label('portal.createTicket', 'Create ticket') }}
-        </Button>
-      </div>
+          <Textarea
+            v-if="field.type === 'textarea'"
+            :id="`field-${field.key}`"
+            v-model="values[field.key]"
+            rows="3"
+            :placeholder="field.placeholder"
+            :required="field.required"
+          />
+
+          <select
+            v-else-if="field.type === 'select'"
+            :id="`field-${field.key}`"
+            v-model="values[field.key]"
+            class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+            :required="field.required"
+          >
+            <option value="">—</option>
+            <option v-for="option in field.options || []" :key="option" :value="option">
+              {{ option }}
+            </option>
+          </select>
+
+          <label
+            v-else-if="field.type === 'checkbox'"
+            class="flex items-center gap-2 text-sm text-ink"
+          >
+            <input :id="`field-${field.key}`" v-model="values[field.key]" type="checkbox" />
+            {{ field.placeholder || field.label }}
+          </label>
+
+          <Input
+            v-else
+            :id="`field-${field.key}`"
+            v-model="values[field.key]"
+            :type="field.type === 'link' ? 'url' : field.type"
+            :placeholder="field.placeholder"
+            :required="field.required"
+          />
+        </div>
+
+        <div class="space-y-2">
+          <Label for="message">{{ label('globals.terms.message', 'Message') }}</Label>
+          <Textarea id="message" v-model="message" rows="6" required />
+        </div>
+
+        <div class="space-y-2">
+          <Label for="files">{{ label('globals.terms.attachment', 'Attachments') }}</Label>
+          <input id="files" ref="fileInput" type="file" multiple class="text-sm" />
+        </div>
+
+        <div class="flex justify-end">
+          <Button type="submit" :disabled="sending">
+            <Spinner v-if="sending" class="mr-2 h-4 w-4" />
+            {{
+              sending
+                ? label('globals.messages.sending', 'Sending...')
+                : label('portal.createTicket', 'Create ticket')
+            }}
+          </Button>
+        </div>
       </form>
-      </section>
-    </div>
+    </section>
   </div>
 </template>
 
@@ -105,9 +111,9 @@ import { Error } from '@shared-ui/components/ui/error'
 import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
 import { Spinner } from '@shared-ui/components/ui/spinner'
-import PageTitleBar from '@main/components/layout/PageTitleBar.vue'
 import { Textarea } from '@shared-ui/components/ui/textarea'
 import { usePortalStore } from '@main/stores/portal'
+import { usePortalTicketsStore } from '@main/stores/portalTickets'
 
 const route = useRoute()
 const router = useRouter()
@@ -117,6 +123,7 @@ const label = (key, fallback) => {
   return translated && translated !== key ? translated : fallback
 }
 const portal = usePortalStore()
+const portalTickets = usePortalTicketsStore()
 
 const form = ref(null)
 const subject = ref('')
@@ -128,9 +135,7 @@ const errorMessage = ref('')
 const fileInput = ref(null)
 
 const canCreate = computed(
-  () =>
-    Boolean(portal.config) &&
-    (portal.config.can_create || Boolean(route.query.article))
+  () => Boolean(portal.config) && (portal.config.can_create || Boolean(route.query.article))
 )
 
 const load = async () => {
@@ -171,7 +176,8 @@ const submit = async () => {
     }
     const response = await api.createPortalTicket(body)
     const data = response?.data?.data || {}
-    router.push(data.redirect_to || '/portal')
+    await portalTickets.refresh()
+    router.push(data.redirect_to || { name: 'portal-tickets' })
   } catch (error) {
     errorMessage.value = handleHTTPError(error).message
   } finally {

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"os"
 	"path/filepath"
 	"strings"
@@ -490,6 +492,75 @@ func TestPortalDataAPIMutationsRequireCSRF(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, r, fasthttp.StatusForbidden)
+}
+
+func TestPortalDataAPISearchScopesTicketsToContact(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_data_search")
+	contactA := f.newUser(t, "contact", "a@example.com", true, "")
+	contactB := f.newUser(t, "contact", "b@example.com", true, "")
+	f.conversation(t, contactA, "Billing issue")
+	f.conversation(t, contactA, "Login problem")
+	f.conversation(t, contactB, "Billing secret")
+
+	r := f.request("GET", testAppBaseURL+"/api/v1/portal/search?query=billing", "", map[string]string{"libredesk_session": f.session(t, contactA, "contact")}, "")
+	if err := portalEnabled(portalContactAuth(handlePortalDataSearch))(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+	var body struct {
+		Data struct {
+			Tickets []portalTicketDTO `json:"tickets"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Data.Tickets) != 1 || body.Data.Tickets[0].Subject != "Billing issue" {
+		t.Fatalf("tickets = %+v, want only the caller's billing ticket", body.Data.Tickets)
+	}
+}
+
+func TestPortalDataAPIAccountUpdatesOwnProfile(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_data_account")
+	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
+	cookie := f.session(t, contactID, "contact")
+	csrf := "csrf-token"
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("first_name", "Janet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("last_name", "Doe"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Init(&fasthttp.Request{}, nil, nil)
+	ctx.Request.Header.SetMethod("PUT")
+	ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/portal/me")
+	ctx.Request.Header.SetContentType(writer.FormDataContentType())
+	ctx.Request.SetBody(body.Bytes())
+	ctx.Request.Header.SetCookie("libredesk_session", cookie)
+	ctx.Request.Header.SetCookie("csrf_token", csrf)
+	ctx.Request.Header.Set("X-CSRFTOKEN", csrf)
+	r := &fastglue.Request{RequestCtx: ctx, Context: f.app}
+
+	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalDataUpdateAccount)))(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+
+	var first, last, email string
+	if err := f.db.QueryRow(`SELECT first_name, last_name, email FROM users WHERE id = $1`, contactID).Scan(&first, &last, &email); err != nil {
+		t.Fatal(err)
+	}
+	if first != "Janet" || last != "Doe" || email != "jane@example.com" {
+		t.Fatalf("profile = %q %q %q, want Janet Doe jane@example.com", first, last, email)
+	}
 }
 
 type portalAPIMediaStore struct{}

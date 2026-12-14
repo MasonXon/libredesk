@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"mime/multipart"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -27,6 +29,7 @@ type portalJSONUser struct {
 	Email     string `json:"email,omitempty"`
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
+	AvatarURL string `json:"avatar_url,omitempty"`
 	Type      string `json:"type"`
 }
 
@@ -255,7 +258,7 @@ func handlePortalLoginVerify(r *fastglue.Request) error {
 	}
 	app.lo.Info("portal login successful", "contact_id", contact.ID)
 	return r.SendEnvelope(map[string]any{
-		"user":        portalSessionUserJSON(contact),
+		"user":        portalSessionUserJSON(app, contact),
 		"redirect_to": portalReturnPath(r, req.Return),
 	})
 }
@@ -283,7 +286,7 @@ func handlePortalSession(r *fastglue.Request) error {
 		}
 		return r.SendEnvelope(map[string]any{
 			"authenticated": true,
-			"user":          portalSessionUserJSON(agent),
+			"user":          portalSessionUserJSON(app, agent),
 			"redirect_to":   "/inboxes/assigned",
 		})
 	case umodels.UserTypeContact:
@@ -298,13 +301,77 @@ func handlePortalSession(r *fastglue.Request) error {
 		}
 		return r.SendEnvelope(map[string]any{
 			"authenticated": true,
-			"user":          portalSessionUserJSON(contact),
+			"user":          portalSessionUserJSON(app, contact),
 			"redirect_to":   "/portal",
 		})
 	default:
 		app.auth.DestroySession(r)
 		return r.SendEnvelope(map[string]any{"authenticated": false})
 	}
+}
+
+// handlePortalDataAccount returns the signed-in contact's own profile.
+func handlePortalDataAccount(r *fastglue.Request) error {
+	var (
+		app       = r.Context.(*App)
+		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
+	)
+	contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(map[string]any{"user": portalSessionUserJSON(app, contact)})
+}
+
+// handlePortalDataUpdateAccount updates only the contact's own name and avatar.
+func handlePortalDataUpdateAccount(r *fastglue.Request) error {
+	var (
+		app       = r.Context.(*App)
+		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
+		lcl       = portalI18n(app, r)
+	)
+	contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	form, err := r.RequestCtx.MultipartForm()
+	if err != nil {
+		app.lo.Debug("error parsing portal profile form", "error", err)
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	firstName := strings.TrimSpace(formValue(form, "first_name"))
+	lastName := strings.TrimSpace(formValue(form, "last_name"))
+	if firstName == "" {
+		firstName = contact.FirstName
+	}
+	for _, field := range []struct {
+		label string
+		value string
+	}{{"globals.terms.firstName", firstName}, {"globals.terms.lastName", lastName}} {
+		if utf8.RuneCountInString(field.value) > 100 {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.Ts("globals.messages.fieldTooLong", "field", lcl.T(field.label), "max", "100"), nil, envelope.InputError)
+		}
+	}
+	if files := form.File["files"]; len(files) > 0 {
+		if err := uploadUserAvatar(r, contact, files); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
+	if err := app.user.UpdateContactBasicInfo(contactID, firstName, lastName, contact.Email.String, contact.PhoneNumber.String, contact.PhoneNumberCountryCode.String); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	updated, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(map[string]any{"user": portalSessionUserJSON(app, updated)})
+}
+
+func formValue(form *multipart.Form, key string) string {
+	if form == nil || len(form.Value[key]) == 0 {
+		return ""
+	}
+	return form.Value[key][0]
 }
 
 func portalSessionUser(u umodels.User) amodels.User {
@@ -317,12 +384,15 @@ func portalSessionUser(u umodels.User) amodels.User {
 	}
 }
 
-func portalSessionUserJSON(u umodels.User) portalJSONUser {
+func portalSessionUserJSON(app *App, u umodels.User) portalJSONUser {
+	// Contact avatars are private media, so the stored path becomes a signed URL.
+	app.conversation.SignAvatarURL(&u.AvatarURL)
 	return portalJSONUser{
 		ID:        u.ID,
 		Email:     u.Email.String,
 		FirstName: u.FirstName,
 		LastName:  u.LastName,
+		AvatarURL: u.AvatarURL.String,
 		Type:      u.Type,
 	}
 }

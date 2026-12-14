@@ -29,9 +29,10 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useStorage } from '@vueuse/core'
-import { BookUser, FileLineChart, Inbox, MessageSquare, Settings } from 'lucide-vue-next'
+import { BookUser, FileLineChart, Inbox, MessageSquare, Plus, Settings } from 'lucide-vue-next'
 import { useIsMobile } from '@shared-ui/composables'
 import { useUserStore } from '@main/stores/user'
+import { usePortalStore } from '@main/stores/portal'
 import { useConversationStore } from '@main/stores/conversation'
 import { permissions } from '@main/constants/permissions'
 
@@ -42,6 +43,7 @@ defineProps({
 const route = useRoute()
 const { t } = useI18n()
 const userStore = useUserStore()
+const portalStore = usePortalStore()
 const conversationStore = useConversationStore()
 const isMobile = useIsMobile()
 const lastInboxPath = useStorage('lastInboxPath', '')
@@ -55,8 +57,38 @@ const inboxTarget = computed(() => {
 
 const canReadAllConversations = computed(() => userStore.can(permissions.CONVERSATIONS_READ_ALL))
 
-const items = computed(() =>
-  [
+// Customers share the sidebar; their inbox is the list of tickets they raised.
+const portalItems = computed(() => {
+  const items = [
+    {
+      key: 'portal-tickets',
+      icon: Inbox,
+      label: t('globals.terms.inbox', 1),
+      to: { name: 'portal-tickets' },
+      isActive:
+        route.path === '/portal' ||
+        (route.path.startsWith('/portal/tickets/') && route.name !== 'portal-new-ticket'),
+      count: 0,
+      show: true
+    }
+  ]
+  if (portalStore.config?.can_create) {
+    items.push({
+      key: 'portal-new-ticket',
+      icon: Plus,
+      label: t('globals.messages.newTicket'),
+      to: { name: 'portal-new-ticket' },
+      isActive: route.name === 'portal-new-ticket',
+      count: 0,
+      show: true
+    })
+  }
+  return items
+})
+
+const items = computed(() => {
+  if (portalStore.isContact) return portalItems.value
+  return [
     {
       key: 'inbox',
       icon: Inbox,
@@ -114,5 +146,5 @@ const items = computed(() =>
       show: userStore.hasAdminTabPermissions
     }
   ].filter((item) => item.show)
-)
+})
 </script>

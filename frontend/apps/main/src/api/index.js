@@ -199,6 +199,14 @@ const verifyPortalCode = (data) =>
     }
   })
 const getPortalConfig = () => http.get(`/api/v1/portal/config`)
+const getPortalAccount = () => http.get('/api/v1/portal/me')
+const updatePortalAccount = (data) =>
+  http.put('/api/v1/portal/me', data, {
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  })
+const searchPortalTickets = (params) => http.get('/api/v1/portal/search', { params })
 const getPortalTickets = (params) => http.get(`/api/v1/portal/tickets`, { params })
 const getPortalTicket = (number, params) =>
   http.get(`/api/v1/portal/tickets/${number}`, { params })
@@ -784,6 +792,9 @@ export default {
   sendPortalCode,
   verifyPortalCode,
   getPortalConfig,
+  getPortalAccount,
+  updatePortalAccount,
+  searchPortalTickets,
   getPortalTickets,
   getPortalTicket,
   createPortalTicket,

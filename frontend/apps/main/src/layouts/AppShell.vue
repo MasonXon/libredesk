@@ -33,13 +33,13 @@
         <div class="min-h-0 flex-1 overflow-y-auto px-2 py-3">
           <PrimaryNavItems />
           <SidebarSectionNav
-            v-if="!route.path.startsWith('/admin')"
+            v-if="!isPortal && !route.path.startsWith('/admin')"
             class="mt-4 border-t border-border pt-3"
           />
         </div>
         <div class="shrink-0 border-t border-border p-2">
           <SidebarMenu>
-            <SidebarMenuItem>
+            <SidebarMenuItem v-if="!isPortal">
               <NotificationBell />
             </SidebarMenuItem>
             <SidebarMenuItem>
@@ -50,7 +50,7 @@
       </div>
     </Sidebar>
 
-    <ViewForm v-model:openDialog="openViewForm" v-model:view="editingView" />
+    <ViewForm v-if="!isPortal" v-model:openDialog="openViewForm" v-model:view="editingView" />
   </SidebarProvider>
 </template>
 
@@ -77,6 +77,7 @@ import ConnectionBanner from '@main/components/banner/ConnectionBanner.vue'
 import ViewForm from '@main/features/view/ViewForm.vue'
 import { useAppSettingsStore } from '@main/stores/appSettings'
 import { useViewStore } from '@main/stores/view'
+import { usePortalStore } from '@main/stores/portal'
 import { useConversationStore } from '@main/stores/conversation'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
@@ -86,6 +87,8 @@ import { resolveBrandName } from '@shared-ui/utils/brand'
 const route = useRoute()
 const isMobile = useIsMobile()
 const sidebarOpen = useStorage('mainSidebarOpen', true)
+const portalStore = usePortalStore()
+const isPortal = computed(() => portalStore.isContact)
 const appSettingsStore = useAppSettingsStore()
 const viewStore = useViewStore()
 const conversationStore = useConversationStore()
@@ -105,9 +108,9 @@ const { pause, resume } = useIntervalFn(
   { immediate: false }
 )
 watch(
-  [visibility, isInboxRoute],
-  ([visible, inbox]) => {
-    if (visible !== 'visible') {
+  [visibility, isInboxRoute, isPortal],
+  ([visible, inbox, portal]) => {
+    if (portal || visible !== 'visible') {
       pause()
       return
     }

@@ -1,27 +1,28 @@
 <template>
-  <section class="space-y-4">
-    <div class="flex items-start justify-between gap-3">
-      <div class="min-w-0">
+  <div class="flex h-full min-h-0 flex-col">
+    <PageTitleBar
+      :title="ticket?.subject || label('globals.terms.myTicket', 'My tickets')"
+      :description="
+        ticket ? `#${ticket.reference_number} · ${formatDate(ticket.created_at)}` : ''
+      "
+    >
+      <template #actions>
+        <span
+          v-if="ticket"
+          :class="statusClass(ticket.status_class)"
+          class="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium"
+        >
+          {{ ticket.status_label }}
+        </span>
+      </template>
+    </PageTitleBar>
+    <div class="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2.5">
+      <section class="space-y-4">
         <router-link to="/portal" class="text-sm text-muted-foreground hover:text-foreground">
           ← {{ label('globals.terms.myTicket', 'My tickets') }}
         </router-link>
-        <h1 class="mt-1 truncate text-xl font-semibold text-ink">
-          {{ ticket?.subject }}
-        </h1>
-        <p class="text-xs text-muted-foreground">
-          #{{ ticket?.reference_number }} · {{ formatDate(ticket?.created_at) }}
-        </p>
-      </div>
-      <span
-        v-if="ticket"
-        :class="statusClass(ticket.status_class)"
-        class="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium"
-      >
-        {{ ticket.status_label }}
-      </span>
-    </div>
 
-    <Error v-if="errorMessage" :errorMessage="errorMessage" :border="true" />
+        <Error v-if="errorMessage" :errorMessage="errorMessage" :border="true" />
 
     <div v-if="loading" class="flex justify-center py-10">
       <Spinner />
@@ -41,40 +42,53 @@
         </Button>
       </div>
 
-      <div class="space-y-3">
+      <div class="space-y-2">
         <div
           v-for="message in ticket.messages"
           :key="message.id"
-          class="rounded-lg border border-border bg-card p-4"
+          class="flex"
+          :class="message.is_agent ? 'justify-start' : 'justify-end'"
         >
-          <div class="flex items-center justify-between gap-3">
-            <span v-if="!message.group_with_prev" class="text-sm font-medium text-ink">
-              {{ message.author_name }}
-            </span>
-            <span v-else class="text-sm text-muted-foreground">·</span>
-            <span class="text-xs text-muted-foreground">{{ formatDate(message.created_at) }}</span>
-          </div>
-
           <div
-            v-if="message.html"
-            class="prose prose-sm mt-2 max-w-none break-words text-ink"
-            v-html="message.html"
-          ></div>
-          <p v-else class="mt-2 whitespace-pre-wrap break-words text-sm text-ink">
-            {{ message.text }}
-          </p>
+            class="max-w-[min(80%,42rem)] rounded-2xl px-4 py-2.5"
+            :class="
+              message.is_agent
+                ? 'rounded-tl-md border border-border bg-card text-ink'
+                : 'rounded-tr-md bg-primary text-primary-foreground'
+            "
+          >
+            <div v-if="!message.group_with_prev" class="mb-1 flex items-center gap-2 text-xs">
+              <span class="font-medium">{{ message.author_name }}</span>
+              <span :class="message.is_agent ? 'text-muted-foreground' : 'opacity-70'">
+                {{ formatDate(message.created_at) }}
+              </span>
+            </div>
 
-          <div v-if="message.attachments?.length" class="mt-3 flex flex-wrap gap-2">
-            <a
-              v-for="file in message.attachments"
-              :key="file.uuid"
-              :href="file.url"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
-            >
-              {{ file.name }}
-            </a>
+            <div
+              v-if="message.html"
+              class="prose prose-sm max-w-none break-words"
+              :class="message.is_agent ? 'text-ink' : 'prose-invert text-primary-foreground'"
+              v-html="message.html"
+            ></div>
+            <p v-else class="whitespace-pre-wrap break-words text-sm">{{ message.text }}</p>
+
+            <div v-if="message.attachments?.length" class="mt-2 flex flex-wrap gap-2">
+              <a
+                v-for="file in message.attachments"
+                :key="file.uuid"
+                :href="file.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs"
+                :class="
+                  message.is_agent
+                    ? 'border-border text-muted-foreground hover:text-foreground'
+                    : 'border-primary-foreground/30 text-primary-foreground/90 hover:text-primary-foreground'
+                "
+              >
+                {{ file.name }}
+              </a>
+            </div>
           </div>
         </div>
       </div>
@@ -96,7 +110,9 @@
         </div>
       </form>
     </template>
-  </section>
+      </section>
+    </div>
+  </div>
 </template>
 
 <script setup>
@@ -110,6 +126,7 @@ import { Error } from '@shared-ui/components/ui/error'
 import { Label } from '@shared-ui/components/ui/label'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import { Textarea } from '@shared-ui/components/ui/textarea'
+import PageTitleBar from '@main/components/layout/PageTitleBar.vue'
 
 const route = useRoute()
 const { t } = useI18n()

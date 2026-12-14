@@ -626,6 +626,27 @@ WHERE c.contact_id = $1
 ORDER BY COALESCE(c.last_interaction_at, c.created_at) DESC, c.id DESC
 LIMIT $3 OFFSET $4;
 
+-- name: search-contact-portal-conversations
+SELECT
+    0 AS total,
+    c.created_at,
+    c.uuid,
+    c.reference_number,
+    c.subject,
+    c.last_interaction,
+    c.last_interaction_at,
+    c.last_interaction_sender,
+    cs.name AS status,
+    COALESCE(cs.category::TEXT, '') AS status_category,
+    0 AS reply_count,
+    0 AS unread_message_count
+FROM conversations c
+LEFT JOIN conversation_statuses cs ON c.status_id = cs.id
+WHERE c.contact_id = $1
+    AND c.subject ILIKE '%' || $2 || '%'
+ORDER BY COALESCE(c.last_interaction_at, c.created_at) DESC, c.id DESC
+LIMIT $3;
+
 -- name: mark-portal-conversation-read
 -- Read positions only advance through messages displayed to the contact.
 UPDATE conversations

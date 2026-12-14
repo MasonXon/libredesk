@@ -4,21 +4,22 @@
   <Command />
 
   <CreateConversation
-    v-if="openCreateConversationDialog"
+    v-if="!isPortal && openCreateConversationDialog"
     ref="createConversationRef"
     v-model="openCreateConversationDialog"
     :initial-contact="createConversationContact"
     :start-minimized="createConversationMinimized"
   />
 
-  <KeyboardShortcutsDialog v-model:open="showShortcuts" />
+  <KeyboardShortcutsDialog v-if="!isPortal" v-model:open="showShortcuts" />
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useStorage } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useUserStore } from './stores/user'
+import { usePortalStore } from './stores/portal'
 import { initWS } from './websocket.js'
 import { EMITTER_EVENTS } from './constants/emitterEvents.js'
 import { useEmitter } from './composables/useEmitter'
@@ -47,6 +48,9 @@ import AppShell from '@main/layouts/AppShell.vue'
 
 const route = useRoute()
 const emitter = useEmitter()
+const portalStore = usePortalStore()
+// Contacts use the same shell but never load agent-only data or sockets.
+const isPortal = computed(() => portalStore.isContact)
 
 // Remember last inbox path so navigating back from admin/contacts/reports restores it
 const lastInboxPath = useStorage('lastInboxPath', '')
@@ -96,8 +100,10 @@ watch([() => notificationStore.unreadCount, () => route.fullPath], ([count]) => 
   document.title = count > 0 ? `(${count}) ${base}` : base
 })
 
-initWS()
-useIdleDetection()
+if (!isPortal.value) {
+  initWS()
+  useIdleDetection()
+}
 
 // Unlock audio on first user interaction (browser autoplay policy)
 const unlockAudio = () => {
@@ -110,6 +116,10 @@ document.addEventListener('touchstart', unlockAudio)
 
 onMounted(() => {
   initToaster()
+  if (isPortal.value) {
+    portalStore.fetchConfig().catch(() => null)
+    return
+  }
   emitter.on(EMITTER_EVENTS.OPEN_CREATE_CONVERSATION, openCreateConversation)
   initStores()
 })

@@ -84,7 +84,7 @@
       <div class="flex justify-end">
         <Button type="submit" :disabled="sending">
           <Spinner v-if="sending" class="mr-2 h-4 w-4" />
-          {{ sending ? label('globals.messages.sending', 'Sending...') : label('globals.messages.create', 'Create ticket') }}
+          {{ sending ? label('globals.messages.sending', 'Sending...') : label('portal.createTicket', 'Create ticket') }}
         </Button>
       </div>
     </form>
@@ -107,8 +107,11 @@ import { usePortalStore } from '@main/stores/portal'
 
 const route = useRoute()
 const router = useRouter()
-const { t, te } = useI18n()
-const label = (key, fallback) => (te(key) ? t(key) : fallback)
+const { t } = useI18n()
+const label = (key, fallback) => {
+  const translated = t(key, 1)
+  return translated && translated !== key ? translated : fallback
+}
 const portal = usePortalStore()
 
 const form = ref(null)

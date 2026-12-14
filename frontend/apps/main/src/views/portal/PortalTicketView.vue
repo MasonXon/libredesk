@@ -80,12 +80,12 @@
       </div>
 
       <form class="space-y-3 rounded-lg border border-border bg-card p-4" @submit.prevent="submitReply">
-        <Label for="reply-message">{{ label('globals.messages.reply', 'Reply') }}</Label>
+        <Label for="reply-message">{{ label('globals.terms.reply', 'Reply') }}</Label>
         <Textarea
           id="reply-message"
           v-model="replyMessage"
           rows="4"
-          :placeholder="label('globals.messages.typeMessage', 'Type your message...')"
+          :placeholder="label('globals.terms.typeMessage', 'Type your message...')"
         />
         <input ref="fileInput" type="file" multiple class="text-sm" />
         <div class="flex justify-end">
@@ -112,8 +112,11 @@ import { Spinner } from '@shared-ui/components/ui/spinner'
 import { Textarea } from '@shared-ui/components/ui/textarea'
 
 const route = useRoute()
-const { t, te } = useI18n()
-const label = (key, fallback) => (te(key) ? t(key) : fallback)
+const { t } = useI18n()
+const label = (key, fallback) => {
+  const translated = t(key, 1)
+  return translated && translated !== key ? translated : fallback
+}
 
 const ticket = ref(null)
 const loading = ref(true)

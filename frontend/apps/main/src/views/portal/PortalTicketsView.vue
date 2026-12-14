@@ -1,29 +1,27 @@
 <template>
-  <section class="space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-semibold text-ink">
-          {{ label('globals.terms.myTicket', 'My tickets') }}
-        </h1>
-        <p class="text-sm text-muted-foreground">
-          {{ label('portal.ticketsSubtitle', 'Track the tickets you raised with support.') }}
-        </p>
-      </div>
-      <div class="flex items-center gap-2">
-        <select
-          v-model="statusFilter"
-          class="h-9 rounded-md border border-input bg-background px-3 text-sm"
-          @change="load(1)"
-        >
-          <option value="">{{ label('globals.messages.all', 'All') }}</option>
-          <option value="open">{{ label('globals.terms.inProgress', 'In progress') }}</option>
-          <option value="resolved">{{ label('globals.terms.resolved', 'Resolved') }}</option>
-        </select>
-        <Button v-if="portal.config?.can_create" size="sm" @click="router.push('/portal/tickets/new')">
-          {{ label('globals.messages.newTicket', 'New ticket') }}
-        </Button>
-      </div>
-    </div>
+  <div class="flex h-full min-h-0 flex-col">
+    <PageTitleBar
+      :title="label('globals.terms.myTicket', 'My tickets')"
+      :description="label('portal.ticketsSubtitle', 'Track the tickets you raised with support.')"
+      :stats="stats"
+      :action-label="portal.config?.can_create ? label('globals.messages.newTicket', 'New ticket') : ''"
+      :action-icon="Plus"
+      @action="router.push('/portal/tickets/new')"
+    />
+    <div class="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2.5">
+      <section class="space-y-4">
+        <div class="flex justify-end">
+          <select
+            v-model="statusFilter"
+            class="h-9 rounded-md border border-input bg-background px-3 text-sm"
+            :aria-label="label('globals.terms.status', 'Status')"
+            @change="load(1)"
+          >
+            <option value="">{{ label('globals.messages.all', 'All') }}</option>
+            <option value="open">{{ label('globals.terms.inProgress', 'In progress') }}</option>
+            <option value="resolved">{{ label('globals.terms.resolved', 'Resolved') }}</option>
+          </select>
+        </div>
 
     <Error v-if="errorMessage" :errorMessage="errorMessage" :border="true" />
 
@@ -71,18 +69,22 @@
         {{ label('globals.messages.nextPage', 'Next') }}
       </Button>
     </div>
-  </section>
+      </section>
+    </div>
+  </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { Plus } from 'lucide-vue-next'
 import api from '@main/api'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { Button } from '@shared-ui/components/ui/button'
 import { Error } from '@shared-ui/components/ui/error'
 import { Spinner } from '@shared-ui/components/ui/spinner'
+import PageTitleBar from '@main/components/layout/PageTitleBar.vue'
 import { usePortalStore } from '@main/stores/portal'
 
 const router = useRouter()
@@ -98,7 +100,11 @@ const loading = ref(true)
 const errorMessage = ref('')
 const statusFilter = ref('')
 const page = ref(1)
+const total = ref(0)
 const totalPages = ref(1)
+const stats = computed(() =>
+  total.value > 0 ? [{ label: label('globals.terms.myTicket', 'Tickets'), value: total.value }] : []
+)
 
 const load = async (nextPage = 1) => {
   loading.value = true
@@ -108,6 +114,7 @@ const load = async (nextPage = 1) => {
     const response = await api.getPortalTickets({ status: statusFilter.value, page: nextPage })
     const data = response?.data?.data || {}
     tickets.value = data.tickets || []
+    total.value = data.total || 0
     page.value = data.page || nextPage
     totalPages.value = data.total_pages || 1
   } catch (error) {

@@ -8,20 +8,21 @@
       >
         <div class="relative flex shrink-0">
           <Avatar :class="compact ? 'h-7 w-7' : 'h-8 w-8'">
-            <AvatarImage :src="userStore.avatar" alt="U" />
+            <AvatarImage :src="avatar" alt="U" />
             <AvatarFallback>
-              {{ userStore.getInitials }}
+              {{ initials }}
             </AvatarFallback>
           </Avatar>
           <StatusDot
+            v-if="!isPortal"
             :status="userStore.user.availability_status"
             size="sm"
             class="absolute bottom-0 right-0"
           />
         </div>
         <div v-if="!compact" class="grid flex-1 text-left text-sm leading-tight">
-          <span class="truncate font-semibold">{{ userStore.getFullName }}</span>
-          <span class="truncate text-xs">{{ userStore.email }}</span>
+          <span class="truncate font-semibold">{{ displayName }}</span>
+          <span class="truncate text-xs">{{ displayEmail }}</span>
         </div>
         <ChevronsUpDown v-if="!compact" class="ml-auto size-4" />
       </SidebarMenuButton>
@@ -37,14 +38,14 @@
         <!-- User header -->
         <div class="flex items-center gap-2 py-1.5 text-left text-sm">
           <Avatar class="h-8 w-8">
-            <AvatarImage :src="userStore.avatar" alt="U" />
+            <AvatarImage :src="avatar" alt="U" />
             <AvatarFallback>
-              {{ userStore.getInitials }}
+              {{ initials }}
             </AvatarFallback>
           </Avatar>
           <div class="flex-1 flex flex-col leading-tight">
-            <span class="truncate font-semibold">{{ userStore.getFullName }}</span>
-            <span class="truncate text-xs text-muted-foreground">{{ userStore.email }}</span>
+            <span class="truncate font-semibold">{{ displayName }}</span>
+            <span class="truncate text-xs text-muted-foreground">{{ displayEmail }}</span>
           </div>
         </div>
 
@@ -69,7 +70,7 @@
             </Tabs>
           </div>
 
-          <div class="border-t border-border pt-3 space-y-3">
+          <div v-if="!isPortal" class="border-t border-border pt-3 space-y-3">
             <!-- Away toggle -->
             <div class="flex items-center justify-between text-sm">
               <span class="text-muted-foreground">{{ t('navigation.away') }}</span>
@@ -100,18 +101,20 @@
       </DropdownMenuLabel>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
-        <DropdownMenuItem @click.prevent="router.push({ name: 'account' })">
+        <DropdownMenuItem @click.prevent="router.push(accountRoute)">
           <CircleUserRound size="18" class="mr-2" />
           {{ t('globals.terms.account') }}
         </DropdownMenuItem>
       </DropdownMenuGroup>
-      <DropdownMenuSeparator />
-      <DropdownMenuGroup>
-        <DropdownMenuItem @click="shortcutsDialog.show">
-          <Keyboard size="18" class="mr-2" />
-          {{ t('navigation.keyboardShortcuts') }}
-        </DropdownMenuItem>
-      </DropdownMenuGroup>
+      <template v-if="!isPortal">
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem @click="shortcutsDialog.show">
+            <Keyboard size="18" class="mr-2" />
+            {{ t('navigation.keyboardShortcuts') }}
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </template>
       <DropdownMenuSeparator />
       <div class="flex items-center justify-center gap-1 px-1 py-1">
         <DropdownMenuItem
@@ -169,7 +172,9 @@ import {
   Scale,
   Sun
 } from 'lucide-vue-next'
+import { computed } from 'vue'
 import { useUserStore } from '@main/stores/user'
+import { usePortalStore } from '@main/stores/portal'
 import { useIsMobile } from '@shared-ui/composables'
 import { useRouter } from 'vue-router'
 import { useKeyboardShortcutsDialog } from '@main/composables/useKeyboardShortcutsDialog'
@@ -194,8 +199,41 @@ const LEGAL_ICONS = { source: Code2, license: Scale, notice: FileText }
 const isMobile = useIsMobile()
 const { store: themePreference } = useColorMode()
 const userStore = useUserStore()
+const portalStore = usePortalStore()
 const router = useRouter()
 const { t } = useI18n()
 const shortcutsDialog = useKeyboardShortcutsDialog()
-const logout = useLogout()
+const signOut = useLogout()
+
+const isPortal = computed(() => portalStore.isContact)
+const accountRoute = computed(() =>
+  isPortal.value ? { name: 'portal-account-profile' } : { name: 'account' }
+)
+const displayName = computed(() => {
+  if (!isPortal.value) return userStore.getFullName
+  const name = [portalStore.user?.first_name, portalStore.user?.last_name]
+    .filter(Boolean)
+    .join(' ')
+  return name || portalStore.email
+})
+const displayEmail = computed(() => (isPortal.value ? portalStore.email : userStore.email))
+const avatar = computed(() =>
+  isPortal.value ? portalStore.user?.avatar_url || '' : userStore.avatar
+)
+const initials = computed(() => {
+  if (!isPortal.value) return userStore.getInitials
+  const words = displayName.value.split(/\s+/).filter(Boolean)
+  if (words.length === 0) return portalStore.email.slice(0, 1).toUpperCase()
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase()
+  return words.slice(0, 2).map((word) => word[0].toUpperCase()).join('')
+})
+
+const logout = async () => {
+  if (!isPortal.value) return signOut()
+  try {
+    await portalStore.logout()
+  } finally {
+    router.push('/portal/login')
+  }
+}
 </script>

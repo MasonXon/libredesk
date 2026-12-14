@@ -44,7 +44,7 @@
         </button>
       </div>
 
-      <div class="space-y-3 border-t border-border pt-5">
+      <div v-if="!isPortal" class="space-y-3 border-t border-border pt-5">
         <h2 class="text-base font-semibold text-foreground">
           {{ $t('account.preferences.replies') }}
         </h2>
@@ -75,7 +75,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
@@ -83,6 +83,7 @@ import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import { DEFAULT_COLOR_THEME_ID } from '@shared-ui/constants/colorThemes.js'
 import { useColorTheme } from '@shared-ui/composables/useColorTheme.js'
 import { useReplyPreferences } from '@main/composables/useReplyPreferences'
+import { usePortalStore } from '@main/stores/portal'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 
@@ -90,6 +91,8 @@ defineOptions({ name: 'AccountPreferences' })
 
 const { t } = useI18n()
 const emitter = useEmitter()
+const portalStore = usePortalStore()
+const isPortal = computed(() => portalStore.isContact)
 const { themes, themeId, setTheme } = useColorTheme()
 const { privateNoteByDefault, setPrivateNoteByDefault } = useReplyPreferences()
 
@@ -99,7 +102,7 @@ const draftPrivateNoteByDefault = ref(privateNoteByDefault.value)
 
 const savePreferences = () => {
   setTheme(selectedThemeId.value)
-  setPrivateNoteByDefault(draftPrivateNoteByDefault.value)
+  if (!isPortal.value) setPrivateNoteByDefault(draftPrivateNoteByDefault.value)
   emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
     description: t('globals.messages.savedSuccessfully')
   })

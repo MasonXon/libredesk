@@ -6,7 +6,7 @@
     <div class="min-h-0 flex-1 overflow-y-auto px-2 py-3">
       <PrimaryNavItems :collapsed="collapsed" />
       <SidebarSectionNav
-        v-if="!collapsed && !isAdminRoute"
+        v-if="!collapsed && !isAdminRoute && !isPortal"
         class="mt-4 border-t border-border pt-3"
       />
     </div>
@@ -17,12 +17,13 @@
         :class="collapsed && 'flex-col gap-1.5'"
       >
         <span
+          v-if="!isPortal"
           class="size-[7px] shrink-0 rounded-full"
           :class="isOnline ? 'bg-success' : 'bg-border-strong'"
           aria-hidden="true"
         />
         <template v-if="!collapsed">
-          <span class="truncate">{{ availabilityLabel }}</span>
+          <span v-if="!isPortal" class="truncate">{{ availabilityLabel }}</span>
           <span v-if="appVersion" class="ml-auto font-mono text-[11px] text-ink-soft">
             {{ appVersion }}
           </span>
@@ -51,14 +52,17 @@ import { useSidebar } from '@shared-ui/components/ui/sidebar'
 import PrimaryNavItems from './PrimaryNavItems.vue'
 import SidebarSectionNav from './SidebarSectionNav.vue'
 import { useUserStore } from '@main/stores/user'
+import { usePortalStore } from '@main/stores/portal'
 import { useAppSettingsStore } from '@main/stores/appSettings'
 
 const { t } = useI18n()
 const route = useRoute()
 const { state, toggleSidebar } = useSidebar()
 const userStore = useUserStore()
+const portalStore = usePortalStore()
 const appSettingsStore = useAppSettingsStore()
 
+const isPortal = computed(() => portalStore.isContact)
 const collapsed = computed(() => state.value === 'collapsed')
 const isAdminRoute = computed(() => route.path.startsWith('/admin'))
 const isOnline = computed(() => userStore.user.availability_status === 'online')

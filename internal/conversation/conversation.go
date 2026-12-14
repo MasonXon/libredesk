@@ -375,6 +375,7 @@ type queries struct {
 	GetConversationsPageBase            string     `query:"get-conversations-page-base"`
 	GetContactChatConversations         *sqlx.Stmt `query:"get-contact-chat-conversations"`
 	GetContactPortalConversations       *sqlx.Stmt `query:"get-contact-portal-conversations"`
+	SearchContactPortalConversations    *sqlx.Stmt `query:"search-contact-portal-conversations"`
 	MarkPortalConversationRead          *sqlx.Stmt `query:"mark-portal-conversation-read"`
 	GetPortalReplyCC                    *sqlx.Stmt `query:"get-portal-reply-cc"`
 	GetChatConversation                 *sqlx.Stmt `query:"get-chat-conversation"`
@@ -673,6 +674,19 @@ func (c *Manager) GetContactPortalConversations(contactID int, statusFilter stri
 		total = conversations[0].Total
 	}
 	return conversations, total, nil
+}
+
+// SearchContactPortalConversations returns a contact's own tickets whose subject matches the query.
+func (c *Manager) SearchContactPortalConversations(contactID int, query string, limit int) ([]models.PortalConversation, error) {
+	var conversations = make([]models.PortalConversation, 0)
+	if limit < 1 || limit > 50 {
+		limit = 10
+	}
+	if err := c.q.SearchContactPortalConversations.Select(&conversations, contactID, query, limit); err != nil {
+		c.lo.Error("error searching portal conversations", "contact_id", contactID, "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return conversations, nil
 }
 
 // MarkPortalConversationRead advances the owning contact's read position through the latest displayed message.

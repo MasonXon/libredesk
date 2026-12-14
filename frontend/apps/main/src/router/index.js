@@ -61,39 +61,62 @@ const routes = [
     ]
   },
   {
-    path: '/portal',
-    component: () => import('@main/layouts/portal/PortalLayout.vue'),
-    meta: { portalAuth: true },
-    children: [
-      {
-        path: '',
-        name: 'portal-tickets',
-        component: () => import('@main/views/portal/PortalTicketsView.vue'),
-        meta: { titleKey: 'globals.terms.myTicket' }
-      },
-      {
-        path: 'tickets',
-        redirect: { name: 'portal-tickets' }
-      },
-      {
-        path: 'tickets/new',
-        name: 'portal-new-ticket',
-        component: () => import('@main/views/portal/PortalNewTicketView.vue'),
-        meta: { titleKey: 'globals.messages.newTicket' }
-      },
-      {
-        path: 'tickets/:number',
-        name: 'portal-ticket',
-        props: true,
-        component: () => import('@main/views/portal/PortalTicketView.vue'),
-        meta: { titleKey: 'globals.terms.myTicket' }
-      }
-    ]
-  },
-  {
     path: '/',
     component: () => import('@main/App.vue'),
     children: [
+      {
+        // Customers share the agent app shell; the guard keeps the roles apart.
+        path: 'portal',
+        meta: { portalAuth: true },
+        children: [
+          {
+            path: '',
+            name: 'portal-tickets',
+            component: () => import('@main/views/portal/PortalTicketsView.vue'),
+            meta: { titleKey: 'globals.terms.myTicket', hidePageHeader: true }
+          },
+          {
+            path: 'tickets',
+            redirect: { name: 'portal-tickets' }
+          },
+          {
+            path: 'tickets/new',
+            name: 'portal-new-ticket',
+            component: () => import('@main/views/portal/PortalNewTicketView.vue'),
+            meta: { titleKey: 'globals.messages.newTicket', hidePageHeader: true }
+          },
+          {
+            path: 'tickets/:number',
+            name: 'portal-ticket',
+            props: true,
+            component: () => import('@main/views/portal/PortalTicketView.vue'),
+            meta: { titleKey: 'globals.terms.myTicket', hidePageHeader: true }
+          },
+          {
+            path: 'account',
+            component: () => import('@main/layouts/account/AccountLayout.vue'),
+            meta: { titleKey: 'globals.terms.account', hidePageHeader: true },
+            children: [
+              {
+                path: '',
+                redirect: { name: 'portal-account-profile' }
+              },
+              {
+                path: 'profile',
+                name: 'portal-account-profile',
+                component: () => import('@main/views/account/profile/ProfileEditView.vue'),
+                meta: { titleKey: 'account.editProfile' }
+              },
+              {
+                path: 'preferences',
+                name: 'portal-account-preferences',
+                component: () => import('@main/views/account/preferences/PreferencesView.vue'),
+                meta: { titleKey: 'globals.terms.preferences' }
+              }
+            ]
+          }
+        ]
+      },
       {
         path: 'contacts',
         name: 'contacts',

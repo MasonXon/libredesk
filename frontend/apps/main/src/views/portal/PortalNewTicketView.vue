@@ -1,15 +1,16 @@
 <template>
-  <section class="space-y-4">
-    <div>
-      <router-link to="/portal" class="text-sm text-muted-foreground hover:text-foreground">
-        ← {{ label('globals.terms.myTicket', 'My tickets') }}
-      </router-link>
-      <h1 class="mt-1 text-xl font-semibold text-ink">
-        {{ label('globals.messages.newTicket', 'New ticket') }}
-      </h1>
-    </div>
+  <div class="flex h-full min-h-0 flex-col">
+    <PageTitleBar
+      :title="label('globals.messages.newTicket', 'New ticket')"
+      :description="label('globals.terms.myTicket', 'My tickets')"
+    />
+    <div class="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2.5">
+      <section class="space-y-4">
+        <router-link to="/portal" class="text-sm text-muted-foreground hover:text-foreground">
+          ← {{ label('globals.terms.myTicket', 'My tickets') }}
+        </router-link>
 
-    <Error v-if="errorMessage" :errorMessage="errorMessage" :border="true" />
+        <Error v-if="errorMessage" :errorMessage="errorMessage" :border="true" />
 
     <div v-if="loading" class="flex justify-center py-10">
       <Spinner />
@@ -87,8 +88,10 @@
           {{ sending ? label('globals.messages.sending', 'Sending...') : label('portal.createTicket', 'Create ticket') }}
         </Button>
       </div>
-    </form>
-  </section>
+      </form>
+      </section>
+    </div>
+  </div>
 </template>
 
 <script setup>
@@ -102,6 +105,7 @@ import { Error } from '@shared-ui/components/ui/error'
 import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
 import { Spinner } from '@shared-ui/components/ui/spinner'
+import PageTitleBar from '@main/components/layout/PageTitleBar.vue'
 import { Textarea } from '@shared-ui/components/ui/textarea'
 import { usePortalStore } from '@main/stores/portal'
 

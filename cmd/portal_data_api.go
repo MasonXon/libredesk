@@ -121,6 +121,31 @@ func handlePortalDataTickets(r *fastglue.Request) error {
 	})
 }
 
+// handlePortalDataSearch returns the signed-in contact's own tickets matching the query.
+func handlePortalDataSearch(r *fastglue.Request) error {
+	var (
+		app       = r.Context.(*App)
+		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
+		lcl       = portalI18n(app, r)
+		query     = strings.TrimSpace(string(r.RequestCtx.QueryArgs().Peek("query")))
+		limit, _  = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("limit")))
+	)
+	rows := make([]portalTicketDTO, 0)
+	if query != "" {
+		// Keep LIKE wildcards literal so a customer cannot widen the subject match.
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(query)
+		conversations, err := app.conversation.SearchContactPortalConversations(contactID, escaped, limit)
+		if err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+		loc := portalTimezone(app)
+		for _, c := range conversations {
+			rows = append(rows, portalConversationToDTO(lcl, app.consts.Load().(*constants), loc, c))
+		}
+	}
+	return r.SendEnvelope(map[string]any{"tickets": rows})
+}
+
 func handlePortalDataTicket(r *fastglue.Request) error {
 	var (
 		app = r.Context.(*App)

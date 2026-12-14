@@ -146,6 +146,12 @@ import { useListCommands } from './providers/useListCommands'
 import { useBulkCommands } from './providers/useBulkCommands'
 import { useContactCommands } from './providers/useContactCommands'
 import { useEntitySearch, ENTITY_SEARCH_MIN_LENGTH } from './providers/useEntitySearch'
+import { usePortalCommands } from './providers/usePortalCommands'
+import {
+  usePortalEntitySearch,
+  PORTAL_ENTITY_SEARCH_MIN_LENGTH
+} from './providers/usePortalEntitySearch'
+import { usePortalStore } from '@main/stores/portal'
 
 const { t } = useI18n()
 const emitter = useEmitter()
@@ -162,16 +168,26 @@ const openSnoozeDatePicker = () => {
   showSnoozeDatePicker.value = true
 }
 
-const registry = useCommandRegistry([
-  useBulkCommands(),
-  useConversationCommands({ openSnoozeDatePicker }),
-  useContactCommands(),
-  useListCommands(),
-  useCreateCommands(),
-  useNavigationCommands(),
-  useAccountCommands()
-])
-const entitySearch = useEntitySearch()
+// Customers get a portal-only registry; no agent command can leak into it.
+const portalStore = usePortalStore()
+const isPortal = portalStore.isContact
+const registry = useCommandRegistry(
+  isPortal
+    ? [usePortalCommands()]
+    : [
+        useBulkCommands(),
+        useConversationCommands({ openSnoozeDatePicker }),
+        useContactCommands(),
+        useListCommands(),
+        useCreateCommands(),
+        useNavigationCommands(),
+        useAccountCommands()
+      ]
+)
+const entitySearch = isPortal ? usePortalEntitySearch() : useEntitySearch()
+const entitySearchMinLength = isPortal
+  ? PORTAL_ENTITY_SEARCH_MIN_LENGTH
+  : ENTITY_SEARCH_MIN_LENGTH
 
 const isMacroMode = computed(() => parent.value === MACROS_COMMAND)
 const parentCommand = computed(() => registry.get(parent.value))
@@ -193,7 +209,7 @@ const asyncSource = () => {
   const term = searchTerm.value.trim()
   const group = parentCommand.value
   if (group?.search) return () => group.search(term)
-  if (!parent.value && term.length >= ENTITY_SEARCH_MIN_LENGTH) {
+  if (!parent.value && term.length >= entitySearchMinLength) {
     return () => entitySearch.search(term)
   }
   return null
@@ -279,7 +295,7 @@ const filterFunction = (values, term) => {
 }
 
 const emptyText = computed(() =>
-  !parent.value && searchTerm.value.trim().length < ENTITY_SEARCH_MIN_LENGTH
+  !parent.value && searchTerm.value.trim().length < entitySearchMinLength
     ? t('command.noCommandAvailable')
     : t('globals.messages.noResultsFound')
 )

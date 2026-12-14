@@ -2,7 +2,10 @@
   <header class="flex h-[60px] shrink-0 items-center gap-3 bg-surface px-4">
     <SidebarTrigger class="-ml-2 lg:hidden" />
 
-    <router-link :to="{ name: 'inboxes' }" class="flex min-w-0 items-center gap-2.5">
+    <router-link
+      :to="isPortal ? { name: 'portal-tickets' } : { name: 'inboxes' }"
+      class="flex min-w-0 items-center gap-2.5"
+    >
       <img
         v-if="logoUrl"
         :src="logoUrl"
@@ -33,11 +36,11 @@
     <button
       type="button"
       class="ml-4 hidden h-8 w-[240px] shrink-0 items-center gap-2 rounded-md border border-border bg-surface-2 px-3 text-left text-[13px] text-muted-foreground transition-colors hover:border-border-strong hover:bg-surface md:flex lg:w-[320px] xl:w-[360px]"
-      :aria-label="t('conversation.search')"
+      :aria-label="searchLabel"
       @click="openSearch"
     >
       <Search class="size-4 shrink-0" aria-hidden="true" />
-      <span class="truncate">{{ t('conversation.search') }}</span>
+      <span class="truncate">{{ searchLabel }}</span>
       <kbd class="ml-auto rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-xs">
         ⌘K
       </kbd>
@@ -54,7 +57,7 @@
         <Moon v-else class="size-[18px]" aria-hidden="true" />
       </button>
 
-      <NotificationBell compact />
+      <NotificationBell v-if="!isPortal" compact />
       <SidebarNavUser compact />
     </div>
   </header>
@@ -67,12 +70,18 @@ import { useColorMode } from '@vueuse/core'
 import { Moon, Search, Sun } from 'lucide-vue-next'
 import { SidebarTrigger } from '@shared-ui/components/ui/sidebar'
 import { useAppSettingsStore } from '@main/stores/appSettings'
+import { usePortalStore } from '@main/stores/portal'
 import { useCommandPalette } from '@main/features/command/useCommandPalette'
 import NotificationBell from '@main/components/sidebar/NotificationBell.vue'
 import SidebarNavUser from '@main/components/sidebar/SidebarNavUser.vue'
 
 const { t } = useI18n()
 const appSettingsStore = useAppSettingsStore()
+const portalStore = usePortalStore()
+const isPortal = computed(() => portalStore.isContact)
+const searchLabel = computed(() =>
+  isPortal.value ? t('portal.searchPlaceholder') : t('conversation.search')
+)
 const palette = useCommandPalette()
 const colorMode = useColorMode()
 

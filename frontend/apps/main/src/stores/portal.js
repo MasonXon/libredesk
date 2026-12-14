@@ -40,6 +40,10 @@ export const usePortalStore = defineStore('portal', {
       this.config = response?.data?.data || null
       return this.config
     },
+    setUser (user) {
+      this.user = user
+      this.authenticated = Boolean(user)
+    },
     async logout () {
       try {
         await api.logout()

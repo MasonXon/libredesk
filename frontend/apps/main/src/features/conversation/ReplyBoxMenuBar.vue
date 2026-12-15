@@ -67,7 +67,7 @@
         </TooltipTrigger>
         <TooltipContent>{{ $t('globals.messages.addEmoji') }}</TooltipContent>
       </Tooltip>
-      <Tooltip>
+      <Tooltip v-if="showMacro">
         <TooltipTrigger as-child>
           <Toggle
             :class="[ICON_BUTTON_CLASS, 'md:hidden']"
@@ -136,7 +136,8 @@
       </span>
       <div class="flex items-center rounded-md shadow-sm">
         <Button
-          class="h-7 max-md:h-11 px-3 text-xs rounded-r-none"
+          class="h-7 max-md:h-11 px-3 text-xs"
+          :class="{ 'rounded-r-none': showSendMenu }"
           @click="handleSend"
           :disabled="!enableSend"
           :isLoading="isSending"
@@ -144,7 +145,7 @@
         >
           {{ $t('globals.messages.send') }}
         </Button>
-        <DropdownMenu v-if="showSendButton">
+        <DropdownMenu v-if="showSendButton && showSendMenu">
           <DropdownMenuTrigger as-child>
             <Button
               class="h-7 max-md:h-11 px-1.5 text-xs rounded-l-none border-l border-primary-foreground/30 [&[data-state=open]>svg]:rotate-180"
@@ -220,6 +221,14 @@ const props = defineProps({
     default: true
   },
   showGenerateReply: {
+    type: Boolean,
+    default: true
+  },
+  showMacro: {
+    type: Boolean,
+    default: true
+  },
+  showSendMenu: {
     type: Boolean,
     default: true
   },

@@ -4,7 +4,7 @@
     :class="{ 'pointer-events-none': disabled }"
   >
     <BubbleMenu
-      v-if="editor"
+      v-if="showFormatting && editor"
       :editor="editor"
       :tippy-options="{ duration: 100, maxWidth: 'none' }"
       :should-show="shouldShowBubble"
@@ -12,7 +12,7 @@
     >
       <EditorToolbar
         :editor="editor"
-        show-ai
+        :show-ai="showAi"
         @open-link="linkDialog?.open()"
         @ai-generation-change="emit('aiGenerationChange', $event)"
       />
@@ -47,7 +47,15 @@ const props = defineProps({
   enableConversationReferences: { type: Boolean, default: false },
   getConversationSuggestions: { type: Function, default: null },
   enableInlineImages: { type: Boolean, default: false },
-  linkedModel: { type: String, default: 'messages' }
+  linkedModel: { type: String, default: 'messages' },
+  showFormatting: { type: Boolean, default: true },
+  showAi: { type: Boolean, default: true },
+  enableTypingIndicator: { type: Boolean, default: true },
+  enableMessageTypeToggle: { type: Boolean, default: true },
+  enableFormatting: { type: Boolean, default: true },
+  enableImages: { type: Boolean, default: true },
+  textBlockSeparator: { type: String, default: '\n\n' },
+  ariaLabel: { type: String, default: null }
 })
 
 const emit = defineEmits([
@@ -73,14 +81,21 @@ const shouldShowBubble = ({ editor: e, state }) => {
 }
 
 const conversationStore = useConversationStore()
-const { startTyping, stopTyping } = useTypingIndicator(conversationStore.sendTyping, {
-  get isPrivateMessage() {
-    return props.messageType === 'private_note'
+const { startTyping, stopTyping } = useTypingIndicator(
+  props.enableTypingIndicator ? conversationStore.sendTyping : null,
+  {
+    get isPrivateMessage() {
+      return props.messageType === 'private_note'
+    }
   }
-})
+)
 
 const { editor, extractMentions, focus } = useTextEditor({
-  extensions: buildConversationExtensions({ getPlaceholder: () => props.placeholder }),
+  extensions: buildConversationExtensions({
+    getPlaceholder: () => props.placeholder,
+    enableFormatting: props.enableFormatting,
+    enableImages: props.enableImages
+  }),
   htmlContent,
   textContent,
   autoFocus: props.autoFocus,
@@ -88,6 +103,8 @@ const { editor, extractMentions, focus } = useTextEditor({
   insertContent: () => props.insertContent,
   isInlineEnabled: () => props.enableInlineImages,
   linkedModel: props.linkedModel,
+  textBlockSeparator: props.textBlockSeparator,
+  ariaLabel: props.ariaLabel,
   getSuggestions: props.getSuggestions,
   enableMentions: () => props.enableMentions,
   getConversationSuggestions: props.getConversationSuggestions,
@@ -96,7 +113,9 @@ const { editor, extractMentions, focus } = useTextEditor({
     emit('send')
     stopTyping()
   },
-  onToggleMessageType: () => emit('toggleMessageType'),
+  onToggleMessageType: props.enableMessageTypeToggle
+    ? () => emit('toggleMessageType')
+    : null,
   onUpdate: () => {
     startTyping()
     if (props.enableMentions) emit('mentionsChanged', extractMentions())

@@ -18,13 +18,11 @@ type agentAccountEmailCodeRequest struct {
 }
 
 type agentAccountEmailRequest struct {
-	Email           string `json:"email"`
-	Code            string `json:"code"`
-	CurrentPassword string `json:"current_password"`
+	Email string `json:"email"`
+	Code  string `json:"code"`
 }
 
 type agentAccountPasswordRequest struct {
-	CurrentPassword      string `json:"current_password"`
 	Password             string `json:"password"`
 	PasswordConfirmation string `json:"password_confirmation"`
 }
@@ -85,16 +83,6 @@ func handleAgentAccountEmail(r *fastglue.Request) error {
 	if !available {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("portal.emailInUse"), nil, envelope.InputError)
 	}
-	agent, err := app.user.GetAgentCachedOrLoad(auser.ID)
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-	if agent.PasswordSet {
-		matched, err := app.user.VerifyPassword(agent.Email.String, []byte(req.CurrentPassword))
-		if err != nil || matched.ID != auser.ID {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("account.invalidCurrentPassword"), nil, envelope.InputError)
-		}
-	}
 	res, err := checkPortalOTPScript.Run(context.Background(), app.redis, []string{portalOTPKey(portalOTPPrefix, portalOTPPurposeChangeEmail, auser.ID, email)}, strings.TrimSpace(req.Code), portalOTPMaxAttempts).Int()
 	if err != nil {
 		app.lo.Error("error checking agent email change code", "agent_id", auser.ID, "error", err)
@@ -135,16 +123,6 @@ func handleAgentAccountPassword(r *fastglue.Request) error {
 	}
 	if !user.IsStrongPassword(req.Password) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("portal.weakPassword"), nil, envelope.InputError)
-	}
-	agent, err := app.user.GetAgentCachedOrLoad(auser.ID)
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-	if agent.PasswordSet {
-		matched, err := app.user.VerifyPassword(agent.Email.String, []byte(req.CurrentPassword))
-		if err != nil || matched.ID != auser.ID {
-			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("account.invalidCurrentPassword"), nil, envelope.InputError)
-		}
 	}
 	if err := app.user.SetAgentPassword(auser.ID, req.Password); err != nil {
 		return sendErrorEnvelope(r, err)

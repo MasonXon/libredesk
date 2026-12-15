@@ -52,17 +52,6 @@
       </template>
 
       <div class="space-y-3 border-t border-border pt-5">
-        <div v-if="!isPortal" class="space-y-2">
-          <Label for="account-current-password">{{ $t('account.currentPassword') }}</Label>
-          <Input
-            id="account-current-password"
-            v-model="currentPassword"
-            type="password"
-            autocomplete="current-password"
-            :placeholder="$t('account.currentPassword')"
-          />
-          <p class="text-xs text-muted-foreground">{{ $t('account.currentPasswordHint') }}</p>
-        </div>
         <div class="space-y-1">
           <h2 class="text-base font-semibold text-foreground">
             {{ $t('portal.account.emailTitle') }}
@@ -170,7 +159,6 @@ const emailCode = ref('')
 const emailCodeSent = ref(false)
 const emailSending = ref(false)
 const emailSaving = ref(false)
-const currentPassword = ref('')
 const newPassword = ref('')
 const passwordConfirmation = ref('')
 const passwordSaving = ref(false)
@@ -299,12 +287,10 @@ const changeEmail = async () => {
     } else {
       const response = await api.changeAgentEmail({
         email: newEmail.value,
-        code: emailCode.value,
-        current_password: currentPassword.value
+        code: emailCode.value
       })
       userStore.setCurrentUser(response?.data?.data)
     }
-    currentPassword.value = ''
     newEmail.value = ''
     emailCode.value = ''
     emailCodeSent.value = false
@@ -330,10 +316,8 @@ const setPassword = async () => {
     } else {
       await api.setAgentPassword({
         password: newPassword.value,
-        password_confirmation: passwordConfirmation.value,
-        current_password: currentPassword.value
+        password_confirmation: passwordConfirmation.value
       })
-      currentPassword.value = ''
     }
     newPassword.value = ''
     passwordConfirmation.value = ''

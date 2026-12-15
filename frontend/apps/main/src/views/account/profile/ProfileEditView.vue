@@ -16,13 +16,14 @@
         />
 
         <div class="grid gap-3 border-t border-border pt-5 sm:grid-cols-2">
-          <div class="space-y-2" :class="surnameFirst ? 'order-2' : ''">
-            <Label for="portal-first-name">{{ $t('globals.terms.firstName', 1) }}</Label>
-            <Input id="portal-first-name" v-model.trim="firstName" autocomplete="given-name" />
-          </div>
-          <div class="space-y-2" :class="surnameFirst ? 'order-1' : ''">
-            <Label for="portal-last-name">{{ $t('globals.terms.lastName', 1) }}</Label>
-            <Input id="portal-last-name" v-model.trim="lastName" autocomplete="family-name" />
+          <div v-for="field in nameFields" :key="field.name" class="space-y-2">
+            <Label :for="`portal-${field.name}`">{{ field.label }}</Label>
+            <Input
+              :id="`portal-${field.name}`"
+              :model-value="field.name === 'first_name' ? firstName : lastName"
+              :autocomplete="field.autocomplete"
+              @update:model-value="setNameField(field.name, $event)"
+            />
           </div>
           <div class="space-y-2 sm:col-span-2">
             <Label for="portal-email">{{ $t('globals.terms.email') }}</Label>
@@ -159,7 +160,7 @@ import api from '../../../api'
 import { isSurnameFirst } from '@shared-ui/utils/string'
 
 const emitter = useEmitter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const isSaving = ref(false)
 const userStore = useUserStore()
 const portalStore = usePortalStore()
@@ -181,8 +182,23 @@ const surnameFirst = computed(() => isSurnameFirst(
   portalStore.user?.first_name || '',
   portalStore.user?.last_name || ''
 ))
+const nameFields = computed(() => {
+  const fields = [
+    { name: 'first_name', label: t('globals.terms.firstName'), autocomplete: 'given-name' },
+    { name: 'last_name', label: t('globals.terms.lastName'), autocomplete: 'family-name' }
+  ]
+  return String(locale.value).startsWith('zh') ? fields.reverse() : fields
+})
+const setNameField = (name, value) => {
+  const next = String(value ?? '').trim()
+  if (name === 'first_name') firstName.value = next
+  else lastName.value = next
+}
 const initials = computed(() => {
-  const name = [firstName.value, lastName.value].filter(Boolean).join(' ')
+  const name = (surnameFirst.value
+    ? [lastName.value, firstName.value]
+    : [firstName.value, lastName.value]
+  ).filter(Boolean).join(' ')
   if (!name) return portalStore.email.slice(0, 1).toUpperCase()
   const words = name.split(/\s+/).filter(Boolean)
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase()

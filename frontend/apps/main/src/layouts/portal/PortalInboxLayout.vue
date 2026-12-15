@@ -4,7 +4,7 @@
       :title="pageTitle"
       :description="t('portal.ticketsSubtitle')"
       :stats="stats"
-      :action-label="portal.config?.can_create ? t('globals.messages.newTicket') : ''"
+      :action-label="t('globals.messages.newTicket')"
       :action-icon="Plus"
       @action="openNewTicket"
     />

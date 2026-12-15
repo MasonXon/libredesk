@@ -115,6 +115,16 @@ UPDATE users
 SET password = $1, updated_at = now()
 WHERE id = $2;
 
+-- name: set-user-email
+UPDATE users
+SET email = $2, updated_at = now()
+WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL;
+
+-- name: set-user-password-by-id
+UPDATE users
+SET password = $2, updated_at = now()
+WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL;
+
 -- name: update-agent
 WITH not_removed_roles AS (
  SELECT r.id FROM unnest($5::text[]) role_name

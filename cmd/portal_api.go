@@ -2,14 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	tmpl "github.com/abhinavxd/libredesk/internal/template"
+	"github.com/abhinavxd/libredesk/internal/user"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/volatiletech/null/v9"
@@ -22,6 +28,19 @@ type portalLoginRequest struct {
 	Code   string `json:"code"`
 	Return string `json:"return"`
 }
+
+type portalAccountEmailRequest struct {
+	Email string `json:"email"`
+	Code  string `json:"code"`
+}
+
+type portalAccountPasswordRequest struct {
+	Code                 string `json:"code"`
+	Password             string `json:"password"`
+	PasswordConfirmation string `json:"password_confirmation"`
+}
+
+var errPortalOTPSendCap = errors.New("portal otp send cap reached")
 
 // portalJSONUser is the role-aware user shape returned by the portal session APIs.
 type portalJSONUser struct {
@@ -190,6 +209,9 @@ func handlePortalLoginCode(r *fastglue.Request) error {
 			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 		}
 		if sends > portalOTPMaxSends {
+			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
+				app.lo.Error("error releasing capped portal code reservation", "error", cleanupErr)
+			}
 			return r.SendErrorEnvelope(fasthttp.StatusTooManyRequests, lcl.T("portal.tooManyCodeRequests"), nil, envelope.GeneralError)
 		}
 		if err := sendPortalLoginCode(app, email, portalLocale(app, r)); err != nil {
@@ -365,6 +387,242 @@ func handlePortalDataUpdateAccount(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(map[string]any{"user": portalSessionUserJSON(app, updated)})
+}
+
+// handlePortalAccountEmailCode sends a code to the address the contact wants to switch to.
+func handlePortalAccountEmailCode(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		lcl = portalI18n(app, r)
+		req portalAccountEmailRequest
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	contactID := r.RequestCtx.UserValue(ctxPortalContactID).(int)
+	email := normalizePortalEmail(req.Email)
+	if !validPortalEmail(email) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidEmail"), nil, envelope.InputError)
+	}
+	available, err := portalEmailAvailable(app, contactID, email)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if !available {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.emailInUse"), nil, envelope.InputError)
+	}
+	if err := sendPortalAccountOTP(app, contactID, email, portalOTPPurposeChangeEmail, portalLocale(app, r)); err != nil {
+		if errors.Is(err, errPortalOTPSendCap) {
+			return r.SendErrorEnvelope(fasthttp.StatusTooManyRequests, lcl.T("portal.tooManyCodeRequests"), nil, envelope.GeneralError)
+		}
+		app.lo.Error("error sending portal email change code", "contact_id", contactID, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	return r.SendEnvelope(map[string]any{"sent": true})
+}
+
+// handlePortalAccountEmail verifies the new address and refreshes the shared session with it.
+func handlePortalAccountEmail(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		lcl = portalI18n(app, r)
+		req portalAccountEmailRequest
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	contactID := r.RequestCtx.UserValue(ctxPortalContactID).(int)
+	email := normalizePortalEmail(req.Email)
+	if !validPortalEmail(email) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidEmail"), nil, envelope.InputError)
+	}
+	available, err := portalEmailAvailable(app, contactID, email)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if !available {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.emailInUse"), nil, envelope.InputError)
+	}
+	res, err := checkPortalOTPScript.Run(context.Background(), app.redis, []string{portalOTPKey(portalOTPPrefix, portalOTPPurposeChangeEmail, contactID, email)}, strings.TrimSpace(req.Code), portalOTPMaxAttempts).Int()
+	if err != nil {
+		app.lo.Error("error checking portal email change code", "contact_id", contactID, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	if res != 1 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidVerificationCode"), nil, envelope.InputError)
+	}
+	if err := app.user.SetContactEmail(contactID, email); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	updated, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := app.auth.SaveSession(portalSessionUser(updated), r); err != nil {
+		app.lo.Error("error refreshing portal session after email change", "contact_id", contactID, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	return r.SendEnvelope(map[string]any{"user": portalSessionUserJSON(app, updated)})
+}
+
+// handlePortalAccountPasswordCode authorizes a password change through the contact's current email.
+func handlePortalAccountPasswordCode(r *fastglue.Request) error {
+	var (
+		app       = r.Context.(*App)
+		lcl       = portalI18n(app, r)
+		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
+	)
+	contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := sendPortalAccountOTP(app, contactID, contact.Email.String, portalOTPPurposeSetPassword, portalLocale(app, r)); err != nil {
+		if errors.Is(err, errPortalOTPSendCap) {
+			return r.SendErrorEnvelope(fasthttp.StatusTooManyRequests, lcl.T("portal.tooManyCodeRequests"), nil, envelope.GeneralError)
+		}
+		app.lo.Error("error sending portal password code", "contact_id", contactID, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	return r.SendEnvelope(map[string]any{"sent": true})
+}
+
+// handlePortalAccountPassword sets a contact password after the emailed code proves mailbox control.
+func handlePortalAccountPassword(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		lcl = portalI18n(app, r)
+		req portalAccountPasswordRequest
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	contactID := r.RequestCtx.UserValue(ctxPortalContactID).(int)
+	if req.Password != req.PasswordConfirmation {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.passwordMismatch"), nil, envelope.InputError)
+	}
+	if !user.IsStrongPassword(req.Password) {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.weakPassword"), nil, envelope.InputError)
+	}
+	contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	res, err := checkPortalOTPScript.Run(context.Background(), app.redis, []string{portalOTPKey(portalOTPPrefix, portalOTPPurposeSetPassword, contactID, contact.Email.String)}, strings.TrimSpace(req.Code), portalOTPMaxAttempts).Int()
+	if err != nil {
+		app.lo.Error("error checking portal password code", "contact_id", contactID, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	if res != 1 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidVerificationCode"), nil, envelope.InputError)
+	}
+	if err := app.user.SetContactPassword(contactID, req.Password); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(map[string]any{"password_set": true})
+}
+
+func portalEmailAvailable(app *App, contactID int, email string) (bool, error) {
+	agent, err := app.user.GetAgent(0, email)
+	if err == nil && agent.ID > 0 {
+		return false, nil
+	}
+	if err != nil && !userNotFound(err) {
+		return false, err
+	}
+	contact, err := app.user.GetContactByEmail(email)
+	if err == nil && contact.ID > 0 && contact.ID != contactID {
+		return false, nil
+	}
+	if err != nil && !userNotFound(err) {
+		return false, err
+	}
+	return true, nil
+}
+
+func portalOTPKey(prefix, purpose string, contactID int, email string) string {
+	return prefix + purpose + ":" + strconv.Itoa(contactID) + ":" + email
+}
+
+func sendPortalAccountOTP(app *App, contactID int, email, purpose, locale string) error {
+	var (
+		ctx       = context.Background()
+		otpKey    = portalOTPKey(portalOTPPrefix, purpose, contactID, email)
+		sendsKey  = portalOTPKey(portalOTPSendsPrefix, purpose, contactID, email)
+		resendKey = portalOTPKey(portalOTPResendPrefix, purpose, contactID, email)
+	)
+	reservation, err := stringutil.RandomAlphanumeric(32)
+	if err != nil {
+		return err
+	}
+	ok, err := app.redis.SetNX(ctx, resendKey, reservation, portalOTPResendTTL).Result()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	sends, err := incrPortalOTPSendsScript.Run(ctx, app.redis, []string{sendsKey}, int(portalOTPSendsTTL.Seconds())).Int()
+	if err != nil {
+		return err
+	}
+	if sends > portalOTPMaxSends {
+		if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{resendKey, sendsKey}, reservation).Err(); cleanupErr != nil {
+			app.lo.Error("error releasing capped portal account code reservation", "error", cleanupErr)
+		}
+		return errPortalOTPSendCap
+	}
+	if err := sendPortalAccountOTPEmail(app, otpKey, email, locale, purpose); err != nil {
+		if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{resendKey, sendsKey}, reservation).Err(); cleanupErr != nil {
+			app.lo.Error("error releasing failed portal account code reservation", "error", cleanupErr)
+		}
+		return err
+	}
+	return nil
+}
+
+func sendPortalAccountOTPEmail(app *App, otpKey, email, locale, purpose string) error {
+	code, err := stringutil.RandomNumeric(6)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(portalPendingOTP{Code: code})
+	if err != nil {
+		return err
+	}
+	subjectKey, bodyKey, ignoreKey := portalAccountOTPEmailKeys(purpose)
+	lcl := localeI18n(app, locale)
+	content, err := app.tmpl.RenderInMemoryTemplate(tmpl.TmplPortalLoginCode, map[string]string{
+		"Code":    code,
+		"Heading": lcl.T(subjectKey),
+		"Body":    lcl.T(bodyKey),
+		"Ignore":  lcl.T(ignoreKey),
+	})
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	if err := app.redis.Set(ctx, otpKey, b, portalOTPTTL).Err(); err != nil {
+		return err
+	}
+	if err := app.notifier.SendSync(notifier.Message{
+		RecipientEmails: []string{email},
+		Subject:         lcl.T(subjectKey),
+		Content:         content,
+		Provider:        notifier.ProviderEmail,
+	}); err != nil {
+		if cleanupErr := deletePortalOTPIfMatchScript.Run(ctx, app.redis, []string{otpKey}, string(b)).Err(); cleanupErr != nil {
+			app.lo.Error("error removing undelivered portal account code", "error", cleanupErr)
+		}
+		return err
+	}
+	return nil
+}
+
+func portalAccountOTPEmailKeys(purpose string) (subjectKey, bodyKey, ignoreKey string) {
+	if purpose == portalOTPPurposeSetPassword {
+		return "portal.setPasswordCodeEmailSubject", "portal.setPasswordCodeEmailBody", "portal.setPasswordCodeEmailIgnore"
+	}
+	return "portal.emailChangeCodeEmailSubject", "portal.emailChangeCodeEmailBody", "portal.emailChangeCodeEmailIgnore"
 }
 
 func formValue(form *multipart.Form, key string) string {

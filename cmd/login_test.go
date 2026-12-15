@@ -202,3 +202,75 @@ func TestLoginRejectsWrongPassword(t *testing.T) {
 		t.Fatal("failed login issued a session cookie")
 	}
 }
+
+func TestContactPasswordLoginAfterPortalPasswordSetup(t *testing.T) {
+	db := testutil.NewDB(t, "cmd_login_portal_password")
+	lo := logf.New(logf.Opts{Writer: io.Discard})
+	lcl := testutil.NewI18n(t)
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour}, lcl, rd, &lo, nil /** dialControl **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activities, err := activitylog.New(activitylog.Opts{DB: db, Lo: &lo, I18n: lcl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{auth: auth, user: users, activityLog: activities, i18n: lcl, lo: &lo}
+
+	original := ko
+	t.Cleanup(func() { ko = original })
+	ko = koanf.New(".")
+
+	var contactID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, email, first_name, last_name, enabled) VALUES ('contact', 'customer@example.com', 'Test', '', true) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	const portalPassword = "Aa1!" + "abcdefghij"
+	if err := users.SetContactPassword(contactID, portalPassword); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+	ctx.Request.Header.SetMethod("POST")
+	ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/auth/login")
+	ctx.Request.Header.SetContentType("application/json")
+	ctx.Request.SetBodyString(`{"email":"customer@example.com","password":"` + portalPassword + `"}`)
+	r := &fastglue.Request{RequestCtx: ctx, Context: app}
+	if err := handleLogin(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctx.Response.StatusCode(); got != fasthttp.StatusOK {
+		t.Fatalf("login status = %d, body=%s", got, ctx.Response.Body())
+	}
+	var body struct {
+		Data umodels.User `json:"data"`
+	}
+	if err := json.Unmarshal(ctx.Response.Body(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Data.Type != umodels.UserTypeContact {
+		t.Fatalf("login type = %q, want contact", body.Data.Type)
+	}
+
+	var cookie fasthttp.Cookie
+	cookie.SetKey("libredesk_session")
+	if !ctx.Response.Header.Cookie(&cookie) {
+		t.Fatal("missing contact session cookie")
+	}
+	sessCtx := &fasthttp.RequestCtx{}
+	sessCtx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+	sessCtx.Request.SetRequestURI(testAppBaseURL + "/")
+	sessCtx.Request.Header.SetCookie("libredesk_session", string(cookie.Value()))
+	sessUser, err := auth.ValidateSession(&fastglue.Request{RequestCtx: sessCtx, Context: app})
+	if err != nil || sessUser.Type != umodels.UserTypeContact {
+		t.Fatalf("session user=%+v err=%v", sessUser, err)
+	}
+}

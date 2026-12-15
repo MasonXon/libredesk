@@ -1,9 +1,9 @@
 <template>
   <form
-    class="relative shrink-0 space-y-3 border-t border-border bg-background p-3"
+    class="relative mx-3 mb-[9px] flex flex-col rounded-lg border border-border bg-surface px-2 pt-2 text-card-foreground transition-colors focus-within:border-primary focus-within:ring-[3px] focus-within:ring-primary-soft"
     @submit.prevent="submit"
   >
-    <Error v-if="errorMessage" :errorMessage="errorMessage" :border="true" />
+    <Error v-if="errorMessage" :errorMessage="errorMessage" :border="true" class="mb-2" />
 
     <Label for="portal-reply-message" class="sr-only">
       {{ t('globals.terms.reply', 1) }}
@@ -12,12 +12,14 @@
       id="portal-reply-message"
       v-model="replyMessage"
       rows="3"
+      class="min-h-16 resize-none bg-transparent"
       :placeholder="t('globals.terms.typeMessage')"
+      @keydown.ctrl.enter="submitOnShortcut"
     />
 
     <div
       v-if="selectedFiles.length"
-      class="space-y-1 rounded-md border border-border bg-surface-2 px-3 py-2 text-xs"
+      class="mt-2 space-y-1 rounded-md border border-border bg-surface-2 px-3 py-2 text-xs"
     >
       <p class="font-medium text-ink-soft">
         {{ t('globals.terms.attachment', selectedFiles.length) }} ({{ selectedFiles.length }})
@@ -34,7 +36,7 @@
       </ul>
     </div>
 
-    <div class="relative flex flex-wrap items-center gap-2">
+    <div class="relative flex flex-wrap items-center gap-2 pb-1.5 pt-2">
       <input
         ref="fileInput"
         type="file"
@@ -77,21 +79,31 @@
         </Tooltip>
       </div>
 
-      <Button
-        type="submit"
-        class="ml-auto h-7 max-md:h-11 px-3 text-xs"
-        :disabled="sending"
-      >
-        <Spinner v-if="sending" class="size-4" />
-        {{ sending ? t('globals.messages.sending') : t('globals.messages.send') }}
-      </Button>
+      <div class="ml-auto flex items-center gap-2">
+        <span
+          class="hidden shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground xl:inline-flex"
+          :title="t('editor.hint.newLineSend')"
+        >
+          <kbd class="inline-flex h-[22px] items-center rounded border border-border bg-surface-2 px-1">Ctrl</kbd>
+          <span>+</span>
+          <kbd class="inline-flex h-[22px] items-center justify-center rounded border border-border bg-surface-2 px-1">
+            <CornerDownLeft class="size-3" aria-hidden="true" />
+          </kbd>
+          <span>{{ t('globals.messages.send') }}</span>
+        </span>
+
+        <Button type="submit" class="h-7 max-md:h-11 px-3 text-xs" :disabled="sending">
+          <Spinner v-if="sending" class="size-4" />
+          {{ sending ? t('globals.messages.sending') : t('globals.messages.send') }}
+        </Button>
+      </div>
     </div>
 
     <EmojiPicker
       v-if="isEmojiPickerVisible"
       ref="emojiPickerRef"
       :native="true"
-      class="absolute bottom-16 left-3 z-20"
+      class="absolute bottom-14 left-2 z-20"
       @select="onSelectEmoji"
     />
   </form>
@@ -101,7 +113,7 @@
 import { defineAsyncComponent, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onClickOutside } from '@vueuse/core'
-import { Paperclip, Smile } from 'lucide-vue-next'
+import { CornerDownLeft, Paperclip, Smile } from 'lucide-vue-next'
 import api from '@main/api'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { Button } from '@shared-ui/components/ui/button'
@@ -167,6 +179,7 @@ const onSelectEmoji = (emoji) => {
 }
 
 const submit = async () => {
+  if (sending.value) return
   const files = selectedFiles.value
   if (!replyMessage.value.trim() && files.length === 0) {
     errorMessage.value = t('portal.emptyMessage')
@@ -189,5 +202,11 @@ const submit = async () => {
   } finally {
     sending.value = false
   }
+}
+
+const submitOnShortcut = (event) => {
+  if (event.isComposing) return
+  event.preventDefault()
+  submit()
 }
 </script>

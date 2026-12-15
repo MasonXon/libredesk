@@ -14,6 +14,7 @@ import (
 	authpkg "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/conversation"
+	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/media"
 	"github.com/abhinavxd/libredesk/internal/setting"
 	"github.com/abhinavxd/libredesk/internal/testutil"
@@ -71,7 +72,11 @@ func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{auth: auth, user: users, conversation: conversations, setting: settings, redis: rd, i18n: lcl, lo: &lo, fs: fs}
+	inboxes, err := inbox.New(&lo, db, lcl, "01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{auth: auth, user: users, conversation: conversations, setting: settings, inbox: inboxes, redis: rd, i18n: lcl, lo: &lo, fs: fs}
 	app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL})
 
 	original := ko
@@ -560,6 +565,108 @@ func TestPortalDataAPIAccountUpdatesOwnProfile(t *testing.T) {
 	}
 	if first != "Janet" || last != "Doe" || email != "jane@example.com" {
 		t.Fatalf("profile = %q %q %q, want Janet Doe jane@example.com", first, last, email)
+	}
+}
+
+func TestPortalDataAPIAccountEmailChangeRefreshesSession(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_data_email_change")
+	contactID := f.newUser(t, "contact", "old@example.com", true, "")
+	cookie := f.session(t, contactID, "contact")
+	if err := f.app.redis.Set(t.Context(), portalOTPKey(portalOTPPrefix, portalOTPPurposeChangeEmail, contactID, "new@example.com"), `{"code":"654321"}`, portalOTPTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/account/email",
+		`{"email":"new@example.com","code":"654321"}`, map[string]string{"libredesk_session": cookie}, "csrf")
+	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountEmail)))(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+
+	var body struct {
+		Data struct {
+			User portalJSONUser `json:"user"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Data.User.Email != "new@example.com" {
+		t.Fatalf("response email = %q", body.Data.User.Email)
+	}
+	var email string
+	if err := f.db.Get(&email, `SELECT email FROM users WHERE id = $1`, contactID); err != nil {
+		t.Fatal(err)
+	}
+	if email != "new@example.com" {
+		t.Fatalf("stored email = %q", email)
+	}
+
+	refreshed := responseCookie(t, r, "libredesk_session")
+	sessionUser, err := f.app.auth.ValidateSession(f.request("GET", testAppBaseURL+"/", "", map[string]string{"libredesk_session": refreshed}, ""))
+	if err != nil || sessionUser.Email.String != "new@example.com" {
+		t.Fatalf("refreshed session email = %q, err = %v", sessionUser.Email.String, err)
+	}
+}
+
+func TestPortalAccountEmailCodeRejectsUsedAddressAndHonorsThrottle(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_account_email_code")
+	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
+	f.newUser(t, "contact", "taken@example.com", true, "")
+	cookie := f.session(t, contactID, "contact")
+
+	used := f.request("POST", testAppBaseURL+"/api/v1/portal/account/email/code",
+		`{"email":"taken@example.com"}`, map[string]string{"libredesk_session": cookie}, "csrf")
+	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountEmailCode)))(used); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, used, fasthttp.StatusBadRequest)
+
+	if err := f.app.redis.Set(t.Context(), portalOTPKey(portalOTPResendPrefix, portalOTPPurposeChangeEmail, contactID, "fresh@example.com"), "held", portalOTPResendTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+	throttled := f.request("POST", testAppBaseURL+"/api/v1/portal/account/email/code",
+		`{"email":"fresh@example.com"}`, map[string]string{"libredesk_session": cookie}, "csrf")
+	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountEmailCode)))(throttled); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, throttled, fasthttp.StatusOK)
+}
+
+func TestPortalAccountPasswordCodeHonorsThrottle(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_account_password_code")
+	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
+	cookie := f.session(t, contactID, "contact")
+	if err := f.app.redis.Set(t.Context(), portalOTPKey(portalOTPResendPrefix, portalOTPPurposeSetPassword, contactID, "jane@example.com"), "held", portalOTPResendTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/account/password/code", "", map[string]string{"libredesk_session": cookie}, "csrf")
+	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountPasswordCode)))(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+}
+
+func TestPortalDataAPIAccountSetsPasswordWithOTP(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_data_password")
+	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
+	cookie := f.session(t, contactID, "contact")
+	if err := f.app.redis.Set(t.Context(), portalOTPKey(portalOTPPrefix, portalOTPPurposeSetPassword, contactID, "jane@example.com"), `{"code":"246810"}`, portalOTPTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+	const newPassword = "Aa1!" + "abcdefghij"
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/account/password",
+		`{"code":"246810","password":"`+newPassword+`","password_confirmation":"`+newPassword+`"}`,
+		map[string]string{"libredesk_session": cookie}, "csrf")
+	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountPassword)))(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+
+	if _, err := f.app.user.VerifyPassword("jane@example.com", []byte(newPassword)); err != nil {
+		t.Fatalf("password login failed after portal password setup: %v", err)
 	}
 }
 

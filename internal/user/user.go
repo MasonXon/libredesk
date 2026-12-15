@@ -102,6 +102,8 @@ type queries struct {
 	UpdateLastLoginAt                *sqlx.Stmt `query:"update-last-login-at"`
 	SoftDeleteAgent                  *sqlx.Stmt `query:"soft-delete-agent"`
 	SetUserPassword                  *sqlx.Stmt `query:"set-user-password"`
+	SetUserEmail                     *sqlx.Stmt `query:"set-user-email"`
+	SetUserPasswordByID              *sqlx.Stmt `query:"set-user-password-by-id"`
 	SetResetPasswordToken            *sqlx.Stmt `query:"set-reset-password-token"`
 	SetPassword                      *sqlx.Stmt `query:"set-password"`
 	DeleteNote                       *sqlx.Stmt `query:"delete-note"`
@@ -368,6 +370,32 @@ func (u *Manager) ResetPassword(token, password string) (int, error) {
 		return 0, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return id, nil
+}
+
+// SetContactEmail changes a contact's sign-in email, mapping a unique-index conflict to a safe message.
+func (u *Manager) SetContactEmail(id int, email string) error {
+	if _, err := u.q.SetUserEmail.Exec(id, email); err != nil {
+		if dbutil.IsUniqueViolationError(err) {
+			return envelope.NewError(envelope.InputError, u.i18n.T("portal.emailInUse"), nil)
+		}
+		u.lo.Error("error updating contact email", "contact_id", id, "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+// SetContactPassword replaces a contact's password with a bcrypt hash.
+func (u *Manager) SetContactPassword(id int, password string) error {
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		u.lo.Error("error generating bcrypt password", "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if _, err := u.q.SetUserPasswordByID.Exec(id, passwordHash); err != nil {
+		u.lo.Error("error setting contact password", "contact_id", id, "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
 }
 
 // UpdateAvailability updates the availability status of an user.

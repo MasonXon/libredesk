@@ -55,6 +55,8 @@ const (
 	portalOTPPrefix             = "portal:otp:"
 	portalOTPSendsPrefix        = "portal:otp:sends:"
 	portalOTPResendPrefix       = "portal:otp:resend:"
+	portalOTPPurposeChangeEmail = "change_email"
+	portalOTPPurposeSetPassword = "set_password"
 	portalOIDCStatePrefix       = "portal-"
 	portalOIDCFlowPrefix        = "portal:oidc:"
 	portalBasePath              = "/portal"
@@ -475,7 +477,7 @@ func handlePortalNewTicket(r *fastglue.Request) error {
 		articleLocale = strings.TrimSpace(string(r.RequestCtx.QueryArgs().Peek("article_locale")))
 		article       = portalArticle(app, articleSlug, articleLocale)
 	)
-	if !portalTicketInboxReady(app) {
+	if _, ok := portalTicketInbox(app); !ok {
 		return renderPortalError(r, fasthttp.StatusNotFound)
 	}
 	subject := article.Title
@@ -533,15 +535,11 @@ func handlePortalCreateTicket(r *fastglue.Request) error {
 		})
 	}
 
-	inboxID := portalInboxID(r)
-	if inboxID <= 0 {
+	inboxRecord, ok := portalTicketInbox(app)
+	if !ok {
 		return renderPortalError(r, fasthttp.StatusNotFound)
 	}
-	inboxRecord, err := app.inbox.GetDBRecord(inboxID)
-	if err != nil || !inboxRecord.Enabled || inboxRecord.Channel != inbox.ChannelEmail {
-		app.lo.Error("portal inbox is missing, disabled or not an email inbox", "inbox_id", inboxID)
-		return renderPortalError(r, fasthttp.StatusInternalServerError)
-	}
+	inboxID := inboxRecord.ID
 
 	attachments, errKey := portalFormAttachments(r)
 	if errKey != "" {
@@ -668,6 +666,9 @@ func handlePortalSendCode(r *fastglue.Request) error {
 			return renderPortalError(r, fasthttp.StatusInternalServerError)
 		}
 		if sends > portalOTPMaxSends {
+			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
+				app.lo.Error("error releasing capped portal code reservation", "error", cleanupErr)
+			}
 			return loginPage("portal.tooManyCodeRequests")
 		}
 		if err := sendPortalLoginCode(app, email, portalLocale(app, r)); err != nil {
@@ -765,7 +766,9 @@ func handlePortalSetLocale(r *fastglue.Request) error {
 		return nil
 	}
 	if slices.Contains(portalLocales(app), lang) {
-		setPortalCookie(r, portalLocaleCookie, lang, "/portal", portalLocaleTTL)
+		setPortalLocaleCookie(r, lang)
+	} else {
+		clearPortalLocaleCookie(r)
 	}
 	redirectPath(r.RequestCtx, portalReturnPath(r, string(r.RequestCtx.QueryArgs().Peek("return"))), fasthttp.StatusSeeOther)
 	return nil
@@ -1284,7 +1287,11 @@ func portalLocale(app *App, r *fastglue.Request) string {
 }
 
 func portalDefaultLocale(app *App) string {
-	return ko.String("app.lang")
+	lang := ko.String("app.lang")
+	if slices.Contains(portalLocales(app), lang) {
+		return lang
+	}
+	return "en-US"
 }
 
 func portalLocales(app *App) []string {
@@ -1304,6 +1311,9 @@ func portalLanguages(app *App) []portalLanguage {
 		}
 		for _, f := range files {
 			code := strings.TrimSuffix(filepath.Base(f), ".json")
+			if code != "zh-CN" && code != "en-US" {
+				continue
+			}
 			name := code
 			if b, err := app.fs.Read(f); err == nil {
 				var meta map[string]string
@@ -1595,18 +1605,40 @@ func portalContactFirstName(email string) string {
 	return local
 }
 
-func portalInboxID(r *fastglue.Request) int {
-	return r.Context.(*App).consts.Load().(*constants).PortalInboxID
-}
-
 // portalTicketInboxReady requires an enabled email inbox for new tickets.
 func portalTicketInboxReady(app *App) bool {
-	id := app.consts.Load().(*constants).PortalInboxID
-	if id <= 0 {
-		return false
+	_, ok := portalTicketInbox(app)
+	return ok
+}
+
+// portalTicketInbox prefers the configured inbox and otherwise falls back to the oldest enabled email inbox.
+func portalTicketInbox(app *App) (imodels.Inbox, bool) {
+	consts := app.consts.Load().(*constants)
+	// Partial app harnesses can omit the manager even though production always wires it.
+	if app.inbox == nil {
+		return imodels.Inbox{}, false
 	}
-	i, err := app.inbox.GetDBRecord(id)
-	return err == nil && i.Enabled && i.Channel == inbox.ChannelEmail
+	if id := consts.PortalInboxID; id > 0 {
+		inboxRecord, err := app.inbox.GetDBRecord(id)
+		if err == nil && inboxRecord.Enabled && inboxRecord.Channel == inbox.ChannelEmail {
+			return inboxRecord, true
+		}
+	}
+	inboxes, err := app.inbox.GetAll()
+	if err != nil {
+		app.lo.Error("error loading portal ticket inboxes", "error", err)
+		return imodels.Inbox{}, false
+	}
+	var fallback imodels.Inbox
+	for _, inboxRecord := range inboxes {
+		if !inboxRecord.Enabled || inboxRecord.Channel != inbox.ChannelEmail {
+			continue
+		}
+		if fallback.ID == 0 || inboxRecord.ID < fallback.ID {
+			fallback = inboxRecord
+		}
+	}
+	return fallback, fallback.ID > 0
 }
 
 // portalLivechatInbox is the linked help center's chat widget inbox. It reports false when no help center is linked or its inbox is unset, disabled or not live chat.
@@ -1829,6 +1861,36 @@ func setPortalCookie(r *fastglue.Request, name, value, path string, maxAge time.
 	c.SetSecure(!ko.Bool("app.server.disable_secure_cookies"))
 	c.SetSameSite(fasthttp.CookieSameSiteLaxMode)
 	c.SetMaxAge(int(maxAge.Seconds()))
+	r.RequestCtx.Response.Header.Add("Set-Cookie", c.String())
+}
+
+// The locale cookie is a non-sensitive UI preference, so the SPA may rewrite it.
+func setPortalLocaleCookie(r *fastglue.Request, lang string) {
+	c := fasthttp.AcquireCookie()
+	defer fasthttp.ReleaseCookie(c)
+	c.SetKey(portalLocaleCookie)
+	c.SetValue(lang)
+	c.SetPath("/")
+	c.SetSecure(!ko.Bool("app.server.disable_secure_cookies"))
+	c.SetSameSite(fasthttp.CookieSameSiteLaxMode)
+	c.SetMaxAge(int(portalLocaleTTL.Seconds()))
+	r.RequestCtx.Response.Header.Add("Set-Cookie", c.String())
+	expirePortalLocaleCookie(r, "/portal")
+}
+
+func clearPortalLocaleCookie(r *fastglue.Request) {
+	expirePortalLocaleCookie(r, "/")
+	expirePortalLocaleCookie(r, "/portal")
+}
+
+func expirePortalLocaleCookie(r *fastglue.Request, path string) {
+	c := fasthttp.AcquireCookie()
+	defer fasthttp.ReleaseCookie(c)
+	c.SetKey(portalLocaleCookie)
+	c.SetValue("")
+	c.SetPath(path)
+	c.SetSameSite(fasthttp.CookieSameSiteLaxMode)
+	c.SetMaxAge(-1)
 	r.RequestCtx.Response.Header.Add("Set-Cookie", c.String())
 }
 

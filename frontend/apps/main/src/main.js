@@ -11,6 +11,8 @@ import '@shared-ui/assets/styles/main.scss'
 import '@shared-ui/utils/string.js'
 import Root from './Root.vue'
 
+const PORTAL_LOCALES = ['zh-CN', 'en-US']
+
 const setFavicon = (url) => {
   let link = document.createElement("link")
   link.rel = "icon"
@@ -18,9 +20,27 @@ const setFavicon = (url) => {
   link.href = url
 }
 
+const cookieValue = (name) => {
+  const prefix = `${name}=`
+  return document.cookie
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(prefix))
+    ?.slice(prefix.length)
+}
+
 async function initApp () {
   const config = (await api.getConfig()).data.data
-  const lang = config['app.lang'] || 'en-US'
+  const path = window.location.pathname
+  const isPortalPath = path === '/portal' || path.startsWith('/portal/')
+  const configLang = config['app.lang']
+  let lang = configLang || 'en-US'
+  if (isPortalPath) {
+    const cookieLang = cookieValue('libredesk_portal_locale')
+    if (PORTAL_LOCALES.includes(cookieLang)) lang = cookieLang
+    else if (PORTAL_LOCALES.includes(configLang)) lang = configLang
+    else lang = 'en-US'
+  }
   window.__APP_LANG__ = lang
   let remoteMessages = {}
   try {

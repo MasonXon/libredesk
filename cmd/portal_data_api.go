@@ -22,16 +22,19 @@ import (
 )
 
 type portalTicketDTO struct {
-	ReferenceNumber string `json:"reference_number"`
-	Subject         string `json:"subject"`
-	StatusLabel     string `json:"status_label"`
-	StatusClass     string `json:"status_class"`
-	CreatedAt       string `json:"created_at"`
-	LastActivityAt  string `json:"last_activity_at"`
-	ReplyCount      int    `json:"reply_count"`
-	UnreadCount     int    `json:"unread_count"`
-	Priority        string `json:"priority,omitempty"`
-	AssigneeName    string `json:"assignee_name,omitempty"`
+	ReferenceNumber   string `json:"reference_number"`
+	Subject           string `json:"subject"`
+	StatusLabel       string `json:"status_label"`
+	StatusKey         string `json:"status_key"`
+	StatusClass       string `json:"status_class"`
+	CreatedAt         string `json:"created_at"`
+	LastActivityAt    string `json:"last_activity_at"`
+	ReplyCount        int    `json:"reply_count"`
+	UnreadCount       int    `json:"unread_count"`
+	Priority          string `json:"priority,omitempty"`
+	AssigneeName      string `json:"assignee_name,omitempty"`
+	AssigneeFirstName string `json:"assignee_first_name,omitempty"`
+	AssigneeLastName  string `json:"assignee_last_name,omitempty"`
 }
 
 type portalMessageDTO struct {
@@ -80,9 +83,10 @@ func handlePortalDataConfig(r *fastglue.Request) error {
 	for _, lang := range portalLanguages(app) {
 		languages = append(languages, map[string]string{"code": lang.Code, "name": lang.Name})
 	}
+	_, inboxReady := portalTicketInbox(app)
 	return r.SendEnvelope(map[string]any{
 		"enabled":                   consts.PortalEnabled,
-		"can_create":                portalTicketInboxReady(app) && !consts.PortalTicketsFromArticleOnly,
+		"can_create":                inboxReady && !consts.PortalTicketsFromArticleOnly,
 		"tickets_from_article_only": consts.PortalTicketsFromArticleOnly,
 		"max_attachments":           maxFiles,
 		"max_attachment_size_mb":    maxSizeMB,
@@ -251,15 +255,11 @@ func handlePortalDataCreateTicket(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(status, msg, nil, errType)
 	}
 
-	inboxID := portalInboxID(r)
-	if inboxID <= 0 {
-		return fail(fasthttp.StatusNotFound, envelope.NotFoundError, lcl.T("globals.messages.notFound"))
+	inboxRecord, ok := portalTicketInbox(app)
+	if !ok {
+		return fail(fasthttp.StatusInternalServerError, envelope.GeneralError, lcl.T("portal.newTicketUnavailable"))
 	}
-	inboxRecord, err := app.inbox.GetDBRecord(inboxID)
-	if err != nil || !inboxRecord.Enabled || inboxRecord.Channel != inbox.ChannelEmail {
-		app.lo.Error("portal inbox is missing, disabled or not an email inbox", "inbox_id", inboxID)
-		return fail(fasthttp.StatusInternalServerError, envelope.GeneralError, lcl.T("globals.messages.somethingWentWrong"))
-	}
+	inboxID := inboxRecord.ID
 
 	attachments, errKey := portalFormAttachments(r)
 	if errKey != "" {
@@ -439,6 +439,7 @@ func portalConversationToDTO(lcl *i18n.I18n, consts *constants, loc *time.Locati
 		ReferenceNumber: c.ReferenceNumber,
 		Subject:         portalSubject(lcl, c.Subject.String),
 		StatusLabel:     label,
+		StatusKey:       class,
 		StatusClass:     class,
 		CreatedAt:       c.CreatedAt.In(loc).Format(time.RFC3339),
 		LastActivityAt:  lastActivity.In(loc).Format(time.RFC3339),
@@ -452,20 +453,23 @@ func portalTicketToDTO(lcl *i18n.I18n, consts *constants, loc *time.Location, c 
 	if c.LastInteractionAt.Valid {
 		lastActivity = c.LastInteractionAt.Time
 	}
-	assigneeName := ""
 	var assignee umodels.ChatUser
+	assigneeName := ""
 	if err := json.Unmarshal(c.Assignee, &assignee); err == nil {
 		assigneeName = strings.TrimSpace(assignee.FirstName + " " + assignee.LastName)
 	}
 	label, class := portalStatusLabel(lcl, consts, c.StatusCategory.String, c.LastInteractionSender.String)
 	return portalTicketDTO{
-		ReferenceNumber: c.ReferenceNumber,
-		Subject:         portalSubject(lcl, c.Subject.String),
-		StatusLabel:     label,
-		StatusClass:     class,
-		CreatedAt:       c.CreatedAt.In(loc).Format(time.RFC3339),
-		LastActivityAt:  lastActivity.In(loc).Format(time.RFC3339),
-		Priority:        strings.TrimSpace(c.Priority.String),
-		AssigneeName:    assigneeName,
+		ReferenceNumber:   c.ReferenceNumber,
+		Subject:           portalSubject(lcl, c.Subject.String),
+		StatusLabel:       label,
+		StatusKey:         class,
+		StatusClass:       class,
+		CreatedAt:         c.CreatedAt.In(loc).Format(time.RFC3339),
+		LastActivityAt:    lastActivity.In(loc).Format(time.RFC3339),
+		Priority:          strings.TrimSpace(c.Priority.String),
+		AssigneeName:      assigneeName,
+		AssigneeFirstName: assignee.FirstName,
+		AssigneeLastName:  assignee.LastName,
 	}
 }

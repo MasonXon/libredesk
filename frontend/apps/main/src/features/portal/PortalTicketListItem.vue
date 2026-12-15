@@ -27,7 +27,7 @@
         <span
           :class="[PORTAL_STATUS_PILL_CLASS, portalTicketStatusClass(ticket.status_class)]"
         >
-          {{ ticket.status_label }}
+          {{ portalStatusLabel(t, ticket.status_key || ticket.status_class, ticket.status_label) }}
         </span>
       </div>
 
@@ -62,6 +62,7 @@ import { useI18n } from 'vue-i18n'
 import { formatMessageTimestamp } from '@shared-ui/utils/datetime.js'
 import {
   PORTAL_STATUS_PILL_CLASS,
+  portalStatusLabel,
   portalTicketStatusClass
 } from '@main/features/portal/statusClass.js'
 
@@ -70,7 +71,7 @@ const props = defineProps({
   current: { type: Boolean, default: false }
 })
 
-const { locale } = useI18n()
+const { t, locale } = useI18n()
 
 const isUnread = computed(() => props.ticket.unread_count > 0)
 const unreadLabel = computed(() =>

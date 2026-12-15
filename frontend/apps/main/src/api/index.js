@@ -206,6 +206,25 @@ const updatePortalAccount = (data) =>
       'Content-Type': 'multipart/form-data'
     }
   })
+const sendPortalEmailCode = (data) =>
+  http.post('/api/v1/portal/account/email/code', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const changePortalEmail = (data) =>
+  http.post('/api/v1/portal/account/email', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const sendPortalPasswordCode = () => http.post('/api/v1/portal/account/password/code')
+const setPortalPassword = (data) =>
+  http.post('/api/v1/portal/account/password', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
 const searchPortalTickets = (params) => http.get('/api/v1/portal/search', { params })
 const getPortalTickets = (params) => http.get(`/api/v1/portal/tickets`, { params })
 const getPortalTicket = (number, params) =>
@@ -794,6 +813,10 @@ export default {
   getPortalConfig,
   getPortalAccount,
   updatePortalAccount,
+  sendPortalEmailCode,
+  changePortalEmail,
+  sendPortalPasswordCode,
+  setPortalPassword,
   searchPortalTickets,
   getPortalTickets,
   getPortalTicket,

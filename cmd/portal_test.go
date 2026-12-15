@@ -12,13 +12,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
 	authpkg "github.com/abhinavxd/libredesk/internal/auth"
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/knadh/koanf/v2"
+	"github.com/knadh/stuffbin"
 	"github.com/redis/go-redis/v9"
 	"strings"
 	"testing"
@@ -32,8 +36,10 @@ import (
 
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/jmoiron/sqlx"
 	"github.com/valyala/fasthttp"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
 )
 
@@ -137,6 +143,102 @@ func TestMatchAcceptLanguage(t *testing.T) {
 		if got != tt.want || ok != tt.wantOK {
 			t.Errorf("matchAcceptLanguage(%q) = (%q, %v), want (%q, %v)", tt.header, got, ok, tt.want, tt.wantOK)
 		}
+	}
+}
+
+func TestPortalLocaleUsesOnlyChineseAndEnglish(t *testing.T) {
+	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{fs: fs}
+	original := ko
+	t.Cleanup(func() { ko = original })
+	ko = koanf.New(".")
+
+	codes := portalLocales(app)
+	if len(codes) != 2 || !slices.Contains(codes, "zh-CN") || !slices.Contains(codes, "en-US") {
+		t.Fatalf("portal locales = %v, want zh-CN and en-US only", codes)
+	}
+
+	ko.Set("app.lang", "fr-FR")
+	r := request(testAppBaseURL+"/portal", "")
+	if got := portalLocale(app, r); got != "en-US" {
+		t.Fatalf("unsupported app language resolved to %q, want en-US", got)
+	}
+
+	r.RequestCtx.Request.Header.SetCookie(portalLocaleCookie, "fr-FR")
+	r.RequestCtx.Request.Header.Set("Accept-Language", "zh-CN")
+	if got := portalLocale(app, r); got != "zh-CN" {
+		t.Fatalf("zh-CN Accept-Language resolved to %q", got)
+	}
+
+	r.RequestCtx.Request.Header.SetCookie(portalLocaleCookie, "en-GB")
+	r.RequestCtx.Request.Header.Set("Accept-Language", "fr-FR")
+	if got := portalLocale(app, r); got != "en-US" {
+		t.Fatalf("unsupported cookie and Accept-Language resolved to %q, want en-US", got)
+	}
+}
+
+func TestPortalLocaleCookieUsesRootPath(t *testing.T) {
+	original := ko
+	t.Cleanup(func() { ko = original })
+	ko = koanf.New(".")
+
+	setRequest := request(testAppBaseURL+"/portal/locale?lang=en-US", "")
+	setPortalLocaleCookie(setRequest, "en-US")
+	setCookies := responseCookies(setRequest)
+	if !slices.ContainsFunc(setCookies, func(cookie string) bool {
+		return strings.HasPrefix(cookie, portalLocaleCookie+"=en-US;") && strings.Contains(cookie, "path=/;")
+	}) {
+		t.Fatalf("locale cookie is not readable on portal APIs: %v", setCookies)
+	}
+	if !slices.ContainsFunc(setCookies, func(cookie string) bool {
+		return strings.HasPrefix(cookie, portalLocaleCookie+"=;") && strings.Contains(cookie, "path=/portal;")
+	}) {
+		t.Fatalf("old /portal locale cookie was not cleared: %v", setCookies)
+	}
+
+	clearRequest := request(testAppBaseURL+"/portal/locale?lang=fr-FR", "")
+	clearPortalLocaleCookie(clearRequest)
+	clearCookies := responseCookies(clearRequest)
+	for _, path := range []string{"/", "/portal"} {
+		if !slices.ContainsFunc(clearCookies, func(cookie string) bool {
+			return strings.HasPrefix(cookie, portalLocaleCookie+"=;") && strings.Contains(cookie, "path="+path+";")
+		}) {
+			t.Fatalf("locale cookie at path %s was not cleared: %v", path, clearCookies)
+		}
+	}
+}
+
+func responseCookies(r *fastglue.Request) []string {
+	var cookies []string
+	r.RequestCtx.Response.Header.VisitAll(func(key, value []byte) {
+		if string(key) == "Set-Cookie" {
+			cookies = append(cookies, string(value))
+		}
+	})
+	return cookies
+}
+
+func TestPortalTicketDTOIncludesLocalizableStatusAndAssignee(t *testing.T) {
+	assignee, err := json.Marshal(umodels.ChatUser{FirstName: "Mei", LastName: "Zhang"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dto := portalTicketToDTO(testutil.NewI18n(t), &constants{}, time.UTC, cmodels.Conversation{
+		ReferenceNumber:       "42",
+		Subject:               null.StringFrom("Help"),
+		StatusCategory:        null.StringFrom("open"),
+		LastInteractionSender: null.StringFrom("agent"),
+		CreatedAt:             time.Now(),
+		Assignee:              assignee,
+	})
+	if dto.StatusKey != "waiting" || dto.StatusClass != "waiting" {
+		t.Fatalf("status = %q/%q, want waiting", dto.StatusKey, dto.StatusClass)
+	}
+	if dto.AssigneeFirstName != "Mei" || dto.AssigneeLastName != "Zhang" || dto.AssigneeName != "Mei Zhang" {
+		t.Fatalf("assignee = %+v", dto)
 	}
 }
 
@@ -935,6 +1037,48 @@ func TestPortalTicketInboxReadinessUsesSavedConfiguration(t *testing.T) {
 	db.MustExec(`UPDATE inboxes SET enabled=true,channel='livechat' WHERE id=$1`, id)
 	if portalTicketInboxReady(app) {
 		t.Fatal("livechat inbox accepts portal tickets")
+	}
+}
+
+func TestPortalTicketInboxFallsBackToOldestEnabledEmailInbox(t *testing.T) {
+	db := testutil.NewDB(t, "portal_inbox_fallback")
+	lo := logf.New(logf.Opts{})
+	manager, err := inbox.New(&lo, db, testutil.NewI18n(t), "01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disabledID, livechatID, firstEmailID, secondEmailID int
+	for query, target := range map[string]*int{
+		`INSERT INTO inboxes (name,channel,enabled,"from") VALUES ('Disabled','email',false,'') RETURNING id`: &disabledID,
+		`INSERT INTO inboxes (name,channel,enabled,"from") VALUES ('Chat','livechat',true,'') RETURNING id`:   &livechatID,
+		`INSERT INTO inboxes (name,channel,enabled,"from") VALUES ('First','email',true,'') RETURNING id`:     &firstEmailID,
+		`INSERT INTO inboxes (name,channel,enabled,"from") VALUES ('Second','email',true,'') RETURNING id`:    &secondEmailID,
+	} {
+		if err := db.Get(target, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := &App{inbox: manager, lo: &lo}
+	app.consts.Store(&constants{})
+
+	got, ok := portalTicketInbox(app)
+	if !ok || got.ID != min(firstEmailID, secondEmailID) {
+		t.Fatalf("fallback inbox = %d/%v, want %d", got.ID, ok, min(firstEmailID, secondEmailID))
+	}
+	if got.ID == disabledID || got.ID == livechatID {
+		t.Fatalf("fallback picked a disabled or livechat inbox: %d", got.ID)
+	}
+
+	app.consts.Store(&constants{PortalInboxID: disabledID})
+	got, ok = portalTicketInbox(app)
+	if !ok || got.ID != min(firstEmailID, secondEmailID) {
+		t.Fatalf("configured disabled inbox did not fall back: %d/%v", got.ID, ok)
+	}
+
+	app.consts.Store(&constants{PortalInboxID: secondEmailID})
+	got, ok = portalTicketInbox(app)
+	if !ok || got.ID != secondEmailID {
+		t.Fatalf("configured inbox = %d/%v, want %d", got.ID, ok, secondEmailID)
 	}
 }
 

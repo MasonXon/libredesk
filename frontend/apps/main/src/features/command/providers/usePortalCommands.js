@@ -2,14 +2,12 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { CircleUser, Inbox, Plus, SlidersHorizontal } from 'lucide-vue-next'
-import { usePortalStore } from '@main/stores/portal'
 import { SECTIONS } from '../sections'
 
 // The customer palette only reaches portal routes and never agent data.
 export function usePortalCommands() {
   const router = useRouter()
   const { t } = useI18n()
-  const portalStore = usePortalStore()
 
   const goTo = (route) => () => router.push(route)
 
@@ -22,6 +20,14 @@ export function usePortalCommands() {
         section: SECTIONS.GOTO,
         icon: Inbox,
         run: goTo({ name: 'portal-tickets' })
+      },
+      {
+        id: 'portal.goto.new-ticket',
+        label: t('globals.messages.newTicket'),
+        keywords: [t('globals.terms.ticketForm', 1)],
+        section: SECTIONS.CREATE,
+        icon: Plus,
+        run: goTo({ name: 'portal-new-ticket' })
       },
       {
         id: 'portal.goto.account',
@@ -42,16 +48,6 @@ export function usePortalCommands() {
         run: goTo({ name: 'portal-account-preferences' })
       }
     ]
-    if (portalStore.config?.can_create) {
-      commands.splice(1, 0, {
-        id: 'portal.goto.new-ticket',
-        label: t('globals.messages.newTicket'),
-        keywords: [t('globals.terms.ticketForm', 1)],
-        section: SECTIONS.CREATE,
-        icon: Plus,
-        run: goTo({ name: 'portal-new-ticket' })
-      })
-    }
     return commands
   })
 }

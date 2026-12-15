@@ -81,10 +81,8 @@ const portalItems = computed(() => {
       count: portalTickets.count,
       countLabel: 'globals.terms.myTicket',
       show: true
-    }
-  ]
-  if (portalStore.config?.can_create) {
-    items.push({
+    },
+    {
       key: 'portal-new-ticket',
       icon: Plus,
       label: t('globals.messages.newTicket'),
@@ -92,8 +90,8 @@ const portalItems = computed(() => {
       isActive: route.name === 'portal-new-ticket',
       count: 0,
       show: true
-    })
-  }
+    }
+  ]
   return items
 })
 

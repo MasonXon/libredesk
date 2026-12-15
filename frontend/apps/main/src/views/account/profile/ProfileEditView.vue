@@ -27,8 +27,100 @@
           <div class="space-y-2 sm:col-span-2">
             <Label for="portal-email">{{ $t('globals.terms.email') }}</Label>
             <Input id="portal-email" :model-value="portalStore.email" disabled />
-            <p class="text-xs text-muted-foreground">{{ $t('portal.emailLocked') }}</p>
           </div>
+        </div>
+
+        <div class="space-y-3 border-t border-border pt-5">
+          <div class="space-y-1">
+            <h2 class="text-base font-semibold text-foreground">
+              {{ $t('portal.account.emailTitle') }}
+            </h2>
+            <p class="text-xs text-muted-foreground">{{ $t('portal.account.emailHelp') }}</p>
+          </div>
+          <div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <Input
+              id="portal-new-email"
+              v-model.trim="newEmail"
+              type="email"
+              autocomplete="email"
+              :placeholder="$t('portal.account.newEmail')"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              :disabled="!newEmail || emailSending || emailSaving"
+              @click="sendEmailCode"
+            >
+              {{ emailSending ? $t('globals.messages.sending') : $t('portal.account.sendEmailCode') }}
+            </Button>
+          </div>
+          <div v-if="emailCodeSent" class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <Input
+              id="portal-email-code"
+              v-model.trim="emailCode"
+              inputmode="numeric"
+              maxlength="6"
+              autocomplete="one-time-code"
+              :placeholder="$t('portal.account.emailCode')"
+            />
+            <Button
+              type="button"
+              :disabled="!emailCode || emailSaving"
+              @click="changeEmail"
+            >
+              {{ emailSaving ? $t('globals.messages.saving') : $t('portal.account.changeEmail') }}
+            </Button>
+          </div>
+        </div>
+
+        <div class="space-y-3 border-t border-border pt-5">
+          <div class="space-y-1">
+            <h2 class="text-base font-semibold text-foreground">
+              {{ $t('portal.account.passwordTitle') }}
+            </h2>
+            <p class="text-xs text-muted-foreground">{{ $t('portal.account.passwordHelp') }}</p>
+          </div>
+          <div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <Input
+              id="portal-password-code"
+              v-model.trim="passwordCode"
+              inputmode="numeric"
+              maxlength="6"
+              autocomplete="one-time-code"
+              :placeholder="$t('portal.account.passwordCode')"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              :disabled="passwordSending || passwordSaving"
+              @click="sendPasswordCode"
+            >
+              {{ passwordSending ? $t('globals.messages.sending') : $t('portal.account.sendPasswordCode') }}
+            </Button>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <Input
+              id="portal-new-password"
+              v-model="newPassword"
+              type="password"
+              autocomplete="new-password"
+              :placeholder="$t('portal.account.newPassword')"
+            />
+            <Input
+              id="portal-password-confirmation"
+              v-model="passwordConfirmation"
+              type="password"
+              autocomplete="new-password"
+              :placeholder="$t('portal.account.confirmPassword')"
+            />
+          </div>
+          <Button
+            type="button"
+            :disabled="!passwordCode || !newPassword || !passwordConfirmation || passwordSaving"
+            @click="setPassword"
+          >
+            {{ passwordSaving ? $t('globals.messages.saving') : $t('portal.account.setPassword') }}
+          </Button>
         </div>
       </template>
 
@@ -74,6 +166,16 @@ const isSaving = ref(false)
 const userStore = useUserStore()
 const portalStore = usePortalStore()
 const pendingFile = ref(null)
+const newEmail = ref('')
+const emailCode = ref('')
+const emailCodeSent = ref(false)
+const emailSending = ref(false)
+const emailSaving = ref(false)
+const passwordCode = ref('')
+const newPassword = ref('')
+const passwordConfirmation = ref('')
+const passwordSending = ref(false)
+const passwordSaving = ref(false)
 
 const isPortal = computed(() => portalStore.isContact)
 const firstName = ref(portalStore.user?.first_name || '')
@@ -137,6 +239,88 @@ const saveUser = async () => {
     })
   } finally {
     isSaving.value = false
+  }
+}
+
+const showPortalError = (error) => {
+  emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+    variant: 'destructive',
+    description: handleHTTPError(error).message
+  })
+}
+
+const sendEmailCode = async () => {
+  if (!newEmail.value || emailSending.value) return
+  emailSending.value = true
+  try {
+    await api.sendPortalEmailCode({ email: newEmail.value })
+    emailCodeSent.value = true
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('portal.codeSentTo', { email: newEmail.value })
+    })
+  } catch (error) {
+    showPortalError(error)
+  } finally {
+    emailSending.value = false
+  }
+}
+
+const changeEmail = async () => {
+  if (!emailCode.value || emailSaving.value) return
+  emailSaving.value = true
+  try {
+    const response = await api.changePortalEmail({
+      email: newEmail.value,
+      code: emailCode.value
+    })
+    portalStore.setUser(response?.data?.data?.user || portalStore.user)
+    newEmail.value = ''
+    emailCode.value = ''
+    emailCodeSent.value = false
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('globals.messages.savedSuccessfully')
+    })
+  } catch (error) {
+    showPortalError(error)
+  } finally {
+    emailSaving.value = false
+  }
+}
+
+const sendPasswordCode = async () => {
+  if (passwordSending.value) return
+  passwordSending.value = true
+  try {
+    await api.sendPortalPasswordCode()
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('portal.codeSentTo', { email: portalStore.email })
+    })
+  } catch (error) {
+    showPortalError(error)
+  } finally {
+    passwordSending.value = false
+  }
+}
+
+const setPassword = async () => {
+  if (!passwordCode.value || passwordSaving.value) return
+  passwordSaving.value = true
+  try {
+    await api.setPortalPassword({
+      code: passwordCode.value,
+      password: newPassword.value,
+      password_confirmation: passwordConfirmation.value
+    })
+    passwordCode.value = ''
+    newPassword.value = ''
+    passwordConfirmation.value = ''
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('portal.passwordSet')
+    })
+  } catch (error) {
+    showPortalError(error)
+  } finally {
+    passwordSaving.value = false
   }
 }
 

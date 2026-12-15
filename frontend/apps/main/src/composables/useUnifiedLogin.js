@@ -14,7 +14,9 @@ export function useUnifiedLogin ({
   passwordForm,
   onFailure
 }) {
-  const loginMode = ref('password')
+  const loginMode = ref(
+    router.currentRoute.value.path?.startsWith('/portal') ? 'code' : 'password'
+  )
   const codeStep = ref('email')
   const otpForm = ref({ email: '', code: '' })
   const isLoading = ref(false)
@@ -72,7 +74,13 @@ export function useUnifiedLogin ({
       const response = await api.login({ email, password })
       await finishLogin(response?.data?.data)
     } catch (error) {
-      loginFailure(error)
+      const isPortalLogin = router.currentRoute.value.path?.startsWith('/portal')
+      if (isPortalLogin && error.response?.data?.error_type === 'InputException') {
+        errorMessage.value = t('user.invalidEmailPassword')
+        onFailure?.()
+      } else {
+        loginFailure(error)
+      }
     } finally {
       isLoading.value = false
     }

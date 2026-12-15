@@ -10,7 +10,7 @@
 
       <dt class="text-xs text-muted-foreground">{{ t('globals.terms.status', 1) }}</dt>
       <dd class="min-w-0 text-right text-[12px] font-semibold">
-        {{ ticket.status_label }}
+        {{ portalStatusLabel(t, ticket.status_key || ticket.status_class, ticket.status_label) }}
       </dd>
 
       <template v-if="ticket.priority">
@@ -22,7 +22,7 @@
 
       <dt class="text-xs text-muted-foreground">{{ t('globals.terms.assignee') }}</dt>
       <dd class="min-w-0 text-right text-[12px] font-semibold">
-        {{ ticket.assignee_name || t('globals.terms.unassigned') }}
+        {{ assigneeName || t('globals.terms.unassigned') }}
       </dd>
 
       <dt class="text-xs text-muted-foreground">{{ t('globals.terms.createdAt') }}</dt>
@@ -61,6 +61,8 @@ import { Button } from '@shared-ui/components/ui/button'
 import { formatFullTimestamp } from '@shared-ui/utils/datetime.js'
 import { usePortalTicketsStore } from '@main/stores/portalTickets'
 import { localizePriority } from '@main/utils/conversationLabels'
+import { formatPersonName } from '@shared-ui/utils/string'
+import { portalStatusLabel } from '@main/features/portal/statusClass.js'
 
 const props = defineProps({
   ticket: { type: Object, required: true }
@@ -69,6 +71,12 @@ const props = defineProps({
 const { t, locale } = useI18n()
 const portalTickets = usePortalTicketsStore()
 
+const assigneeName = computed(() =>
+  formatPersonName({
+    first_name: props.ticket.assignee_first_name,
+    last_name: props.ticket.assignee_last_name
+  })
+)
 const listTicket = computed(() =>
   portalTickets.tickets.find(
     (item) => String(item.reference_number) === String(props.ticket.reference_number)

@@ -12,10 +12,7 @@
         class="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground"
       >
         {{
-          label(
-            'portal.newTicketUnavailable',
-            'New tickets are not available right now. Reply to an existing ticket instead.'
-          )
+          $t('portal.newTicketUnavailable')
         }}
       </div>
 
@@ -25,7 +22,7 @@
         @submit.prevent="submit"
       >
         <div v-if="form?.ask_subject" class="space-y-2">
-          <Label for="subject">{{ label('globals.terms.subject', 'Subject') }}</Label>
+          <Label for="subject">{{ $t('globals.terms.subject', 1) }}</Label>
           <Input id="subject" v-model.trim="subject" required />
         </div>
 
@@ -76,12 +73,12 @@
         </div>
 
         <div class="space-y-2">
-          <Label for="message">{{ label('globals.terms.message', 'Message') }}</Label>
+          <Label for="message">{{ $t('globals.terms.message', 1) }}</Label>
           <Textarea id="message" v-model="message" rows="6" required />
         </div>
 
         <div class="space-y-2">
-          <Label for="files">{{ label('globals.terms.attachment', 'Attachments') }}</Label>
+          <Label for="files">{{ $t('globals.terms.attachment', 2) }}</Label>
           <input id="files" ref="fileInput" type="file" multiple class="text-sm" />
         </div>
 
@@ -90,8 +87,8 @@
             <Spinner v-if="sending" class="mr-2 h-4 w-4" />
             {{
               sending
-                ? label('globals.messages.sending', 'Sending...')
-                : label('portal.createTicket', 'Create ticket')
+                ? $t('globals.messages.sending')
+                : $t('portal.createTicket')
             }}
           </Button>
         </div>
@@ -103,7 +100,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useI18n } from 'vue-i18n'
 import api from '@main/api'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { Button } from '@shared-ui/components/ui/button'
@@ -117,15 +113,10 @@ import { usePortalTicketsStore } from '@main/stores/portalTickets'
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
-const label = (key, fallback) => {
-  const translated = t(key, 1)
-  return translated && translated !== key ? translated : fallback
-}
 const portal = usePortalStore()
 const portalTickets = usePortalTicketsStore()
 
-const form = ref(null)
+const form = ref({ ask_subject: true, fields: [] })
 const subject = ref('')
 const message = ref('')
 const values = ref({})
@@ -135,7 +126,9 @@ const errorMessage = ref('')
 const fileInput = ref(null)
 
 const canCreate = computed(
-  () => Boolean(portal.config) && (portal.config.can_create || Boolean(route.query.article))
+  () =>
+    Boolean(portal.config) &&
+    (!portal.config.tickets_from_article_only || Boolean(route.query.article))
 )
 
 const load = async () => {
@@ -145,7 +138,7 @@ const load = async () => {
     const config = await portal.fetchConfig(true)
     if (config?.form_id > 0) {
       const response = await api.getPortalTicketForm(config.form_id)
-      form.value = response?.data?.data || null
+      form.value = response?.data?.data || { ask_subject: true, fields: [] }
     }
   } catch (error) {
     errorMessage.value = handleHTTPError(error).message

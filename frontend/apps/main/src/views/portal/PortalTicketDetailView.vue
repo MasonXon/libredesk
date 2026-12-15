@@ -34,9 +34,9 @@
                 <span
                   v-if="ticket"
                   :class="[PORTAL_STATUS_PILL_CLASS, portalTicketStatusClass(ticket.status_class)]"
-                  :title="ticket.status_label"
+                  :title="portalStatusLabel(t, ticket.status_key || ticket.status_class, ticket.status_label)"
                 >
-                  {{ ticket.status_label }}
+                  {{ portalStatusLabel(t, ticket.status_key || ticket.status_class, ticket.status_label) }}
                 </span>
               </div>
               <p v-if="ticket" class="min-w-0 truncate text-xs text-muted-foreground">
@@ -171,6 +171,7 @@ import PortalReplyBox from '@main/features/portal/PortalReplyBox.vue'
 import PortalTicketSidebar from '@main/features/portal/PortalTicketSidebar.vue'
 import {
   PORTAL_STATUS_PILL_CLASS,
+  portalStatusLabel,
   portalTicketStatusClass
 } from '@main/features/portal/statusClass.js'
 import { usePortalTicketsStore } from '@main/stores/portalTickets'

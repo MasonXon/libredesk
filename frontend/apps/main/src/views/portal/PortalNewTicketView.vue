@@ -78,12 +78,14 @@
         </div>
 
         <div class="space-y-2">
-          <Label>{{ $t('globals.terms.attachment', 2) }}</Label>
-          <input ref="fileInput" type="file" multiple class="hidden" @change="handleFileUpload" />
-          <Button type="button" variant="outline" @click="triggerFileUpload">
-            <Paperclip class="h-3.5 w-3.5" />
-            {{ $t('globals.messages.attachFile') }}
-          </Button>
+          <div class="flex items-center gap-3">
+            <Label>{{ $t('globals.terms.attachment', 2) }}</Label>
+            <input ref="fileInput" type="file" multiple class="hidden" @change="handleFileUpload" />
+            <Button type="button" variant="outline" size="xs" @click="triggerFileUpload">
+              <Paperclip class="h-3.5 w-3.5" />
+              {{ $t('globals.messages.attachFile') }}
+            </Button>
+          </div>
           <ReplyBoxAttachmentPreview
             v-if="selectedFiles.length"
             :attachments="selectedFiles"

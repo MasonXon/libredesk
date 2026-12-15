@@ -2,12 +2,15 @@ package user
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/zerodha/logf"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -32,6 +35,37 @@ func TestPasswordMismatchDoesNotLogApplicationError(t *testing.T) {
 	if !strings.Contains(logs.String(), "level=error") {
 		t.Fatal("corrupt stored hash has no application error log")
 	}
+}
+
+func TestSystemUserPasswordChangesMarkPasswordSet(t *testing.T) {
+	db := testutil.NewDB(t, "user_system_password_set")
+	password := "Aa1!" + "newpass99"
+	if err := CreateSystemUser(context.Background(), password, db); err != nil {
+		t.Fatal(err)
+	}
+	assertPasswordSet := func(want bool) {
+		t.Helper()
+		var got bool
+		if err := db.Get(&got, `SELECT password_set FROM users WHERE email = $1`, models.SystemUserEmail); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("system user password_set = %v, want %v", got, want)
+		}
+	}
+	assertPasswordSet(true)
+
+	if _, err := db.Exec(`UPDATE users SET password_set = false WHERE email = $1`, models.SystemUserEmail); err != nil {
+		t.Fatal(err)
+	}
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := updateSystemUserPassword(db, hashedPassword); err != nil {
+		t.Fatal(err)
+	}
+	assertPasswordSet(true)
 }
 
 func TestAgentListIncludesTeams(t *testing.T) {

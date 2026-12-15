@@ -26,10 +26,18 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 1 || pending[0].version != "v2.11.0-rc.13" {
-		t.Fatalf("portal migration must run after the released version, got %+v", pending)
+	byVersion := make(map[string]*migFunc, len(pending))
+	for i := range pending {
+		byVersion[pending[i].version] = &pending[i]
 	}
-	if err := pending[0].fn(db, nil /** fs **/, nil /** ko **/); err != nil {
+	portalMigration := byVersion["v2.11.0-rc.13"]
+	if portalMigration == nil {
+		t.Fatalf("portal migration missing from pending migrations: %+v", pending)
+	}
+	if byVersion["v2.11.0-rc.14"] == nil {
+		t.Fatalf("password-set migration missing from pending migrations: %+v", pending)
+	}
+	if err := portalMigration.fn(db, nil /** fs **/, nil /** ko **/); err != nil {
 		t.Fatalf("running portal migration: %v", err)
 	}
 	var writable bool
@@ -45,7 +53,7 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 	}
 	db.MustExec(`UPDATE settings SET value='2'::jsonb WHERE key IN ('portal.max_attachments','portal.max_attachment_size_mb')`)
 	db.MustExec(`UPDATE custom_attribute_definitions SET customer_writable = false WHERE id = $1`, referencedID)
-	if err := pending[0].fn(db, nil /** fs **/, nil /** ko **/); err != nil {
+	if err := portalMigration.fn(db, nil /** fs **/, nil /** ko **/); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Get(&writable, `SELECT customer_writable FROM custom_attribute_definitions WHERE id = $1`, referencedID); err != nil || writable {
@@ -62,6 +70,9 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := recordMigrationVersion("v2.11.0-rc.13", db); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordMigrationVersion("v2.11.0-rc.14", db); err != nil {
 		t.Fatal(err)
 	}
 	_, pending, err = getPendingMigrations(db)

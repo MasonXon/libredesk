@@ -52,7 +52,7 @@ export function getTextFromHTML (htmlString) {
 const CJK_NAME = /[぀-ヿ㐀-鿿豈-﫿가-힯]/
 
 // Chinese names put the surname (last_name) first. Display order only, values stay as stored.
-const isSurnameFirst = (firstName, lastName) => {
+export const isSurnameFirst = (firstName, lastName) => {
   const locale = typeof window !== 'undefined' ? window.__APP_LANG__ || '' : ''
   return String(locale).startsWith('zh') && CJK_NAME.test(`${firstName}${lastName}`)
 }

@@ -16,11 +16,11 @@
         />
 
         <div class="grid gap-3 border-t border-border pt-5 sm:grid-cols-2">
-          <div class="space-y-2">
+          <div class="space-y-2" :class="surnameFirst ? 'order-2' : ''">
             <Label for="portal-first-name">{{ $t('globals.terms.firstName', 1) }}</Label>
             <Input id="portal-first-name" v-model.trim="firstName" autocomplete="given-name" />
           </div>
-          <div class="space-y-2">
+          <div class="space-y-2" :class="surnameFirst ? 'order-1' : ''">
             <Label for="portal-last-name">{{ $t('globals.terms.lastName', 1) }}</Label>
             <Input id="portal-last-name" v-model.trim="lastName" autocomplete="family-name" />
           </div>
@@ -141,6 +141,7 @@ import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { EMITTER_EVENTS } from '../../../constants/emitterEvents.js'
 import { useI18n } from 'vue-i18n'
 import api from '../../../api'
+import { isSurnameFirst } from '@shared-ui/utils/string'
 
 const emitter = useEmitter()
 const { t } = useI18n()
@@ -160,6 +161,10 @@ const passwordSaving = ref(false)
 const isPortal = computed(() => portalStore.isContact)
 const firstName = ref(portalStore.user?.first_name || '')
 const lastName = ref(portalStore.user?.last_name || '')
+const surnameFirst = computed(() => isSurnameFirst(
+  portalStore.user?.first_name || '',
+  portalStore.user?.last_name || ''
+))
 const initials = computed(() => {
   const name = [firstName.value, lastName.value].filter(Boolean).join(' ')
   if (!name) return portalStore.email.slice(0, 1).toUpperCase()

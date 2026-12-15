@@ -36,6 +36,16 @@
 
     <div :class="FIELD_GRID_CLASS">
       <div :class="FIELD_COLUMN_CLASS">
+        <FormField v-slot="{ componentField }" name="company">
+          <FormItem class="flex flex-col">
+            <FormLabel class="flex items-center">{{ t('globals.terms.company') }}</FormLabel>
+            <FormControl><Input v-bind="componentField" type="text" /></FormControl>
+            <FormMessage />
+          </FormItem>
+        </FormField>
+      </div>
+
+      <div :class="FIELD_COLUMN_CLASS">
         <FormField v-slot="{ componentField }" name="country">
           <FormItem class="flex flex-col">
             <FormLabel class="flex items-center">{{ t('globals.terms.country') }}</FormLabel>

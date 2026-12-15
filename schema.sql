@@ -191,6 +191,7 @@ CREATE TABLE users (
 	phone_number_country_code TEXT NULL,
     phone_number TEXT NULL,
     country TEXT NULL,
+    company TEXT NULL,
     "password" VARCHAR(150) NULL,
     password_set BOOLEAN NOT NULL DEFAULT false,
     avatar_url TEXT NULL,
@@ -210,7 +211,8 @@ CREATE TABLE users (
 	CONSTRAINT constraint_users_on_phone_number_country_code CHECK (LENGTH(phone_number_country_code) <= 10),
     CONSTRAINT constraint_users_on_email_length CHECK (LENGTH(email) <= 320),
     CONSTRAINT constraint_users_on_first_name CHECK (LENGTH(first_name) <= 140),
-    CONSTRAINT constraint_users_on_last_name CHECK (LENGTH(last_name) <= 140)
+    CONSTRAINT constraint_users_on_last_name CHECK (LENGTH(last_name) <= 140),
+    CONSTRAINT constraint_users_on_company CHECK (LENGTH(company) <= 140)
 );
 CREATE INDEX index_tgrm_users_on_email ON users USING GIN (email gin_trgm_ops);
 CREATE INDEX index_tgrm_users_on_phone_number ON users USING GIN (phone_number gin_trgm_ops);

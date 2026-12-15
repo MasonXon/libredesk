@@ -332,6 +332,24 @@ const updateCurrentUser = (data) =>
       'Content-Type': 'multipart/form-data'
     }
   })
+const sendAgentEmailCode = (data) =>
+  http.post('/api/v1/agents/me/email/code', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const changeAgentEmail = (data) =>
+  http.post('/api/v1/agents/me/email', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const setAgentPassword = (data) =>
+  http.post('/api/v1/agents/me/password', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
 const getUser = (id) => http.get(`/api/v1/agents/${id}`)
 const deleteUserAvatar = () => http.delete('/api/v1/agents/me/avatar')
 const getCurrentUser = () => http.get('/api/v1/agents/me')
@@ -886,6 +904,9 @@ export default {
   deleteMacro,
   applyMacro,
   updateCurrentUser,
+  sendAgentEmailCode,
+  changeAgentEmail,
+  setAgentPassword,
   updateAssignee,
   updateConversationStatus,
   updateConversationPriority,

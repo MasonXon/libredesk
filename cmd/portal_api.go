@@ -404,7 +404,7 @@ func handlePortalAccountEmailCode(r *fastglue.Request) error {
 	if _, err := mail.ParseAddress(email); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidEmail"), nil, envelope.InputError)
 	}
-	available, err := portalEmailAvailable(app, contactID, email)
+	available, err := accountEmailAvailable(app, contactID, email)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -436,7 +436,7 @@ func handlePortalAccountEmail(r *fastglue.Request) error {
 	if _, err := mail.ParseAddress(email); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidEmail"), nil, envelope.InputError)
 	}
-	available, err := portalEmailAvailable(app, contactID, email)
+	available, err := accountEmailAvailable(app, contactID, email)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -488,16 +488,16 @@ func handlePortalAccountPassword(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]any{"password_set": true})
 }
 
-func portalEmailAvailable(app *App, contactID int, email string) (bool, error) {
+func accountEmailAvailable(app *App, userID int, email string) (bool, error) {
 	agent, err := app.user.GetAgent(0, email)
-	if err == nil && agent.ID > 0 {
+	if err == nil && agent.ID > 0 && agent.ID != userID {
 		return false, nil
 	}
 	if err != nil && !userNotFound(err) {
 		return false, err
 	}
 	contact, err := app.user.GetContactByEmail(email)
-	if err == nil && contact.ID > 0 && contact.ID != contactID {
+	if err == nil && contact.ID > 0 && contact.ID != userID {
 		return false, nil
 	}
 	if err != nil && !userNotFound(err) {

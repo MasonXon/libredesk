@@ -185,6 +185,9 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/agents/me/teams", auth(handleGetCurrentAgentTeams))
 	g.PUT("/api/v1/agents/me/availability", auth(handleUpdateAgentAvailability))
 	g.DELETE("/api/v1/agents/me/avatar", auth(clearsHCCache(handleDeleteCurrentAgentAvatar)))
+	g.POST("/api/v1/agents/me/email/code", rateLimit(auth(handleAgentAccountEmailCode), "auth"))
+	g.POST("/api/v1/agents/me/email", rateLimit(auth(handleAgentAccountEmail), "auth"))
+	g.POST("/api/v1/agents/me/password", rateLimit(auth(handleAgentAccountPassword), "auth"))
 
 	g.GET("/api/v1/agents/compact", auth(handleGetAgentsCompact))
 	g.GET("/api/v1/agents", perm(handleGetAgents, "users:manage"))

@@ -104,6 +104,8 @@ type queries struct {
 	SetUserPassword                  *sqlx.Stmt `query:"set-user-password"`
 	SetUserEmail                     *sqlx.Stmt `query:"set-user-email"`
 	SetUserPasswordByID              *sqlx.Stmt `query:"set-user-password-by-id"`
+	SetAgentEmail                    *sqlx.Stmt `query:"set-agent-email"`
+	SetAgentPasswordByID             *sqlx.Stmt `query:"set-agent-password-by-id"`
 	SetResetPasswordToken            *sqlx.Stmt `query:"set-reset-password-token"`
 	SetPassword                      *sqlx.Stmt `query:"set-password"`
 	DeleteNote                       *sqlx.Stmt `query:"delete-note"`
@@ -386,16 +388,57 @@ func (u *Manager) SetContactEmail(id int, email string) error {
 
 // SetContactPassword replaces a contact's password with a bcrypt hash.
 func (u *Manager) SetContactPassword(id int, password string) error {
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	passwordHash, err := u.hashPassword(password)
 	if err != nil {
-		u.lo.Error("error generating bcrypt password", "error", err)
-		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return err
 	}
 	if _, err := u.q.SetUserPasswordByID.Exec(id, passwordHash); err != nil {
 		u.lo.Error("error setting contact password", "contact_id", id, "error", err)
 		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return nil
+}
+
+// SetAgentEmail changes an agent's sign-in email.
+func (u *Manager) SetAgentEmail(id int, email string) error {
+	var updatedID int
+	if err := u.q.SetAgentEmail.Get(&updatedID, id, email); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return envelope.NewError(envelope.NotFoundError, u.i18n.T("validation.notFoundUser"), nil)
+		}
+		if dbutil.IsUniqueViolationError(err) {
+			return envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+		}
+		u.lo.Error("error updating agent email", "agent_id", id, "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+// SetAgentPassword replaces an agent's password with a bcrypt hash.
+func (u *Manager) SetAgentPassword(id int, password string) error {
+	passwordHash, err := u.hashPassword(password)
+	if err != nil {
+		return err
+	}
+	var updatedID int
+	if err := u.q.SetAgentPasswordByID.Get(&updatedID, id, passwordHash); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return envelope.NewError(envelope.NotFoundError, u.i18n.T("validation.notFoundUser"), nil)
+		}
+		u.lo.Error("error setting agent password", "agent_id", id, "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+func (u *Manager) hashPassword(password string) ([]byte, error) {
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		u.lo.Error("error generating bcrypt password", "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return passwordHash, nil
 }
 
 // UpdateAvailability updates the availability status of an user.
@@ -603,8 +646,8 @@ func CreateSystemUser(ctx context.Context, password string, db *sqlx.DB) error {
 
 	_, err = db.Exec(`
 		WITH sys_user AS (
-			INSERT INTO users (email, type, first_name, last_name, password)
-			VALUES ($1, $2, $3, $4, $5)
+			INSERT INTO users (email, type, first_name, last_name, password, password_set)
+			VALUES ($1, $2, $3, $4, $5, true)
 			RETURNING id
 		)
 		INSERT INTO user_roles (user_id, role_id)
@@ -662,7 +705,7 @@ func promptAndHashPassword(ctx context.Context) ([]byte, error) {
 // updateSystemUserPassword updates the password of the system user in the database.
 func updateSystemUserPassword(db *sqlx.DB, hashedPassword []byte) (int, error) {
 	var id int
-	err := db.Get(&id, `UPDATE users SET password = $1 WHERE email = $2 RETURNING id`, hashedPassword, models.SystemUserEmail)
+	err := db.Get(&id, `UPDATE users SET password = $1, password_set = true WHERE email = $2 RETURNING id`, hashedPassword, models.SystemUserEmail)
 	if err != nil {
 		return 0, fmt.Errorf("failed to update system user password: %v", err)
 	}

@@ -76,7 +76,7 @@ func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{auth: auth, user: users, conversation: conversations, setting: settings, inbox: inboxes, redis: rd, i18n: lcl, lo: &lo, fs: fs}
+	app := &App{auth: auth, user: users, conversation: conversations, setting: settings, inbox: inboxes, redis: rd, i18n: lcl, lo: &lo, fs: fs, wsHub: ws.NewHub(&lo, nil)}
 	app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL})
 
 	original := ko
@@ -92,8 +92,8 @@ func (f portalAPIFixture) newUser(t *testing.T, typ, email string, enabled bool,
 	t.Helper()
 	var id int
 	err := f.db.Get(&id,
-		`INSERT INTO users (type, email, first_name, last_name, enabled, "password")
-		 VALUES ($1, $2, 'Test', '', $3, NULLIF($4, '')) RETURNING id`,
+		`INSERT INTO users (type, email, first_name, last_name, enabled, "password", "password_set")
+		 VALUES ($1, $2, 'Test', '', $3, NULLIF($4, ''), ($4 <> '')) RETURNING id`,
 		typ, email, enabled, password)
 	if err != nil {
 		t.Fatal(err)

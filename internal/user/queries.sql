@@ -73,6 +73,7 @@ SELECT
     u.updated_at,
     u.email,
     u.password,
+    u.password_set,
     u.type,
     u.enabled,
     u.avatar_url,
@@ -125,6 +126,18 @@ UPDATE users
 SET password = $2, updated_at = now()
 WHERE id = $1 AND type = 'contact' AND deleted_at IS NULL;
 
+-- name: set-agent-email
+UPDATE users
+SET email = $2, updated_at = now()
+WHERE id = $1 AND type = 'agent' AND deleted_at IS NULL
+RETURNING id;
+
+-- name: set-agent-password-by-id
+UPDATE users
+SET password = $2, password_set = true, updated_at = now()
+WHERE id = $1 AND type = 'agent' AND deleted_at IS NULL
+RETURNING id;
+
 -- name: update-agent
 WITH not_removed_roles AS (
  SELECT r.id FROM unnest($5::text[]) role_name
@@ -146,6 +159,7 @@ SET first_name = COALESCE($2, first_name),
  email = COALESCE($4, email),
  avatar_url = COALESCE($6, avatar_url), 
  password = COALESCE($7, password),
+ password_set = CASE WHEN $7 IS NULL THEN password_set ELSE true END,
  enabled = COALESCE($8, enabled),
  availability_status = COALESCE($9, availability_status),
  updated_at = now()
@@ -210,14 +224,14 @@ WHERE id = $1 AND type = 'agent';
 
 -- name: set-password
 UPDATE users
-SET password = $1, reset_password_token = NULL, reset_password_token_expiry = NULL
+SET password = $1, password_set = true, reset_password_token = NULL, reset_password_token_expiry = NULL
 WHERE reset_password_token = $2 AND reset_password_token_expiry > now()
 RETURNING id;
 
 -- name: insert-agent
 WITH inserted_user AS (
-  INSERT INTO users (email, type, first_name, last_name, "password", avatar_url)
-  VALUES ($1, 'agent', $2, $3, $4, $5)
+  INSERT INTO users (email, type, first_name, last_name, "password", "password_set", avatar_url)
+  VALUES ($1, 'agent', $2, $3, $4, false, $5)
   RETURNING id AS user_id
 )
 INSERT INTO user_roles (user_id, role_id)

@@ -85,6 +85,7 @@ SELECT
     u.phone_number_country_code,
     u.phone_number,
     u.country,
+    u.company,
     u.api_key,
     u.api_key_last_used_at,
     u.external_user_id,
@@ -374,8 +375,8 @@ SET enabled = $3, updated_at = NOW()
 WHERE id = $1 AND type = $2;
 
 -- name: insert-contact
-INSERT INTO users (email, type, first_name, last_name, "password", phone_number, phone_number_country_code, country)
-VALUES ($1, 'contact', $2, $3, $4, $5, $6, $7)
+INSERT INTO users (email, type, first_name, last_name, "password", phone_number, phone_number_country_code, country, company)
+VALUES ($1, 'contact', $2, $3, $4, $5, $6, $7, $8)
 RETURNING id;
 
 -- name: update-contact
@@ -387,6 +388,7 @@ SET first_name = COALESCE($2, first_name),
     phone_number = $6,
     phone_number_country_code = $7,
     country = $8,
+    company = $9,
     updated_at = now()
 WHERE id = $1 and type in ('contact', 'visitor');
 
@@ -458,6 +460,7 @@ SELECT
     u.phone_number_country_code,
     u.phone_number,
     u.country,
+    u.company,
     u.api_key,
     u.api_key_last_used_at,
     u.api_secret,
@@ -516,6 +519,7 @@ SELECT
     u.phone_number_country_code,
     u.phone_number,
     u.country,
+    u.company,
     u.external_user_id,
     u.custom_attributes,
     u.api_key,
@@ -614,6 +618,7 @@ SELECT jsonb_build_object(
             'phone_number_country_code', phone_number_country_code,
             'phone_number', phone_number,
             'country', country,
+            'company', company,
             'avatar_url', avatar_url,
             'external_user_id', external_user_id,
             'custom_attributes', custom_attributes,

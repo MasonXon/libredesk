@@ -529,3 +529,34 @@ func TestContactListSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestContactCompanyRoundTrip(t *testing.T) {
+	mgr, _ := newTestManager(t)
+
+	c := newContact("company@example.com", "", "Contact", "")
+	c.Company = null.NewString("OpenCSG", true)
+	if err := mgr.CreateContact(c); err != nil {
+		t.Fatalf("creating contact: %v", err)
+	}
+
+	got, err := mgr.GetContactOrVisitor(c.ID, "")
+	if err != nil {
+		t.Fatalf("fetching contact: %v", err)
+	}
+	if !got.Company.Valid || got.Company.String != "OpenCSG" {
+		t.Fatalf("company = %+v, want OpenCSG", got.Company)
+	}
+
+	c.Company = null.NewString("", false)
+	if err := mgr.UpdateContact(c.ID, *c); err != nil {
+		t.Fatalf("updating contact: %v", err)
+	}
+
+	got, err = mgr.GetContactOrVisitor(c.ID, "")
+	if err != nil {
+		t.Fatalf("fetching contact: %v", err)
+	}
+	if got.Company.Valid {
+		t.Fatalf("company = %+v, want cleared", got.Company)
+	}
+}

@@ -53,7 +53,7 @@ export function useUnifiedLogin ({
     await portalStore.fetchSession(true).catch(() => {})
     if (user?.type === 'contact') {
       portalStore.resetTickets()
-      router.push(payload?.redirect_to || portalReturn() || '/portal')
+      await router.push(payload?.redirect_to || portalReturn() || '/portal')
       return
     }
     if (user) {
@@ -64,9 +64,9 @@ export function useUnifiedLogin ({
 
     const nextParam = router.currentRoute.value.query.next
     if (nextParam) {
-      router.push(nextParam)
+      await router.push(nextParam)
     } else {
-      router.push({ name: 'inboxes' })
+      await router.push({ name: 'inboxes' })
     }
   }
 
@@ -96,8 +96,8 @@ export function useUnifiedLogin ({
         twoFactor.value.mode === 'code'
           ? await api.verifyPortalLogin2FA(data)
           : await api.verifyLogin2FA(data)
-      twoFactor.value = null
-      twoFactorCode.value = ''
+      // Keep the code form up while the session is loaded and the route changes.
+      // Clearing it first flashed the password form back on screen and invited a second submit.
       await finishLogin(response?.data?.data)
     } catch (error) {
       loginFailure(error)

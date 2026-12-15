@@ -154,7 +154,6 @@ describe('useUnifiedLogin', () => {
     await login.verifyTwoFactorAction()
 
     expect(api.verifyLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-1', code: '123456' })
-    expect(login.twoFactor.value).toBeNull()
     expect(userStore.setCurrentUser).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
     expect(router.push).toHaveBeenCalledWith({ name: 'inboxes' })
   })

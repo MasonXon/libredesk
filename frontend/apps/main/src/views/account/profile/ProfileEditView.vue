@@ -183,7 +183,7 @@
 
         <template v-else-if="recoveryCodes.length">
           <p class="text-xs text-muted-foreground">{{ $t('account.twoFactorRecoveryHelp') }}</p>
-          <ul class="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted p-3 font-mono text-xs">
+          <ul class="grid gap-0.5 rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs leading-tight">
             <li v-for="code in recoveryCodes" :key="code">{{ code }}</li>
           </ul>
           <div class="flex flex-wrap gap-2">

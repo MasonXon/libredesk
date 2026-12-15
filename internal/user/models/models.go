@@ -81,6 +81,9 @@ type User struct {
 	Permissions            pq.StringArray       `db:"permissions" json:"permissions"`
 	Country                null.String          `db:"country" json:"country"`
 	Company                null.String          `db:"company" json:"company"`
+	TOTPSecret             null.String          `db:"totp_secret" json:"-"`
+	TOTPEnabled            bool                 `db:"totp_enabled" json:"totp_enabled"`
+	TOTPRecoveryCodes      json.RawMessage      `db:"totp_recovery_codes" json:"-"`
 	Meta                   json.RawMessage      `db:"meta" json:"meta"`
 	CustomAttributes       json.RawMessage      `db:"custom_attributes" json:"custom_attributes"`
 	ExternalUserID         null.String          `db:"external_user_id" json:"external_user_id"`

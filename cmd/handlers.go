@@ -26,6 +26,7 @@ const (
 func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	// Authentication.
 	g.POST("/api/v1/auth/login", rateLimit(sessionLogin(handleLogin), "auth"))
+	g.POST("/api/v1/auth/login/2fa", rateLimit(sessionLogin(handleLogin2FA), "auth"))
 	g.POST("/api/v1/auth/logout", sharedSessionAuth(handleLogout))
 	g.GET("/api/v1/oidc/{id}/login", rateLimit(handleOIDCLogin, "auth"))
 	g.GET("/api/v1/oidc/{id}/finish", rateLimit(sessionLogin(handleOIDCCallback), "auth"))
@@ -34,6 +35,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/portal/session", rateLimit(portalEnabled(handlePortalSession), "portal"))
 	g.POST("/api/v1/portal/login/code", rateLimit(portalEnabled(portalCSRF(handlePortalLoginCode)), "portal_auth"))
 	g.POST("/api/v1/portal/login/verify", rateLimit(portalEnabled(portalCSRF(handlePortalLoginVerify)), "portal_auth"))
+	g.POST("/api/v1/portal/login/2fa", rateLimit(portalEnabled(portalCSRF(handlePortalLogin2FA)), "portal_auth"))
 
 	// Customer portal data. Every route here is contact-only and scoped to the signed-in contact.
 	g.GET("/api/v1/portal/config", rateLimit(portalEnabled(handlePortalDataConfig), "portal"))
@@ -45,6 +47,9 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/api/v1/portal/account/email/code", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountEmailCode))), "portal_auth"))
 	g.POST("/api/v1/portal/account/email", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountEmail))), "portal_auth"))
 	g.POST("/api/v1/portal/account/password", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountPassword))), "portal_auth"))
+	g.POST("/api/v1/portal/account/2fa/setup", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalTOTPSetup))), "portal_auth"))
+	g.POST("/api/v1/portal/account/2fa/enable", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalTOTPEnable))), "portal_auth"))
+	g.POST("/api/v1/portal/account/2fa/disable", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalTOTPDisable))), "portal_auth"))
 	g.POST("/api/v1/portal/tickets", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataCreateTicket))), "portal"))
 	g.GET("/api/v1/portal/tickets/{number}", rateLimit(portalEnabled(portalContactAuth(handlePortalDataTicket)), "portal"))
 	g.POST("/api/v1/portal/tickets/{number}/reply", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataReply))), "portal"))
@@ -188,6 +193,9 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/api/v1/agents/me/email/code", rateLimit(auth(handleAgentAccountEmailCode), "auth"))
 	g.POST("/api/v1/agents/me/email", rateLimit(auth(handleAgentAccountEmail), "auth"))
 	g.POST("/api/v1/agents/me/password", rateLimit(auth(handleAgentAccountPassword), "auth"))
+	g.POST("/api/v1/agents/me/2fa/setup", rateLimit(auth(handleAgentTOTPSetup), "auth"))
+	g.POST("/api/v1/agents/me/2fa/enable", rateLimit(auth(handleAgentTOTPEnable), "auth"))
+	g.POST("/api/v1/agents/me/2fa/disable", rateLimit(auth(handleAgentTOTPDisable), "auth"))
 
 	g.GET("/api/v1/agents/compact", auth(handleGetAgentsCompact))
 	g.GET("/api/v1/agents", perm(handleGetAgents, "users:manage"))

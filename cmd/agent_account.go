@@ -9,6 +9,7 @@ import (
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/user"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -18,13 +19,15 @@ type agentAccountEmailCodeRequest struct {
 }
 
 type agentAccountEmailRequest struct {
-	Email string `json:"email"`
-	Code  string `json:"code"`
+	Email    string `json:"email"`
+	Code     string `json:"code"`
+	TOTPCode string `json:"totp_code"`
 }
 
 type agentAccountPasswordRequest struct {
 	Password             string `json:"password"`
 	PasswordConfirmation string `json:"password_confirmation"`
+	TOTPCode             string `json:"totp_code"`
 }
 
 func handleAgentAccountEmailCode(r *fastglue.Request) error {
@@ -72,6 +75,9 @@ func handleAgentAccountEmail(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 	auser := r.RequestCtx.UserValue("user").(amodels.User)
+	if err := verifyAgentTOTP(app, r, auser.ID, req.TOTPCode); err != nil {
+		return err
+	}
 	email := normalizePortalEmail(req.Email)
 	if _, err := mail.ParseAddress(email); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("portal.invalidEmail"), nil, envelope.InputError)
@@ -106,6 +112,18 @@ func handleAgentAccountEmail(r *fastglue.Request) error {
 	return r.SendEnvelope(updated)
 }
 
+// verifyAgentTOTP checks the second factor before a sensitive self-service change.
+func verifyAgentTOTP(app *App, r *fastglue.Request, agentID int, code string) error {
+	agent, err := app.user.Get(agentID, "", []string{umodels.UserTypeAgent})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := app.user.VerifyTOTP(agent, code); err != nil {
+		return invalidTOTPCodeResponse(app, r)
+	}
+	return nil
+}
+
 func handleAgentAccountPassword(r *fastglue.Request) error {
 	var (
 		app = r.Context.(*App)
@@ -118,6 +136,9 @@ func handleAgentAccountPassword(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 	auser := r.RequestCtx.UserValue("user").(amodels.User)
+	if err := verifyAgentTOTP(app, r, auser.ID, req.TOTPCode); err != nil {
+		return err
+	}
 	if req.Password != req.PasswordConfirmation {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("portal.passwordMismatch"), nil, envelope.InputError)
 	}

@@ -90,6 +90,10 @@ type queries struct {
 	GetAgentsCompactByIDs            *sqlx.Stmt `query:"get-agents-compact-by-ids"`
 	UpdateContact                    *sqlx.Stmt `query:"update-contact"`
 	UpdateContactBasicInfo           *sqlx.Stmt `query:"update-contact-basic-info"`
+	SetTOTPSecret                    *sqlx.Stmt `query:"set-totp-secret"`
+	EnableTOTP                       *sqlx.Stmt `query:"enable-totp"`
+	DisableTOTP                      *sqlx.Stmt `query:"disable-totp"`
+	ConsumeTOTPRecoveryCode          *sqlx.Stmt `query:"consume-totp-recovery-code"`
 	UpdateAgent                      *sqlx.Stmt `query:"update-agent"`
 	UpdateCustomAttributes           *sqlx.Stmt `query:"update-custom-attributes"`
 	UpsertCustomAttributes           *sqlx.Stmt `query:"upsert-custom-attributes"`

@@ -18,7 +18,6 @@ type loginRequest struct {
 func handleLogin(r *fastglue.Request) error {
 	var (
 		app      = r.Context.(*App)
-		ip       = httputil.ClientIP(r.RequestCtx, app.clientIPHeader)
 		loginReq loginRequest
 	)
 
@@ -53,6 +52,20 @@ func handleLogin(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("user.accountDisabled"), nil))
 	}
 
+	if user.TOTPEnabled {
+		token, err := createTOTPChallenge(app, user.ID, user.Type, "")
+		if err != nil {
+			app.lo.Error("error creating two-factor challenge", "user_id", user.ID, "error", err)
+			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		}
+		return r.SendEnvelope(map[string]any{"two_factor_required": true, "challenge": token})
+	}
+
+	return completeSessionLogin(app, r, user)
+}
+
+// completeSessionLogin saves the session and records the login after every factor has passed.
+func completeSessionLogin(app *App, r *fastglue.Request, user umodels.User) error {
 	if err := app.auth.SaveSession(amodels.User{
 		ID:        user.ID,
 		Email:     user.Email.String,
@@ -77,6 +90,7 @@ func handleLogin(r *fastglue.Request) error {
 		app.user.InvalidateAgentCache(user.ID)
 
 		// Insert activity log.
+		ip := httputil.ClientIP(r.RequestCtx, app.clientIPHeader)
 		if err := app.activityLog.Login(user.ID, user.Email.String, ip); err != nil {
 			app.lo.Error("error creating login activity log", "error", err)
 		}

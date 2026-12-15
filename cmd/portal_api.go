@@ -31,25 +31,28 @@ type portalLoginRequest struct {
 }
 
 type portalAccountEmailRequest struct {
-	Email string `json:"email"`
-	Code  string `json:"code"`
+	Email    string `json:"email"`
+	Code     string `json:"code"`
+	TOTPCode string `json:"totp_code"`
 }
 
 type portalAccountPasswordRequest struct {
 	Password             string `json:"password"`
 	PasswordConfirmation string `json:"password_confirmation"`
+	TOTPCode             string `json:"totp_code"`
 }
 
 var errPortalOTPSendCap = errors.New("portal otp send cap reached")
 
 // portalJSONUser is the role-aware user shape returned by the portal session APIs.
 type portalJSONUser struct {
-	ID        int    `json:"id"`
-	Email     string `json:"email,omitempty"`
-	FirstName string `json:"first_name"`
-	LastName  string `json:"last_name"`
-	AvatarURL string `json:"avatar_url,omitempty"`
-	Type      string `json:"type"`
+	ID          int    `json:"id"`
+	Email       string `json:"email,omitempty"`
+	FirstName   string `json:"first_name"`
+	LastName    string `json:"last_name"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	Type        string `json:"type"`
+	TOTPEnabled bool   `json:"totp_enabled"`
 }
 
 // portalEnabled serves 404 when the customer portal is turned off.
@@ -270,6 +273,19 @@ func handlePortalLoginVerify(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, lcl.T("portal.accountDisabled"), nil, envelope.PermissionError)
 	}
 
+	if contact.TOTPEnabled {
+		token, err := createTOTPChallenge(app, contact.ID, contact.Type, portalReturnPath(r, req.Return))
+		if err != nil {
+			app.lo.Error("error creating portal two-factor challenge", "contact_id", contact.ID, "error", err)
+			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		}
+		return r.SendEnvelope(map[string]any{"two_factor_required": true, "challenge": token})
+	}
+	return completePortalLogin(app, r, contact, req.Return)
+}
+
+// completePortalLogin issues the shared session after every factor has passed.
+func completePortalLogin(app *App, r *fastglue.Request, contact umodels.User, returnPath string) error {
 	dropLegacyPortalSession(r)
 	if err := app.auth.SaveSession(portalSessionUser(contact), r); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
@@ -281,8 +297,36 @@ func handlePortalLoginVerify(r *fastglue.Request) error {
 	app.lo.Info("portal login successful", "contact_id", contact.ID)
 	return r.SendEnvelope(map[string]any{
 		"user":        portalSessionUserJSON(app, contact),
-		"redirect_to": portalReturnPath(r, req.Return),
+		"redirect_to": portalReturnPath(r, returnPath),
 	})
+}
+
+// handlePortalLogin2FA completes a customer login after the dynamic code is verified.
+func handlePortalLogin2FA(r *fastglue.Request) error {
+	var (
+		app = r.Context.(*App)
+		lcl = portalI18n(app, r)
+		req login2FARequest
+	)
+	if err := r.Decode(&req, "json"); err != nil {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	challenge, err := readTOTPChallenge(app, req.Challenge)
+	if err != nil {
+		return invalidTOTPChallengeResponse(app, r)
+	}
+	if challenge.Type != umodels.UserTypeContact {
+		return invalidTOTPChallengeResponse(app, r)
+	}
+	contact, err := app.user.Get(challenge.UserID, "", []string{umodels.UserTypeContact})
+	if err != nil || !contact.Enabled {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, lcl.T("portal.accountDisabled"), nil, envelope.PermissionError)
+	}
+	if err := app.user.VerifyTOTP(contact, req.Code); err != nil {
+		return invalidTOTPCodeResponse(app, r)
+	}
+	deleteTOTPChallenge(app, req.Challenge)
+	return completePortalLogin(app, r, contact, challenge.Return)
 }
 
 // handlePortalSession reports the current shared session role for the SPA and mints the CSRF cookie.
@@ -432,6 +476,13 @@ func handlePortalAccountEmail(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 	contactID := r.RequestCtx.UserValue(ctxPortalContactID).(int)
+	contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := app.user.VerifyTOTP(contact, req.TOTPCode); err != nil {
+		return invalidTOTPCodeResponse(app, r)
+	}
 	email := normalizePortalEmail(req.Email)
 	if _, err := mail.ParseAddress(email); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidEmail"), nil, envelope.InputError)
@@ -476,6 +527,13 @@ func handlePortalAccountPassword(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 	contactID := r.RequestCtx.UserValue(ctxPortalContactID).(int)
+	contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := app.user.VerifyTOTP(contact, req.TOTPCode); err != nil {
+		return invalidTOTPCodeResponse(app, r)
+	}
 	if req.Password != req.PasswordConfirmation {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.passwordMismatch"), nil, envelope.InputError)
 	}
@@ -610,11 +668,12 @@ func portalSessionUserJSON(app *App, u umodels.User) portalJSONUser {
 	// Contact avatars are private media, so the stored path becomes a signed URL.
 	app.conversation.SignAvatarURL(&u.AvatarURL)
 	return portalJSONUser{
-		ID:        u.ID,
-		Email:     u.Email.String,
-		FirstName: u.FirstName,
-		LastName:  u.LastName,
-		AvatarURL: u.AvatarURL.String,
-		Type:      u.Type,
+		ID:          u.ID,
+		Email:       u.Email.String,
+		FirstName:   u.FirstName,
+		LastName:    u.LastName,
+		AvatarURL:   u.AvatarURL.String,
+		Type:        u.Type,
+		TOTPEnabled: u.TOTPEnabled,
 	}
 }

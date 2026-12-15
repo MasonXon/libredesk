@@ -633,32 +633,30 @@ func TestPortalAccountEmailCodeRejectsUsedAddressAndHonorsThrottle(t *testing.T)
 	requireStatus(t, throttled, fasthttp.StatusOK)
 }
 
-func TestPortalAccountPasswordCodeHonorsThrottle(t *testing.T) {
-	f := newPortalAPIFixture(t, "portal_account_password_code")
-	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
-	cookie := f.session(t, contactID, "contact")
-	if err := f.app.redis.Set(t.Context(), portalOTPKey(portalOTPResendPrefix, portalOTPPurposeSetPassword, contactID, "jane@example.com"), "held", portalOTPResendTTL).Err(); err != nil {
-		t.Fatal(err)
-	}
-
-	r := f.request("POST", testAppBaseURL+"/api/v1/portal/account/password/code", "", map[string]string{"libredesk_session": cookie}, "csrf")
-	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountPasswordCode)))(r); err != nil {
-		t.Fatal(err)
-	}
-	requireStatus(t, r, fasthttp.StatusOK)
-}
-
-func TestPortalDataAPIAccountSetsPasswordWithOTP(t *testing.T) {
+func TestPortalDataAPIAccountSetsPassword(t *testing.T) {
 	f := newPortalAPIFixture(t, "portal_data_password")
 	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
 	cookie := f.session(t, contactID, "contact")
-	if err := f.app.redis.Set(t.Context(), portalOTPKey(portalOTPPrefix, portalOTPPurposeSetPassword, contactID, "jane@example.com"), `{"code":"246810"}`, portalOTPTTL).Err(); err != nil {
-		t.Fatal(err)
-	}
 	const newPassword = "Aa1!" + "abcdefghij"
 
 	r := f.request("POST", testAppBaseURL+"/api/v1/portal/account/password",
-		`{"code":"246810","password":"`+newPassword+`","password_confirmation":"`+newPassword+`"}`,
+		`{"password":"`+newPassword+`","password_confirmation":"different"}`,
+		map[string]string{"libredesk_session": cookie}, "csrf")
+	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountPassword)))(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusBadRequest)
+
+	r = f.request("POST", testAppBaseURL+"/api/v1/portal/account/password",
+		`{"password":"short","password_confirmation":"short"}`,
+		map[string]string{"libredesk_session": cookie}, "csrf")
+	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountPassword)))(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusBadRequest)
+
+	r = f.request("POST", testAppBaseURL+"/api/v1/portal/account/password",
+		`{"password":"`+newPassword+`","password_confirmation":"`+newPassword+`"}`,
 		map[string]string{"libredesk_session": cookie}, "csrf")
 	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountPassword)))(r); err != nil {
 		t.Fatal(err)

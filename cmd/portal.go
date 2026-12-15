@@ -56,7 +56,6 @@ const (
 	portalOTPSendsPrefix        = "portal:otp:sends:"
 	portalOTPResendPrefix       = "portal:otp:resend:"
 	portalOTPPurposeChangeEmail = "change_email"
-	portalOTPPurposeSetPassword = "set_password"
 	portalOIDCStatePrefix       = "portal-"
 	portalOIDCFlowPrefix        = "portal:oidc:"
 	portalBasePath              = "/portal"

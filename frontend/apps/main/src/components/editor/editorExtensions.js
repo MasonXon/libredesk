@@ -119,27 +119,52 @@ const CustomMention = Mention.extend({
 
 const sharedExtensions = ({
   getPlaceholder,
+  enableFormatting = true,
+  enableImages = true,
   imageInline = false,
   headingLevels,
   starterKit = {}
 }) => [
   StarterKit.configure({
     ...(headingLevels ? { heading: { levels: headingLevels } } : {}),
+    ...(enableFormatting
+      ? {}
+      : {
+          bold: false,
+          italic: false,
+          strike: false,
+          code: false,
+          heading: false,
+          bulletList: false,
+          orderedList: false,
+          listItem: false,
+          blockquote: false,
+          codeBlock: false,
+          horizontalRule: false
+        }),
     ...starterKit
   }),
-  Underline,
-  ResizableImage.configure({
-    inline: imageInline,
-    HTMLAttributes: { class: 'inline-image', style: 'max-width: 100%; height: auto;' },
-    allowBase64: false
-  }),
+  ...(enableFormatting ? [Underline] : []),
+  ...(enableImages
+    ? [
+        ResizableImage.configure({
+          inline: imageInline,
+          HTMLAttributes: { class: 'inline-image', style: 'max-width: 100%; height: auto;' },
+          allowBase64: false
+        })
+      ]
+    : []),
   Placeholder.configure({ placeholder: () => getPlaceholder?.() }),
-  CustomLink
+  ...(enableFormatting ? [CustomLink] : [])
 ]
 
-export function buildConversationExtensions({ getPlaceholder }) {
+export function buildConversationExtensions({
+  getPlaceholder,
+  enableFormatting = true,
+  enableImages = true
+}) {
   return [
-    ...sharedExtensions({ getPlaceholder }),
+    ...sharedExtensions({ getPlaceholder, enableFormatting, enableImages }),
     CustomMention.configure({
       HTMLAttributes: { class: 'ld-mention' },
       suggestion: mentionSuggestion

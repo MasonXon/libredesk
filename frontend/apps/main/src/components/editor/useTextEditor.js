@@ -11,6 +11,8 @@ export function useTextEditor({
   insertContent = () => '',
   isInlineEnabled = () => false,
   linkedModel = 'messages',
+  textBlockSeparator = '\n\n',
+  ariaLabel = null,
   getSuggestions = null,
   enableMentions = () => false,
   getConversationSuggestions = null,
@@ -52,7 +54,10 @@ export function useTextEditor({
     editable,
     content: htmlContent.value,
     editorProps: {
-      attributes: { class: 'outline-none' },
+      attributes: {
+        class: 'outline-none',
+        ...(ariaLabel ? { 'aria-label': ariaLabel } : {})
+      },
       getSuggestions,
       enableMentions,
       getConversationSuggestions,
@@ -86,7 +91,7 @@ export function useTextEditor({
     onUpdate: ({ editor }) => {
       isInternalUpdate.value = true
       htmlContent.value = editor.getHTML()
-      textContent.value = editor.getText()
+      textContent.value = editor.getText({ blockSeparator: textBlockSeparator })
       isInternalUpdate.value = false
       onUpdate()
     },
@@ -98,7 +103,7 @@ export function useTextEditor({
     (newContent) => {
       if (!isInternalUpdate.value && editor.value && newContent !== editor.value.getHTML()) {
         editor.value.commands.setContent(newContent || '', false)
-        textContent.value = editor.value.getText()
+        textContent.value = editor.value.getText({ blockSeparator: textBlockSeparator })
       }
     },
     { immediate: true }

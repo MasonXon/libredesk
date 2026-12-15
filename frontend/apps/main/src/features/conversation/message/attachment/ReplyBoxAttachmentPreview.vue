@@ -28,7 +28,7 @@
           type="button"
           @click.prevent="onDelete(attachment.uuid)"
           class="shrink-0 text-muted-foreground transition-colors duration-150 hover:text-destructive focus:outline-none"
-          title="Remove attachment"
+          :title="$t('globals.terms.remove')"
         >
           <X size="12" />
         </button>

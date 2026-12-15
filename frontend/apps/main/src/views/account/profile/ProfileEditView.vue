@@ -183,12 +183,17 @@
 
         <template v-else-if="recoveryCodes.length">
           <p class="text-xs text-muted-foreground">{{ $t('account.twoFactorRecoveryHelp') }}</p>
-          <ul class="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted p-3 font-mono text-xs">
+          <ul class="grid gap-0.5 rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs leading-tight">
             <li v-for="code in recoveryCodes" :key="code">{{ code }}</li>
           </ul>
-          <Button type="button" variant="outline" class="self-start" @click="recoveryCodes = []">
-            {{ $t('account.twoFactorRecoverySaved') }}
-          </Button>
+          <div class="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" @click="downloadRecoveryCodes">
+              {{ $t('account.twoFactorDownloadRecovery') }}
+            </Button>
+            <Button type="button" variant="outline" @click="recoveryCodes = []">
+              {{ $t('account.twoFactorRecoverySaved') }}
+            </Button>
+          </div>
         </template>
 
         <template v-else-if="totpEnabled">
@@ -490,6 +495,26 @@ const enableTwoFactor = async () => {
   } finally {
     totpBusy.value = false
   }
+}
+
+const downloadRecoveryCodes = () => {
+  if (!recoveryCodes.value.length) return
+  const email = (isPortal.value ? portalStore.email : userStore.email) || ''
+  const text = [
+    t('account.twoFactorRecoveryFileHeader'),
+    `${t('globals.terms.email')}: ${email}`,
+    '',
+    ...recoveryCodes.value
+  ].join('\n')
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'two-factor-recovery-codes.txt'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  // Revoking in the same tick cancels the in-flight download in Firefox/Safari.
+  setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
 const disableTwoFactor = async () => {

@@ -3,16 +3,21 @@
     <div
       class="flex min-h-[38px] shrink-0 items-center gap-[5px] border-b border-border px-[9px] py-[7px]"
     >
-      <select
-        :value="portalTickets.statusFilter"
-        class="h-[26px] min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs text-ink"
-        :aria-label="t('globals.terms.status', 1)"
-        @change="portalTickets.fetchList($event.target.value, 1)"
-      >
-        <option value="">{{ t('globals.messages.all') }}</option>
-        <option value="open">{{ t('globals.terms.inProgress') }}</option>
-        <option value="resolved">{{ t('globals.terms.resolved') }}</option>
-      </select>
+      <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <button
+          v-for="tab in statusTabs"
+          :key="tab.value"
+          type="button"
+          :class="[
+            CHIP_CLASS,
+            tab.value === portalTickets.statusFilter ? CHIP_ACTIVE_CLASS : CHIP_IDLE_CLASS
+          ]"
+          :aria-pressed="tab.value === portalTickets.statusFilter"
+          @click="selectStatus(tab)"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
       <button
         type="button"
         class="grid size-[26px] shrink-0 place-items-center rounded-md text-muted-foreground transition-colors duration-140 hover:bg-surface-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
@@ -97,6 +102,22 @@ import { usePortalTicketsStore } from '@main/stores/portalTickets'
 const route = useRoute()
 const { t } = useI18n()
 const portalTickets = usePortalTicketsStore()
+
+const CHIP_CLASS =
+  'inline-flex shrink-0 items-center rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors'
+const CHIP_ACTIVE_CLASS = 'border-primary-border bg-primary-soft text-primary-hover'
+const CHIP_IDLE_CLASS =
+  'border-transparent text-muted-foreground can-hover:hover:bg-surface-2 can-hover:hover:text-ink'
+
+const statusTabs = computed(() => [
+  { value: '', label: t('globals.messages.all') },
+  { value: 'open', label: t('globals.terms.inProgress') },
+  { value: 'resolved', label: t('globals.terms.resolved') }
+])
+
+const selectStatus = (tab) => {
+  portalTickets.fetchList(tab.value, 1)
+}
 
 const showEmpty = computed(
   () => !portalTickets.loading && !portalTickets.error && !portalTickets.tickets.length

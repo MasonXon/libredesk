@@ -4,33 +4,45 @@
 
     <dl class="mt-4 grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] items-start gap-x-3 gap-y-3">
       <dt class="text-xs text-muted-foreground">{{ t('globals.terms.referenceNumber') }}</dt>
-      <dd class="min-w-0 text-right text-[13px] font-semibold [overflow-wrap:anywhere]">
+      <dd class="min-w-0 text-right text-[12px] font-semibold">
         #{{ ticket.reference_number }}
       </dd>
 
       <dt class="text-xs text-muted-foreground">{{ t('globals.terms.status', 1) }}</dt>
-      <dd class="min-w-0 text-right text-[13px] font-semibold [overflow-wrap:anywhere]">
+      <dd class="min-w-0 text-right text-[12px] font-semibold">
         {{ ticket.status_label }}
       </dd>
 
+      <template v-if="ticket.priority">
+        <dt class="text-xs text-muted-foreground">{{ t('globals.terms.priority', 1) }}</dt>
+        <dd class="min-w-0 text-right text-[12px] font-semibold">
+          {{ localizePriority(t, ticket.priority) }}
+        </dd>
+      </template>
+
+      <dt class="text-xs text-muted-foreground">{{ t('globals.terms.assignee') }}</dt>
+      <dd class="min-w-0 text-right text-[12px] font-semibold">
+        {{ ticket.assignee_name || t('globals.terms.unassigned') }}
+      </dd>
+
       <dt class="text-xs text-muted-foreground">{{ t('globals.terms.createdAt') }}</dt>
-      <dd class="min-w-0 text-right text-[13px] font-semibold [overflow-wrap:anywhere]">
+      <dd class="min-w-0 whitespace-nowrap text-right text-[12px] font-semibold tabular-nums">
         {{ formatFullTimestamp(ticket.created_at, locale) }}
       </dd>
 
       <dt class="text-xs text-muted-foreground">{{ t('globals.terms.lastActivity') }}</dt>
-      <dd class="min-w-0 text-right text-[13px] font-semibold [overflow-wrap:anywhere]">
+      <dd class="min-w-0 whitespace-nowrap text-right text-[12px] font-semibold tabular-nums">
         {{ formatFullTimestamp(ticket.last_activity_at, locale) }}
       </dd>
 
       <template v-if="replyCount !== null">
         <dt class="text-xs text-muted-foreground">{{ t('globals.terms.reply', 2) }}</dt>
-        <dd class="min-w-0 text-right text-[13px] font-semibold">{{ replyCount }}</dd>
+        <dd class="min-w-0 text-right text-[12px] font-semibold">{{ replyCount }}</dd>
       </template>
 
       <template v-if="unreadCount !== null">
         <dt class="text-xs text-muted-foreground">{{ t('portal.unread') }}</dt>
-        <dd class="min-w-0 text-right text-[13px] font-semibold">{{ unreadCount }}</dd>
+        <dd class="min-w-0 text-right text-[12px] font-semibold">{{ unreadCount }}</dd>
       </template>
     </dl>
 
@@ -48,6 +60,7 @@ import { useI18n } from 'vue-i18n'
 import { Button } from '@shared-ui/components/ui/button'
 import { formatFullTimestamp } from '@shared-ui/utils/datetime.js'
 import { usePortalTicketsStore } from '@main/stores/portalTickets'
+import { localizePriority } from '@main/utils/conversationLabels'
 
 const props = defineProps({
   ticket: { type: Object, required: true }

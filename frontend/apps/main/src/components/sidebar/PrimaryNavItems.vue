@@ -25,7 +25,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useStorage } from '@vueuse/core'
@@ -33,6 +33,7 @@ import { BookUser, FileLineChart, Inbox, MessageSquare, Plus, Settings } from 'l
 import { useIsMobile } from '@shared-ui/composables'
 import { useUserStore } from '@main/stores/user'
 import { usePortalStore } from '@main/stores/portal'
+import { usePortalTicketsStore } from '@main/stores/portalTickets'
 import { useConversationStore } from '@main/stores/conversation'
 import { permissions } from '@main/constants/permissions'
 
@@ -44,6 +45,7 @@ const route = useRoute()
 const { t } = useI18n()
 const userStore = useUserStore()
 const portalStore = usePortalStore()
+const portalTickets = usePortalTicketsStore()
 const conversationStore = useConversationStore()
 const isMobile = useIsMobile()
 const lastInboxPath = useStorage('lastInboxPath', '')
@@ -57,6 +59,14 @@ const inboxTarget = computed(() => {
 
 const canReadAllConversations = computed(() => userStore.can(permissions.CONVERSATIONS_READ_ALL))
 
+watch(
+  () => portalStore.isContact,
+  (isContact) => {
+    if (isContact) portalTickets.fetchCount()
+  },
+  { immediate: true }
+)
+
 // Customers share the sidebar; their inbox is the list of tickets they raised.
 const portalItems = computed(() => {
   const items = [
@@ -68,7 +78,8 @@ const portalItems = computed(() => {
       isActive:
         route.path === '/portal' ||
         (route.path.startsWith('/portal/tickets/') && route.name !== 'portal-new-ticket'),
-      count: 0,
+      count: portalTickets.count,
+      countLabel: 'globals.terms.myTicket',
       show: true
     }
   ]

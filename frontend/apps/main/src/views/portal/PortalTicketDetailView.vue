@@ -33,8 +33,8 @@
                 </h2>
                 <span
                   v-if="ticket"
-                  class="inline-flex min-h-5 shrink-0 items-center rounded-full px-[7px] text-[11px] font-semibold leading-5"
-                  :class="portalTicketStatusClass(ticket.status_class)"
+                  :class="[PORTAL_STATUS_PILL_CLASS, portalTicketStatusClass(ticket.status_class)]"
+                  :title="ticket.status_label"
                 >
                   {{ ticket.status_label }}
                 </span>
@@ -169,7 +169,10 @@ import {
 import PortalMessageBubble from '@main/features/portal/PortalMessageBubble.vue'
 import PortalReplyBox from '@main/features/portal/PortalReplyBox.vue'
 import PortalTicketSidebar from '@main/features/portal/PortalTicketSidebar.vue'
-import { portalTicketStatusClass } from '@main/features/portal/statusClass.js'
+import {
+  PORTAL_STATUS_PILL_CLASS,
+  portalTicketStatusClass
+} from '@main/features/portal/statusClass.js'
 import { usePortalTicketsStore } from '@main/stores/portalTickets'
 
 const props = defineProps({

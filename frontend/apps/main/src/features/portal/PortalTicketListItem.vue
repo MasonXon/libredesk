@@ -25,8 +25,7 @@
           {{ ticket.subject }}
         </p>
         <span
-          class="inline-flex min-h-5 max-w-[96px] shrink-0 items-center justify-center truncate rounded-xl px-[7px] text-[11px] font-semibold leading-5"
-          :class="portalTicketStatusClass(ticket.status_class)"
+          :class="[PORTAL_STATUS_PILL_CLASS, portalTicketStatusClass(ticket.status_class)]"
         >
           {{ ticket.status_label }}
         </span>
@@ -61,7 +60,10 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatMessageTimestamp } from '@shared-ui/utils/datetime.js'
-import { portalTicketStatusClass } from '@main/features/portal/statusClass.js'
+import {
+  PORTAL_STATUS_PILL_CLASS,
+  portalTicketStatusClass
+} from '@main/features/portal/statusClass.js'
 
 const props = defineProps({
   ticket: { type: Object, required: true },

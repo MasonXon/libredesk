@@ -185,6 +185,12 @@ const login = (data) =>
     }
   })
 const logout = () => http.post(`/api/v1/auth/logout`)
+const verifyLogin2FA = (data) =>
+  http.post(`/api/v1/auth/login/2fa`, data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
 const getPortalSession = () => http.get(`/api/v1/portal/session`)
 const sendPortalCode = (data) =>
   http.post(`/api/v1/portal/login/code`, data, {
@@ -194,6 +200,12 @@ const sendPortalCode = (data) =>
   })
 const verifyPortalCode = (data) =>
   http.post(`/api/v1/portal/login/verify`, data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const verifyPortalLogin2FA = (data) =>
+  http.post(`/api/v1/portal/login/2fa`, data, {
     headers: {
       'Content-Type': 'application/json'
     }
@@ -220,6 +232,19 @@ const changePortalEmail = (data) =>
   })
 const setPortalPassword = (data) =>
   http.post('/api/v1/portal/account/password', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const setupPortal2FA = () => http.post('/api/v1/portal/account/2fa/setup')
+const enablePortal2FA = (data) =>
+  http.post('/api/v1/portal/account/2fa/enable', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const disablePortal2FA = (data) =>
+  http.post('/api/v1/portal/account/2fa/disable', data, {
     headers: {
       'Content-Type': 'application/json'
     }
@@ -346,6 +371,19 @@ const changeAgentEmail = (data) =>
   })
 const setAgentPassword = (data) =>
   http.post('/api/v1/agents/me/password', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const setupAgent2FA = () => http.post('/api/v1/agents/me/2fa/setup')
+const enableAgent2FA = (data) =>
+  http.post('/api/v1/agents/me/2fa/enable', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const disableAgent2FA = (data) =>
+  http.post('/api/v1/agents/me/2fa/disable', data, {
     headers: {
       'Content-Type': 'application/json'
     }
@@ -824,15 +862,20 @@ export default {
   getCampaignStats,
   login,
   logout,
+  verifyLogin2FA,
   getPortalSession,
   sendPortalCode,
   verifyPortalCode,
+  verifyPortalLogin2FA,
   getPortalConfig,
   getPortalAccount,
   updatePortalAccount,
   sendPortalEmailCode,
   changePortalEmail,
   setPortalPassword,
+  setupPortal2FA,
+  enablePortal2FA,
+  disablePortal2FA,
   searchPortalTickets,
   getPortalTickets,
   getPortalTicket,
@@ -907,6 +950,9 @@ export default {
   sendAgentEmailCode,
   changeAgentEmail,
   setAgentPassword,
+  setupAgent2FA,
+  enableAgent2FA,
+  disableAgent2FA,
   updateAssignee,
   updateConversationStatus,
   updateConversationPriority,

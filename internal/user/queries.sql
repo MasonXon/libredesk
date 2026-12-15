@@ -86,6 +86,9 @@ SELECT
     u.phone_number,
     u.country,
     u.company,
+    u.totp_secret,
+    u.totp_enabled,
+    u.totp_recovery_codes,
     u.api_key,
     u.api_key_last_used_at,
     u.external_user_id,
@@ -461,6 +464,9 @@ SELECT
     u.phone_number,
     u.country,
     u.company,
+    u.totp_secret,
+    u.totp_enabled,
+    u.totp_recovery_codes,
     u.api_key,
     u.api_key_last_used_at,
     u.api_secret,
@@ -520,6 +526,9 @@ SELECT
     u.phone_number,
     u.country,
     u.company,
+    u.totp_secret,
+    u.totp_enabled,
+    u.totp_recovery_codes,
     u.external_user_id,
     u.custom_attributes,
     u.api_key,
@@ -663,3 +672,28 @@ SELECT jsonb_build_object(
         WHERE c.contact_id = $1
     )
 );
+
+-- name: set-totp-secret
+UPDATE users
+SET totp_secret = $2, totp_enabled = false, totp_recovery_codes = '[]'::jsonb, updated_at = now()
+WHERE id = $1;
+
+-- name: enable-totp
+UPDATE users
+SET totp_enabled = true, totp_recovery_codes = $2, updated_at = now()
+WHERE id = $1;
+
+-- name: disable-totp
+UPDATE users
+SET totp_secret = NULL, totp_enabled = false, totp_recovery_codes = '[]'::jsonb, updated_at = now()
+WHERE id = $1;
+
+-- name: consume-totp-recovery-code
+UPDATE users
+SET totp_recovery_codes = COALESCE((
+        SELECT jsonb_agg(value)
+        FROM jsonb_array_elements(totp_recovery_codes) AS value
+        WHERE value <> to_jsonb($2::text)
+    ), '[]'::jsonb),
+    updated_at = now()
+WHERE id = $1 AND totp_recovery_codes @> to_jsonb($2::text);

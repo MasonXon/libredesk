@@ -22,6 +22,10 @@ export function useUnifiedLogin ({
   const isLoading = ref(false)
   const errorMessage = ref('')
   const infoMessage = ref('')
+  // Set while the second factor is pending; holds the challenge token and the
+  // login flow that produced it.
+  const twoFactor = ref(null)
+  const twoFactorCode = ref('')
 
   // Plural messages make te() return false, so resolve with a count and fall back
   // only when the key is genuinely missing.
@@ -66,13 +70,54 @@ export function useUnifiedLogin ({
     }
   }
 
+  const startTwoFactor = (payload, mode) => {
+    twoFactor.value = { challenge: payload.challenge, mode }
+    twoFactorCode.value = ''
+  }
+
+  const cancelTwoFactor = () => {
+    twoFactor.value = null
+    twoFactorCode.value = ''
+    errorMessage.value = ''
+  }
+
+  const verifyTwoFactorAction = async () => {
+    if (isLoading.value || !twoFactor.value) return
+    if (!twoFactorCode.value) {
+      errorMessage.value = t('account.twoFactorCodeRequired')
+      onFailure?.()
+      return
+    }
+    errorMessage.value = ''
+    isLoading.value = true
+    try {
+      const data = { challenge: twoFactor.value.challenge, code: twoFactorCode.value }
+      const response =
+        twoFactor.value.mode === 'code'
+          ? await api.verifyPortalLogin2FA(data)
+          : await api.verifyLogin2FA(data)
+      twoFactor.value = null
+      twoFactorCode.value = ''
+      await finishLogin(response?.data?.data)
+    } catch (error) {
+      loginFailure(error)
+    } finally {
+      isLoading.value = false
+    }
+  }
+
   const loginWithPassword = async ({ email, password }) => {
     errorMessage.value = ''
     infoMessage.value = ''
     isLoading.value = true
     try {
       const response = await api.login({ email, password })
-      await finishLogin(response?.data?.data)
+      const data = response?.data?.data
+      if (data?.two_factor_required) {
+        startTwoFactor(data, 'password')
+        return
+      }
+      await finishLogin(data)
     } catch (error) {
       const isPortalLogin = router.currentRoute.value.path?.startsWith('/portal')
       if (isPortalLogin && error.response?.data?.error_type === 'InputException') {
@@ -88,6 +133,7 @@ export function useUnifiedLogin ({
 
   const switchMode = (mode) => {
     loginMode.value = mode
+    cancelTwoFactor()
     errorMessage.value = ''
     infoMessage.value = ''
     if (mode === 'code') {
@@ -139,7 +185,12 @@ export function useUnifiedLogin ({
         code: otpForm.value.code,
         return: routeReturn()
       })
-      await finishLogin(response?.data?.data)
+      const data = response?.data?.data
+      if (data?.two_factor_required) {
+        startTwoFactor(data, 'code')
+        return
+      }
+      await finishLogin(data)
     } catch (error) {
       loginFailure(error)
     } finally {
@@ -155,9 +206,13 @@ export function useUnifiedLogin ({
     errorMessage,
     infoMessage,
     label,
+    twoFactor,
+    twoFactorCode,
     loginWithPassword,
     switchMode,
     sendCodeAction,
-    verifyCodeAction
+    verifyCodeAction,
+    verifyTwoFactorAction,
+    cancelTwoFactor
   }
 }

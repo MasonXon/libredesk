@@ -86,12 +86,21 @@
           />
           <Button
             type="button"
-            :disabled="!emailCode || emailSaving"
+            :disabled="!emailCode || emailSaving || (totpEnabled && !emailTOTPCode)"
             @click="changeEmail"
           >
             {{ emailSaving ? $t('globals.messages.saving') : $t('portal.account.changeEmail') }}
           </Button>
         </div>
+        <Input
+          v-if="emailCodeSent && totpEnabled"
+          id="portal-email-totp"
+          v-model.trim="emailTOTPCode"
+          inputmode="numeric"
+          maxlength="11"
+          autocomplete="one-time-code"
+          :placeholder="$t('account.twoFactorCode')"
+        />
       </div>
 
       <div class="space-y-3 border-t border-border pt-5">
@@ -116,13 +125,102 @@
             autocomplete="new-password"
             :placeholder="$t('portal.account.confirmPassword')"
           />
+          <Input
+            v-if="totpEnabled"
+            id="portal-password-totp"
+            v-model.trim="passwordTOTPCode"
+            inputmode="numeric"
+            maxlength="11"
+            autocomplete="one-time-code"
+            class="sm:col-span-2"
+            :placeholder="$t('account.twoFactorCode')"
+          />
         </div>
         <Button
           type="button"
-          :disabled="!newPassword || !passwordConfirmation || passwordSaving"
+          :disabled="!newPassword || !passwordConfirmation || passwordSaving || (totpEnabled && !passwordTOTPCode)"
           @click="setPassword"
         >
           {{ passwordSaving ? $t('globals.messages.saving') : $t('portal.account.setPassword') }}
+        </Button>
+      </div>
+
+      <div class="space-y-3 border-t border-border pt-5">
+        <div class="space-y-1">
+          <h2 class="text-base font-semibold text-foreground">{{ $t('account.twoFactorTitle') }}</h2>
+          <p class="text-xs text-muted-foreground">
+            {{ totpEnabled ? $t('account.twoFactorEnabledHelp') : $t('account.twoFactorDisabledHelp') }}
+          </p>
+        </div>
+
+        <template v-if="totpSetup">
+          <img
+            :src="totpSetup.qr_code"
+            alt=""
+            class="h-40 w-40 rounded-lg border border-border bg-white p-2"
+          />
+          <div class="space-y-1">
+            <p class="text-xs text-muted-foreground">{{ $t('account.twoFactorManualKey') }}</p>
+            <code class="block rounded-md border border-border bg-muted px-3 py-2 text-xs">{{ totpSetup.secret }}</code>
+          </div>
+          <div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <Input
+              id="totp-enable-code"
+              v-model.trim="totpCode"
+              inputmode="numeric"
+              maxlength="6"
+              autocomplete="one-time-code"
+              :placeholder="$t('account.twoFactorCode')"
+            />
+            <Button type="button" :disabled="!totpCode || totpBusy" @click="enableTwoFactor">
+              {{ $t('account.twoFactorEnable') }}
+            </Button>
+          </div>
+          <Button type="button" variant="ghost" class="self-start" @click="cancelTOTPSetup">
+            {{ $t('globals.messages.cancel') }}
+          </Button>
+        </template>
+
+        <template v-else-if="recoveryCodes.length">
+          <p class="text-xs text-muted-foreground">{{ $t('account.twoFactorRecoveryHelp') }}</p>
+          <ul class="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted p-3 font-mono text-xs">
+            <li v-for="code in recoveryCodes" :key="code">{{ code }}</li>
+          </ul>
+          <Button type="button" variant="outline" class="self-start" @click="recoveryCodes = []">
+            {{ $t('account.twoFactorRecoverySaved') }}
+          </Button>
+        </template>
+
+        <template v-else-if="totpEnabled">
+          <div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <Input
+              id="totp-disable-code"
+              v-model.trim="totpDisableCode"
+              inputmode="numeric"
+              maxlength="11"
+              autocomplete="one-time-code"
+              :placeholder="$t('account.twoFactorCode')"
+            />
+            <Button
+              type="button"
+              variant="destructive"
+              :disabled="!totpDisableCode || totpBusy"
+              @click="disableTwoFactor"
+            >
+              {{ $t('account.twoFactorDisable') }}
+            </Button>
+          </div>
+        </template>
+
+        <Button
+          v-else
+          type="button"
+          variant="outline"
+          class="self-start"
+          :disabled="totpBusy"
+          @click="startTwoFactorSetup"
+        >
+          {{ $t('account.twoFactorEnable') }}
         </Button>
       </div>
 
@@ -162,8 +260,20 @@ const emailSaving = ref(false)
 const newPassword = ref('')
 const passwordConfirmation = ref('')
 const passwordSaving = ref(false)
+const emailTOTPCode = ref('')
+const passwordTOTPCode = ref('')
+const totpSetup = ref(null)
+const totpCode = ref('')
+const totpDisableCode = ref('')
+const recoveryCodes = ref([])
+const totpBusy = ref(false)
 
 const isPortal = computed(() => portalStore.isContact)
+const totpEnabled = computed(() =>
+  isPortal.value
+    ? Boolean(portalStore.user?.totp_enabled)
+    : Boolean(userStore.user?.totp_enabled)
+)
 const firstName = ref(portalStore.user?.first_name || '')
 const lastName = ref(portalStore.user?.last_name || '')
 const surnameFirst = computed(() => isSurnameFirst(
@@ -281,18 +391,21 @@ const changeEmail = async () => {
     if (isPortal.value) {
       const response = await api.changePortalEmail({
         email: newEmail.value,
-        code: emailCode.value
+        code: emailCode.value,
+        totp_code: emailTOTPCode.value
       })
       portalStore.setUser(response?.data?.data?.user || portalStore.user)
     } else {
       const response = await api.changeAgentEmail({
         email: newEmail.value,
-        code: emailCode.value
+        code: emailCode.value,
+        totp_code: emailTOTPCode.value
       })
       userStore.setCurrentUser(response?.data?.data)
     }
     newEmail.value = ''
     emailCode.value = ''
+    emailTOTPCode.value = ''
     emailCodeSent.value = false
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('globals.messages.savedSuccessfully')
@@ -311,16 +424,19 @@ const setPassword = async () => {
     if (isPortal.value) {
       await api.setPortalPassword({
         password: newPassword.value,
-        password_confirmation: passwordConfirmation.value
+        password_confirmation: passwordConfirmation.value,
+        totp_code: passwordTOTPCode.value
       })
     } else {
       await api.setAgentPassword({
         password: newPassword.value,
-        password_confirmation: passwordConfirmation.value
+        password_confirmation: passwordConfirmation.value,
+        totp_code: passwordTOTPCode.value
       })
     }
     newPassword.value = ''
     passwordConfirmation.value = ''
+    passwordTOTPCode.value = ''
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('portal.passwordSet')
     })
@@ -328,6 +444,72 @@ const setPassword = async () => {
     showAccountError(error)
   } finally {
     passwordSaving.value = false
+  }
+}
+
+const setTOTPEnabled = (enabled) => {
+  if (isPortal.value) {
+    portalStore.setUser({ ...portalStore.user, totp_enabled: enabled })
+  } else {
+    userStore.setCurrentUser({ ...userStore.user, totp_enabled: enabled })
+  }
+}
+
+const startTwoFactorSetup = async () => {
+  if (totpBusy.value) return
+  totpBusy.value = true
+  try {
+    const response = isPortal.value ? await api.setupPortal2FA() : await api.setupAgent2FA()
+    totpSetup.value = response?.data?.data || null
+    totpCode.value = ''
+  } catch (error) {
+    showAccountError(error)
+  } finally {
+    totpBusy.value = false
+  }
+}
+
+const cancelTOTPSetup = () => {
+  totpSetup.value = null
+  totpCode.value = ''
+}
+
+const enableTwoFactor = async () => {
+  if (!totpCode.value || totpBusy.value) return
+  totpBusy.value = true
+  try {
+    const response = isPortal.value
+      ? await api.enablePortal2FA({ code: totpCode.value })
+      : await api.enableAgent2FA({ code: totpCode.value })
+    recoveryCodes.value = response?.data?.data?.recovery_codes || []
+    totpSetup.value = null
+    totpCode.value = ''
+    setTOTPEnabled(true)
+  } catch (error) {
+    showAccountError(error)
+  } finally {
+    totpBusy.value = false
+  }
+}
+
+const disableTwoFactor = async () => {
+  if (!totpDisableCode.value || totpBusy.value) return
+  totpBusy.value = true
+  try {
+    if (isPortal.value) {
+      await api.disablePortal2FA({ code: totpDisableCode.value })
+    } else {
+      await api.disableAgent2FA({ code: totpDisableCode.value })
+    }
+    totpDisableCode.value = ''
+    setTOTPEnabled(false)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('globals.messages.savedSuccessfully')
+    })
+  } catch (error) {
+    showAccountError(error)
+  } finally {
+    totpBusy.value = false
   }
 }
 

@@ -40,6 +40,9 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 	if byVersion["v2.11.0-rc.15"] == nil {
 		t.Fatalf("company migration missing from pending migrations: %+v", pending)
 	}
+	if byVersion["v2.11.0-rc.16"] == nil {
+		t.Fatalf("totp migration missing from pending migrations: %+v", pending)
+	}
 	if err := portalMigration.fn(db, nil /** fs **/, nil /** ko **/); err != nil {
 		t.Fatalf("running portal migration: %v", err)
 	}
@@ -79,6 +82,9 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := recordMigrationVersion("v2.11.0-rc.15", db); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordMigrationVersion("v2.11.0-rc.16", db); err != nil {
 		t.Fatal(err)
 	}
 	_, pending, err = getPendingMigrations(db)

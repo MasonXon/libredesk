@@ -134,6 +134,57 @@ describe('useUnifiedLogin', () => {
     expect(router.push).toHaveBeenCalledWith('/portal/tickets')
   })
 
+  it('asks for a second factor before completing a password login', async () => {
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: { data: { two_factor_required: true, challenge: 'chal-1' } }
+      }),
+      verifyLogin2FA: vi.fn().mockResolvedValue({
+        data: { data: { id: 1, type: 'agent', email: 'agent@example.com' } }
+      })
+    }
+    const { login, router, userStore } = makeLogin({ api })
+
+    await login.loginWithPassword({ email: 'agent@example.com', password: 'secret' })
+
+    expect(login.twoFactor.value).toEqual({ challenge: 'chal-1', mode: 'password' })
+    expect(userStore.setCurrentUser).not.toHaveBeenCalled()
+
+    login.twoFactorCode.value = '123456'
+    await login.verifyTwoFactorAction()
+
+    expect(api.verifyLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-1', code: '123456' })
+    expect(login.twoFactor.value).toBeNull()
+    expect(userStore.setCurrentUser).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
+    expect(router.push).toHaveBeenCalledWith({ name: 'inboxes' })
+  })
+
+  it('asks for a second factor after the emailed login code', async () => {
+    const api = {
+      sendPortalCode: vi.fn().mockResolvedValue({}),
+      verifyPortalCode: vi.fn().mockResolvedValue({
+        data: { data: { two_factor_required: true, challenge: 'chal-2' } }
+      }),
+      verifyPortalLogin2FA: vi.fn().mockResolvedValue({
+        data: { data: { user: { id: 9, type: 'contact' }, redirect_to: '/portal/tickets' } }
+      })
+    }
+    const { login, router } = makeLogin({ api })
+    login.switchMode('code')
+    login.otpForm.value.email = 'jane@example.com'
+    login.otpForm.value.code = '123456'
+
+    await login.verifyCodeAction()
+    expect(login.twoFactor.value).toEqual({ challenge: 'chal-2', mode: 'code' })
+    expect(router.push).not.toHaveBeenCalled()
+
+    login.twoFactorCode.value = '654321'
+    await login.verifyTwoFactorAction()
+
+    expect(api.verifyPortalLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-2', code: '654321' })
+    expect(router.push).toHaveBeenCalledWith('/portal/tickets')
+  })
+
   it('reports login failures', async () => {
     const api = { login: vi.fn().mockRejectedValue(new Error('invalid credentials')) }
     const { login } = makeLogin({ api })

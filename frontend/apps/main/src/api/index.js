@@ -218,7 +218,6 @@ const changePortalEmail = (data) =>
       'Content-Type': 'application/json'
     }
   })
-const sendPortalPasswordCode = () => http.post('/api/v1/portal/account/password/code')
 const setPortalPassword = (data) =>
   http.post('/api/v1/portal/account/password', data, {
     headers: {
@@ -815,7 +814,6 @@ export default {
   updatePortalAccount,
   sendPortalEmailCode,
   changePortalEmail,
-  sendPortalPasswordCode,
   setPortalPassword,
   searchPortalTickets,
   getPortalTickets,

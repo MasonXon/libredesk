@@ -36,7 +36,6 @@ type portalAccountEmailRequest struct {
 }
 
 type portalAccountPasswordRequest struct {
-	Code                 string `json:"code"`
 	Password             string `json:"password"`
 	PasswordConfirmation string `json:"password_confirmation"`
 }
@@ -466,28 +465,7 @@ func handlePortalAccountEmail(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]any{"user": portalSessionUserJSON(app, updated)})
 }
 
-// handlePortalAccountPasswordCode authorizes a password change through the contact's current email.
-func handlePortalAccountPasswordCode(r *fastglue.Request) error {
-	var (
-		app       = r.Context.(*App)
-		lcl       = portalI18n(app, r)
-		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
-	)
-	contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-	if err := sendPortalAccountOTP(app, contactID, contact.Email.String, portalOTPPurposeSetPassword, portalLocale(app, r)); err != nil {
-		if errors.Is(err, errPortalOTPSendCap) {
-			return r.SendErrorEnvelope(fasthttp.StatusTooManyRequests, lcl.T("portal.tooManyCodeRequests"), nil, envelope.GeneralError)
-		}
-		app.lo.Error("error sending portal password code", "contact_id", contactID, "error", err)
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-	}
-	return r.SendEnvelope(map[string]any{"sent": true})
-}
-
-// handlePortalAccountPassword sets a contact password after the emailed code proves mailbox control.
+// handlePortalAccountPassword sets a contact password.
 func handlePortalAccountPassword(r *fastglue.Request) error {
 	var (
 		app = r.Context.(*App)
@@ -503,18 +481,6 @@ func handlePortalAccountPassword(r *fastglue.Request) error {
 	}
 	if !user.IsStrongPassword(req.Password) {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.weakPassword"), nil, envelope.InputError)
-	}
-	contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
-	if err != nil {
-		return sendErrorEnvelope(r, err)
-	}
-	res, err := checkPortalOTPScript.Run(context.Background(), app.redis, []string{portalOTPKey(portalOTPPrefix, portalOTPPurposeSetPassword, contactID, contact.Email.String)}, strings.TrimSpace(req.Code), portalOTPMaxAttempts).Int()
-	if err != nil {
-		app.lo.Error("error checking portal password code", "contact_id", contactID, "error", err)
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-	}
-	if res != 1 {
-		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidVerificationCode"), nil, envelope.InputError)
 	}
 	if err := app.user.SetContactPassword(contactID, req.Password); err != nil {
 		return sendErrorEnvelope(r, err)
@@ -572,7 +538,7 @@ func sendPortalAccountOTP(app *App, contactID int, email, purpose, locale string
 		}
 		return errPortalOTPSendCap
 	}
-	if err := sendPortalAccountOTPEmail(app, otpKey, email, locale, purpose); err != nil {
+	if err := sendPortalAccountOTPEmail(app, otpKey, email, locale); err != nil {
 		if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{resendKey, sendsKey}, reservation).Err(); cleanupErr != nil {
 			app.lo.Error("error releasing failed portal account code reservation", "error", cleanupErr)
 		}
@@ -581,7 +547,7 @@ func sendPortalAccountOTP(app *App, contactID int, email, purpose, locale string
 	return nil
 }
 
-func sendPortalAccountOTPEmail(app *App, otpKey, email, locale, purpose string) error {
+func sendPortalAccountOTPEmail(app *App, otpKey, email, locale string) error {
 	code, err := stringutil.RandomNumeric(6)
 	if err != nil {
 		return err
@@ -590,7 +556,7 @@ func sendPortalAccountOTPEmail(app *App, otpKey, email, locale, purpose string) 
 	if err != nil {
 		return err
 	}
-	subjectKey, bodyKey, ignoreKey := portalAccountOTPEmailKeys(purpose)
+	subjectKey, bodyKey, ignoreKey := portalAccountOTPEmailKeys()
 	lcl := localeI18n(app, locale)
 	content, err := app.tmpl.RenderInMemoryTemplate(tmpl.TmplPortalLoginCode, map[string]string{
 		"Code":    code,
@@ -619,10 +585,7 @@ func sendPortalAccountOTPEmail(app *App, otpKey, email, locale, purpose string) 
 	return nil
 }
 
-func portalAccountOTPEmailKeys(purpose string) (subjectKey, bodyKey, ignoreKey string) {
-	if purpose == portalOTPPurposeSetPassword {
-		return "portal.setPasswordCodeEmailSubject", "portal.setPasswordCodeEmailBody", "portal.setPasswordCodeEmailIgnore"
-	}
+func portalAccountOTPEmailKeys() (subjectKey, bodyKey, ignoreKey string) {
 	return "portal.emailChangeCodeEmailSubject", "portal.emailChangeCodeEmailBody", "portal.emailChangeCodeEmailIgnore"
 }
 

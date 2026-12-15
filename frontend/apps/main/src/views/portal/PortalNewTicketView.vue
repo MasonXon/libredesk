@@ -78,8 +78,17 @@
         </div>
 
         <div class="space-y-2">
-          <Label for="files">{{ $t('globals.terms.attachment', 2) }}</Label>
-          <input id="files" ref="fileInput" type="file" multiple class="text-sm" />
+          <Label>{{ $t('globals.terms.attachment', 2) }}</Label>
+          <input ref="fileInput" type="file" multiple class="hidden" @change="handleFileUpload" />
+          <Button type="button" variant="outline" @click="triggerFileUpload">
+            <Paperclip class="h-3.5 w-3.5" />
+            {{ $t('globals.messages.attachFile') }}
+          </Button>
+          <ReplyBoxAttachmentPreview
+            v-if="selectedFiles.length"
+            :attachments="selectedFiles"
+            :onDelete="handleFileDelete"
+          />
         </div>
 
         <div class="flex justify-end">
@@ -108,6 +117,8 @@ import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import { Textarea } from '@shared-ui/components/ui/textarea'
+import { Paperclip } from 'lucide-vue-next'
+import ReplyBoxAttachmentPreview from '@main/features/conversation/message/attachment/ReplyBoxAttachmentPreview.vue'
 import { usePortalStore } from '@main/stores/portal'
 import { usePortalTicketsStore } from '@main/stores/portalTickets'
 
@@ -124,12 +135,54 @@ const loading = ref(true)
 const sending = ref(false)
 const errorMessage = ref('')
 const fileInput = ref(null)
+const selectedFiles = ref([])
 
 const canCreate = computed(
   () =>
     Boolean(portal.config) &&
     (!portal.config.tickets_from_article_only || Boolean(route.query.article))
 )
+
+const fileKey = (file) => `${file.name}-${file.size}-${file.lastModified}`
+
+const newFileUUID = () =>
+  typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+
+const addFiles = (files) => {
+  const knownKeys = new Set(
+    selectedFiles.value.map(
+      (selected) => `${selected.filename}-${selected.size}-${selected.file.lastModified}`
+    )
+  )
+  const added = []
+  for (const file of Array.from(files)) {
+    const key = fileKey(file)
+    if (knownKeys.has(key)) continue
+    knownKeys.add(key)
+    added.push({
+      uuid: newFileUUID(),
+      filename: file.name,
+      size: file.size,
+      file
+    })
+  }
+  if (added.length) selectedFiles.value = [...selectedFiles.value, ...added]
+}
+
+const triggerFileUpload = () => {
+  fileInput.value.value = ''
+  fileInput.value.click()
+}
+
+const handleFileUpload = (event) => {
+  addFiles(event.target.files)
+}
+
+const handleFileDelete = (uuid) => {
+  selectedFiles.value = selectedFiles.value.filter((file) => file.uuid !== uuid)
+}
 
 const load = async () => {
   loading.value = true
@@ -164,9 +217,7 @@ const submit = async () => {
         body.append(`field_${field.key}`, value)
       }
     }
-    for (const file of Array.from(fileInput.value?.files || [])) {
-      body.append('files', file)
-    }
+    selectedFiles.value.forEach((file) => body.append('files', file.file))
     const response = await api.createPortalTicket(body)
     const data = response?.data?.data || {}
     await portalTickets.refresh()

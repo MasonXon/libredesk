@@ -80,24 +80,6 @@
             </h2>
             <p class="text-xs text-muted-foreground">{{ $t('portal.account.passwordHelp') }}</p>
           </div>
-          <div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-            <Input
-              id="portal-password-code"
-              v-model.trim="passwordCode"
-              inputmode="numeric"
-              maxlength="6"
-              autocomplete="one-time-code"
-              :placeholder="$t('portal.account.passwordCode')"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              :disabled="passwordSending || passwordSaving"
-              @click="sendPasswordCode"
-            >
-              {{ passwordSending ? $t('globals.messages.sending') : $t('portal.account.sendPasswordCode') }}
-            </Button>
-          </div>
           <div class="grid gap-3 sm:grid-cols-2">
             <Input
               id="portal-new-password"
@@ -116,7 +98,7 @@
           </div>
           <Button
             type="button"
-            :disabled="!passwordCode || !newPassword || !passwordConfirmation || passwordSaving"
+            :disabled="!newPassword || !passwordConfirmation || passwordSaving"
             @click="setPassword"
           >
             {{ passwordSaving ? $t('globals.messages.saving') : $t('portal.account.setPassword') }}
@@ -171,10 +153,8 @@ const emailCode = ref('')
 const emailCodeSent = ref(false)
 const emailSending = ref(false)
 const emailSaving = ref(false)
-const passwordCode = ref('')
 const newPassword = ref('')
 const passwordConfirmation = ref('')
-const passwordSending = ref(false)
 const passwordSaving = ref(false)
 
 const isPortal = computed(() => portalStore.isContact)
@@ -287,31 +267,14 @@ const changeEmail = async () => {
   }
 }
 
-const sendPasswordCode = async () => {
-  if (passwordSending.value) return
-  passwordSending.value = true
-  try {
-    await api.sendPortalPasswordCode()
-    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-      description: t('portal.codeSentTo', { email: portalStore.email })
-    })
-  } catch (error) {
-    showPortalError(error)
-  } finally {
-    passwordSending.value = false
-  }
-}
-
 const setPassword = async () => {
-  if (!passwordCode.value || passwordSaving.value) return
+  if (!newPassword.value || !passwordConfirmation.value || passwordSaving.value) return
   passwordSaving.value = true
   try {
     await api.setPortalPassword({
-      code: passwordCode.value,
       password: newPassword.value,
       password_confirmation: passwordConfirmation.value
     })
-    passwordCode.value = ''
     newPassword.value = ''
     passwordConfirmation.value = ''
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {

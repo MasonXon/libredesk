@@ -44,7 +44,6 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.PUT("/api/v1/portal/me", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataUpdateAccount))), "portal"))
 	g.POST("/api/v1/portal/account/email/code", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountEmailCode))), "portal_auth"))
 	g.POST("/api/v1/portal/account/email", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountEmail))), "portal_auth"))
-	g.POST("/api/v1/portal/account/password/code", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountPasswordCode))), "portal_auth"))
 	g.POST("/api/v1/portal/account/password", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalAccountPassword))), "portal_auth"))
 	g.POST("/api/v1/portal/tickets", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataCreateTicket))), "portal"))
 	g.GET("/api/v1/portal/tickets/{number}", rateLimit(portalEnabled(portalContactAuth(handlePortalDataTicket)), "portal"))

@@ -177,6 +177,7 @@ const submit = async () => {
     const response = await api.createPortalTicket(body)
     const data = response?.data?.data || {}
     await portalTickets.refresh()
+    await portalTickets.fetchCount(true)
     router.push(data.redirect_to || { name: 'portal-tickets' })
   } catch (error) {
     errorMessage.value = handleHTTPError(error).message

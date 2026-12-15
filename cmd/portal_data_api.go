@@ -15,6 +15,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/portalform"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/knadh/go-i18n"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -29,6 +30,8 @@ type portalTicketDTO struct {
 	LastActivityAt  string `json:"last_activity_at"`
 	ReplyCount      int    `json:"reply_count"`
 	UnreadCount     int    `json:"unread_count"`
+	Priority        string `json:"priority,omitempty"`
+	AssigneeName    string `json:"assignee_name,omitempty"`
 }
 
 type portalMessageDTO struct {
@@ -449,6 +452,11 @@ func portalTicketToDTO(lcl *i18n.I18n, consts *constants, loc *time.Location, c 
 	if c.LastInteractionAt.Valid {
 		lastActivity = c.LastInteractionAt.Time
 	}
+	assigneeName := ""
+	var assignee umodels.ChatUser
+	if err := json.Unmarshal(c.Assignee, &assignee); err == nil {
+		assigneeName = strings.TrimSpace(assignee.FirstName + " " + assignee.LastName)
+	}
 	label, class := portalStatusLabel(lcl, consts, c.StatusCategory.String, c.LastInteractionSender.String)
 	return portalTicketDTO{
 		ReferenceNumber: c.ReferenceNumber,
@@ -457,5 +465,7 @@ func portalTicketToDTO(lcl *i18n.I18n, consts *constants, loc *time.Location, c 
 		StatusClass:     class,
 		CreatedAt:       c.CreatedAt.In(loc).Format(time.RFC3339),
 		LastActivityAt:  lastActivity.In(loc).Format(time.RFC3339),
+		Priority:        strings.TrimSpace(c.Priority.String),
+		AssigneeName:    assigneeName,
 	}
 }

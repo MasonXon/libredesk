@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	htmltemplate "html/template"
 	"net/mail"
 	"path/filepath"
 	"regexp"
@@ -56,13 +57,13 @@ type fromNameAgent struct{ FirstName, LastName, FullName string }
 
 type fromNameInbox struct{ Name string }
 
-// previousMessage is one earlier message exposed to the outgoing email template. String fields are HTML-escaped.
+// previousMessage is one earlier message exposed to the outgoing email template. Only the body contains formatted HTML.
 type previousMessage struct {
 	SenderName  string
 	SenderEmail string
 	CreatedAt   time.Time
 	IsIncoming  bool
-	Content     string
+	Content     htmltemplate.HTML
 }
 
 type previousMessageRow struct {
@@ -176,7 +177,7 @@ func (m *Manager) sendOutgoingMessage(ctx context.Context, message models.Messag
 	handleError := func(err error, errorMsg string) bool {
 		if err != nil {
 			m.lo.Error(errorMsg, "error", err, "message_id", message.ID, "message_uuid", message.UUID, "conversation_uuid", message.ConversationUUID, "inbox_id", message.InboxID)
-			m.UpdateMessageStatus(message.UUID, models.MessageStatusFailed)
+			m.UpdateMessageStatus(&message, models.MessageStatusFailed)
 			return true
 		}
 		return false
@@ -250,7 +251,7 @@ func (m *Manager) sendOutgoingMessage(ctx context.Context, message models.Messag
 		m.lo.Info("outgoing message accepted by channel", "message_uuid", message.UUID, "conversation_uuid", message.ConversationUUID, "inbox_id", message.InboxID, "channel", inb.Channel())
 	}
 	// Update status as sent.
-	m.UpdateMessageStatus(message.UUID, models.MessageStatusSent)
+	m.UpdateMessageStatus(&message, models.MessageStatusSent)
 
 	// Skip system user replies since we only update timestamps and SLA for human replies.
 	systemUser, err := m.userStore.GetSystemUser()
@@ -439,11 +440,11 @@ func (m *Manager) previousMessagesData(conversationID, messageID int, redaction 
 		}
 		sender := umodels.User{FirstName: r.FirstName, LastName: r.LastName}
 		out = append(out, previousMessage{
-			SenderName:  html.EscapeString(strings.TrimSpace(sender.FullName())),
-			SenderEmail: html.EscapeString(r.Email),
+			SenderName:  strings.TrimSpace(sender.FullName()),
+			SenderEmail: r.Email,
 			CreatedAt:   r.CreatedAt,
 			IsIncoming:  r.IsIncoming,
-			Content:     strings.ReplaceAll(html.EscapeString(text), "\n", "<br>"),
+			Content:     htmltemplate.HTML(strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")),
 		})
 	}
 	return out
@@ -504,11 +505,11 @@ func (m *Manager) SignAttachmentURLs(attachments attachment.Attachments) {
 	}
 }
 
-// UpdateMessageStatus updates the status of a message.
-func (m *Manager) UpdateMessageStatus(messageUUID string, status string) error {
-	res, err := m.q.UpdateMessageStatus.Exec(status, messageUUID)
+// UpdateMessageStatus broadcasts the result with the identity of the queued reply.
+func (m *Manager) UpdateMessageStatus(message *models.Message, status string) error {
+	res, err := m.q.UpdateMessageStatus.Exec(status, message.UUID)
 	if err != nil {
-		m.lo.Error("error updating message status", "message_uuid", messageUUID, "error", err)
+		m.lo.Error("error updating message status", "message_uuid", message.UUID, "error", err)
 		return err
 	}
 	// The sent-onto-failed guard can make this a no-op. A status that wasn't applied must not be broadcast.
@@ -516,15 +517,13 @@ func (m *Manager) UpdateMessageStatus(messageUUID string, status string) error {
 		return nil
 	}
 
-	// Broadcast message status update to all conversation subscribers.
-	conversationUUID, _ := m.getConversationUUIDFromMessageUUID(messageUUID)
-	m.BroadcastMessageUpdate(conversationUUID, messageUUID, map[string]any{"status": status})
+	m.broadcastReplyUpdate(message, map[string]any{"status": status})
 
 	// Trigger webhook for message update.
-	if message, err := m.GetMessage(messageUUID); err != nil {
-		m.lo.Error("error fetching message for webhook event", "uuid", messageUUID, "error", err)
+	if updated, err := m.GetMessage(message.UUID); err != nil {
+		m.lo.Error("error fetching message for webhook event", "uuid", message.UUID, "error", err)
 	} else {
-		m.webhookStore.TriggerEvent(wmodels.EventMessageUpdated, message)
+		m.webhookStore.TriggerEvent(wmodels.EventMessageUpdated, updated)
 	}
 
 	return nil

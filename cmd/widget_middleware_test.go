@@ -69,7 +69,7 @@ func TestWidgetAuthMergesVerifiedContactVisitorHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			check := func() *fastglue.Request {
-				r := request("http://localhost/api/v1/widget/chat/conversations", "" /** ifNoneMatch **/)
+				r := request("http://localhost/api/v1/widget/chat/conversations")
 				r.Context = app
 				r.RequestCtx.Request.Header.Set(hdrWidgetInboxID, inboxUUID)
 				r.RequestCtx.Request.Header.Set("Authorization", "Bearer "+bearer)

@@ -49,7 +49,7 @@ func TestInboxConfigCannotChangeAppPolicy(t *testing.T) {
 						t.Fatalf("config %q changed application settings", payload)
 					}
 					app := newValidatorTestApp(t)
-					if got := helpCenterCustomCodeAllowed(app, request(testAppBaseURL+"/hc/docs/en", "" /** ifNoneMatch **/), hcmodels.HelpCenter{Slug: "docs"}); got != allow {
+					if got := helpCenterCustomCodeAllowed(app, request(testAppBaseURL+"/hc/docs/en"), hcmodels.HelpCenter{Slug: "docs"}); got != allow {
 						t.Fatalf("custom code allowed = %v, want startup policy %v", got, allow)
 					}
 				}
@@ -88,7 +88,7 @@ func TestPortalAuthRateOverrideKeepsDefaultEnabled(t *testing.T) {
 				}
 			}
 			limiter := initRateLimit(rd, "" /** client_ip_header **/)
-			r := request("http://localhost/portal/code", "" /** if_none_match **/)
+			r := request("http://localhost/portal/code")
 			r.RequestCtx.Init2(nil /** conn **/, nil /** logger **/, false /** reduce_memory_usage **/)
 			if err := limiter.Check(r.RequestCtx, "portal_auth"); err != nil {
 				t.Fatalf("first request: %v", err)

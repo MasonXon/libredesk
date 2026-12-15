@@ -162,7 +162,7 @@ func TestPortalLocaleUsesOnlyChineseAndEnglish(t *testing.T) {
 	}
 
 	ko.Set("app.lang", "fr-FR")
-	r := request(testAppBaseURL+"/portal", "")
+	r := request(testAppBaseURL + "/portal")
 	if got := portalLocale(app, r); got != "en-US" {
 		t.Fatalf("unsupported app language resolved to %q, want en-US", got)
 	}
@@ -185,7 +185,7 @@ func TestPortalLocaleCookieUsesRootPath(t *testing.T) {
 	t.Cleanup(func() { ko = original })
 	ko = koanf.New(".")
 
-	setRequest := request(testAppBaseURL+"/portal/locale?lang=en-US", "")
+	setRequest := request(testAppBaseURL + "/portal/locale?lang=en-US")
 	setPortalLocaleCookie(setRequest, "en-US")
 	setCookies := responseCookies(setRequest)
 	if !slices.ContainsFunc(setCookies, func(cookie string) bool {
@@ -199,7 +199,7 @@ func TestPortalLocaleCookieUsesRootPath(t *testing.T) {
 		t.Fatalf("old /portal locale cookie was not cleared: %v", setCookies)
 	}
 
-	clearRequest := request(testAppBaseURL+"/portal/locale?lang=fr-FR", "")
+	clearRequest := request(testAppBaseURL + "/portal/locale?lang=fr-FR")
 	clearPortalLocaleCookie(clearRequest)
 	clearCookies := responseCookies(clearRequest)
 	for _, path := range []string{"/", "/portal"} {
@@ -263,7 +263,7 @@ func TestPortalFormAnswersOptions(t *testing.T) {
 		{"oversized text", "text", strings.Repeat("x", 501), nil, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := request("/portal/tickets", "")
+			r := request("/portal/tickets")
 			r.RequestCtx.Request.Header.SetMethod("POST")
 			r.RequestCtx.Request.PostArgs().Set("field_answer", tc.value)
 			form := pfmodels.Form{Fields: []pfmodels.Field{{Key: "answer", Label: "Answer", Type: tc.fieldType, Target: pfmodels.TargetAttribute, AttributeKey: "answer", Options: tc.options, Required: tc.required}}}
@@ -341,7 +341,7 @@ func TestPortalOIDCLoginRedirectsToCallbackOrigin(t *testing.T) {
 	app := &App{oidc: providers, lo: &lo}
 	app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: "https://app.example.com"})
 	for _, returnTo := range []string{"/portal/tickets/new?article=refunds&article_locale=fr", "https://evil.example.com/portal"} {
-		r := request("https://help.example.com/portal/oidc/1/login?return="+url.QueryEscape(returnTo), "")
+		r := request("https://help.example.com/portal/oidc/1/login?return=" + url.QueryEscape(returnTo))
 		r.Context = app
 		r.RequestCtx.SetUserValue("id", "1")
 		if err := handlePortalOIDCLogin(r); err != nil {
@@ -523,7 +523,7 @@ func (f portalOIDCFixture) callback(t *testing.T, code, returnTo string) *fastgl
 	if err := f.rd.HSet(t.Context(), portalOIDCFlowPrefix+state, map[string]any{"nonce": "test-nonce", "provider_id": "1", "code_verifier": "test-verifier", "return_to": returnTo}).Err(); err != nil {
 		t.Fatal(err)
 	}
-	r := request("https://app.example.com/api/v1/oidc/1/finish?code="+code+"&state="+state, "" /** ifNoneMatch **/)
+	r := request("https://app.example.com/api/v1/oidc/1/finish?code=" + code + "&state=" + state)
 	r.RequestCtx.Init2(nil, nil, false)
 	r.Context = f.app
 	r.RequestCtx.SetUserValue("id", "1")
@@ -670,7 +670,7 @@ func TestPortalPageAuth(t *testing.T) {
 	}
 	serve := func(t *testing.T, method, uri, token string, csrf *string) (*fastglue.Request, bool) {
 		t.Helper()
-		r := request("https://support.example.com"+uri, "" /** ifNoneMatch **/)
+		r := request("https://support.example.com" + uri)
 		r.Context = app
 		r.RequestCtx.Request.Header.SetMethod(method)
 		if token != "" {
@@ -772,7 +772,7 @@ func TestPortalGuestPageCSRF(t *testing.T) {
 
 	serve := func(t *testing.T, method, guest, session string, csrf *string) (*fastglue.Request, string, bool) {
 		t.Helper()
-		r := request("https://support.example.com/portal/login", "" /** ifNoneMatch **/)
+		r := request("https://support.example.com/portal/login")
 		r.Context = app
 		r.RequestCtx.Request.Header.SetMethod(method)
 		if guest != "" {
@@ -858,7 +858,7 @@ func TestPortalFormSavedOptionsMatchAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, answer := range []string{"Billing", "Account access", " Billing "} {
-		r := request("/portal/tickets", "" /** ifNoneMatch **/)
+		r := request("/portal/tickets")
 		r.RequestCtx.Request.Header.SetMethod("POST")
 		r.RequestCtx.Request.PostArgs().Set("field_category", answer)
 		_, lines, errKey, _ := portalFormAnswers(r, form)
@@ -902,7 +902,7 @@ func TestPortalAttachmentLimits(t *testing.T) {
 			if err := writer.Close(); err != nil {
 				t.Fatal(err)
 			}
-			r := request("http://localhost/portal/tickets/42/reply", "" /** ifNoneMatch **/)
+			r := request("http://localhost/portal/tickets/42/reply")
 			r.Context = app
 			r.RequestCtx.Request.Header.SetMethod("POST")
 			r.RequestCtx.Request.Header.SetContentType(writer.FormDataContentType())
@@ -929,7 +929,7 @@ func TestPortalSettingsRejectInvalidAttachmentLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := request("http://localhost/api/v1/settings/portal", "" /** ifNoneMatch **/)
+		r := request("http://localhost/api/v1/settings/portal")
 		r.Context = app
 		r.RequestCtx.Request.Header.SetMethod("PUT")
 		r.RequestCtx.Request.Header.SetContentType("application/json")

@@ -4,7 +4,7 @@
 # Build stage: frontend bundles + Go binary, with the static assets stuffed
 # into the binary by stuffbin (same layout the Makefile produces).
 # ---------------------------------------------------------------------------
-FROM golang:1.27.3-alpine AS build
+FROM golang:1.27.5-alpine AS build
 
 RUN apk add --no-cache git make bash nodejs npm \
  && npm i -g pnpm@11.28.8

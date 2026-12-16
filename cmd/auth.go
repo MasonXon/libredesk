@@ -9,7 +9,6 @@ import (
 
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
-	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
@@ -26,6 +25,8 @@ const (
 	oidcErrNoAccount        = "oidc_no_account"
 	oidcErrAccountDisabled  = "oidc_account_disabled"
 	oidcErrEmailNotVerified = "oidc_email_not_verified"
+	oidcErrPendingApproval  = "oidc_pending_approval"
+	oidcErrRequestRejected  = "oidc_request_rejected"
 )
 
 var (
@@ -157,12 +158,48 @@ func handleOIDCCallback(r *fastglue.Request) error {
 	}
 
 	email := strings.ToLower(strings.TrimSpace(claims.Email))
+	if !stringutil.ValidEmail(email) || len(email) > 320 {
+		app.lo.Warn("oidc login rejected because the email claim is not usable", "provider_id", providerID)
+		return redirectLoginError(r, oidcErrNoAccount, nextStr)
+	}
 
 	user, err := app.user.GetAgent(0, email)
 	if err != nil {
-		if e, ok := err.(envelope.Error); ok && e.ErrorType == envelope.NotFoundError {
-			app.lo.Warn("no agent account matching oidc email", "provider_id", providerID, "email", email)
-			return redirectLoginError(r, oidcErrNoAccount, nextStr)
+		if userNotFound(err) {
+			account, accountErr := app.user.Get(0, email, []string{
+				models.UserTypeAgent, models.UserTypeContact, models.UserTypeVisitor, models.UserTypeAIAssistant,
+			})
+			if accountErr == nil {
+				app.lo.Warn("oidc email belongs to a non-agent account", "provider_id", providerID, "account_type", account.Type)
+				return redirectLoginError(r, oidcErrNoAccount, nextStr)
+			}
+			if !userNotFound(accountErr) {
+				return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+			}
+
+			firstName, lastName := ssoAccessNames(claims, email)
+			request, created, err := app.user.CreateSSOAccessRequest(
+				email, firstName, lastName, models.SSOAccessSourceAgent, providerID,
+				ssoAccessProviderName(app, providerID), claims.EmailVerified != nil && *claims.EmailVerified,
+			)
+			if err != nil {
+				return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+			}
+			if created {
+				app.lo.Info("SSO access request created", "request_id", request.ID, "email", email)
+				notifySSOAccessRequest(app, request)
+			}
+			switch request.Status {
+			case models.SSOAccessStatusPending:
+				app.lo.Warn("oidc login waiting for access approval", "provider_id", providerID, "email", email)
+				return redirectLoginError(r, oidcErrPendingApproval, nextStr)
+			case models.SSOAccessStatusRejected:
+				app.lo.Warn("oidc login rejected by an administrator", "provider_id", providerID, "email", email)
+				return redirectLoginError(r, oidcErrRequestRejected, nextStr)
+			case models.SSOAccessStatusApproved:
+				app.lo.Error("approved SSO access request has no matching account", "provider_id", providerID, "request_id", request.ID, "email", email)
+				return redirectLoginError(r, oidcErrNoAccount, nextStr)
+			}
 		}
 		return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 	}

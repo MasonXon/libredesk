@@ -84,6 +84,7 @@ type queries struct {
 	GetNote                          *sqlx.Stmt `query:"get-note"`
 	GetUserIDsByRole                 *sqlx.Stmt `query:"get-user-ids-by-role"`
 	GetForce2FARecipients            *sqlx.Stmt `query:"get-force-2fa-recipients"`
+	GetSSOAccessRecipients           *sqlx.Stmt `query:"get-sso-access-recipients"`
 	GetUserByExternalID              *sqlx.Stmt `query:"get-user-by-external-id"`
 	GetUsersCompact                  string     `query:"get-users-compact"`
 	GetUsersPageBase                 string     `query:"get-users-page-base"`
@@ -137,6 +138,13 @@ type queries struct {
 	GetVisitorByEmail                *sqlx.Stmt `query:"get-visitor-by-email"`
 	UpgradeVisitorToContact          *sqlx.Stmt `query:"upgrade-visitor-to-contact"`
 	ToggleEnable                     *sqlx.Stmt `query:"toggle-enable"`
+	CreateSSOAccessRequest           *sqlx.Stmt `query:"create-sso-access-request"`
+	GetSSOAccessRequestByEmail       *sqlx.Stmt `query:"get-sso-access-request-by-email"`
+	GetSSOAccessRequestForUpdate     *sqlx.Stmt `query:"get-sso-access-request-for-update"`
+	ListPendingSSOAccessRequests     *sqlx.Stmt `query:"list-pending-sso-access-requests"`
+	ApproveSSOAccessRequest          *sqlx.Stmt `query:"approve-sso-access-request"`
+	RejectSSOAccessRequest           *sqlx.Stmt `query:"reject-sso-access-request"`
+	SSOAccessEmailInUse              *sqlx.Stmt `query:"sso-access-email-in-use"`
 
 	// API key queries
 	GetUserByAPIKey      *sqlx.Stmt `query:"get-user-by-api-key"`

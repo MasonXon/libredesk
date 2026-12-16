@@ -79,9 +79,10 @@ func TestOIDCEmailVerification(t *testing.T) {
 		want          bool
 		wantUserInfo  bool
 	}{
-		{name: "portal uses verified userinfo", portal: true, email: "customer@example.com", userInfo: map[string]any{"sub": "test-user", "email": "customer@example.com", "email_verified": true}, want: true, wantUserInfo: true},
-		{name: "portal rejects different unverified userinfo email", portal: true, email: "customer@example.com", userInfo: map[string]any{"sub": "test-user", "email": "other@example.com", "email_verified": false}, wantUserInfo: true},
-		{name: "portal rejects userinfo subject mismatch", portal: true, email: "customer@example.com", userInfo: map[string]any{"sub": "other-user", "email": "customer@example.com", "email_verified": true}, wantUserInfo: true},
+		{name: "portal uses verified userinfo", portal: true, verifyEmail: true, email: "customer@example.com", userInfo: map[string]any{"sub": "test-user", "email": "customer@example.com", "email_verified": true}, want: true, wantUserInfo: true},
+		{name: "portal rejects different unverified userinfo email", portal: true, verifyEmail: true, email: "customer@example.com", userInfo: map[string]any{"sub": "test-user", "email": "other@example.com", "email_verified": false}, wantUserInfo: true},
+		{name: "portal rejects userinfo subject mismatch", portal: true, verifyEmail: true, email: "customer@example.com", userInfo: map[string]any{"sub": "other-user", "email": "customer@example.com", "email_verified": true}, wantUserInfo: true},
+		{name: "portal allows unverified when verification disabled", portal: true, email: "customer@example.com", verified: false, want: true},
 		{name: "verified", reload: true, email: "agent@example.com", verified: true, verifyEmail: true, want: true},
 		{name: "unverified", reload: true, email: "agent@example.com", verified: false, verifyEmail: true},
 		{name: "unverified cannot use userinfo", email: "agent@example.com", verified: false, verifyEmail: true, userInfo: map[string]any{"sub": "test-user", "email": "agent@example.com", "email_verified": true}},

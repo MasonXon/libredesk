@@ -710,6 +710,12 @@ const routes = [
             ]
           },
           {
+            path: 'sso/requests',
+            name: 'sso-access-requests',
+            component: () => import('@main/views/admin/sso-access/SSOAccessList.vue'),
+            meta: { titleKey: 'ssoAccess.title', titleCount: 2 }
+          },
+          {
             path: 'automations',
             component: () => import('@main/views/admin/automations/Automation.vue'),
             meta: { titleKey: 'globals.terms.automation', titleCount: 2 },

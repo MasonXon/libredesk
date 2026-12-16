@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { adminNavItems } from './navigation.js'
+import { filterNavItems } from '../utils/nav-permissions.js'
 
 const integrationsGroup = adminNavItems.find((item) =>
   item.children?.some((child) => child.href === '/admin/webhooks')
 )
+const teammateGroup = adminNavItems.find((item) => item.titleKey === 'globals.terms.teammate')
 
 describe('admin navigation', () => {
   it('lists integrations before webhooks and context links', () => {
@@ -43,5 +45,28 @@ describe('admin navigation', () => {
   it('no longer links to the old integration settings page', () => {
     const hrefs = adminNavItems.flatMap((item) => item.children ?? []).map((child) => child.href)
     expect(hrefs).not.toContain('/admin/integrations')
+  })
+
+  it('offers pending SSO approvals to users managers', () => {
+    const item = teammateGroup.children.find((child) => child.href === '/admin/sso/requests')
+    expect(item).toEqual({
+      titleKey: 'ssoAccess.title',
+      href: '/admin/sso/requests',
+      permission: 'users:manage',
+      isTitleKeyPlural: true,
+      icon: 'UserCheck'
+    })
+
+    const hrefs = filterNavItems(adminNavItems, (permission) => permission === 'users:manage')
+      .flatMap((group) => group.children ?? [])
+      .map((child) => child.href)
+    expect(hrefs).toContain('/admin/sso/requests')
+  })
+
+  it('hides pending SSO approvals from SSO-only managers', () => {
+    const hrefs = filterNavItems(adminNavItems, (permission) => permission === 'oidc:manage')
+      .flatMap((group) => group.children ?? [])
+      .map((child) => child.href)
+    expect(hrefs).not.toContain('/admin/sso/requests')
   })
 })

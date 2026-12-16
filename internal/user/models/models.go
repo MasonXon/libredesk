@@ -23,6 +23,16 @@ const (
 	UserTypeVisitor     = "visitor"
 	UserTypeAIAssistant = "ai_assistant"
 
+	SSOAccessSourceAgent  = "agent"
+	SSOAccessSourcePortal = "portal"
+
+	SSOAccessStatusPending  = "pending"
+	SSOAccessStatusApproved = "approved"
+	SSOAccessStatusRejected = "rejected"
+
+	SSOAccessDecisionAgent   = "agent"
+	SSOAccessDecisionContact = "contact"
+
 	// User availability statuses
 	Online  = "online"
 	Offline = "offline"
@@ -129,6 +139,31 @@ type Force2FARecipient struct {
 	Email     string `db:"email"`
 	FirstName string `db:"first_name"`
 	LastName  string `db:"last_name"`
+}
+
+type SSOAccessRecipient struct {
+	ID        int    `db:"id"`
+	Email     string `db:"email"`
+	FirstName string `db:"first_name"`
+	LastName  string `db:"last_name"`
+}
+
+type SSOAccessRequest struct {
+	ID            int         `db:"id" json:"id"`
+	CreatedAt     time.Time   `db:"created_at" json:"created_at"`
+	UpdatedAt     time.Time   `db:"updated_at" json:"updated_at"`
+	Email         string      `db:"email" json:"email"`
+	FirstName     string      `db:"first_name" json:"first_name"`
+	LastName      string      `db:"last_name" json:"last_name"`
+	Source        string      `db:"source" json:"source"`
+	ProviderID    null.Int    `db:"provider_id" json:"provider_id"`
+	ProviderName  string      `db:"provider_name" json:"provider_name"`
+	EmailVerified bool        `db:"email_verified" json:"email_verified"`
+	Status        string      `db:"status" json:"status"`
+	Decision      null.String `db:"decision" json:"decision"`
+	DecidedBy     null.Int    `db:"decided_by" json:"decided_by"`
+	DecidedAt     null.Time   `db:"decided_at" json:"decided_at"`
+	CreatedUserID null.Int    `db:"created_user_id" json:"created_user_id"`
 }
 
 // ChannelIdentity is a per-channel identifier (e.g. a WhatsApp phone) linked to a contact.

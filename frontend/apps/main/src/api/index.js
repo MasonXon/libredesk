@@ -214,6 +214,20 @@ const updateOIDC = (id, data) =>
     }
   })
 const deleteOIDC = (id) => http.delete(`/api/v1/oidc/${id}`)
+const getSSOAccessRequests = () => http.get('/api/v1/sso-access-requests')
+const approveSSOAccessRequestAgent = (id, data) =>
+  http.post(`/api/v1/sso-access-requests/${id}/approve-agent`, data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const approveSSOAccessRequestContact = (id, data) =>
+  http.post(`/api/v1/sso-access-requests/${id}/approve-contact`, data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const rejectSSOAccessRequest = (id) => http.post(`/api/v1/sso-access-requests/${id}/reject`)
 const updateSettings = (key, data) =>
   http.put(`/api/v1/settings/${key}`, data, {
     headers: {
@@ -1041,6 +1055,10 @@ export default {
   getOIDC,
   updateOIDC,
   deleteOIDC,
+  getSSOAccessRequests,
+  approveSSOAccessRequestAgent,
+  approveSSOAccessRequestContact,
+  rejectSSOAccessRequest,
   getTemplate,
   getTemplates,
   createTemplate,

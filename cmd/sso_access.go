@@ -1,0 +1,192 @@
+package main
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	authpkg "github.com/abhinavxd/libredesk/internal/auth"
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	"github.com/abhinavxd/libredesk/internal/envelope"
+	notifier "github.com/abhinavxd/libredesk/internal/notification"
+	rmodels "github.com/abhinavxd/libredesk/internal/role/models"
+	"github.com/abhinavxd/libredesk/internal/stringutil"
+	tmpl "github.com/abhinavxd/libredesk/internal/template"
+	"github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/valyala/fasthttp"
+	"github.com/zerodha/fastglue"
+)
+
+const ssoAccessManagePermission = "users:manage"
+
+type ssoAccessDecisionRequest struct {
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+}
+
+func handleGetSSOAccessRequests(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	requests, err := app.user.ListPendingSSOAccessRequests()
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(requests)
+}
+
+func handleApproveSSOAccessAgent(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	id, err := ssoAccessRequestID(r)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	req, err := decodeSSOAccessDecision(r)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	actorID := r.RequestCtx.UserValue("user").(amodels.User).ID
+	if err := ensureRoleGrantAllowed(app, actorID, []string{rmodels.RoleAgent}); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	agent, err := app.user.ApproveSSOAccessRequestAgent(id, actorID, req.FirstName, req.LastName)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(agent)
+}
+
+func handleApproveSSOAccessContact(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	id, err := ssoAccessRequestID(r)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	req, err := decodeSSOAccessDecision(r)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	actorID := r.RequestCtx.UserValue("user").(amodels.User).ID
+	actor, err := app.user.GetAgentCachedOrLoad(actorID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if !slices.Contains(actor.Permissions, "contacts:write") {
+		return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("status.deniedPermission"), nil, envelope.PermissionError)
+	}
+	if !app.consts.Load().(*constants).PortalEnabled {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.ConflictError, app.i18n.T("ssoAccess.portalDisabled"), nil))
+	}
+	contact, err := app.user.ApproveSSOAccessRequestContact(id, actorID, req.FirstName, req.LastName)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(contact)
+}
+
+func handleRejectSSOAccessRequest(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	id, err := ssoAccessRequestID(r)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := app.user.RejectSSOAccessRequest(id, r.RequestCtx.UserValue("user").(amodels.User).ID); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(true)
+}
+
+func ssoAccessRequestID(r *fastglue.Request) (int, error) {
+	app := r.Context.(*App)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil || id <= 0 {
+		return 0, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.empty", "name", "`id`"), nil)
+	}
+	return id, nil
+}
+
+func decodeSSOAccessDecision(r *fastglue.Request) (ssoAccessDecisionRequest, error) {
+	app := r.Context.(*App)
+	var req ssoAccessDecisionRequest
+	if len(r.RequestCtx.PostBody()) > 0 {
+		if err := r.Decode(&req, "json"); err != nil {
+			return req, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil)
+		}
+	}
+	req.FirstName = strings.TrimSpace(req.FirstName)
+	req.LastName = strings.TrimSpace(req.LastName)
+	if len([]rune(req.FirstName)) > 140 || len([]rune(req.LastName)) > 140 {
+		return req, envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.maxLength", "max", "140"), nil)
+	}
+	return req, nil
+}
+
+func notifySSOAccessRequest(app *App, request models.SSOAccessRequest) {
+	recipients, err := app.user.GetSSOAccessRecipients(ssoAccessManagePermission)
+	if err != nil {
+		app.lo.Error("error loading SSO access request recipients", "request_id", request.ID, "error", err)
+		return
+	}
+	if len(recipients) == 0 {
+		app.lo.Warn("no recipients for SSO access request notification", "request_id", request.ID)
+		return
+	}
+
+	content, err := app.tmpl.RenderInMemoryTemplate(tmpl.TmplSSOAccessRequest, map[string]any{
+		"Email":       request.Email,
+		"Name":        tmpl.FormatPersonName(request.FirstName, request.LastName),
+		"Source":      request.Source,
+		"Provider":    request.ProviderName,
+		"RequestedAt": request.CreatedAt,
+	})
+	if err != nil {
+		app.lo.Error("error rendering SSO access request email", "request_id", request.ID, "error", err)
+		return
+	}
+	subject := app.i18n.Ts("email.ssoAccess.subject", "brand", app.consts.Load().(*constants).BrandName)
+	for _, recipient := range recipients {
+		if !stringutil.ValidEmail(recipient.Email) {
+			app.lo.Warn("skipping SSO access notification with invalid email", "user_id", recipient.ID)
+			continue
+		}
+		if err := app.notifier.Send(notifier.Message{
+			RecipientEmails: []string{recipient.Email},
+			Subject:         subject,
+			Content:         content,
+			Provider:        notifier.ProviderEmail,
+		}); err != nil {
+			app.lo.Error("error queueing SSO access request email", "request_id", request.ID, "user_id", recipient.ID, "error", err)
+		}
+	}
+}
+
+func ssoAccessNames(claims authpkg.OIDCclaim, email string) (string, string) {
+	firstName := strings.TrimSpace(claims.GivenName)
+	lastName := strings.TrimSpace(claims.FamilyName)
+	nameParts := strings.Fields(claims.Name)
+	if firstName == "" && len(nameParts) > 0 {
+		firstName = nameParts[0]
+	}
+	if lastName == "" && len(nameParts) > 1 {
+		lastName = strings.Join(nameParts[1:], " ")
+	}
+	if firstName == "" {
+		firstName, _, _ = strings.Cut(email, "@")
+	}
+	return truncateSSOAccessName(firstName), truncateSSOAccessName(lastName)
+}
+
+func ssoAccessProviderName(app *App, providerID int) string {
+	provider, err := app.oidc.Get(providerID)
+	if err != nil {
+		app.lo.Warn("error loading SSO provider for access request", "provider_id", providerID, "error", err)
+		return ""
+	}
+	return provider.Name
+}
+
+func truncateSSOAccessName(name string) string {
+	runes := []rune(name)
+	if len(runes) <= 140 {
+		return name
+	}
+	return string(runes[:140])
+}

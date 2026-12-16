@@ -1,0 +1,226 @@
+package user
+
+import (
+	"database/sql"
+	"errors"
+	"strings"
+
+	"github.com/abhinavxd/libredesk/internal/dbutil"
+	"github.com/abhinavxd/libredesk/internal/envelope"
+	rmodels "github.com/abhinavxd/libredesk/internal/role/models"
+	"github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
+	"github.com/volatiletech/null/v9"
+)
+
+// CreateSSOAccessRequest records an unknown SSO identity once per email address.
+func (u *Manager) CreateSSOAccessRequest(email, firstName, lastName, source string, providerID int, providerName string, emailVerified bool) (models.SSOAccessRequest, bool, error) {
+	email = normalizeSSOAccessEmail(email)
+	if email == "" || len(email) > 320 {
+		return models.SSOAccessRequest{}, false, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidEmail"), nil)
+	}
+	firstName = truncateSSOAccessName(strings.TrimSpace(firstName))
+	lastName = truncateSSOAccessName(strings.TrimSpace(lastName))
+	if firstName == "" {
+		firstName = ssoAccessEmailLocalPart(email)
+	}
+
+	var created models.SSOAccessRequest
+	if err := u.q.CreateSSOAccessRequest.Get(&created, email, firstName, lastName, source, null.NewInt(providerID, providerID > 0), providerName, emailVerified); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			u.lo.Error("error creating SSO access request", "email", email, "error", err)
+			return models.SSOAccessRequest{}, false, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+
+		existing, err := u.getSSOAccessRequestByEmail(email)
+		if err != nil {
+			return models.SSOAccessRequest{}, false, err
+		}
+		return existing, false, nil
+	}
+	return created, true, nil
+}
+
+func (u *Manager) getSSOAccessRequestByEmail(email string) (models.SSOAccessRequest, error) {
+	var request models.SSOAccessRequest
+	if err := u.q.GetSSOAccessRequestByEmail.Get(&request, email); err != nil {
+		u.lo.Error("error fetching SSO access request", "email", email, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return request, nil
+}
+
+// ListPendingSSOAccessRequests returns pending requests oldest first.
+func (u *Manager) ListPendingSSOAccessRequests() ([]models.SSOAccessRequest, error) {
+	requests := make([]models.SSOAccessRequest, 0)
+	if err := u.q.ListPendingSSOAccessRequests.Select(&requests); err != nil {
+		u.lo.Error("error listing SSO access requests", "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return requests, nil
+}
+
+// GetSSOAccessRecipients returns enabled agents holding the given permission.
+func (u *Manager) GetSSOAccessRecipients(permission string) ([]models.SSOAccessRecipient, error) {
+	var recipients []models.SSOAccessRecipient
+	if err := u.q.GetSSOAccessRecipients.Select(&recipients, permission); err != nil {
+		u.lo.Error("error fetching SSO access recipients", "permission", permission, "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return recipients, nil
+}
+
+// ApproveSSOAccessRequestAgent creates an agent with the fixed Agent role.
+func (u *Manager) ApproveSSOAccessRequestAgent(id, actorID int, firstName, lastName string) (models.User, error) {
+	request, err := u.approveSSOAccessRequest(id, actorID, models.SSOAccessDecisionAgent, firstName, lastName)
+	if err != nil {
+		return models.User{}, err
+	}
+	return u.Get(request.CreatedUserID.Int, "", []string{models.UserTypeAgent})
+}
+
+// ApproveSSOAccessRequestContact creates a customer contact.
+func (u *Manager) ApproveSSOAccessRequestContact(id, actorID int, firstName, lastName string) (models.User, error) {
+	request, err := u.approveSSOAccessRequest(id, actorID, models.SSOAccessDecisionContact, firstName, lastName)
+	if err != nil {
+		return models.User{}, err
+	}
+	return u.Get(request.CreatedUserID.Int, "", []string{models.UserTypeContact})
+}
+
+func (u *Manager) approveSSOAccessRequest(id, actorID int, decision, firstName, lastName string) (models.SSOAccessRequest, error) {
+	tx, err := u.db.Beginx()
+	if err != nil {
+		u.lo.Error("error starting SSO access approval", "request_id", id, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	defer tx.Rollback()
+
+	request, err := u.lockPendingSSOAccessRequest(tx, id)
+	if err != nil {
+		return models.SSOAccessRequest{}, err
+	}
+	var emailInUse bool
+	if err := tx.Stmtx(u.q.SSOAccessEmailInUse).Get(&emailInUse, request.Email); err != nil {
+		u.lo.Error("error checking SSO access email", "request_id", id, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if emailInUse {
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.ConflictError, u.i18n.T("ssoAccess.emailInUse"), nil)
+	}
+
+	firstName, lastName, err = u.ssoAccessApprovalNames(request, firstName, lastName)
+	if err != nil {
+		return models.SSOAccessRequest{}, err
+	}
+	password, err := u.generatePassword()
+	if err != nil {
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+
+	var userID int
+	switch decision {
+	case models.SSOAccessDecisionAgent:
+		err = tx.Stmtx(u.q.InsertAgent).QueryRow(
+			request.Email, firstName, lastName, password, null.String{}, pq.Array([]string{rmodels.RoleAgent}),
+		).Scan(&userID)
+	case models.SSOAccessDecisionContact:
+		err = tx.Stmtx(u.q.InsertContact).QueryRow(
+			request.Email, firstName, lastName, password, null.String{}, null.String{}, null.String{}, null.String{},
+		).Scan(&userID)
+	default:
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidRole"), nil)
+	}
+	if err != nil {
+		if dbutil.IsUniqueViolationError(err) {
+			return models.SSOAccessRequest{}, envelope.NewError(envelope.ConflictError, u.i18n.T("ssoAccess.emailInUse"), nil)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return models.SSOAccessRequest{}, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidRole"), nil)
+		}
+		u.lo.Error("error creating SSO access account", "request_id", id, "decision", decision, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+
+	var updated models.SSOAccessRequest
+	if err := tx.Stmtx(u.q.ApproveSSOAccessRequest).Get(&updated, id, decision, actorID, userID, firstName, lastName); err != nil {
+		u.lo.Error("error approving SSO access request", "request_id", id, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := tx.Commit(); err != nil {
+		u.lo.Error("error committing SSO access approval", "request_id", id, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return updated, nil
+}
+
+// RejectSSOAccessRequest marks a pending request as rejected.
+func (u *Manager) RejectSSOAccessRequest(id, actorID int) error {
+	tx, err := u.db.Beginx()
+	if err != nil {
+		u.lo.Error("error starting SSO access rejection", "request_id", id, "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	defer tx.Rollback()
+
+	if _, err := u.lockPendingSSOAccessRequest(tx, id); err != nil {
+		return err
+	}
+	var updated models.SSOAccessRequest
+	if err := tx.Stmtx(u.q.RejectSSOAccessRequest).Get(&updated, id, actorID); err != nil {
+		u.lo.Error("error rejecting SSO access request", "request_id", id, "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return tx.Commit()
+}
+
+func (u *Manager) lockPendingSSOAccessRequest(tx *sqlx.Tx, id int) (models.SSOAccessRequest, error) {
+	var request models.SSOAccessRequest
+	if err := tx.Stmtx(u.q.GetSSOAccessRequestForUpdate).Get(&request, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return request, envelope.NewError(envelope.NotFoundError, u.i18n.T("validation.notFoundUser"), nil)
+		}
+		u.lo.Error("error locking SSO access request", "request_id", id, "error", err)
+		return request, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if request.Status != models.SSOAccessStatusPending {
+		return request, envelope.NewError(envelope.ConflictError, u.i18n.T("ssoAccess.requestAlreadyHandled"), nil)
+	}
+	return request, nil
+}
+
+func (u *Manager) ssoAccessApprovalNames(request models.SSOAccessRequest, firstName, lastName string) (string, string, error) {
+	firstName = strings.TrimSpace(firstName)
+	lastName = strings.TrimSpace(lastName)
+	if firstName == "" {
+		firstName = request.FirstName
+	}
+	if lastName == "" {
+		lastName = request.LastName
+	}
+	if firstName == "" {
+		firstName = ssoAccessEmailLocalPart(request.Email)
+	}
+	if len([]rune(firstName)) > 140 || len([]rune(lastName)) > 140 {
+		return "", "", envelope.NewError(envelope.InputError, u.i18n.Ts("globals.messages.maxLength", "max", "140"), nil)
+	}
+	return firstName, lastName, nil
+}
+
+func normalizeSSOAccessEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func ssoAccessEmailLocalPart(email string) string {
+	local, _, _ := strings.Cut(email, "@")
+	return truncateSSOAccessName(local)
+}
+
+func truncateSSOAccessName(name string) string {
+	runes := []rune(name)
+	if len(runes) <= 140 {
+		return name
+	}
+	return string(runes[:140])
+}

@@ -33,6 +33,7 @@ const (
 	TmplWelcome          = "welcome"
 	TmplPortalLoginCode  = "portal-login-code"
 	TmplForce2FAReminder = "force-2fa"
+	TmplSSOAccessRequest = "sso-access-request"
 
 	// Template names for rendering.
 	TmplBase    = "base"

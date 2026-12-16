@@ -608,15 +608,20 @@ func handlePortalCreateTicket(r *fastglue.Request) error {
 
 func handlePortalLoginPage(r *fastglue.Request) error {
 	var (
-		app    = r.Context.(*App)
-		lcl    = portalI18n(app, r)
-		errMsg = ""
+		app       = r.Context.(*App)
+		lcl       = portalI18n(app, r)
+		errMsg    = ""
+		noticeMsg = ""
 	)
 	switch string(r.RequestCtx.QueryArgs().Peek("error")) {
 	case "oidc":
 		errMsg = lcl.T("portal.oidcFailed")
 	case "oidc_email_unverified":
 		errMsg = lcl.T("portal.oidcEmailUnverified")
+	case "oidc_pending_approval":
+		noticeMsg = lcl.T("portal.oidcPendingApproval")
+	case "oidc_request_rejected":
+		errMsg = lcl.T("portal.oidcRequestRejected")
 	case "agent_email":
 		errMsg = lcl.T("portal.agentEmail")
 	case "disabled":
@@ -625,6 +630,7 @@ func handlePortalLoginPage(r *fastglue.Request) error {
 	return renderPortalPage(r, "portal-login", lcl.T("auth.signInButton"), map[string]interface{}{
 		"Providers": portalOIDCProviders(app),
 		"Error":     errMsg,
+		"Notice":    noticeMsg,
 		"Return":    portalReturnPath(r, string(r.RequestCtx.QueryArgs().Peek("return"))),
 	})
 }
@@ -943,7 +949,8 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 		return redirectPortalLoginError(r, "oidc")
 	}
 
-	if claims.EmailVerified == nil || !*claims.EmailVerified {
+	// Keep this check as well: the auth cache may lag behind the DB verify_email setting.
+	if provider.VerifyEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
 		app.lo.Warn("portal oidc email is not verified", "provider_id", providerID)
 		return redirectPortalLoginError(r, "oidc_email_unverified")
 	}
@@ -958,7 +965,46 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 	if returnTo == "" {
 		returnTo = "/portal"
 	}
-	return startPortalSession(r, email, portalViaOIDC, returnTo)
+
+	if _, err := app.user.GetAgent(0, email); err == nil {
+		return redirectPortalLoginError(r, "agent_email")
+	} else if !userNotFound(err) {
+		app.lo.Error("error checking portal oidc email against agents", "email", email, "error", err)
+		return renderPortalError(r, fasthttp.StatusInternalServerError)
+	}
+
+	if _, err := app.user.GetContactByEmail(email); err == nil {
+		return startPortalSession(r, email, portalViaOIDC, returnTo)
+	} else if !userNotFound(err) {
+		app.lo.Error("error checking portal oidc email against contacts", "email", email, "error", err)
+		return renderPortalError(r, fasthttp.StatusInternalServerError)
+	}
+
+	if app.consts.Load().(*constants).PortalSelfRegistrationEnabled {
+		return startPortalSession(r, email, portalViaOIDC, returnTo)
+	}
+
+	firstName, lastName := ssoAccessNames(claims, email)
+	request, created, err := app.user.CreateSSOAccessRequest(
+		email, firstName, lastName, umodels.SSOAccessSourcePortal, providerID,
+		ssoAccessProviderName(app, providerID), claims.EmailVerified != nil && *claims.EmailVerified,
+	)
+	if err != nil {
+		app.lo.Error("error creating portal SSO access request", "provider_id", providerID, "error", err)
+		return renderPortalError(r, fasthttp.StatusInternalServerError)
+	}
+	if created {
+		app.lo.Info("portal SSO access request created", "request_id", request.ID, "email", email)
+		notifySSOAccessRequest(app, request)
+	}
+	if request.Status == umodels.SSOAccessStatusPending {
+		return redirectPortalLoginError(r, "oidc_pending_approval")
+	}
+	if request.Status == umodels.SSOAccessStatusRejected {
+		return redirectPortalLoginError(r, "oidc_request_rejected")
+	}
+	app.lo.Error("approved portal SSO access request has no matching contact", "request_id", request.ID, "email", email)
+	return redirectPortalLoginError(r, "oidc")
 }
 
 func startPortalSession(r *fastglue.Request, email, via, returnTo string) error {

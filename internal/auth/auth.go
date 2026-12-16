@@ -48,6 +48,9 @@ type OIDCclaim struct {
 	EmailVerified *bool  `json:"email_verified"`
 	Sub           string `json:"sub"`
 	Picture       string `json:"picture"`
+	GivenName     string `json:"given_name"`
+	FamilyName    string `json:"family_name"`
+	Name          string `json:"name"`
 }
 
 // Provider defines an OIDC provider configuration
@@ -296,16 +299,16 @@ func (a *Auth) LoginURL(providerID int, state, nonce, codeVerifier string) (stri
 
 // ExchangeOIDCToken validates the code against the flow's PKCE verifier and nonce.
 func (a *Auth) ExchangeOIDCToken(ctx context.Context, providerID int, code, codeVerifier, nonce string) (string, OIDCclaim, error) {
-	return a.exchangeOIDCToken(ctx, providerID, code, codeVerifier, nonce, false /** require_verified_email **/)
+	return a.exchangeOIDCToken(ctx, providerID, code, codeVerifier, nonce)
 }
 
-// ExchangePortalOIDCToken requires verified email claims even when agent sign-in allows unverified emails.
+// ExchangePortalOIDCToken keeps the portal entry point while following the provider's email verification setting.
 func (a *Auth) ExchangePortalOIDCToken(ctx context.Context, providerID int, code, codeVerifier, nonce string) (string, OIDCclaim, error) {
-	return a.exchangeOIDCToken(ctx, providerID, code, codeVerifier, nonce, true /** require_verified_email **/)
+	return a.exchangeOIDCToken(ctx, providerID, code, codeVerifier, nonce)
 }
 
-// exchangeOIDCToken binds token and UserInfo claims to the requested nonce, subject and email verification policy.
-func (a *Auth) exchangeOIDCToken(ctx context.Context, providerID int, code, codeVerifier, nonce string, requireVerifiedEmail bool) (string, OIDCclaim, error) {
+// exchangeOIDCToken binds token and UserInfo claims to the requested nonce and subject.
+func (a *Auth) exchangeOIDCToken(ctx context.Context, providerID int, code, codeVerifier, nonce string) (string, OIDCclaim, error) {
 	a.ensureProvider(providerID)
 	a.providerMu.RLock()
 	defer a.providerMu.RUnlock()
@@ -366,7 +369,7 @@ func (a *Auth) exchangeOIDCToken(ctx context.Context, providerID int, code, code
 		a.logger.Error("error parsing claims from oidc id_token", "provider_id", providerID, "error", err)
 		return "", OIDCclaim{}, errors.New("error getting user from OIDC")
 	}
-	if strings.TrimSpace(claims.Email) == "" || ((provider.verifyEmail || requireVerifiedEmail) && claims.EmailVerified == nil) {
+	if strings.TrimSpace(claims.Email) == "" || (provider.verifyEmail && claims.EmailVerified == nil) {
 		userInfo, err := provider.provider.UserInfo(ctx, oauth2.StaticTokenSource(tk))
 		if err != nil {
 			a.logger.Error("error fetching oidc user info", "provider_id", providerID, "error", err)
@@ -385,7 +388,7 @@ func (a *Auth) exchangeOIDCToken(ctx context.Context, providerID int, code, code
 		a.logger.Error("oidc id_token has no email, check that the provider sends the email claim", "provider_id", providerID)
 		return "", OIDCclaim{}, errors.New("oidc id_token has no email")
 	}
-	if (provider.verifyEmail || requireVerifiedEmail) && (claims.EmailVerified == nil || !*claims.EmailVerified) {
+	if provider.verifyEmail && (claims.EmailVerified == nil || !*claims.EmailVerified) {
 		a.logger.Warn("oidc login rejected because email is not verified", "provider_id", providerID)
 		return "", OIDCclaim{}, ErrOIDCEmailNotVerified
 	}

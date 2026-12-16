@@ -192,6 +192,13 @@ export const adminNavItems = [
         icon: 'UserRound'
       },
       {
+        titleKey: 'ssoAccess.title',
+        href: '/admin/sso/requests',
+        permission: 'users:manage',
+        isTitleKeyPlural: true,
+        icon: 'UserCheck'
+      },
+      {
         titleKey: 'globals.terms.team',
         href: '/admin/teams/teams',
         createRouteName: 'new-team',

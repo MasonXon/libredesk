@@ -643,6 +643,73 @@ WHERE users.deleted_at IS NULL
     AND ($7 OR users.type <> 'contact')
 ORDER BY users.id;
 
+-- name: get-sso-access-recipients
+SELECT DISTINCT users.id, users.email, users.first_name, COALESCE(users.last_name, '') AS last_name
+FROM users
+JOIN user_roles ur ON ur.user_id = users.id
+JOIN roles r ON r.id = ur.role_id
+WHERE users.deleted_at IS NULL
+    AND users.enabled
+    AND users.type = 'agent'
+    AND $1 = ANY(r.permissions)
+    AND COALESCE(users.email, '') <> ''
+    AND users.email <> 'System'
+ORDER BY users.id;
+
+-- name: create-sso-access-request
+INSERT INTO sso_access_requests (email, first_name, last_name, source, provider_id, provider_name, email_verified)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (email) DO NOTHING
+RETURNING id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id;
+
+-- name: get-sso-access-request-by-email
+SELECT id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id
+FROM sso_access_requests
+WHERE email = $1;
+
+-- name: get-sso-access-request-for-update
+SELECT id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id
+FROM sso_access_requests
+WHERE id = $1
+FOR UPDATE;
+
+-- name: list-pending-sso-access-requests
+SELECT id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id
+FROM sso_access_requests
+WHERE status = 'pending'
+ORDER BY created_at ASC;
+
+-- name: approve-sso-access-request
+UPDATE sso_access_requests
+SET status = 'approved',
+    decision = $2,
+    decided_by = $3,
+    decided_at = now(),
+    created_user_id = $4,
+    first_name = $5,
+    last_name = $6,
+    updated_at = now()
+WHERE id = $1
+RETURNING id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id;
+
+-- name: reject-sso-access-request
+UPDATE sso_access_requests
+SET status = 'rejected',
+    decision = NULL,
+    decided_by = $2,
+    decided_at = now(),
+    updated_at = now()
+WHERE id = $1 AND status = 'pending'
+RETURNING id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id;
+
+-- name: sso-access-email-in-use
+SELECT EXISTS (
+    SELECT 1
+    FROM users
+    WHERE deleted_at IS NULL
+        AND lower(btrim(email)) = $1
+);
+
 -- name: delete-contact
 DELETE FROM users
 WHERE id = $1 AND type IN ('contact', 'visitor');

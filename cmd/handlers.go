@@ -210,6 +210,12 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/api/v1/agents/reset-password", rateLimit(tryAuth(handleResetPassword), "auth"))
 	g.POST("/api/v1/agents/set-password", rateLimit(tryAuth(sessionChange(handleSetPassword)), "auth"))
 
+	// SSO access requests.
+	g.GET("/api/v1/sso-access-requests", perm(handleGetSSOAccessRequests, "users:manage"))
+	g.POST("/api/v1/sso-access-requests/{id}/approve-agent", perm(handleApproveSSOAccessAgent, "users:manage"))
+	g.POST("/api/v1/sso-access-requests/{id}/approve-contact", perm(handleApproveSSOAccessContact, "users:manage"))
+	g.POST("/api/v1/sso-access-requests/{id}/reject", perm(handleRejectSSOAccessRequest, "users:manage"))
+
 	// Contacts.
 	g.GET("/api/v1/contacts", perm(handleGetContacts, "contacts:read_all"))
 	g.POST("/api/v1/contacts", perm(handleCreateContact, "contacts:write"))

@@ -3,6 +3,7 @@
 <div class="pt-auth-card">
     <h1>{{ .L.T "auth.signInButton" }}</h1>
     <p class="pt-muted">{{ .L.T "portal.signInText" }}</p>
+    {{ if .Data.Notice }}<p class="pt-notice" role="status">{{ .Data.Notice }}</p>{{ end }}
     {{ if .Data.Error }}<p class="pt-error" role="alert">{{ .Data.Error }}</p>{{ end }}
     <form action="/portal/login" method="POST">
         <input type="hidden" name="csrf" value="{{ .Data.CSRF }}" />

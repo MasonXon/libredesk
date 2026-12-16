@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/abhinavxd/libredesk/internal/oidc"
+	"html"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -31,8 +32,10 @@ import (
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	"github.com/abhinavxd/libredesk/internal/inbox"
+	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	"github.com/abhinavxd/libredesk/internal/portalform"
 	pfmodels "github.com/abhinavxd/libredesk/internal/portalform/models"
+	tmpl "github.com/abhinavxd/libredesk/internal/template"
 	"github.com/zerodha/logf"
 
 	"github.com/abhinavxd/libredesk/internal/testutil"
@@ -220,6 +223,63 @@ func responseCookies(r *fastglue.Request) []string {
 		}
 	})
 	return cookies
+}
+
+func TestPortalLoginPageApprovalNotices(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_login_approval_notices")
+	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n", "../static:static")
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers, err := oidc.New(oidc.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n}, portalTestSettings{rootURL: testAppBaseURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	funcMap := getTmplFuncs(f.app.consts.Load().(*constants), f.app.i18n, fs)
+	webTpls, err := parseWebTemplates(funcMap, fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.tmpl, err = tmpl.New(f.app.lo, f.db, webTpls, nil, funcMap, f.app.i18n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.oidc = providers
+	f.app.fs = fs
+
+	for _, tc := range []struct {
+		errorCode string
+		textKey   string
+		class     string
+	}{
+		{"oidc_pending_approval", "portal.oidcPendingApproval", "pt-notice"},
+		{"oidc_request_rejected", "portal.oidcRequestRejected", "pt-error"},
+	} {
+		t.Run(tc.errorCode, func(t *testing.T) {
+			r := request(testAppBaseURL + "/portal/login?error=" + tc.errorCode)
+			r.Context = f.app
+			if err := handlePortalLoginPage(r); err != nil {
+				t.Fatal(err)
+			}
+			body := string(r.RequestCtx.Response.Body())
+			if !strings.Contains(body, tc.class) {
+				t.Fatalf("response does not contain %q: %s", tc.class, body)
+			}
+			if !strings.Contains(body, html.EscapeString(portalI18n(f.app, r).T(tc.textKey))) {
+				t.Fatalf("response does not contain %q", tc.textKey)
+			}
+			otherClass := "pt-error"
+			if tc.class == "pt-error" {
+				otherClass = "pt-notice"
+			}
+			if strings.Contains(body, otherClass) {
+				t.Fatalf("response unexpectedly contains %q", otherClass)
+			}
+			if tc.class == "pt-notice" && !strings.Contains(body, `role="status"`) {
+				t.Fatal("pending notice is not announced as a status")
+			}
+		})
+	}
 }
 
 func TestPortalTicketDTOIncludesLocalizableStatusAndAssignee(t *testing.T) {
@@ -583,10 +643,10 @@ func TestPortalOIDCSelfRegistration(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_self_registration")
 	const email = "new@example.com"
 
-	t.Run("disabled by default", func(t *testing.T) {
+	t.Run("pending request when self-registration is off", func(t *testing.T) {
 		before := len(f.mr.Keys())
 		r := f.callback(t, "new", "")
-		if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error=disabled") {
+		if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error=oidc_pending_approval") {
 			t.Fatalf("redirect = %q", got)
 		}
 		if after := len(f.mr.Keys()); after != before {
@@ -598,6 +658,23 @@ func TestPortalOIDCSelfRegistration(t *testing.T) {
 		}
 		if contacts != 0 {
 			t.Fatalf("self-registration off created %d contacts", contacts)
+		}
+		var requests int
+		if err := f.db.Get(&requests, `SELECT COUNT(*) FROM sso_access_requests WHERE email = $1 AND status = 'pending'`, email); err != nil {
+			t.Fatal(err)
+		}
+		if requests != 1 {
+			t.Fatalf("self-registration off created %d access requests, want 1", requests)
+		}
+		again := f.callback(t, "new", "")
+		if got := string(again.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error=oidc_pending_approval") {
+			t.Fatalf("repeat redirect = %q", got)
+		}
+		if err := f.db.Get(&requests, `SELECT COUNT(*) FROM sso_access_requests WHERE email = $1 AND status = 'pending'`, email); err != nil {
+			t.Fatal(err)
+		}
+		if requests != 1 {
+			t.Fatalf("repeat login created %d access requests, want 1", requests)
 		}
 	})
 
@@ -620,10 +697,12 @@ func TestPortalOIDCSelfRegistration(t *testing.T) {
 
 // portalOIDCFixture is a fake OIDC provider whose token endpoint signs an ID token for the email the auth code names.
 type portalOIDCFixture struct {
-	app *App
-	db  *sqlx.DB
-	mr  *miniredis.Miniredis
-	rd  *redis.Client
+	app           *App
+	db            *sqlx.DB
+	mr            *miniredis.Miniredis
+	rd            *redis.Client
+	provider      authpkg.Provider
+	emailMessages <-chan notifier.Message
 }
 
 // portalOIDCEmails maps each fake auth code to the email claim and email_verified flag it returns.
@@ -637,6 +716,7 @@ var portalOIDCEmails = map[string]struct {
 	"agent":      {"Agent@Example.com", true},
 	"disabled":   {"disabled@example.com", true},
 	"new":        {"new@example.com", true},
+	"unknown":    {"unknown@example.com", true},
 }
 
 func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
@@ -644,7 +724,7 @@ func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
 	db := testutil.NewDB(t, dbName)
 	lo := logf.New(logf.Opts{})
 	lcl := testutil.NewI18n(t)
-	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n")
+	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n", "../static:static")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -686,7 +766,8 @@ func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	auth, err := authpkg.New(authpkg.Config{Providers: []authpkg.Provider{{ID: 1, ProviderURL: issuer, ClientID: "portal-test", RedirectURL: func() (string, error) { return "https://app.example.com/api/v1/oidc/1/finish", nil }}}}, lcl, rd, &lo, nil)
+	provider := authpkg.Provider{ID: 1, ProviderURL: issuer, ClientID: "portal-test", RedirectURL: func() (string, error) { return "https://app.example.com/api/v1/oidc/1/finish", nil }}
+	auth, err := authpkg.New(authpkg.Config{Providers: []authpkg.Provider{provider}}, lcl, rd, &lo, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -701,7 +782,29 @@ func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
 	db.MustExec(`INSERT INTO oidc (id, name, provider, provider_url, client_id, client_secret, enabled_for_portal) VALUES (1, 'Provider', 'custom', $1, '', '', true)`, issuer)
 	app := &App{oidc: providers, auth: auth, user: users, redis: rd, lo: &lo, i18n: lcl, fs: fs}
 	app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: "https://app.example.com"})
-	return portalOIDCFixture{app: app, db: db, mr: mr, rd: rd}
+
+	emailTpls, err := stuffbin.ParseTemplatesGlob(getTmplFuncs(app.consts.Load().(*constants), lcl, fs), fs, "/static/email-templates/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.tmpl, err = tmpl.New(&lo, db, nil, emailTpls, getTmplFuncs(app.consts.Load().(*constants), lcl, fs), lcl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emailProvider := &recordingEmailProvider{sent: make(chan notifier.Message, 32)}
+	app.notifier = notifier.NewService(map[string]notifier.Notifier{notifier.ProviderEmail: emailProvider}, 1, 32, &lo)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		app.notifier.Run(ctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	return portalOIDCFixture{app: app, db: db, mr: mr, rd: rd, provider: provider, emailMessages: emailProvider.sent}
 }
 
 // callback runs the portal OIDC callback for a fake auth code, with the flow state a login would have stored.

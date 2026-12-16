@@ -205,6 +205,14 @@
           </div>
         </form>
 
+        <p
+          v-if="noticeMessage"
+          role="status"
+          class="w-full rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground"
+        >
+          {{ noticeMessage }}
+        </p>
+
         <Error
           v-if="errorMessage"
           :errorMessage="errorMessage"
@@ -244,6 +252,22 @@
   </AuthLayout>
 </template>
 
+<script>
+export const oidcErrorKeys = {
+  oidc_invalid_client: 'auth.oidcInvalidClient',
+  oidc_access_denied: 'auth.oidcAccessDenied',
+  oidc_session_expired: 'auth.oidcSessionExpired',
+  oidc_no_account: 'auth.oidcNoAccount',
+  oidc_account_disabled: 'user.accountDisabled',
+  oidc_email_not_verified: 'auth.oidcEmailNotVerified',
+  oidc_pending_approval: 'auth.oidcPendingApproval',
+  oidc_request_rejected: 'auth.oidcRequestRejected',
+  oidc_login_failed: 'auth.oidcLoginFailed',
+  agent_email: 'portal.agentEmail',
+  disabled: 'portal.accountDisabled'
+}
+</script>
+
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -275,6 +299,7 @@ const portalStore = usePortalStore()
 const shakeCard = ref(false)
 const submitted = ref(false)
 const showPassword = ref(false)
+const noticeMessage = ref('')
 const loginForm = ref({
   email: '',
   password: ''
@@ -333,18 +358,6 @@ const demoCredentials = {
   password: 'demo@libredesk.io'
 }
 
-const oidcErrorKeys = {
-  oidc_invalid_client: 'auth.oidcInvalidClient',
-  oidc_access_denied: 'auth.oidcAccessDenied',
-  oidc_session_expired: 'auth.oidcSessionExpired',
-  oidc_no_account: 'auth.oidcNoAccount',
-  oidc_account_disabled: 'user.accountDisabled',
-  oidc_email_not_verified: 'auth.oidcEmailNotVerified',
-  oidc_login_failed: 'auth.oidcLoginFailed',
-  agent_email: 'portal.agentEmail',
-  disabled: 'portal.accountDisabled'
-}
-
 onMounted(async () => {
   // Prefill the login form with demo credentials if it's a demo build
   if (isDemoBuild) {
@@ -358,10 +371,13 @@ onMounted(async () => {
 const showOIDCError = () => {
   const { error, ...query } = router.currentRoute.value.query
   if (!error) return
-  errorMessage.value = t(
-    Object.hasOwn(oidcErrorKeys, error) ? oidcErrorKeys[error] : 'auth.oidcLoginFailed'
-  )
-  applyTemporaryClass('login-container', 'animate-shake')
+  const key = Object.hasOwn(oidcErrorKeys, error) ? oidcErrorKeys[error] : 'auth.oidcLoginFailed'
+  if (error === 'oidc_pending_approval') {
+    noticeMessage.value = t(key)
+  } else {
+    errorMessage.value = t(key)
+    applyTemporaryClass('login-container', 'animate-shake')
+  }
   router.replace({ query })
 }
 

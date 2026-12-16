@@ -49,6 +49,9 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 	if byVersion["v2.11.0-rc.18"] == nil {
 		t.Fatalf("forced two-factor migration missing from pending migrations: %+v", pending)
 	}
+	if byVersion["v2.11.0-rc.19"] == nil {
+		t.Fatalf("SSO access request migration missing from pending migrations: %+v", pending)
+	}
 	if err := portalMigration.fn(db, nil /** fs **/, nil /** ko **/); err != nil {
 		t.Fatalf("running portal migration: %v", err)
 	}
@@ -94,13 +97,16 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, pending, err = getPendingMigrations(db)
-	if err != nil || len(pending) != 2 || pending[0].version != "v2.11.0-rc.17" || pending[1].version != "v2.11.0-rc.18" {
+	if err != nil || len(pending) != 3 || pending[0].version != "v2.11.0-rc.17" || pending[1].version != "v2.11.0-rc.18" || pending[2].version != "v2.11.0-rc.19" {
 		t.Fatalf("completed portal upgrade remains pending: %+v, %v", pending, err)
 	}
 	if err := recordMigrationVersion("v2.11.0-rc.17", db); err != nil {
 		t.Fatal(err)
 	}
 	if err := recordMigrationVersion("v2.11.0-rc.18", db); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordMigrationVersion("v2.11.0-rc.19", db); err != nil {
 		t.Fatal(err)
 	}
 	_, pending, err = getPendingMigrations(db)

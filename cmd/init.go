@@ -83,26 +83,27 @@ import (
 
 // constants holds the app constants.
 type constants struct {
-	AppBaseURL                   string
-	FaviconURL                   string
-	LogoURL                      string
-	SiteName                     string
-	BrandName                    string
-	EmailFooter                  string
-	LoginFooter                  string
-	UploadProvider               string
-	AllowedUploadFileExtensions  []string
-	MaxFileUploadSizeMB          int
-	PortalEnabled                bool
-	PortalInboxID                int
-	PortalHelpCenterID           int
-	PortalTicketsFromArticleOnly bool
-	PortalFormID                 int
-	PortalMaxAttachments         int
-	PortalMaxAttachmentSizeMB    int
-	PortalStatusInProgress       string
-	PortalStatusAwaitingReply    string
-	PortalStatusResolved         string
+	AppBaseURL                    string
+	FaviconURL                    string
+	LogoURL                       string
+	SiteName                      string
+	BrandName                     string
+	EmailFooter                   string
+	LoginFooter                   string
+	UploadProvider                string
+	AllowedUploadFileExtensions   []string
+	MaxFileUploadSizeMB           int
+	PortalEnabled                 bool
+	PortalSelfRegistrationEnabled bool
+	PortalInboxID                 int
+	PortalHelpCenterID            int
+	PortalTicketsFromArticleOnly  bool
+	PortalFormID                  int
+	PortalMaxAttachments          int
+	PortalMaxAttachmentSizeMB     int
+	PortalStatusInProgress        string
+	PortalStatusAwaitingReply     string
+	PortalStatusResolved          string
 }
 
 // brandTokens are the upstream brand names that are swapped for the configured
@@ -239,26 +240,27 @@ func initConstants() *constants {
 	siteName := ko.String("app.site_name")
 
 	return &constants{
-		AppBaseURL:                   ko.String("app.root_url"),
-		FaviconURL:                   ko.String("app.favicon_url"),
-		LogoURL:                      ko.String("app.logo_url"),
-		SiteName:                     siteName,
-		BrandName:                    cmp.Or(ko.String("app.brand_name"), siteName, "libredesk"),
-		EmailFooter:                  ko.String("app.email_footer"),
-		LoginFooter:                  ko.String("app.login_footer"),
-		UploadProvider:               ko.MustString("upload.provider"),
-		AllowedUploadFileExtensions:  ko.Strings("app.allowed_file_upload_extensions"),
-		MaxFileUploadSizeMB:          ko.Int("app.max_file_upload_size"),
-		PortalEnabled:                ko.Bool("portal.enabled"),
-		PortalInboxID:                ko.Int("portal.inbox_id"),
-		PortalHelpCenterID:           ko.Int("portal.help_center_id"),
-		PortalTicketsFromArticleOnly: ko.Bool("portal.tickets_from_article_only"),
-		PortalFormID:                 ko.Int("portal.form_id"),
-		PortalMaxAttachments:         ko.Int("portal.max_attachments"),
-		PortalMaxAttachmentSizeMB:    ko.Int("portal.max_attachment_size_mb"),
-		PortalStatusInProgress:       ko.String("portal.status_in_progress"),
-		PortalStatusAwaitingReply:    ko.String("portal.status_awaiting_reply"),
-		PortalStatusResolved:         ko.String("portal.status_resolved"),
+		AppBaseURL:                    ko.String("app.root_url"),
+		FaviconURL:                    ko.String("app.favicon_url"),
+		LogoURL:                       ko.String("app.logo_url"),
+		SiteName:                      siteName,
+		BrandName:                     cmp.Or(ko.String("app.brand_name"), siteName, "libredesk"),
+		EmailFooter:                   ko.String("app.email_footer"),
+		LoginFooter:                   ko.String("app.login_footer"),
+		UploadProvider:                ko.MustString("upload.provider"),
+		AllowedUploadFileExtensions:   ko.Strings("app.allowed_file_upload_extensions"),
+		MaxFileUploadSizeMB:           ko.Int("app.max_file_upload_size"),
+		PortalEnabled:                 ko.Bool("portal.enabled"),
+		PortalSelfRegistrationEnabled: ko.Bool("portal.self_registration_enabled"),
+		PortalInboxID:                 ko.Int("portal.inbox_id"),
+		PortalHelpCenterID:            ko.Int("portal.help_center_id"),
+		PortalTicketsFromArticleOnly:  ko.Bool("portal.tickets_from_article_only"),
+		PortalFormID:                  ko.Int("portal.form_id"),
+		PortalMaxAttachments:          ko.Int("portal.max_attachments"),
+		PortalMaxAttachmentSizeMB:     ko.Int("portal.max_attachment_size_mb"),
+		PortalStatusInProgress:        ko.String("portal.status_in_progress"),
+		PortalStatusAwaitingReply:     ko.String("portal.status_awaiting_reply"),
+		PortalStatusResolved:          ko.String("portal.status_resolved"),
 	}
 }
 

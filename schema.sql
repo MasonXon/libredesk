@@ -1305,6 +1305,7 @@ VALUES
 	('app.check_updates', 'true'::jsonb),
 	('ai_agent.faq_learning_enabled', 'false'::jsonb),
 	('portal.enabled', 'false'::jsonb),
+	('portal.self_registration_enabled', 'false'::jsonb),
 	('portal.inbox_id', '0'::jsonb),
 	('portal.help_center_id', '0'::jsonb),
 	('portal.tickets_from_article_only', 'false'::jsonb),

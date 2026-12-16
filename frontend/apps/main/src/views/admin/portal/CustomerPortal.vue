@@ -200,6 +200,7 @@ const submitForm = async (values) => {
   if (!isInitialized.value || loadFailed.value) return
   await api.updateSettings('portal', {
     'portal.enabled': values.enabled,
+    'portal.self_registration_enabled': values.self_registration_enabled,
     'portal.tickets_from_article_only': values.tickets_from_article_only,
     'portal.inbox_id': Number(values.inbox_id) || 0,
     'portal.help_center_id': Number(values.help_center_id) || 0,

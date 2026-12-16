@@ -384,6 +384,7 @@ func TestPortalOIDCRejectsUnverifiedEmail(t *testing.T) {
 func TestPortalOIDCVerifiedLogin(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_login")
 	f.db.MustExec(`INSERT INTO users (type, first_name, last_name, email) VALUES ('agent', 'Agent', '', 'agent@example.com')`)
+	f.db.MustExec(`INSERT INTO users (type, first_name, last_name, email, enabled) VALUES ('contact', 'Customer', '', 'customer@example.com', true)`)
 	f.db.MustExec(`INSERT INTO users (type, first_name, last_name, email, enabled) VALUES ('contact', 'Off', '', 'disabled@example.com', false)`)
 
 	t.Run("verified email signs in and returns to the page", func(t *testing.T) {
@@ -435,6 +436,45 @@ func TestPortalOIDCVerifiedLogin(t *testing.T) {
 	}
 }
 
+func TestPortalOIDCSelfRegistration(t *testing.T) {
+	f := newPortalOIDCFixture(t, "portal_oidc_self_registration")
+	const email = "new@example.com"
+
+	t.Run("disabled by default", func(t *testing.T) {
+		before := len(f.mr.Keys())
+		r := f.callback(t, "new", "")
+		if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error=disabled") {
+			t.Fatalf("redirect = %q", got)
+		}
+		if after := len(f.mr.Keys()); after != before {
+			t.Fatalf("refused login left %d new redis keys", after-before)
+		}
+		var contacts int
+		if err := f.db.Get(&contacts, `SELECT COUNT(*) FROM users WHERE email = $1`, email); err != nil {
+			t.Fatal(err)
+		}
+		if contacts != 0 {
+			t.Fatalf("self-registration off created %d contacts", contacts)
+		}
+	})
+
+	t.Run("enabled creates the contact", func(t *testing.T) {
+		f.app.consts.Store(&constants{PortalEnabled: true, PortalSelfRegistrationEnabled: true, AppBaseURL: "https://app.example.com"})
+		r := f.callback(t, "new", "")
+		if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal") {
+			t.Fatalf("redirect = %q", got)
+		}
+		responseCookie(t, r, "libredesk_session")
+		var contacts int
+		if err := f.db.Get(&contacts, `SELECT COUNT(*) FROM users WHERE email = $1`, email); err != nil {
+			t.Fatal(err)
+		}
+		if contacts != 1 {
+			t.Fatalf("self-registration on created %d contacts, want 1", contacts)
+		}
+	})
+}
+
 // portalOIDCFixture is a fake OIDC provider whose token endpoint signs an ID token for the email the auth code names.
 type portalOIDCFixture struct {
 	app *App
@@ -453,6 +493,7 @@ var portalOIDCEmails = map[string]struct {
 	"verified":   {"customer@example.com", true},
 	"agent":      {"Agent@Example.com", true},
 	"disabled":   {"disabled@example.com", true},
+	"new":        {"new@example.com", true},
 }
 
 func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
@@ -460,6 +501,10 @@ func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
 	db := testutil.NewDB(t, dbName)
 	lo := logf.New(logf.Opts{})
 	lcl := testutil.NewI18n(t)
+	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n")
+	if err != nil {
+		t.Fatal(err)
+	}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -511,7 +556,7 @@ func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
 		t.Fatal(err)
 	}
 	db.MustExec(`INSERT INTO oidc (id, name, provider, provider_url, client_id, client_secret, enabled_for_portal) VALUES (1, 'Provider', 'custom', $1, '', '', true)`, issuer)
-	app := &App{oidc: providers, auth: auth, user: users, redis: rd, lo: &lo}
+	app := &App{oidc: providers, auth: auth, user: users, redis: rd, lo: &lo, i18n: lcl, fs: fs}
 	app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: "https://app.example.com"})
 	return portalOIDCFixture{app: app, db: db, mr: mr, rd: rd}
 }
@@ -940,6 +985,36 @@ func TestPortalSettingsRejectInvalidAttachmentLimits(t *testing.T) {
 		if r.RequestCtx.Response.StatusCode() != 400 || !bytes.Contains(r.RequestCtx.Response.Body(), []byte(`"error"`)) {
 			t.Fatalf("invalid limits %v/%v accepted: %s", tc.count, tc.size, r.RequestCtx.Response.Body())
 		}
+	}
+}
+
+func TestPortalSettingsEnableSelfRegistration(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_settings_self_registration")
+	f.app.consts.Store(&constants{PortalEnabled: true, MaxFileUploadSizeMB: 20, AppBaseURL: testAppBaseURL})
+	if err := ko.Set("upload.provider", "fs"); err != nil {
+		t.Fatal(err)
+	}
+
+	payload := `{
+		"portal.enabled": true,
+		"portal.self_registration_enabled": true,
+		"portal.inbox_id": 0,
+		"portal.help_center_id": 0,
+		"portal.tickets_from_article_only": false,
+		"portal.form_id": 0,
+		"portal.max_attachments": 5,
+		"portal.max_attachment_size_mb": 5,
+		"portal.status_in_progress": "",
+		"portal.status_awaiting_reply": "",
+		"portal.status_resolved": ""
+	}`
+	r := f.request("PUT", testAppBaseURL+"/api/v1/settings/portal", payload, nil, "")
+	if err := handleUpdatePortalSettings(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+	if !f.app.consts.Load().(*constants).PortalSelfRegistrationEnabled {
+		t.Fatal("self-registration setting did not reload")
 	}
 }
 

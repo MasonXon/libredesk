@@ -670,12 +670,14 @@ func handlePortalSendCode(r *fastglue.Request) error {
 			}
 			return loginPage("portal.tooManyCodeRequests")
 		}
-		if err := sendPortalLoginCode(app, email, portalLocale(app, r)); err != nil {
-			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
-				app.lo.Error("error releasing failed portal code reservation", "error", cleanupErr)
+		if portalShouldSendLoginCode(app, email) {
+			if err := sendPortalLoginCode(app, email, portalLocale(app, r)); err != nil {
+				if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
+					app.lo.Error("error releasing failed portal code reservation", "error", cleanupErr)
+				}
+				app.lo.Error("error sending portal login code", "error", err)
+				return renderPortalError(r, fasthttp.StatusInternalServerError)
 			}
-			app.lo.Error("error sending portal login code", "error", err)
-			return renderPortalError(r, fasthttp.StatusInternalServerError)
 		}
 	}
 
@@ -937,23 +939,21 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 }
 
 func startPortalSession(r *fastglue.Request, email, via, returnTo string) error {
-	app := r.Context.(*App)
+	var (
+		app = r.Context.(*App)
+		lcl = portalI18n(app, r)
+	)
 
-	// Agent emails never get a portal session.
-	if agent, err := app.user.GetAgent(0, email); err == nil && agent.ID > 0 {
-		return redirectPortalLoginError(r, "agent_email")
-	}
-
-	user := umodels.User{Email: null.StringFrom(email), FirstName: portalContactFirstName(email)}
-	if err := app.user.ResolveContact(&user, umodels.ContactReuse); err != nil {
+	u, err := portalContactForLogin(app, email, lcl)
+	if err != nil {
+		if errors.Is(err, errPortalAgentEmail) {
+			return redirectPortalLoginError(r, "agent_email")
+		}
+		if e, ok := err.(envelope.Error); ok && e.ErrorType == envelope.PermissionError {
+			return redirectPortalLoginError(r, "disabled")
+		}
 		app.lo.Error("error resolving portal contact", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
-	}
-
-	u, err := app.user.Get(user.ID, "", []string{umodels.UserTypeContact})
-	if err != nil || !u.Enabled {
-		app.lo.Warn("portal login rejected for disabled or missing contact", "contact_id", user.ID)
-		return redirectPortalLoginError(r, "disabled")
 	}
 
 	dropLegacyPortalSession(r)
@@ -1594,6 +1594,59 @@ func portalAuthorName(lcl *i18n.I18n, msg cmodels.Message) string {
 		return lcl.T("globals.terms.support")
 	}
 	return name
+}
+
+// portalShouldSendLoginCode keeps unknown addresses from receiving codes while self-registration is off.
+func portalShouldSendLoginCode(app *App, email string) bool {
+	if app.consts.Load().(*constants).PortalSelfRegistrationEnabled {
+		return true
+	}
+	if _, err := app.user.GetContactByEmail(email); err != nil {
+		if !userNotFound(err) {
+			app.lo.Error("error checking portal contact before sending login code", "email", email, "error", err)
+		}
+		return false
+	}
+	return true
+}
+
+var errPortalAgentEmail = errors.New("portal login rejected for agent email")
+
+// portalContactForLogin rejects agent emails, refuses missing or disabled contacts, and
+// creates a contact for an unknown email only when self-registration is enabled.
+func portalContactForLogin(app *App, email string, lcl *i18n.I18n) (umodels.User, error) {
+	if agent, err := app.user.GetAgent(0, email); err == nil && agent.ID > 0 {
+		return umodels.User{}, errPortalAgentEmail
+	}
+
+	contact, err := app.user.GetContactByEmail(email)
+	if err != nil {
+		if !userNotFound(err) {
+			return umodels.User{}, err
+		}
+		if !app.consts.Load().(*constants).PortalSelfRegistrationEnabled {
+			return umodels.User{}, envelope.NewError(envelope.PermissionError, lcl.T("portal.accountDisabled"), nil)
+		}
+		user := umodels.User{Email: null.StringFrom(email), FirstName: portalContactFirstName(email)}
+		if err := app.user.ResolveContact(&user, umodels.ContactReuse); err != nil {
+			app.lo.Error("error resolving portal contact", "error", err)
+			return umodels.User{}, err
+		}
+		contact.ID = user.ID
+	}
+
+	contact, err = app.user.Get(contact.ID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		if userNotFound(err) {
+			return umodels.User{}, envelope.NewError(envelope.PermissionError, lcl.T("portal.accountDisabled"), nil)
+		}
+		return umodels.User{}, err
+	}
+	if !contact.Enabled {
+		app.lo.Warn("portal login rejected for disabled or missing contact", "contact_id", contact.ID)
+		return umodels.User{}, envelope.NewError(envelope.PermissionError, lcl.T("portal.accountDisabled"), nil)
+	}
+	return contact, nil
 }
 
 func portalContactFirstName(email string) string {

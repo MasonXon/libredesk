@@ -206,6 +206,73 @@ func TestPortalAPILoginVerifyRejectsDisabledContact(t *testing.T) {
 	requireStatus(t, r, fasthttp.StatusForbidden)
 }
 
+func TestPortalAPISelfRegistrationDisabledSkipsUnknownContact(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_self_registration_off")
+	const email = "new@example.com"
+
+	if portalShouldSendLoginCode(f.app, email) {
+		t.Fatal("unknown contact would receive a login code while self-registration is off")
+	}
+
+	send := f.request("POST", testAppBaseURL+"/api/v1/portal/login/code", `{"email":"new@example.com"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginCode)(send); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, send, fasthttp.StatusOK)
+	if !jsonHasField(t, send, "sent", true) {
+		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
+	}
+	if f.mr.Exists(portalOTPPrefix + email) {
+		t.Fatal("unknown contact received an OTP while self-registration is off")
+	}
+
+	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+email, `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+	verify := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify", `{"email":"new@example.com","code":"123456"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginVerify)(verify); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, verify, fasthttp.StatusForbidden)
+	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.accountDisabled"))) {
+		t.Fatalf("unexpected verify response: %s", verify.RequestCtx.Response.Body())
+	}
+	if len(verify.RequestCtx.Response.Header.Peek("Set-Cookie")) > 0 {
+		t.Fatalf("unknown contact received a session cookie: %s", verify.RequestCtx.Response.Header.Peek("Set-Cookie"))
+	}
+	var contacts int
+	if err := f.db.Get(&contacts, `SELECT COUNT(*) FROM users WHERE email = $1`, email); err != nil {
+		t.Fatal(err)
+	}
+	if contacts != 0 {
+		t.Fatalf("self-registration off created %d contacts", contacts)
+	}
+}
+
+func TestPortalAPISelfRegistrationEnabledCreatesContact(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_self_registration_on")
+	const email = "new@example.com"
+	f.app.consts.Store(&constants{PortalEnabled: true, PortalSelfRegistrationEnabled: true, AppBaseURL: testAppBaseURL})
+
+	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+email, `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+	verify := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify", `{"email":"new@example.com","code":"123456"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginVerify)(verify); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, verify, fasthttp.StatusOK)
+	responseCookie(t, verify, "libredesk_session")
+
+	var contacts int
+	if err := f.db.Get(&contacts, `SELECT COUNT(*) FROM users WHERE email = $1`, email); err != nil {
+		t.Fatal(err)
+	}
+	if contacts != 1 {
+		t.Fatalf("self-registration on created %d contacts, want 1", contacts)
+	}
+}
+
 func TestPortalAPILoginVerifyAttemptLimit(t *testing.T) {
 	f := newPortalAPIFixture(t, "portal_api_attempts")
 	f.newUser(t, "contact", "jane@example.com", true, "")

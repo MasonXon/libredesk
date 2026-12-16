@@ -18,7 +18,6 @@ import (
 	"github.com/abhinavxd/libredesk/internal/user"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
-	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
 	"github.com/zerodha/simplesessions/v3"
 )
@@ -216,12 +215,14 @@ func handlePortalLoginCode(r *fastglue.Request) error {
 			}
 			return r.SendErrorEnvelope(fasthttp.StatusTooManyRequests, lcl.T("portal.tooManyCodeRequests"), nil, envelope.GeneralError)
 		}
-		if err := sendPortalLoginCode(app, email, portalLocale(app, r)); err != nil {
-			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
-				app.lo.Error("error releasing failed portal code reservation", "error", cleanupErr)
+		if portalShouldSendLoginCode(app, email) {
+			if err := sendPortalLoginCode(app, email, portalLocale(app, r)); err != nil {
+				if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
+					app.lo.Error("error releasing failed portal code reservation", "error", cleanupErr)
+				}
+				app.lo.Error("error sending portal login code", "error", err)
+				return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 			}
-			app.lo.Error("error sending portal login code", "error", err)
-			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 		}
 	}
 	return r.SendEnvelope(map[string]any{"sent": true})
@@ -256,20 +257,12 @@ func handlePortalLoginVerify(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidCode"), nil, envelope.InputError)
 	}
 
-	// Agent emails never get a customer session, even through the code flow.
-	if agent, err := app.user.GetAgent(0, email); err == nil && agent.ID > 0 {
-		return r.SendErrorEnvelope(fasthttp.StatusForbidden, lcl.T("portal.agentEmail"), nil, envelope.PermissionError)
+	contact, err := portalContactForLogin(app, email, lcl)
+	if errors.Is(err, errPortalAgentEmail) {
+		err = envelope.NewError(envelope.PermissionError, lcl.T("portal.agentEmail"), nil)
 	}
-
-	user := umodels.User{Email: null.StringFrom(email), FirstName: portalContactFirstName(email)}
-	if err := app.user.ResolveContact(&user, umodels.ContactReuse); err != nil {
-		app.lo.Error("error resolving portal contact", "error", err)
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-	}
-	contact, err := app.user.Get(user.ID, "", []string{umodels.UserTypeContact})
-	if err != nil || !contact.Enabled {
-		app.lo.Warn("portal login rejected for disabled or missing contact", "contact_id", user.ID)
-		return r.SendErrorEnvelope(fasthttp.StatusForbidden, lcl.T("portal.accountDisabled"), nil, envelope.PermissionError)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
 	}
 
 	if contact.TOTPEnabled {

@@ -11,6 +11,17 @@
         </FormItem>
       </FormField>
 
+      <FormField v-slot="{ value, handleChange, meta }" name="self_registration_enabled">
+        <FormItem class="md:col-span-2">
+          <SwitchField
+            :title="t('admin.portal.selfRegistration')"
+            :description="t('admin.portal.selfRegistration.description')"
+            :checked="value"
+            @update:checked="handleChange($event, meta.validated)"
+          />
+        </FormItem>
+      </FormField>
+
       <FormField v-slot="{ value, handleChange, meta }" name="tickets_from_article_only">
         <FormItem class="md:col-span-2">
           <SwitchField
@@ -261,6 +272,7 @@ watch(
     form.setValues(
       {
         enabled: Boolean(newValues.enabled),
+        self_registration_enabled: Boolean(newValues.self_registration_enabled),
         tickets_from_article_only: Boolean(newValues.tickets_from_article_only),
         inbox_id: String(newValues.inbox_id || 0),
         help_center_id: String(newValues.help_center_id || 0),

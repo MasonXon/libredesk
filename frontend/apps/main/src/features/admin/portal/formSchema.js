@@ -4,6 +4,7 @@ export const createFormSchema = (t, helpCenters, maxUploadSize) =>
   z
     .object({
       enabled: z.boolean().default(false),
+      self_registration_enabled: z.boolean().default(false),
       tickets_from_article_only: z.boolean().default(false),
       inbox_id: z.string().default('0'),
       help_center_id: z.string().default('0'),

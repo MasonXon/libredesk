@@ -2251,6 +2251,8 @@
   "admin.portal.help": "客户门户是 /portal 下的公开页面，联系人使用邮件验证码（或 SSO）登录后可以查看工单、回复和创建新工单。",
   "admin.portal.helpCenter.description": "门户会使用该帮助中心的品牌、导航、页脚和在线聊天挂件。自定义代码遵循帮助中心的域名限制。",
   "admin.portal.inbox.description": "接收门户工单的邮箱收件箱。未选择时，联系人只能查看和回复，不能创建新工单。",
+  "admin.portal.selfRegistration": "允许自助注册",
+  "admin.portal.selfRegistration.description": "关闭后仅已有联系人可以登录，新邮箱会被静默忽略。",
   "admin.portal.statusLabels.description": "自定义标签会显示在客户选择的每种语言中。留空则使用各语言的默认标签。",
   "admin.portalForm.askSubject.description": "关闭后，文章标题或表单名称将用作工单主题。",
   "admin.portalForm.attributeRequired": "请选择该字段保存到的会话属性。",

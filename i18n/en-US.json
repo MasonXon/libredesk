@@ -765,6 +765,8 @@
   "admin.portal.help": "The customer portal is a public page at /portal where contacts sign in with an emailed code (or SSO) to view their tickets, reply, and raise new ones.",
   "admin.portal.helpCenter.description": "The portal uses this help center's branding, navigation, footer and livechat widget. Custom code follows the help center's domain restrictions.",
   "admin.portal.inbox.description": "Email inbox that receives tickets raised from the portal. With none selected, contacts can view and reply but not raise new tickets.",
+  "admin.portal.selfRegistration": "Allow self-registration",
+  "admin.portal.selfRegistration.description": "When off, only existing contacts can sign in; new email addresses are silently ignored.",
   "admin.portal.statusLabels.description": "Custom labels appear in every language selected by your customers. Leave blank to use each language's default labels.",
   "admin.portalForm.askSubject.description": "When off, the article title or the form name is used as the ticket subject.",
   "admin.portalForm.attributeRequired": "Select the conversation attribute this field saves to.",

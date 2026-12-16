@@ -12,6 +12,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/setting/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -127,6 +128,12 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.general.force2FAGraceHours.invalid"), nil, envelope.InputError)
 	}
 
+	oldScope := umodels.Force2FAScope{All: oldForce2FAAll, Agents: oldForce2FAAgents, Admins: oldForce2FAAdmins}
+	newScope := umodels.Force2FAScope{All: *req.Force2FAAll, Agents: *req.Force2FAAgents, Admins: *req.Force2FAAdmins}
+	force2FAExpanded := (!oldForce2FAAdmins && *req.Force2FAAdmins) ||
+		(!oldForce2FAAgents && *req.Force2FAAgents) ||
+		(!oldForce2FAAll && *req.Force2FAAll)
+
 	oldForce2FA := oldForce2FAAdmins || oldForce2FAAgents || oldForce2FAAll
 	newForce2FA := *req.Force2FAAdmins || *req.Force2FAAgents || *req.Force2FAAll
 	switch {
@@ -170,6 +177,21 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	if err := reloadTemplates(app); err != nil {
 		app.lo.Error("error reloading templates", "error", err)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+
+	if force2FAExpanded {
+		consts := app.consts.Load().(*constants)
+		hours := force2FAReminderHours(enrollmentDeadline(consts), time.Now().Unix())
+		subject := app.i18n.Ts("email.force2FA.subject", "brand", consts.BrandName)
+		tmplMgr := app.tmpl
+		go func() {
+			recipients, err := app.user.GetForce2FARecipients(oldScope, newScope, consts.PortalEnabled)
+			if err != nil {
+				app.lo.Error("error fetching force 2FA recipients", "error", err)
+				return
+			}
+			dispatchForce2FAReminders(app, tmplMgr, subject, recipients, hours, app.notifier.Send)
+		}()
 	}
 
 	if strings.TrimRight(oldRootURL, "/") != req.RootURL {

@@ -611,6 +611,38 @@ SELECT
 -- name: get-user-ids-by-role
 SELECT user_id FROM user_roles WHERE role_id = $1;
 
+-- name: get-force-2fa-recipients
+SELECT users.id, users.type, COALESCE(users.email, '') AS email, users.first_name, COALESCE(users.last_name, '') AS last_name
+FROM users
+WHERE users.deleted_at IS NULL
+    AND users.enabled
+    AND NOT users.totp_enabled
+    AND users.type IN ('agent', 'contact')
+    AND COALESCE(users.email, '') <> ''
+    AND users.email <> 'System'
+    AND (
+        $1
+        OR ($2 AND users.type = 'agent')
+        OR ($3 AND users.type = 'agent' AND EXISTS (
+            SELECT 1
+            FROM user_roles ur
+            JOIN roles r ON r.id = ur.role_id
+            WHERE ur.user_id = users.id AND r.name = 'Admin'
+        ))
+    )
+    AND NOT (
+        $4
+        OR ($5 AND users.type = 'agent')
+        OR ($6 AND users.type = 'agent' AND EXISTS (
+            SELECT 1
+            FROM user_roles ur
+            JOIN roles r ON r.id = ur.role_id
+            WHERE ur.user_id = users.id AND r.name = 'Admin'
+        ))
+    )
+    AND ($7 OR users.type <> 'contact')
+ORDER BY users.id;
+
 -- name: delete-contact
 DELETE FROM users
 WHERE id = $1 AND type IN ('contact', 'visitor');

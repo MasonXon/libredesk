@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"strings"
 	"testing"
+	"time"
 
+	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	tmpl "github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/knadh/stuffbin"
@@ -13,7 +18,27 @@ import (
 	"github.com/zerodha/logf"
 )
 
-func newGeneralSettingsFixture(t *testing.T, dbName string) portalAPIFixture {
+type generalSettingsFixture struct {
+	portalAPIFixture
+	reminders <-chan notifier.Message
+	provider  *recordingEmailProvider
+}
+
+type recordingEmailProvider struct {
+	sent chan notifier.Message
+	err  error
+}
+
+func (p *recordingEmailProvider) Send(message notifier.Message) error {
+	p.sent <- message
+	return p.err
+}
+
+func (p *recordingEmailProvider) Name() string {
+	return notifier.ProviderEmail
+}
+
+func newGeneralSettingsFixture(t *testing.T, dbName string) generalSettingsFixture {
 	t.Helper()
 	f := newPortalAPIFixture(t, dbName)
 	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n", "../static:static")
@@ -43,10 +68,23 @@ func newGeneralSettingsFixture(t *testing.T, dbName string) portalAPIFixture {
 	if err := ko.Set("upload.provider", "local"); err != nil {
 		t.Fatal(err)
 	}
-	return f
+	provider := &recordingEmailProvider{sent: make(chan notifier.Message, 16)}
+	outbound := notifier.NewService(map[string]notifier.Notifier{notifier.ProviderEmail: provider}, 1, 16, f.app.lo)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		outbound.Run(ctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	f.app.notifier = outbound
+	return generalSettingsFixture{portalAPIFixture: f, reminders: provider.sent, provider: provider}
 }
 
-func generalSettingsRequest(t *testing.T, f portalAPIFixture, overrides map[string]any) *fastglue.Request {
+func generalSettingsRequest(t *testing.T, f generalSettingsFixture, overrides map[string]any) *fastglue.Request {
 	t.Helper()
 	out, err := f.app.setting.GetByPrefix("app")
 	if err != nil {
@@ -72,7 +110,7 @@ func generalSettingsRequest(t *testing.T, f portalAPIFixture, overrides map[stri
 	return &fastglue.Request{RequestCtx: ctx, Context: f.app}
 }
 
-func force2FAEnforcedAt(t *testing.T, f portalAPIFixture) int64 {
+func force2FAEnforcedAt(t *testing.T, f generalSettingsFixture) int64 {
 	t.Helper()
 	var enforcedAt int64
 	if err := f.db.Get(&enforcedAt, `SELECT value::bigint FROM settings WHERE "key" = 'app.force_2fa_enforced_at'`); err != nil {
@@ -139,6 +177,162 @@ func TestHandleUpdateGeneralSettingsTracksForce2FAWindow(t *testing.T) {
 	}
 	if got := force2FAEnforcedAt(t, f); got <= 0 {
 		t.Fatalf("restarted enforcement start = %d, want a Unix timestamp", got)
+	}
+}
+
+func TestHandleUpdateGeneralSettingsSendsForce2FAReminders(t *testing.T) {
+	f := newGeneralSettingsFixture(t, "settings_force_2fa_reminders")
+	f.db.MustExec(`UPDATE settings SET value = 'true'::jsonb WHERE "key" = 'portal.enabled'`)
+
+	adminID := f.newUser(t, "agent", "admin@example.com", true, "")
+	if _, err := f.db.Exec(`INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE name = 'Admin'`, adminID); err != nil {
+		t.Fatal(err)
+	}
+	f.newUser(t, "agent", "agent@example.com", true, "")
+	totpID := f.newUser(t, "agent", "totp@example.com", true, "")
+	f.db.MustExec(`UPDATE users SET totp_enabled = true WHERE id = $1`, totpID)
+	f.newUser(t, "contact", "contact@example.com", true, "")
+
+	r := generalSettingsRequest(t, f, map[string]any{
+		"app.root_url":         testAppBaseURL,
+		"app.force_2fa_admins": true,
+		"app.force_2fa_agents": true,
+		"app.force_2fa_all":    true,
+	})
+	if err := handleUpdateGeneralSettings(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.RequestCtx.Response.StatusCode(); got != fasthttp.StatusOK {
+		t.Fatalf("enable status = %d, body=%s", got, r.RequestCtx.Response.Body())
+	}
+
+	messages := collectForce2FAReminders(t, f.reminders, 3)
+	byEmail := make(map[string]notifier.Message, len(messages))
+	for _, message := range messages {
+		if len(message.RecipientEmails) != 1 {
+			t.Fatalf("recipient emails = %v, want one recipient per message", message.RecipientEmails)
+		}
+		byEmail[message.RecipientEmails[0]] = message
+	}
+	if _, ok := byEmail["totp@example.com"]; ok {
+		t.Fatal("agent with TOTP enabled received a reminder")
+	}
+	for _, email := range []string{"admin@example.com", "agent@example.com"} {
+		message, ok := byEmail[email]
+		if !ok {
+			t.Fatalf("missing reminder for %s", email)
+		}
+		if !strings.Contains(message.Content, "within 48 hours.") {
+			t.Fatalf("reminder for %s does not show the grace deadline: %s", email, message.Content)
+		}
+		if !strings.Contains(message.Content, testAppBaseURL+"/account/profile?setup2fa=1") {
+			t.Fatalf("reminder for %s has the wrong setup link: %s", email, message.Content)
+		}
+	}
+	contactMessage, ok := byEmail["contact@example.com"]
+	if !ok {
+		t.Fatal("missing reminder for contact")
+	}
+	if !strings.Contains(contactMessage.Content, testAppBaseURL+"/portal/account/profile?setup2fa=1") {
+		t.Fatalf("contact reminder has the wrong setup link: %s", contactMessage.Content)
+	}
+
+	r = generalSettingsRequest(t, f, map[string]any{
+		"app.force_2fa_admins": true,
+		"app.force_2fa_agents": true,
+		"app.force_2fa_all":    true,
+	})
+	if err := handleUpdateGeneralSettings(r); err != nil {
+		t.Fatal(err)
+	}
+	assertNoForce2FAReminders(t, f.reminders)
+
+	r = generalSettingsRequest(t, f, map[string]any{
+		"app.force_2fa_admins":      true,
+		"app.force_2fa_agents":      true,
+		"app.force_2fa_all":         true,
+		"app.force_2fa_grace_hours": 24,
+	})
+	if err := handleUpdateGeneralSettings(r); err != nil {
+		t.Fatal(err)
+	}
+	assertNoForce2FAReminders(t, f.reminders)
+
+	r = generalSettingsRequest(t, f, map[string]any{
+		"app.force_2fa_admins": false,
+		"app.force_2fa_agents": false,
+		"app.force_2fa_all":    false,
+	})
+	if err := handleUpdateGeneralSettings(r); err != nil {
+		t.Fatal(err)
+	}
+	assertNoForce2FAReminders(t, f.reminders)
+}
+
+func TestHandleUpdateGeneralSettingsReturnsOKWhenForce2FASendFails(t *testing.T) {
+	f := newGeneralSettingsFixture(t, "settings_force_2fa_send_failure")
+	f.provider.err = errors.New("send failed")
+	f.newUser(t, "agent", "agent@example.com", true, "")
+
+	r := generalSettingsRequest(t, f, map[string]any{"app.force_2fa_agents": true})
+	if err := handleUpdateGeneralSettings(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.RequestCtx.Response.StatusCode(); got != fasthttp.StatusOK {
+		t.Fatalf("enable status = %d, body=%s", got, r.RequestCtx.Response.Body())
+	}
+
+	select {
+	case <-f.reminders:
+	case <-time.After(2 * time.Second):
+		t.Fatal("force 2FA reminder was not attempted")
+	}
+}
+
+func collectForce2FAReminders(t *testing.T, reminders <-chan notifier.Message, want int) []notifier.Message {
+	t.Helper()
+	messages := make([]notifier.Message, 0, want)
+	timeout := time.After(2 * time.Second)
+	for len(messages) < want {
+		select {
+		case message := <-reminders:
+			messages = append(messages, message)
+		case <-timeout:
+			t.Fatalf("received %d reminders, want %d", len(messages), want)
+		}
+	}
+	return messages
+}
+
+func assertNoForce2FAReminders(t *testing.T, reminders <-chan notifier.Message) {
+	t.Helper()
+	select {
+	case message := <-reminders:
+		t.Fatalf("unexpected reminder: recipients=%v subject=%q", message.RecipientEmails, message.Subject)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestForce2FAReminderHours(t *testing.T) {
+	const now = int64(1_700_000_000)
+	for _, tc := range []struct {
+		name     string
+		deadline int64
+		want     int
+	}{
+		{name: "partial hour rounds up", deadline: now + 1, want: 1},
+		{name: "full hour", deadline: now + 3600, want: 1},
+		{name: "over one hour rounds up", deadline: now + 3601, want: 2},
+		{name: "grace window", deadline: now + 48*3600, want: 48},
+		{name: "deadline now", deadline: now, want: 0},
+		{name: "expired", deadline: now - 1, want: 0},
+		{name: "no deadline", deadline: 0, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := force2FAReminderHours(tc.deadline, now); got != tc.want {
+				t.Fatalf("force2FAReminderHours(%d, %d) = %d, want %d", tc.deadline, now, got, tc.want)
+			}
+		})
 	}
 }
 

@@ -1,0 +1,20 @@
+{{ define "force-2fa" }}
+{{ template "header" . }}
+
+<h1>{{ T "email.force2FA.title" }}</h1>
+
+<p>{{ T "email.force2FA.intro" }}</p>
+
+<p>{{ if eq .Hours 1 }}{{ T "email.force2FA.deadlineOne" }}{{ else if gt .Hours 0 }}{{ T "email.force2FA.deadline" "hours" (printf "%d" .Hours) }}{{ else }}{{ T "email.force2FA.immediate" }}{{ end }}</p>
+
+<div style="margin: 24px 0;">
+    <a href="{{ RootURL }}{{ .SetupPath }}" class="button"
+        style="background-color: #18181b; color: #fafafa; display: inline-block; border-radius: 6px; padding: 10px 20px; line-height: 20px; text-decoration: none; font-weight: 500; font-size: 14px;">
+        {{ T "email.force2FA.button" }}
+    </a>
+</div>
+
+<p class="text-muted" style="color: #71717a; font-size: 14px;">{{ T "email.force2FA.hint" }}</p>
+
+{{ template "footer" . }}
+{{ end }}

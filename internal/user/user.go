@@ -83,6 +83,7 @@ type queries struct {
 	GetNotes                         *sqlx.Stmt `query:"get-notes"`
 	GetNote                          *sqlx.Stmt `query:"get-note"`
 	GetUserIDsByRole                 *sqlx.Stmt `query:"get-user-ids-by-role"`
+	GetForce2FARecipients            *sqlx.Stmt `query:"get-force-2fa-recipients"`
 	GetUserByExternalID              *sqlx.Stmt `query:"get-user-by-external-id"`
 	GetUsersCompact                  string     `query:"get-users-compact"`
 	GetUsersPageBase                 string     `query:"get-users-page-base"`
@@ -611,6 +612,16 @@ func (u *Manager) GetUserIDsByRole(roleID int) ([]int, error) {
 		return nil, err
 	}
 	return ids, nil
+}
+
+func (u *Manager) GetForce2FARecipients(old, new models.Force2FAScope, portalEnabled bool) ([]models.Force2FARecipient, error) {
+	var recipients []models.Force2FARecipient
+	if err := u.q.GetForce2FARecipients.Select(&recipients,
+		new.All, new.Agents, new.Admins, old.All, old.Agents, old.Admins, portalEnabled); err != nil {
+		u.lo.Error("error fetching force 2FA recipients", "error", err)
+		return nil, fmt.Errorf("fetching force 2FA recipients: %w", err)
+	}
+	return recipients, nil
 }
 
 // ChangeSystemUserPassword updates the system user's password with a newly prompted one.

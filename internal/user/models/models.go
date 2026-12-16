@@ -103,6 +103,34 @@ type User struct {
 	ChannelIdentities ChannelIdentities `db:"channel_identities" json:"channel_identities,omitempty"`
 }
 
+type Force2FAScope struct {
+	All    bool
+	Agents bool
+	Admins bool
+}
+
+func (s Force2FAScope) Covers(userType string, isAdmin bool) bool {
+	if s.All && (userType == UserTypeAgent || userType == UserTypeContact) {
+		return true
+	}
+	if userType != UserTypeAgent {
+		return false
+	}
+	return s.Agents || (isAdmin && s.Admins)
+}
+
+func (s Force2FAScope) Any() bool {
+	return s.All || s.Agents || s.Admins
+}
+
+type Force2FARecipient struct {
+	ID        int    `db:"id"`
+	Type      string `db:"type"`
+	Email     string `db:"email"`
+	FirstName string `db:"first_name"`
+	LastName  string `db:"last_name"`
+}
+
 // ChannelIdentity is a per-channel identifier (e.g. a WhatsApp phone) linked to a contact.
 type ChannelIdentity struct {
 	Channel    string `db:"channel" json:"channel"`

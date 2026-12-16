@@ -29,9 +29,10 @@ const (
 	TmplConversationReopened  = "Conversation reopened"
 
 	// Built-in templates fetched from memory stored in `static` directory.
-	TmplResetPassword   = "reset-password"
-	TmplWelcome         = "welcome"
-	TmplPortalLoginCode = "portal-login-code"
+	TmplResetPassword    = "reset-password"
+	TmplWelcome          = "welcome"
+	TmplPortalLoginCode  = "portal-login-code"
+	TmplForce2FAReminder = "force-2fa"
 
 	// Template names for rendering.
 	TmplBase    = "base"

@@ -41,14 +41,16 @@ const (
 	twoFactorSetupRequiredCode   = "two_factor_setup_required"
 )
 
+func force2FAScopeFrom(c *constants) umodels.Force2FAScope {
+	return umodels.Force2FAScope{
+		All:    c.Force2FAAll,
+		Agents: c.Force2FAAgents,
+		Admins: c.Force2FAAdmins,
+	}
+}
+
 func force2FARequired(c *constants, u umodels.User) bool {
-	if c.Force2FAAll && (u.Type == umodels.UserTypeAgent || u.Type == umodels.UserTypeContact) {
-		return true
-	}
-	if u.Type == umodels.UserTypeAgent && c.Force2FAAgents {
-		return true
-	}
-	return u.Type == umodels.UserTypeAgent && u.HasAdminRole() && c.Force2FAAdmins
+	return force2FAScopeFrom(c).Covers(u.Type, u.HasAdminRole())
 }
 
 func enrollmentDeadline(c *constants) int64 {
@@ -56,6 +58,13 @@ func enrollmentDeadline(c *constants) int64 {
 		return 0
 	}
 	return c.Force2FAEnforcedAt + int64(c.Force2FAGraceHours)*3600
+}
+
+func force2FAReminderHours(deadline, now int64) int {
+	if deadline <= now {
+		return 0
+	}
+	return int((deadline - now + 3599) / 3600)
 }
 
 // Redis sessions come back as strings even when the value was written as a bool or int.

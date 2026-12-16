@@ -125,48 +125,6 @@
             />
           </FormItem>
         </FormField>
-        <FormField v-slot="{ componentField, handleChange }" name="force_2fa_admins">
-          <FormItem>
-            <SwitchField
-              :title="t('admin.general.force2FAAdmins')"
-              :description="t('admin.general.force2FAAdmins.description')"
-              :checked="componentField.modelValue"
-              @update:checked="handleChange"
-            />
-          </FormItem>
-        </FormField>
-        <FormField v-slot="{ componentField, handleChange }" name="force_2fa_agents">
-          <FormItem>
-            <SwitchField
-              :title="t('admin.general.force2FAAgents')"
-              :description="t('admin.general.force2FAAgents.description')"
-              :checked="componentField.modelValue"
-              @update:checked="handleChange"
-            />
-          </FormItem>
-        </FormField>
-        <FormField v-slot="{ componentField, handleChange }" name="force_2fa_all">
-          <FormItem>
-            <SwitchField
-              :title="t('admin.general.force2FAAll')"
-              :description="t('admin.general.force2FAAll.description')"
-              :checked="componentField.modelValue"
-              @update:checked="handleChange"
-            />
-          </FormItem>
-        </FormField>
-        <FormField v-slot="{ componentField }" name="force_2fa_grace_hours">
-          <FormItem>
-            <FormLabel>{{ t('admin.general.force2FAGraceHours') }}</FormLabel>
-            <FormControl>
-              <Input type="number" min="0" max="720" v-bind="componentField" />
-            </FormControl>
-            <FormDescription>
-              {{ t('admin.general.force2FAGraceHours.description') }}
-            </FormDescription>
-            <FormMessage />
-          </FormItem>
-        </FormField>
       </FormGrid>
     </fieldset>
     <fieldset class="settings-card min-w-0">
@@ -384,11 +342,20 @@ const fetchBusinessHours = async () => {
   }
 }
 
+const toFormValues = (values) => {
+  const formValues = { ...values }
+  // Select values are strings, while the API returns business hours ids as numbers.
+  if (formValues.business_hours_id !== undefined && formValues.business_hours_id !== null) {
+    formValues.business_hours_id = formValues.business_hours_id.toString()
+  }
+  return formValues
+}
+
 const resetForm = () => {
-  if (Object.keys(props.initialValues).length) {
-    form.resetForm({ values: { ...props.initialValues } })
+  if (props.initialValues && Object.keys(props.initialValues).length) {
+    form.resetForm({ values: toFormValues(props.initialValues) }, { force: true })
   } else {
-    form.resetForm()
+    form.resetForm({}, { force: true })
   }
 }
 
@@ -396,6 +363,10 @@ const onSubmit = form.handleSubmit(async (values) => {
   try {
     formLoading.value = true
     await props.submitForm(values)
+    const savedValues = props.initialValues && Object.keys(props.initialValues).length
+      ? props.initialValues
+      : values
+    form.resetForm({ values: toFormValues(savedValues) }, { force: true })
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('globals.messages.savedSuccessfully')
     })
@@ -416,10 +387,8 @@ watch(
     if (Object.keys(newValues).length === 0) {
       return
     }
-    // Convert business hours id to string
-    if (newValues.business_hours_id)
-      newValues.business_hours_id = newValues.business_hours_id.toString()
-    form.setValues(newValues, false)
+    if (form.meta.value.dirty) return
+    form.resetForm({ values: toFormValues(newValues) }, { force: true })
   },
   { deep: true }
 )

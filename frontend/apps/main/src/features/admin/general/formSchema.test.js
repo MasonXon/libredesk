@@ -8,8 +8,7 @@ const validForm = {
     site_name: 'Support',
     root_url: 'https://support.example.com',
     favicon_url: 'https://support.example.com/favicon.ico',
-    max_file_upload_size: 20,
-    force_2fa_grace_hours: 48
+    max_file_upload_size: 20
 }
 
 describe('General Form Schema', () => {
@@ -141,18 +140,14 @@ describe('General Form Schema', () => {
         expect(() => schema.parse({})).toThrow()
     })
 
-    test('forced 2FA switches default to false', () => {
-        const values = schema.parse(validForm)
-        expect(values.force_2fa_admins).toBe(false)
-        expect(values.force_2fa_agents).toBe(false)
-        expect(values.force_2fa_all).toBe(false)
-    })
-
-    test('forced 2FA grace period is coerced to a number', () => {
-        expect(schema.parse({ ...validForm, force_2fa_grace_hours: '24' }).force_2fa_grace_hours).toBe(24)
-    })
-
-    test('forced 2FA grace period rejects negatives', () => {
-        expect(() => schema.parse({ ...validForm, force_2fa_grace_hours: -1 })).toThrow()
+    test('does not emit forced 2FA keys', () => {
+        const values = schema.parse({
+            ...validForm,
+            force_2fa_admins: true,
+            force_2fa_agents: true,
+            force_2fa_all: true,
+            force_2fa_grace_hours: 24
+        })
+        expect(Object.keys(values).filter((key) => key.startsWith('force_2fa_'))).toEqual([])
     })
 })

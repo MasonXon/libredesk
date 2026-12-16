@@ -528,6 +528,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	getAndHead("/portal/tickets", rateLimit(portalEnabled(serveIndexPage), "portal"))
 	getAndHead("/portal/tickets/new", rateLimit(portalEnabled(serveIndexPage), "portal"))
 	getAndHead("/portal/tickets/{number}", rateLimit(portalEnabled(serveIndexPage), "portal"))
+	getAndHead("/portal/account/profile", rateLimit(portalEnabled(serveIndexPage), "portal"))
 	g.POST("/portal/logout", rateLimit(portalLogoutAuth(handlePortalLogout), "portal"))
 	g.GET("/portal/oidc/{id}/login", rateLimit(handlePortalOIDCLogin, "portal_auth"))
 	g.GET("/portal/widget-session", rateLimit(handlePortalWidgetSession, "portal"))

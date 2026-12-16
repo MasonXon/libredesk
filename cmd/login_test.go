@@ -41,6 +41,7 @@ func TestLoginIssuesRoleAwareSharedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{auth: auth, user: users, activityLog: activities, i18n: lcl, lo: &lo}
+	app.consts.Store(&constants{})
 
 	original := ko
 	t.Cleanup(func() { ko = original })
@@ -170,6 +171,7 @@ func TestLoginRejectsWrongPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{auth: auth, user: users, activityLog: activities, i18n: lcl, lo: &lo}
+	app.consts.Store(&constants{})
 
 	original := ko
 	t.Cleanup(func() { ko = original })
@@ -223,6 +225,7 @@ func TestContactPasswordLoginAfterPortalPasswordSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &App{auth: auth, user: users, activityLog: activities, i18n: lcl, lo: &lo}
+	app.consts.Store(&constants{})
 
 	original := ko
 	t.Cleanup(func() { ko = original })

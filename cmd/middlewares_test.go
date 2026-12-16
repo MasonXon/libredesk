@@ -1,6 +1,10 @@
 package main
 
 import (
+	"encoding/base64"
+	"io"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +18,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
+	"github.com/zerodha/logf"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func TestAuthenticateUserRejectsContactSession(t *testing.T) {
@@ -91,6 +97,157 @@ func TestValidatePageSessionKeepsContactSession(t *testing.T) {
 	check.RequestCtx.Request.Header.SetCookie("libredesk_session", string(cookie.Value()))
 	if _, err := app.auth.ValidateSession(check); err != nil {
 		t.Fatalf("contact session was destroyed: %v", err)
+	}
+}
+
+func TestForcedTwoFactorMiddlewareBlocksPendingSessions(t *testing.T) {
+	db := testutil.NewDB(t, "cmd_middlewares_forced_2fa")
+	lo := logf.New(logf.Opts{Writer: io.Discard})
+	lcl := testutil.NewI18n(t)
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc, err := helpcenter.New(helpcenter.Opts{DB: db, Lo: &lo, I18n: lcl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	auth, err := auth_.New(auth_.Config{SessionLifetime: time.Hour}, lcl, rd, &lo, nil /** dialControl **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := newValidatorTestApp(t)
+	app.auth = auth
+	app.user = users
+	app.helpcenter = hc
+	app.consts.Store(&constants{
+		AppBaseURL:         testAppBaseURL,
+		PortalEnabled:      true,
+		Force2FAAgents:     true,
+		Force2FAAll:        true,
+		Force2FAEnforcedAt: time.Now().Add(-time.Hour).Unix(),
+		Force2FAGraceHours: 48,
+	})
+
+	var agentID int
+	if err := db.Get(&agentID, `INSERT INTO users (type, email, first_name, last_name, enabled) VALUES ('agent', 'agent@example.com', 'Agent', '', true) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	request := func(uri string) *fastglue.Request {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+		ctx.Request.SetRequestURI(uri)
+		return &fastglue.Request{RequestCtx: ctx, Context: app}
+	}
+	login := request(testAppBaseURL + "/")
+	if err := auth.SaveSession(amodels.User{ID: agentID, Email: "agent@example.com", Type: "agent"}, login); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Hour).Unix()
+	if err := write2FAEnrollmentPending(app, login, future); err != nil {
+		t.Fatal(err)
+	}
+	sessionCookie := responseCookie(t, login, "libredesk_session")
+	sessionRequest := func(uri string) *fastglue.Request {
+		r := request(uri)
+		r.RequestCtx.Request.Header.SetCookie("libredesk_session", sessionCookie)
+		return r
+	}
+
+	if _, err := authenticateUser(sessionRequest(testAppBaseURL+"/api/v1/tickets"), app); err == nil {
+		t.Fatal("pending session reached a business API")
+	} else if envErr, ok := err.(envelope.Error); !ok || envErr.ErrorType != envelope.PermissionError {
+		t.Fatalf("business API error = %#v", err)
+	}
+	if _, err := authenticateUser(sessionRequest(testAppBaseURL+"/api/v1/agents/me"), app); err != nil {
+		t.Fatalf("allowlisted profile API rejected: %v", err)
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE users SET api_key = 'api-key', api_secret = $1 WHERE id = $2`, string(hash), agentID); err != nil {
+		t.Fatal(err)
+	}
+	apiKeyRequest := request(testAppBaseURL + "/api/v1/tickets")
+	apiKeyRequest.RequestCtx.Request.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("api-key:secret")))
+	apiKeyUser, err := authenticateUser(apiKeyRequest, app)
+	if err != nil || apiKeyUser.ID != agentID {
+		t.Fatalf("API key auth = %+v, %v", apiKeyUser, err)
+	}
+
+	handlerCalled := false
+	page := authPage(func(*fastglue.Request) error {
+		handlerCalled = true
+		return nil
+	})
+	blockedPage := sessionRequest(testAppBaseURL + "/inboxes/assigned")
+	if err := page(blockedPage); err != nil {
+		t.Fatal(err)
+	}
+	location, err := url.Parse(string(blockedPage.RequestCtx.Response.Header.Peek("Location")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if location.Path != "/account/profile" || location.Query().Get("setup2fa") != "1" {
+		t.Fatalf("pending page redirect = %q", location)
+	}
+	if handlerCalled {
+		t.Fatal("pending session reached a business page")
+	}
+	allowedPage := sessionRequest(testAppBaseURL + "/account/profile")
+	if err := page(allowedPage); err != nil {
+		t.Fatal(err)
+	}
+	if !handlerCalled {
+		t.Fatal("allowlisted setup page was rejected")
+	}
+
+	var contactID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, email, first_name, last_name, enabled) VALUES ('contact', 'contact@example.com', 'Contact', '', true) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	contactLogin := request(testAppBaseURL + "/")
+	if err := auth.SaveSession(amodels.User{ID: contactID, Email: "contact@example.com", Type: "contact"}, contactLogin); err != nil {
+		t.Fatal(err)
+	}
+	if err := write2FAEnrollmentPending(app, contactLogin, future); err != nil {
+		t.Fatal(err)
+	}
+	contactCookie := responseCookie(t, contactLogin, "libredesk_session")
+	contactRequest := func(uri string) *fastglue.Request {
+		r := request(uri)
+		r.RequestCtx.Request.Header.SetCookie("libredesk_session", contactCookie)
+		return r
+	}
+	portalHandlerCalled := false
+	portal := portalContactAuth(func(*fastglue.Request) error {
+		portalHandlerCalled = true
+		return nil
+	})
+	blocked := contactRequest(testAppBaseURL + "/api/v1/portal/tickets")
+	if err := portal(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if portalHandlerCalled {
+		t.Fatal("pending contact reached a portal business API")
+	}
+	if got := blocked.RequestCtx.Response.StatusCode(); got != fasthttp.StatusForbidden {
+		t.Fatalf("pending portal API status = %d", got)
+	}
+	if !strings.Contains(string(blocked.RequestCtx.Response.Body()), `"code":"two_factor_setup_required"`) {
+		t.Fatalf("pending portal API body = %s", blocked.RequestCtx.Response.Body())
+	}
+	allowed := contactRequest(testAppBaseURL + "/api/v1/portal/me")
+	if err := portal(allowed); err != nil {
+		t.Fatal(err)
+	}
+	if !portalHandlerCalled {
+		t.Fatal("allowlisted portal API was rejected")
 	}
 }
 

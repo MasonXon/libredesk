@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
@@ -180,8 +182,25 @@ func handleOIDCCallback(r *fastglue.Request) error {
 		Email:     user.Email.String,
 		FirstName: user.FirstName,
 		LastName:  user.LastName,
+		Type:      user.Type,
 	}, r); err != nil {
 		return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+	}
+
+	restricted2FA := false
+	consts := app.consts.Load().(*constants)
+	if force2FARequired(consts, user) && !user.TOTPEnabled {
+		deadline := enrollmentDeadline(consts)
+		if deadline > time.Now().Unix() {
+			if err := write2FAEnrollmentDeadline(app, r, deadline); err != nil {
+				return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+			}
+		} else {
+			if err := write2FAEnrollmentPending(app, r, deadline); err != nil {
+				return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+			}
+			restricted2FA = true
+		}
 	}
 
 	if err := app.user.UpdateLastLoginAt(user.ID); err != nil {
@@ -200,6 +219,12 @@ func handleOIDCCallback(r *fastglue.Request) error {
 	redirectURL := "/"
 	if nextStr != "" {
 		redirectURL = nextStr
+	}
+	if restricted2FA {
+		redirectURL = "/account/profile?setup2fa=1"
+		if nextStr != "" {
+			redirectURL += "&next=" + url.QueryEscape(nextStr)
+		}
 	}
 
 	return r.RedirectURI(redirectURL, fasthttp.StatusFound, nil, "")

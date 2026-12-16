@@ -5,6 +5,7 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
@@ -68,6 +69,10 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	req.FaviconURL = strings.TrimSpace(req.FaviconURL)
 	req.LogoURL = strings.TrimSpace(req.LogoURL)
 	req.Timezone = strings.TrimSpace(req.Timezone)
+	if req.Lang != nil {
+		lang := strings.TrimSpace(*req.Lang)
+		req.Lang = &lang
+	}
 	// Logos and favicons are rendered in emails and cross-origin pages, so
 	// relative paths are not allowed. Keep this in sync with the admin form.
 	if req.LogoURL != "" && !httputil.IsValidHTTPURL(req.LogoURL) {
@@ -96,7 +101,42 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	app.Lock()
 	oldLang := ko.String("app.lang")
 	oldRootURL := ko.String("app.root_url")
+	oldForce2FAAdmins := ko.Bool("app.force_2fa_admins")
+	oldForce2FAAgents := ko.Bool("app.force_2fa_agents")
+	oldForce2FAAll := ko.Bool("app.force_2fa_all")
+	oldForce2FAGraceHours := ko.Int("app.force_2fa_grace_hours")
+	oldForce2FAEnforcedAt := ko.Int64("app.force_2fa_enforced_at")
 	app.Unlock()
+
+	if req.Lang == nil {
+		req.Lang = &oldLang
+	}
+	if req.Force2FAAdmins == nil {
+		req.Force2FAAdmins = &oldForce2FAAdmins
+	}
+	if req.Force2FAAgents == nil {
+		req.Force2FAAgents = &oldForce2FAAgents
+	}
+	if req.Force2FAAll == nil {
+		req.Force2FAAll = &oldForce2FAAll
+	}
+	if req.Force2FAGraceHours == nil {
+		req.Force2FAGraceHours = &oldForce2FAGraceHours
+	}
+	if *req.Force2FAGraceHours < 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.general.force2FAGraceHours.invalid"), nil, envelope.InputError)
+	}
+
+	oldForce2FA := oldForce2FAAdmins || oldForce2FAAgents || oldForce2FAAll
+	newForce2FA := *req.Force2FAAdmins || *req.Force2FAAgents || *req.Force2FAAll
+	switch {
+	case !oldForce2FA && newForce2FA:
+		req.Force2FAEnforcedAt = time.Now().Unix()
+	case oldForce2FA && !newForce2FA:
+		req.Force2FAEnforcedAt = 0
+	default:
+		req.Force2FAEnforcedAt = oldForce2FAEnforcedAt
+	}
 
 	if err := app.setting.Update(req); err != nil {
 		return sendErrorEnvelope(r, err)

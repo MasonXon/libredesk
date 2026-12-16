@@ -92,6 +92,7 @@ const createConversationRef = ref(null)
 const notificationStore = useNotificationStore()
 const aiPromptStore = useAiPromptStore()
 const pushNotifications = usePushNotifications()
+let appStoresInitialized = false
 
 // Update browser tab title with unread notification count.
 // Watch both unreadCount and route so the prefix is preserved after navigation.
@@ -120,9 +121,28 @@ onMounted(() => {
     portalStore.fetchConfig().catch(() => null)
     return
   }
+  if (route.query.setup2fa !== '1') {
+    initAppStores()
+  } else {
+    userStore.getCurrentUser().catch(() => null)
+  }
+})
+
+// The setup page shares this App.vue root, so initialize the rest of the app
+// once the agent leaves setup instead of waiting for a full page reload.
+watch(
+  () => route.query.setup2fa,
+  (setup2fa) => {
+    if (setup2fa !== '1') initAppStores()
+  }
+)
+
+const initAppStores = () => {
+  if (isPortal.value || appStoresInitialized) return
+  appStoresInitialized = true
   emitter.on(EMITTER_EVENTS.OPEN_CREATE_CONVERSATION, openCreateConversation)
   initStores()
-})
+}
 
 const openCreateConversation = ({ contact = null } = {}) => {
   createConversationContact.value = contact

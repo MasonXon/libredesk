@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +33,172 @@ type totpCodeRequest struct {
 type login2FARequest struct {
 	Challenge string `json:"challenge"`
 	Code      string `json:"code"`
+}
+
+const (
+	session2FAEnrollmentPending  = "2fa_enrollment_pending"
+	session2FAEnrollmentDeadline = "2fa_enrollment_deadline"
+	twoFactorSetupRequiredCode   = "two_factor_setup_required"
+)
+
+func force2FARequired(c *constants, u umodels.User) bool {
+	if c.Force2FAAll && (u.Type == umodels.UserTypeAgent || u.Type == umodels.UserTypeContact) {
+		return true
+	}
+	if u.Type == umodels.UserTypeAgent && c.Force2FAAgents {
+		return true
+	}
+	return u.Type == umodels.UserTypeAgent && u.HasAdminRole() && c.Force2FAAdmins
+}
+
+func enrollmentDeadline(c *constants) int64 {
+	if c.Force2FAGraceHours <= 0 || c.Force2FAEnforcedAt == 0 {
+		return 0
+	}
+	return c.Force2FAEnforcedAt + int64(c.Force2FAGraceHours)*3600
+}
+
+// Redis sessions come back as strings even when the value was written as a bool or int.
+func sessionBoolValue(value any) bool {
+	switch v := value.(type) {
+	case bool:
+		return v
+	case string:
+		return v == "1" || v == "true"
+	case []byte:
+		return string(v) == "1" || string(v) == "true"
+	case int64:
+		return v != 0
+	case int:
+		return v != 0
+	}
+	return false
+}
+
+func sessionInt64Value(value any) (int64, bool) {
+	switch v := value.(type) {
+	case int64:
+		return v, true
+	case int:
+		return int64(v), true
+	case string:
+		n, err := strconv.ParseInt(v, 10, 64)
+		return n, err == nil
+	case []byte:
+		n, err := strconv.ParseInt(string(v), 10, 64)
+		return n, err == nil
+	}
+	return 0, false
+}
+
+func is2FAPending(r *fastglue.Request) bool {
+	app := r.Context.(*App)
+	value, err := app.auth.GetSessionValue(r, session2FAEnrollmentPending)
+	if err != nil {
+		return false
+	}
+	return sessionBoolValue(value)
+}
+
+func stored2FAEnrollmentDeadline(r *fastglue.Request) (int64, bool) {
+	app := r.Context.(*App)
+	value, err := app.auth.GetSessionValue(r, session2FAEnrollmentDeadline)
+	if err != nil {
+		return 0, false
+	}
+	return sessionInt64Value(value)
+}
+
+func effective2FAEnrollmentDeadline(r *fastglue.Request, c *constants) int64 {
+	if deadline, ok := stored2FAEnrollmentDeadline(r); ok && deadline > 0 {
+		return deadline
+	}
+	return enrollmentDeadline(c)
+}
+
+func is2FAEnrollmentOverdueAt(c *constants, u umodels.User, deadline int64, now time.Time) bool {
+	if !force2FARequired(c, u) || u.TOTPEnabled {
+		return false
+	}
+	return deadline == 0 || now.Unix() >= deadline
+}
+
+func is2FAEnrollmentOverdue(r *fastglue.Request, c *constants, u umodels.User, now time.Time) bool {
+	return is2FAEnrollmentOverdueAt(c, u, effective2FAEnrollmentDeadline(r, c), now)
+}
+
+func active2FAEnrollmentDeadline(r *fastglue.Request, c *constants, u umodels.User) int64 {
+	if !force2FARequired(c, u) || u.TOTPEnabled {
+		return 0
+	}
+	deadline := effective2FAEnrollmentDeadline(r, c)
+	if deadline <= time.Now().Unix() {
+		return 0
+	}
+	return deadline
+}
+
+func force2FAEnrollmentBlocked(r *fastglue.Request, c *constants, u umodels.User) bool {
+	if !force2FARequired(c, u) || u.TOTPEnabled {
+		return false
+	}
+	return is2FAPending(r) || is2FAEnrollmentOverdue(r, c, u, time.Now())
+}
+
+func twoFactorSetupRequiredError(app *App) error {
+	return envelope.NewError(envelope.PermissionError, app.i18n.T("account.twoFactorSetupRequired"), map[string]string{
+		"code": twoFactorSetupRequiredCode,
+	})
+}
+
+func allow2FAEnrollmentPath(method, path string) bool {
+	get := method == http.MethodGet || method == http.MethodHead
+	switch path {
+	case "/api/v1/agents/me",
+		"/api/v1/portal/session",
+		"/api/v1/portal/me",
+		"/api/v1/config",
+		"/api/v1/lang",
+		"/account/profile",
+		"/portal/account/profile":
+		return get
+	case "/api/v1/auth/logout", "/portal/logout":
+		return method == http.MethodPost
+	}
+	if get && strings.HasPrefix(path, "/api/v1/lang/") {
+		return true
+	}
+	return method == http.MethodPost &&
+		(strings.HasPrefix(path, "/api/v1/agents/me/2fa/") ||
+			strings.HasPrefix(path, "/api/v1/portal/account/2fa/"))
+}
+
+func write2FAEnrollmentDeadline(app *App, r *fastglue.Request, deadline int64) error {
+	return setSessionValues(app, r, map[string]any{session2FAEnrollmentDeadline: deadline})
+}
+
+func write2FAEnrollmentPending(app *App, r *fastglue.Request, deadline int64) error {
+	return setSessionValues(app, r, map[string]any{
+		session2FAEnrollmentPending:  true,
+		session2FAEnrollmentDeadline: deadline,
+	})
+}
+
+func clear2FAEnrollmentPending(app *App, r *fastglue.Request) error {
+	return setSessionValues(app, r, map[string]any{
+		session2FAEnrollmentPending:  false,
+		session2FAEnrollmentDeadline: int64(0),
+	})
+}
+
+func setSessionValues(app *App, r *fastglue.Request, values map[string]any) error {
+	var sessionCookie fasthttp.Cookie
+	sessionCookie.SetKey("libredesk_session")
+	// SaveSession writes a new cookie, but SetSessionValues reads the request cookie.
+	if r.RequestCtx.Response.Header.Cookie(&sessionCookie) {
+		r.RequestCtx.Request.Header.SetCookie("libredesk_session", string(sessionCookie.Value()))
+	}
+	return app.auth.SetSessionValues(r, values)
 }
 
 func totpIssuer(app *App) string {
@@ -135,6 +303,9 @@ func handleAgentTOTPEnable(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	app.user.InvalidateAgentCache(auser.ID)
+	if err := clear2FAEnrollmentPending(app, r); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	return r.SendEnvelope(map[string]any{"recovery_codes": codes})
 }
 
@@ -197,6 +368,9 @@ func handlePortalTOTPEnable(r *fastglue.Request) error {
 		if errors.Is(err, user.ErrInvalidTOTPCode) {
 			return invalidTOTPCodeResponse(app, r)
 		}
+		return sendErrorEnvelope(r, err)
+	}
+	if err := clear2FAEnrollmentPending(app, r); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(map[string]any{"recovery_codes": codes})

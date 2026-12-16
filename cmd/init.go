@@ -104,6 +104,11 @@ type constants struct {
 	PortalStatusInProgress        string
 	PortalStatusAwaitingReply     string
 	PortalStatusResolved          string
+	Force2FAAdmins                bool
+	Force2FAAgents                bool
+	Force2FAAll                   bool
+	Force2FAGraceHours            int
+	Force2FAEnforcedAt            int64
 }
 
 // brandTokens are the upstream brand names that are swapped for the configured
@@ -238,6 +243,10 @@ func initFlags() {
 // initConstants initializes the app constants.
 func initConstants() *constants {
 	siteName := ko.String("app.site_name")
+	force2FAGraceHours := ko.Int("app.force_2fa_grace_hours")
+	if force2FAGraceHours < 0 {
+		force2FAGraceHours = 0
+	}
 
 	return &constants{
 		AppBaseURL:                    ko.String("app.root_url"),
@@ -261,6 +270,11 @@ func initConstants() *constants {
 		PortalStatusInProgress:        ko.String("portal.status_in_progress"),
 		PortalStatusAwaitingReply:     ko.String("portal.status_awaiting_reply"),
 		PortalStatusResolved:          ko.String("portal.status_resolved"),
+		Force2FAAdmins:                ko.Bool("app.force_2fa_admins"),
+		Force2FAAgents:                ko.Bool("app.force_2fa_agents"),
+		Force2FAAll:                   ko.Bool("app.force_2fa_all"),
+		Force2FAGraceHours:            force2FAGraceHours,
+		Force2FAEnforcedAt:            ko.Int64("app.force_2fa_enforced_at"),
 	}
 }
 

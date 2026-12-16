@@ -6,7 +6,7 @@ import { portalRedirect } from '@main/router/portalGuard'
 import { adminNavItems, reportsNavItems } from '@main/constants/navigation'
 import { permissions } from '@main/constants/permissions'
 import { getI18n } from '@main/i18n'
-import { abortRouteScope } from '@main/api'
+import { abortRouteScope, setTwoFactorRedirectHandler } from '@main/api'
 import { resolveBrandName } from '@shared-ui/utils/brand'
 
 // Every admin/report page is listed in the navigation with the permission it
@@ -22,6 +22,26 @@ const requiredPermission = (path) => {
     if (matches && (!match || item.href.length > match.href.length)) match = item
   }
   return match?.permission
+}
+
+export const twoFactorSetupRedirect = (to, session) => {
+  let target = ''
+  if (session.isContact && session.redirectTo === '/portal?setup2fa=1') {
+    target = '/portal/account/profile'
+  } else if (session.isAgent && session.redirectTo === '/account/profile?setup2fa=1') {
+    target = '/account/profile'
+  }
+  if (!target || to.path === target) return null
+
+  let next = ''
+  if (to.path === '/portal' || to.path === '/' || to.path === '/portal/login') {
+    next = typeof to.query.next === 'string' ? to.query.next : ''
+  } else {
+    next = to.fullPath
+  }
+  const query = new URLSearchParams({ setup2fa: '1' })
+  if (next) query.set('next', next)
+  return `${target}?${query.toString()}`
 }
 
 const routes = [
@@ -904,6 +924,8 @@ const router = createRouter({
   routes: routes
 })
 
+setTwoFactorRedirectHandler((target) => router.push(target))
+
 const preloadErrors = new WeakSet()
 const reloadKey = 'libredesk:preload-reload'
 
@@ -935,6 +957,8 @@ router.beforeEach(async (to, from, next) => {
   }
   const portalTarget = portalRedirect(to, portalStore)
   if (portalTarget) return next(portalTarget)
+  const twoFactorSetupTarget = twoFactorSetupRedirect(to, portalStore)
+  if (twoFactorSetupTarget) return next(twoFactorSetupTarget)
 
   const permission = requiredPermission(to.path)
   if (permission) {

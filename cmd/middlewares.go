@@ -88,6 +88,11 @@ func authenticateUser(r *fastglue.Request, app *App) (models.User, error) {
 		return user, envelope.NewError(envelope.PermissionError, app.i18n.T("user.accountDisabled"), nil)
 	}
 
+	if force2FAEnrollmentBlocked(r, app.consts.Load().(*constants), user) &&
+		!allow2FAEnrollmentPath(string(r.RequestCtx.Method()), string(r.RequestCtx.Path())) {
+		return user, twoFactorSetupRequiredError(app)
+	}
+
 	r.RequestCtx.SetUserValue("auth_method", authMethodSession)
 	return user, nil
 }
@@ -129,7 +134,7 @@ func auth(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
 		if err != nil {
 			if envErr, ok := err.(envelope.Error); ok {
 				if envErr.ErrorType == envelope.PermissionError {
-					return r.SendErrorEnvelope(http.StatusForbidden, envErr.Message, nil, envelope.PermissionError)
+					return r.SendErrorEnvelope(http.StatusForbidden, envErr.Message, envErr.Data, envelope.PermissionError)
 				}
 				return r.SendErrorEnvelope(http.StatusUnauthorized, envErr.Message, nil, envelope.GeneralError)
 			}
@@ -159,7 +164,7 @@ func perm(handler fastglue.FastRequestHandler, perm string) fastglue.FastRequest
 		if err != nil {
 			if envErr, ok := err.(envelope.Error); ok {
 				if envErr.ErrorType == envelope.PermissionError {
-					return r.SendErrorEnvelope(http.StatusForbidden, envErr.Message, nil, envelope.PermissionError)
+					return r.SendErrorEnvelope(http.StatusForbidden, envErr.Message, envErr.Data, envelope.PermissionError)
 				}
 				return r.SendErrorEnvelope(http.StatusUnauthorized, envErr.Message, nil, envelope.GeneralError)
 			}
@@ -211,6 +216,34 @@ func authPage(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
 
 		// User is authenticated.
 		if user.ID > 0 {
+			consts := app.consts.Load().(*constants)
+			if consts.Force2FAAdmins || consts.Force2FAAgents || consts.Force2FAAll {
+				var (
+					fullUser models.User
+					err      error
+				)
+				switch user.Type {
+				case models.UserTypeAgent:
+					fullUser, err = app.user.GetAgentCachedOrLoad(user.ID)
+				case models.UserTypeContact:
+					fullUser, err = app.user.Get(user.ID, "", []string{models.UserTypeContact})
+				}
+				if err != nil {
+					return sendErrorEnvelope(r, err)
+				}
+				if force2FAEnrollmentBlocked(r, consts, fullUser) &&
+					!allow2FAEnrollmentPath(string(r.RequestCtx.Method()), string(r.RequestCtx.Path())) {
+					nextURI := r.RequestCtx.RequestURI()
+					target := "/account/profile"
+					if fullUser.Type == models.UserTypeContact {
+						target = "/portal"
+					}
+					return r.RedirectURI(target, fasthttp.StatusFound, map[string]any{
+						"setup2fa": "1",
+						"next":     string(nextURI),
+					}, "")
+				}
+			}
 			return handler(r)
 		}
 

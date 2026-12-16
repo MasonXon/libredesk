@@ -12,6 +12,7 @@
       <main class="min-w-0 flex-1 overflow-hidden bg-surface">
         <div class="flex h-full min-h-0 flex-col overflow-hidden rounded-xl bg-canvas">
           <ConnectionBanner />
+          <TwoFactorGraceBanner />
           <AdminBanner v-if="route.path.startsWith('/admin')" />
           <PageHeader />
           <RouterView class="min-h-0 flex-1" />
@@ -74,6 +75,7 @@ import NotificationBell from '@main/components/sidebar/NotificationBell.vue'
 import PageHeader from '@main/components/layout/PageHeader.vue'
 import AdminBanner from '@main/components/banner/AdminBanner.vue'
 import ConnectionBanner from '@main/components/banner/ConnectionBanner.vue'
+import TwoFactorGraceBanner from '@main/components/banner/TwoFactorGraceBanner.vue'
 import ViewForm from '@main/features/view/ViewForm.vue'
 import { useAppSettingsStore } from '@main/stores/appSettings'
 import { useViewStore } from '@main/stores/view'

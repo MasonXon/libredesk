@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
@@ -61,11 +63,57 @@ func handleLogin(r *fastglue.Request) error {
 		return r.SendEnvelope(map[string]any{"two_factor_required": true, "challenge": token})
 	}
 
+	consts := app.consts.Load().(*constants)
+	if force2FARequired(consts, user) {
+		deadline := enrollmentDeadline(consts)
+		if deadline > time.Now().Unix() {
+			return completeGraceSessionLogin(app, r, user, deadline)
+		}
+		return completeRestrictedSessionLogin(app, r, user, "")
+	}
+
 	return completeSessionLogin(app, r, user)
 }
 
 // completeSessionLogin saves the session and records the login after every factor has passed.
 func completeSessionLogin(app *App, r *fastglue.Request, user umodels.User) error {
+	if err := saveSessionLogin(app, r, user); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(user)
+}
+
+func completeGraceSessionLogin(app *App, r *fastglue.Request, user umodels.User, deadline int64) error {
+	if err := saveSessionLogin(app, r, user); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := write2FAEnrollmentDeadline(app, r, deadline); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(map[string]any{
+		"user":             user,
+		"two_factor_grace": true,
+		"deadline":         deadline,
+		"redirect_to":      "",
+	})
+}
+
+func completeRestrictedSessionLogin(app *App, r *fastglue.Request, user umodels.User, next string) error {
+	if err := saveSessionLogin(app, r, user); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	deadline := enrollmentDeadline(app.consts.Load().(*constants))
+	if err := write2FAEnrollmentPending(app, r, deadline); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(map[string]any{
+		"two_factor_setup_required": true,
+		"redirect_to":               next,
+		"deadline":                  deadline,
+	})
+}
+
+func saveSessionLogin(app *App, r *fastglue.Request, user umodels.User) error {
 	if err := app.auth.SaveSession(amodels.User{
 		ID:        user.ID,
 		Email:     user.Email.String,
@@ -73,17 +121,17 @@ func completeSessionLogin(app *App, r *fastglue.Request, user umodels.User) erro
 		LastName:  user.LastName,
 		Type:      user.Type,
 	}, r); err != nil {
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	// Set CSRF cookie if not already set.
 	if err := app.auth.SetCSRFCookie(r); err != nil {
 		app.lo.Error("error setting csrf cookie", "error", err)
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
 	// Update last login time.
 	if err := app.user.UpdateLastLoginAt(user.ID); err != nil {
-		return sendErrorEnvelope(r, err)
+		return err
 	}
 
 	if user.Type == umodels.UserTypeAgent {
@@ -96,7 +144,7 @@ func completeSessionLogin(app *App, r *fastglue.Request, user umodels.User) erro
 		}
 	}
 
-	return r.SendEnvelope(user)
+	return nil
 }
 
 // handleLogout logs out the user and redirects to the dashboard.

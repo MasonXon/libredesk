@@ -8,6 +8,7 @@ export const usePortalStore = defineStore('portal', {
     authenticated: false,
     user: null,
     redirectTo: '',
+    twoFactorDeadline: 0,
     config: null
   }),
   getters: {
@@ -26,6 +27,7 @@ export const usePortalStore = defineStore('portal', {
         this.authenticated = Boolean(session.authenticated)
         this.user = session.user || null
         this.redirectTo = session.redirect_to || ''
+        this.twoFactorDeadline = Number(session.two_factor_deadline) || 0
       } catch {
         this.authenticated = false
         this.user = null
@@ -45,6 +47,12 @@ export const usePortalStore = defineStore('portal', {
       this.user = user
       this.authenticated = Boolean(user)
     },
+    setTwoFactorDeadline (deadline) {
+      this.twoFactorDeadline = Number(deadline) || 0
+    },
+    clearTwoFactorDeadline () {
+      this.twoFactorDeadline = 0
+    },
     async logout () {
       try {
         await api.logout()
@@ -54,6 +62,7 @@ export const usePortalStore = defineStore('portal', {
         this.authenticated = false
         this.user = null
         this.redirectTo = ''
+        this.twoFactorDeadline = 0
         this.config = null
       }
     },

@@ -28,6 +28,11 @@ export function abortRouteScope() {
   routeAbort = new AbortController()
 }
 
+let twoFactorRedirectHandler = null
+export function setTwoFactorRedirectHandler(handler) {
+  twoFactorRedirectHandler = handler
+}
+
 http.interceptors.request.use((request) => {
   const token = getCSRFToken()
   if (token) {
@@ -52,6 +57,44 @@ http.interceptors.request.use((request) => {
 
   return request
 })
+
+let handlingTwoFactorSetup = false
+http.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const isSetupRequired =
+      error.response?.status === 403 &&
+      error.response?.data?.data?.code === 'two_factor_setup_required'
+    if (!isSetupRequired || error.config?.skipTwoFactorRedirect || handlingTwoFactorSetup) {
+      return Promise.reject(error)
+    }
+
+    handlingTwoFactorSetup = true
+    try {
+      let userType = ''
+      try {
+        const session = await http.get('/api/v1/portal/session', { skipTwoFactorRedirect: true })
+        userType = session?.data?.data?.user?.type || ''
+      } catch {
+        // The current route still identifies the app if the session refresh fails.
+      }
+      const path = window.location.pathname
+      const isContact = userType === 'contact' || path === '/portal' || path.startsWith('/portal/')
+      const target = isContact ? '/portal/account/profile' : '/account/profile'
+      if (path !== target && twoFactorRedirectHandler) {
+        const current = path + window.location.search
+        const query = new URLSearchParams({ setup2fa: '1' })
+        if (!current.startsWith('/account/profile') && !current.startsWith('/portal/account/profile')) {
+          query.set('next', current)
+        }
+        twoFactorRedirectHandler(`${target}?${query.toString()}`)
+      }
+    } finally {
+      handlingTwoFactorSetup = false
+    }
+    return Promise.reject(error)
+  }
+)
 
 const getCustomAttributes = (appliesTo) =>
   http.get('/api/v1/custom-attributes', {

@@ -776,9 +776,12 @@ func handlePortalSetLocale(r *fastglue.Request) error {
 }
 
 func handlePortalWidgetSession(r *fastglue.Request) error {
-	app := r.Context.(*App)
+	var (
+		app    = r.Context.(*App)
+		consts = app.consts.Load().(*constants)
+	)
 	r.RequestCtx.Response.Header.Set("Cache-Control", "private, no-store")
-	if !app.consts.Load().(*constants).PortalEnabled {
+	if !consts.PortalEnabled {
 		r.RequestCtx.NotFound()
 		return nil
 	}
@@ -787,12 +790,32 @@ func handlePortalWidgetSession(r *fastglue.Request) error {
 	if err == nil && sessUser.Type == umodels.UserTypeContact {
 		sessionToken := string(r.RequestCtx.Request.Header.Cookie("libredesk_session"))
 		if sessionToken != "" {
+			contact, err := app.user.Get(sessUser.ID, "", []string{umodels.UserTypeContact})
+			if err != nil {
+				app.lo.Error("error loading portal widget contact", "contact_id", sessUser.ID, "error", err)
+				return r.SendEnvelope(map[string]any{"session_token": ""})
+			}
+			if force2FAEnrollmentBlocked(r, consts, contact) {
+				return r.SendEnvelope(map[string]any{"session_token": ""})
+			}
 			return r.SendEnvelope(map[string]any{
 				"session_token": portalWidgetSessionTokenForContact(app, portalSharedWidgetKey(sessionToken), sessUser.ID),
 			})
 		}
 	}
 	if token := string(r.RequestCtx.Request.Header.Cookie(portalSessionCookie)); token != "" {
+		contactID, _, err := loadPortalSession(app, token)
+		if err != nil {
+			return r.SendEnvelope(map[string]any{"session_token": ""})
+		}
+		contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+		if err != nil {
+			app.lo.Error("error loading portal widget contact", "contact_id", contactID, "error", err)
+			return r.SendEnvelope(map[string]any{"session_token": ""})
+		}
+		if force2FAEnrollmentBlocked(r, consts, contact) {
+			return r.SendEnvelope(map[string]any{"session_token": ""})
+		}
 		return r.SendEnvelope(map[string]any{"session_token": portalWidgetSessionToken(app, token)})
 	}
 	return r.SendEnvelope(map[string]any{"session_token": ""})
@@ -965,8 +988,28 @@ func startPortalSession(r *fastglue.Request, email, via, returnTo string) error 
 		app.lo.Error("error setting csrf cookie", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
+	redirectURL := returnTo
+	consts := app.consts.Load().(*constants)
+	if force2FARequired(consts, u) && !u.TOTPEnabled {
+		deadline := enrollmentDeadline(consts)
+		if deadline > time.Now().Unix() {
+			if err := write2FAEnrollmentDeadline(app, r, deadline); err != nil {
+				app.lo.Error("error setting two-factor enrollment deadline", "error", err)
+				return renderPortalError(r, fasthttp.StatusInternalServerError)
+			}
+		} else {
+			if err := write2FAEnrollmentPending(app, r, deadline); err != nil {
+				app.lo.Error("error setting two-factor enrollment state", "error", err)
+				return renderPortalError(r, fasthttp.StatusInternalServerError)
+			}
+			redirectURL = "/portal?setup2fa=1"
+			if returnTo != "" && returnTo != "/portal" {
+				redirectURL += "&next=" + url.QueryEscape(returnTo)
+			}
+		}
+	}
 	app.lo.Info("portal login successful", "contact_id", u.ID, "via", via)
-	return r.Redirect(returnTo, fasthttp.StatusSeeOther, nil, "")
+	return r.Redirect(redirectURL, fasthttp.StatusSeeOther, nil, "")
 }
 
 func finishPortalLogin(r *fastglue.Request, contactID int, returnTo, via string) error {

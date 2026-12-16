@@ -1,6 +1,8 @@
 import { ref } from 'vue'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { validateEmail } from '@shared-ui/utils/string'
+import { useEmitter } from './useEmitter'
+import { EMITTER_EVENTS } from '../constants/emitterEvents'
 
 // Shared state for the one login page: agents and customers sign in with a
 // password, and customers can switch to an emailed code instead.
@@ -26,6 +28,7 @@ export function useUnifiedLogin ({
   // login flow that produced it.
   const twoFactor = ref(null)
   const twoFactorCode = ref('')
+  const emitter = useEmitter()
 
   // Plural messages make te() return false, so resolve with a count and fall back
   // only when the key is genuinely missing.
@@ -75,6 +78,25 @@ export function useUnifiedLogin ({
     twoFactorCode.value = ''
   }
 
+  const startEnrollmentSetup = async (payload) => {
+    const next = payload?.redirect_to || routeReturn()
+    await portalStore.fetchSession(true).catch(() => {})
+    const isContact = portalStore.isContact || portalStore.user?.type === 'contact' || payload?.user?.type === 'contact'
+    const path = isContact ? '/portal/account/profile' : '/account/profile'
+    const query = new URLSearchParams({ setup2fa: '1' })
+    if (next) query.set('next', next)
+    await router.push(`${path}?${query.toString()}`)
+  }
+
+  const showGraceNotice = (payload) => {
+    if (!payload?.two_factor_grace) return
+    portalStore.setTwoFactorDeadline(payload.deadline)
+    const hours = Math.max(1, Math.ceil((Number(payload.deadline) - Date.now() / 1000) / 3600))
+    const notice = t('account.twoFactorGraceNotice', { hours })
+    infoMessage.value = notice
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, { description: notice })
+  }
+
   const cancelTwoFactor = () => {
     twoFactor.value = null
     twoFactorCode.value = ''
@@ -117,6 +139,11 @@ export function useUnifiedLogin ({
         startTwoFactor(data, 'password')
         return
       }
+      if (data?.two_factor_setup_required) {
+        await startEnrollmentSetup(data)
+        return
+      }
+      showGraceNotice(data)
       await finishLogin(data)
     } catch (error) {
       const isPortalLogin = router.currentRoute.value.path?.startsWith('/portal')
@@ -190,6 +217,11 @@ export function useUnifiedLogin ({
         startTwoFactor(data, 'code')
         return
       }
+      if (data?.two_factor_setup_required) {
+        await startEnrollmentSetup(data)
+        return
+      }
+      showGraceNotice(data)
       await finishLogin(data)
     } catch (error) {
       loginFailure(error)

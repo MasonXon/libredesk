@@ -125,6 +125,48 @@
             />
           </FormItem>
         </FormField>
+        <FormField v-slot="{ componentField, handleChange }" name="force_2fa_admins">
+          <FormItem>
+            <SwitchField
+              :title="t('admin.general.force2FAAdmins')"
+              :description="t('admin.general.force2FAAdmins.description')"
+              :checked="componentField.modelValue"
+              @update:checked="handleChange"
+            />
+          </FormItem>
+        </FormField>
+        <FormField v-slot="{ componentField, handleChange }" name="force_2fa_agents">
+          <FormItem>
+            <SwitchField
+              :title="t('admin.general.force2FAAgents')"
+              :description="t('admin.general.force2FAAgents.description')"
+              :checked="componentField.modelValue"
+              @update:checked="handleChange"
+            />
+          </FormItem>
+        </FormField>
+        <FormField v-slot="{ componentField, handleChange }" name="force_2fa_all">
+          <FormItem>
+            <SwitchField
+              :title="t('admin.general.force2FAAll')"
+              :description="t('admin.general.force2FAAll.description')"
+              :checked="componentField.modelValue"
+              @update:checked="handleChange"
+            />
+          </FormItem>
+        </FormField>
+        <FormField v-slot="{ componentField }" name="force_2fa_grace_hours">
+          <FormItem>
+            <FormLabel>{{ t('admin.general.force2FAGraceHours') }}</FormLabel>
+            <FormControl>
+              <Input type="number" min="0" max="720" v-bind="componentField" />
+            </FormControl>
+            <FormDescription>
+              {{ t('admin.general.force2FAGraceHours.description') }}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        </FormField>
       </FormGrid>
     </fieldset>
     <fieldset class="settings-card min-w-0">

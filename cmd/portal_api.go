@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
@@ -133,6 +134,11 @@ func portalContactAuth(handler fastglue.FastRequestHandler) fastglue.FastRequest
 				app.lo.Error("error destroying disabled portal session", "error", err)
 			}
 			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("auth.invalidOrExpiredSession"), nil, envelope.GeneralError)
+		}
+		if force2FAEnrollmentBlocked(r, app.consts.Load().(*constants), contact) &&
+			!allow2FAEnrollmentPath(string(r.RequestCtx.Method()), string(r.RequestCtx.Path())) {
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("account.twoFactorSetupRequired"),
+				map[string]string{"code": twoFactorSetupRequiredCode}, envelope.PermissionError)
 		}
 		r.RequestCtx.SetUserValue(ctxPortalContactID, contact.ID)
 		return handler(r)
@@ -273,24 +279,71 @@ func handlePortalLoginVerify(r *fastglue.Request) error {
 		}
 		return r.SendEnvelope(map[string]any{"two_factor_required": true, "challenge": token})
 	}
+	consts := app.consts.Load().(*constants)
+	if force2FARequired(consts, contact) {
+		deadline := enrollmentDeadline(consts)
+		if deadline > time.Now().Unix() {
+			return completePortalGraceLogin(app, r, contact, req.Return, deadline)
+		}
+		return completeRestrictedPortalLogin(app, r, contact, req.Return)
+	}
 	return completePortalLogin(app, r, contact, req.Return)
 }
 
 // completePortalLogin issues the shared session after every factor has passed.
 func completePortalLogin(app *App, r *fastglue.Request, contact umodels.User, returnPath string) error {
-	dropLegacyPortalSession(r)
-	if err := app.auth.SaveSession(portalSessionUser(contact), r); err != nil {
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-	}
-	if err := app.auth.SetCSRFCookie(r); err != nil {
-		app.lo.Error("error setting csrf cookie", "error", err)
-		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	if err := savePortalLoginSession(app, r, contact); err != nil {
+		return sendErrorEnvelope(r, err)
 	}
 	app.lo.Info("portal login successful", "contact_id", contact.ID)
 	return r.SendEnvelope(map[string]any{
 		"user":        portalSessionUserJSON(app, contact),
 		"redirect_to": portalReturnPath(r, returnPath),
 	})
+}
+
+func completePortalGraceLogin(app *App, r *fastglue.Request, contact umodels.User, returnPath string, deadline int64) error {
+	if err := savePortalLoginSession(app, r, contact); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := write2FAEnrollmentDeadline(app, r, deadline); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	app.lo.Info("portal login successful", "contact_id", contact.ID)
+	return r.SendEnvelope(map[string]any{
+		"user":             portalSessionUserJSON(app, contact),
+		"redirect_to":      portalReturnPath(r, returnPath),
+		"two_factor_grace": true,
+		"deadline":         deadline,
+	})
+}
+
+func completeRestrictedPortalLogin(app *App, r *fastglue.Request, contact umodels.User, returnPath string) error {
+	if err := savePortalLoginSession(app, r, contact); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	deadline := enrollmentDeadline(app.consts.Load().(*constants))
+	if err := write2FAEnrollmentPending(app, r, deadline); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	app.lo.Info("portal login successful", "contact_id", contact.ID)
+	return r.SendEnvelope(map[string]any{
+		"two_factor_setup_required": true,
+		"redirect_to":               portalReturnPath(r, returnPath),
+		"deadline":                  deadline,
+	})
+}
+
+func savePortalLoginSession(app *App, r *fastglue.Request, contact umodels.User) error {
+	dropLegacyPortalSession(r)
+	if err := app.auth.SaveSession(portalSessionUser(contact), r); err != nil {
+		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := app.auth.SetCSRFCookie(r); err != nil {
+		app.lo.Error("error setting csrf cookie", "error", err)
+		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
 }
 
 // handlePortalLogin2FA completes a customer login after the dynamic code is verified.
@@ -342,11 +395,20 @@ func handlePortalSession(r *fastglue.Request) error {
 			app.auth.DestroySession(r)
 			return r.SendEnvelope(map[string]any{"authenticated": false})
 		}
-		return r.SendEnvelope(map[string]any{
+		redirectTo := "/inboxes/assigned"
+		consts := app.consts.Load().(*constants)
+		if force2FAEnrollmentBlocked(r, consts, agent) {
+			redirectTo = "/account/profile?setup2fa=1"
+		}
+		out := map[string]any{
 			"authenticated": true,
 			"user":          portalSessionUserJSON(app, agent),
-			"redirect_to":   "/inboxes/assigned",
-		})
+			"redirect_to":   redirectTo,
+		}
+		if deadline := active2FAEnrollmentDeadline(r, consts, agent); deadline > 0 {
+			out["two_factor_deadline"] = deadline
+		}
+		return r.SendEnvelope(out)
 	case umodels.UserTypeContact:
 		contact, err := app.user.Get(sessUser.ID, "", []string{umodels.UserTypeContact})
 		if err != nil && !userNotFound(err) {
@@ -357,11 +419,20 @@ func handlePortalSession(r *fastglue.Request) error {
 			app.auth.DestroySession(r)
 			return r.SendEnvelope(map[string]any{"authenticated": false})
 		}
-		return r.SendEnvelope(map[string]any{
+		redirectTo := "/portal"
+		consts := app.consts.Load().(*constants)
+		if force2FAEnrollmentBlocked(r, consts, contact) {
+			redirectTo = "/portal?setup2fa=1"
+		}
+		out := map[string]any{
 			"authenticated": true,
 			"user":          portalSessionUserJSON(app, contact),
-			"redirect_to":   "/portal",
-		})
+			"redirect_to":   redirectTo,
+		}
+		if deadline := active2FAEnrollmentDeadline(r, consts, contact); deadline > 0 {
+			out["two_factor_deadline"] = deadline
+		}
+		return r.SendEnvelope(out)
 	default:
 		app.auth.DestroySession(r)
 		return r.SendEnvelope(map[string]any{"authenticated": false})

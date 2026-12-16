@@ -14,6 +14,7 @@ import (
 	authpkg "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/conversation"
+	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/media"
 	"github.com/abhinavxd/libredesk/internal/setting"
@@ -172,6 +173,45 @@ func TestPortalAPILoginVerifyCreatesSharedSession(t *testing.T) {
 	user, err := f.app.auth.ValidateSession(f.request("GET", testAppBaseURL+"/", "", map[string]string{"libredesk_session": sessionCookie}, ""))
 	if err != nil || user.ID != contactID || user.Type != "contact" {
 		t.Fatalf("shared session user=%+v err=%v", user, err)
+	}
+}
+
+func TestPortalAPILoginVerifyRestrictsForcedEnrollment(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_forced_2fa")
+	contactID := f.newUser(t, "contact", "forced-portal@example.com", true, "")
+	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+"forced-portal@example.com", `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
+		t.Fatal(err)
+	}
+	f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL, Force2FAAll: true})
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify",
+		`{"email":"forced-portal@example.com","code":"123456"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginVerify)(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+
+	var body struct {
+		Data struct {
+			SetupRequired bool `json:"two_factor_setup_required"`
+			User          any  `json:"user"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !body.Data.SetupRequired || body.Data.User != nil {
+		t.Fatalf("unexpected restricted portal login response: %s", r.RequestCtx.Response.Body())
+	}
+	cookies := map[string]string{"libredesk_session": responseCookie(t, r, "libredesk_session")}
+	check := f.request("GET", testAppBaseURL+"/api/v1/portal/session", "", cookies, "")
+	pending, err := f.app.auth.GetSessionValue(check, session2FAEnrollmentPending)
+	if err != nil || !sessionBoolValue(pending) {
+		t.Fatalf("pending portal session value = %v, %v", pending, err)
+	}
+	user, err := f.app.auth.ValidateSession(check)
+	if err != nil || user.ID != contactID || user.Type != "contact" {
+		t.Fatalf("restricted session user = %+v, %v", user, err)
 	}
 }
 
@@ -733,6 +773,93 @@ func TestPortalDataAPIAccountSetsPassword(t *testing.T) {
 	if _, err := f.app.user.VerifyPassword("jane@example.com", []byte(newPassword)); err != nil {
 		t.Fatalf("password login failed after portal password setup: %v", err)
 	}
+}
+
+func TestPortalWidgetSessionBlocksForcedTwoFactorEnrollment(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_widget_forced_2fa")
+	hc, err := helpcenter.New(helpcenter.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.helpcenter = hc
+	contactID := f.newUser(t, "contact", "widget-2fa@example.com", true, "")
+	var inboxID int
+	if err := f.db.Get(&inboxID, `INSERT INTO inboxes (name, channel, "from", config) VALUES ('Chat', 'livechat', '', '{}') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	f.db.MustExec(`INSERT INTO help_centers (id, name, slug, livechat_inbox_id) VALUES (1, 'Help', 'help', $1)`, inboxID)
+	f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL, PortalHelpCenterID: 1})
+
+	widgetKeyCount := func() int {
+		count := 0
+		for _, key := range f.mr.Keys() {
+			if strings.HasPrefix(key, widgetSessionPrefix) {
+				count++
+			}
+		}
+		return count
+	}
+	widgetSessionToken := func(t *testing.T, cookies map[string]string) string {
+		t.Helper()
+		r := f.request("GET", testAppBaseURL+"/portal/widget-session", "", cookies, "")
+		if err := handlePortalWidgetSession(r); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, fasthttp.StatusOK)
+		var body struct {
+			Data struct {
+				SessionToken string `json:"session_token"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+			t.Fatalf("decoding widget session response: %v", err)
+		}
+		return body.Data.SessionToken
+	}
+
+	t.Run("control shared session gets a widget token", func(t *testing.T) {
+		cookie := f.session(t, contactID, "contact")
+		token := widgetSessionToken(t, map[string]string{"libredesk_session": cookie})
+		if token == "" {
+			t.Fatal("unrestricted contact did not receive a widget token")
+		}
+		if !f.mr.Exists(widgetSessionPrefix + token) {
+			t.Fatal("widget token was not backed by a widget session")
+		}
+	})
+
+	t.Run("pending shared session is blocked", func(t *testing.T) {
+		f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL, PortalHelpCenterID: 1, Force2FAAll: true})
+		cookie := f.session(t, contactID, "contact")
+		pending := f.request("GET", testAppBaseURL+"/portal/widget-session", "", map[string]string{"libredesk_session": cookie}, "")
+		if err := write2FAEnrollmentPending(f.app, pending, time.Now().Add(time.Hour).Unix()); err != nil {
+			t.Fatal(err)
+		}
+		before := widgetKeyCount()
+		token := widgetSessionToken(t, map[string]string{"libredesk_session": cookie})
+		if token != "" {
+			t.Fatalf("pending contact received a widget token: %q", token)
+		}
+		if after := widgetKeyCount(); after != before {
+			t.Fatalf("pending contact generated %d widget sessions", after-before)
+		}
+	})
+
+	t.Run("overdue legacy portal session is blocked", func(t *testing.T) {
+		f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL, PortalHelpCenterID: 1, Force2FAAll: true, Force2FAEnforcedAt: time.Now().Unix()})
+		token, err := createPortalSession(f.app, contactID, portalViaCode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := widgetKeyCount()
+		got := widgetSessionToken(t, map[string]string{portalSessionCookie: token})
+		if got != "" {
+			t.Fatalf("overdue legacy contact received a widget token: %q", got)
+		}
+		if after := widgetKeyCount(); after != before {
+			t.Fatalf("overdue legacy contact generated %d widget sessions", after-before)
+		}
+	})
 }
 
 type portalAPIMediaStore struct{}

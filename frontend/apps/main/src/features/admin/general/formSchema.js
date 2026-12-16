@@ -45,5 +45,9 @@ export const createFormSchema = (t) => z.object({
   allowed_file_upload_extensions: z.array(z.string()).nullable().optional().default([]),
   show_conversation_subject: z.boolean().optional(),
   block_assign_away_reassigning: z.boolean().optional(),
-  check_updates: z.boolean().optional()
+  check_updates: z.boolean().optional(),
+  force_2fa_admins: z.boolean().default(false),
+  force_2fa_agents: z.boolean().default(false),
+  force_2fa_all: z.boolean().default(false),
+  force_2fa_grace_hours: z.coerce.number().int().min(0).max(720)
 })

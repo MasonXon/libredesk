@@ -146,6 +146,12 @@
       </div>
 
       <div class="space-y-3 border-t border-border pt-5">
+        <div v-if="setup2fa && !totpEnabled" class="space-y-1">
+          <h2 class="text-base font-semibold text-foreground">
+            {{ $t('account.twoFactorSetupRequired') }}
+          </h2>
+          <p class="text-xs text-muted-foreground">{{ $t('account.twoFactorSetupRequiredHelp') }}</p>
+        </div>
         <div class="space-y-1">
           <h2 class="text-base font-semibold text-foreground">{{ $t('account.twoFactorTitle') }}</h2>
           <p class="text-xs text-muted-foreground">
@@ -176,7 +182,7 @@
               {{ $t('account.twoFactorEnable') }}
             </Button>
           </div>
-          <Button type="button" variant="ghost" class="self-start" @click="cancelTOTPSetup">
+          <Button v-if="!setup2fa" type="button" variant="ghost" class="self-start" @click="cancelTOTPSetup">
             {{ $t('globals.messages.cancel') }}
           </Button>
         </template>
@@ -190,7 +196,7 @@
             <Button type="button" variant="outline" @click="downloadRecoveryCodes">
               {{ $t('account.twoFactorDownloadRecovery') }}
             </Button>
-            <Button type="button" variant="outline" @click="recoveryCodes = []">
+            <Button type="button" variant="outline" @click="finishRecoveryCodes">
               {{ $t('account.twoFactorRecoverySaved') }}
             </Button>
           </div>
@@ -237,7 +243,8 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../../../stores/user'
 import { usePortalStore } from '../../../stores/portal'
 import { Button } from '@shared-ui/components/ui/button'
@@ -253,6 +260,8 @@ import { isSurnameFirst } from '@shared-ui/utils/string'
 
 const emitter = useEmitter()
 const { t, locale } = useI18n()
+const route = useRoute()
+const router = useRouter()
 const isSaving = ref(false)
 const userStore = useUserStore()
 const portalStore = usePortalStore()
@@ -273,7 +282,13 @@ const totpDisableCode = ref('')
 const recoveryCodes = ref([])
 const totpBusy = ref(false)
 
-const isPortal = computed(() => portalStore.isContact)
+const isPortal = computed(() => route.path.startsWith('/portal') || portalStore.isContact)
+const setup2fa = computed(() => route.query.setup2fa === '1')
+const setupNext = computed(() => {
+  const next = route.query.next
+  if (typeof next === 'string' && next) return next
+  return isPortal.value ? '/portal' : '/inboxes/assigned'
+})
 const totpEnabled = computed(() =>
   isPortal.value
     ? Boolean(portalStore.user?.totp_enabled)
@@ -474,6 +489,10 @@ const startTwoFactorSetup = async () => {
   }
 }
 
+onMounted(() => {
+  if (setup2fa.value && !totpEnabled.value) startTwoFactorSetup()
+})
+
 const cancelTOTPSetup = () => {
   totpSetup.value = null
   totpCode.value = ''
@@ -490,11 +509,24 @@ const enableTwoFactor = async () => {
     totpSetup.value = null
     totpCode.value = ''
     setTOTPEnabled(true)
+    portalStore.clearTwoFactorDeadline()
   } catch (error) {
     showAccountError(error)
   } finally {
     totpBusy.value = false
   }
+}
+
+const finishRecoveryCodes = async () => {
+  recoveryCodes.value = []
+  if (!setup2fa.value) return
+  if (isPortal.value) {
+    await portalStore.fetchSession(true)
+  } else {
+    await userStore.getCurrentUser()
+    await portalStore.fetchSession(true).catch(() => {})
+  }
+  await router.push(setupNext.value)
 }
 
 const downloadRecoveryCodes = () => {

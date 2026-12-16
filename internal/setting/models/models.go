@@ -5,7 +5,7 @@ type General struct {
 	BrandName                   string   `json:"app.brand_name"`
 	LoginFooter                 string   `json:"app.login_footer"`
 	EmailFooter                 string   `json:"app.email_footer"`
-	Lang                        string   `json:"app.lang"`
+	Lang                        *string  `json:"app.lang"`
 	MaxFileUploadSize           int      `json:"app.max_file_upload_size"`
 	FaviconURL                  string   `json:"app.favicon_url"`
 	LogoURL                     string   `json:"app.logo_url"`
@@ -16,6 +16,11 @@ type General struct {
 	ShowConversationSubject     bool     `json:"app.show_conversation_subject"`
 	BlockAssignAwayReassigning  bool     `json:"app.block_assign_away_reassigning"`
 	CheckUpdates                *bool    `json:"app.check_updates"`
+	Force2FAAdmins              *bool    `json:"app.force_2fa_admins"`
+	Force2FAAgents              *bool    `json:"app.force_2fa_agents"`
+	Force2FAAll                 *bool    `json:"app.force_2fa_all"`
+	Force2FAGraceHours          *int     `json:"app.force_2fa_grace_hours"`
+	Force2FAEnforcedAt          int64    `json:"app.force_2fa_enforced_at"`
 }
 
 type EmailNotification struct {

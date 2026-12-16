@@ -18,7 +18,10 @@ function makeLogin ({ query = {}, api = {} } = {}) {
   }
   const portalStore = {
     fetchSession: vi.fn().mockResolvedValue(true),
-    resetTickets: vi.fn()
+    resetTickets: vi.fn(),
+    user: null,
+    setTwoFactorDeadline: vi.fn(),
+    clearTwoFactorDeadline: vi.fn()
   }
   const userStore = { setCurrentUser: vi.fn() }
   const appSettingsStore = { fetchSettings: vi.fn() }
@@ -182,6 +185,78 @@ describe('useUnifiedLogin', () => {
 
     expect(api.verifyPortalLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-2', code: '654321' })
     expect(router.push).toHaveBeenCalledWith('/portal/tickets')
+  })
+
+  it('routes a forced agent to the profile setup page without completing login', async () => {
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: { data: { two_factor_setup_required: true, redirect_to: '/inboxes/all' } }
+      })
+    }
+    const { login, router, userStore, portalStore } = makeLogin({ api })
+
+    await login.loginWithPassword({ email: 'agent@example.com', password: 'secret' })
+
+    expect(router.push).toHaveBeenCalledWith('/account/profile?setup2fa=1&next=%2Finboxes%2Fall')
+    expect(userStore.setCurrentUser).not.toHaveBeenCalled()
+    expect(portalStore.fetchSession).toHaveBeenCalledWith(true)
+  })
+
+  it('routes a forced portal contact to the portal profile setup page', async () => {
+    const api = {
+      sendPortalCode: vi.fn().mockResolvedValue({}),
+      verifyPortalCode: vi.fn().mockResolvedValue({
+        data: { data: { two_factor_setup_required: true, redirect_to: '/portal/tickets/9' } }
+      })
+    }
+    const { login, router, portalStore } = makeLogin({ api })
+    portalStore.user = { type: 'contact' }
+    login.switchMode('code')
+    login.otpForm.value.email = 'jane@example.com'
+    login.otpForm.value.code = '123456'
+
+    await login.verifyCodeAction()
+
+    expect(router.push).toHaveBeenCalledWith('/portal/account/profile?setup2fa=1&next=%2Fportal%2Ftickets%2F9')
+    expect(portalStore.fetchSession).toHaveBeenCalledWith(true)
+  })
+
+  it('routes a contact using password login to the portal setup page', async () => {
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: { data: { two_factor_setup_required: true, redirect_to: '/portal/tickets/9' } }
+      })
+    }
+    const { login, router, portalStore } = makeLogin({ api })
+    portalStore.fetchSession.mockImplementation(async () => {
+      portalStore.user = { type: 'contact' }
+      return true
+    })
+
+    await login.loginWithPassword({ email: 'jane@example.com', password: 'secret' })
+
+    expect(router.push).toHaveBeenCalledWith('/portal/account/profile?setup2fa=1&next=%2Fportal%2Ftickets%2F9')
+  })
+
+  it('finishes a grace login and leaves the user on the normal route', async () => {
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: {
+          data: {
+            user: { id: 1, type: 'agent', email: 'agent@example.com' },
+            two_factor_grace: true,
+            deadline: Math.floor(Date.now() / 1000) + 48 * 3600
+          }
+        }
+      })
+    }
+    const { login, router, userStore, portalStore } = makeLogin({ api })
+
+    await login.loginWithPassword({ email: 'agent@example.com', password: 'secret' })
+
+    expect(userStore.setCurrentUser).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
+    expect(router.push).toHaveBeenCalledWith({ name: 'inboxes' })
+    expect(portalStore.setTwoFactorDeadline).toHaveBeenCalled()
   })
 
   it('reports login failures', async () => {

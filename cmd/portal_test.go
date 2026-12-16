@@ -27,6 +27,7 @@ import (
 	"strings"
 	"testing"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	"github.com/abhinavxd/libredesk/internal/inbox"
@@ -434,6 +435,148 @@ func TestPortalOIDCVerifiedLogin(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPortalOIDCRespectsForcedTwoFactorWindow(t *testing.T) {
+	f := newPortalOIDCFixture(t, "portal_oidc_forced_2fa")
+	f.db.MustExec(`INSERT INTO users (type, first_name, last_name, email, enabled) VALUES ('contact', 'Customer', '', 'customer@example.com', true)`)
+
+	t.Run("expired window redirects to setup", func(t *testing.T) {
+		f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: "https://app.example.com", Force2FAAll: true})
+		r := f.callback(t, "verified", "/portal/tickets")
+		location := string(r.RequestCtx.Response.Header.Peek("Location"))
+		target, err := url.Parse(location)
+		if err != nil {
+			t.Fatalf("redirect = %q", location)
+		}
+		if target.Path != "/portal" || target.Query().Get("setup2fa") != "1" || target.Query().Get("next") != "/portal/tickets" {
+			t.Fatalf("redirect = %q", location)
+		}
+		cookies := map[string]string{"libredesk_session": responseCookie(t, r, "libredesk_session")}
+		check := request("https://app.example.com/api/v1/portal/session")
+		check.RequestCtx.Request.Header.SetCookie("libredesk_session", cookies["libredesk_session"])
+		check.Context = f.app
+		pending, err := f.app.auth.GetSessionValue(check, session2FAEnrollmentPending)
+		if err != nil || !sessionBoolValue(pending) {
+			t.Fatalf("pending session value = %v, %v", pending, err)
+		}
+	})
+
+	t.Run("active window keeps the original redirect", func(t *testing.T) {
+		enforcedAt := time.Now().Add(-time.Hour).Unix()
+		f.app.consts.Store(&constants{
+			PortalEnabled:      true,
+			AppBaseURL:         "https://app.example.com",
+			Force2FAAll:        true,
+			Force2FAGraceHours: 48,
+			Force2FAEnforcedAt: enforcedAt,
+		})
+		r := f.callback(t, "verified", "/portal/tickets")
+		if location := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(location, "/portal/tickets") {
+			t.Fatalf("redirect = %q", location)
+		}
+		cookies := map[string]string{"libredesk_session": responseCookie(t, r, "libredesk_session")}
+		check := request("https://app.example.com/api/v1/portal/session")
+		check.RequestCtx.Request.Header.SetCookie("libredesk_session", cookies["libredesk_session"])
+		check.Context = f.app
+		deadline, err := f.app.auth.GetSessionValue(check, session2FAEnrollmentDeadline)
+		storedDeadline, ok := sessionInt64Value(deadline)
+		if err != nil || !ok || storedDeadline != enforcedAt+48*3600 {
+			t.Fatalf("session deadline = %v, %v", deadline, err)
+		}
+	})
+}
+
+func TestAgentOIDCRespectsForcedTwoFactorWindow(t *testing.T) {
+	f := newPortalOIDCFixture(t, "agent_oidc_forced_2fa")
+	f.db.MustExec(`INSERT INTO users (type, first_name, last_name, email, enabled) VALUES ('agent', 'Agent', '', 'agent@example.com', true)`)
+	activities, err := activitylog.New(activitylog.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.activityLog = activities
+
+	sessionToken := func(r *fastglue.Request) string {
+		t.Helper()
+		var token string
+		r.RequestCtx.Response.Header.VisitAllCookie(func(_, value []byte) {
+			cookie := fasthttp.AcquireCookie()
+			defer fasthttp.ReleaseCookie(cookie)
+			if err := cookie.ParseBytes(value); err == nil && string(cookie.Key()) == "libredesk_session" {
+				token = string(cookie.Value())
+			}
+		})
+		return token
+	}
+	callback := func(t *testing.T) *fastglue.Request {
+		t.Helper()
+		r := request("https://app.example.com/api/v1/oidc/1/finish?code=agent&state=agent-state")
+		r.RequestCtx.Init2(nil, nil, false)
+		r.Context = f.app
+		r.RequestCtx.SetUserValue("id", "1")
+		if err := setSessionValues(f.app, r, map[string]any{
+			oidcStateSessKey:    "agent-state",
+			oidcNonceSessKey:    "test-nonce",
+			oidcVerifierSessKey: "test-verifier",
+			oidcNextSessKey:     "/inboxes/all",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		r.RequestCtx.Request.Header.SetCookie("libredesk_session", responseCookie(t, r, "libredesk_session"))
+		if err := handleOIDCCallback(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	t.Run("expired window redirects to setup", func(t *testing.T) {
+		f.app.consts.Store(&constants{AppBaseURL: "https://app.example.com", Force2FAAgents: true})
+		r := callback(t)
+		location, err := url.Parse(string(r.RequestCtx.Response.Header.Peek("Location")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if location.Path != "/account/profile" || location.Query().Get("setup2fa") != "1" || location.Query().Get("next") != "/inboxes/all" {
+			t.Fatalf("redirect = %q", location)
+		}
+		token := sessionToken(r)
+		if token == "" {
+			t.Fatal("no login session cookie issued")
+		}
+		check := request("https://app.example.com/api/v1/portal/session")
+		check.RequestCtx.Request.Header.SetCookie("libredesk_session", token)
+		check.Context = f.app
+		pending, err := f.app.auth.GetSessionValue(check, session2FAEnrollmentPending)
+		if err != nil || !sessionBoolValue(pending) {
+			t.Fatalf("pending agent session value = %v, %v", pending, err)
+		}
+	})
+
+	t.Run("active window keeps the original redirect", func(t *testing.T) {
+		enforcedAt := time.Now().Add(-time.Hour).Unix()
+		f.app.consts.Store(&constants{
+			AppBaseURL:         "https://app.example.com",
+			Force2FAAgents:     true,
+			Force2FAGraceHours: 48,
+			Force2FAEnforcedAt: enforcedAt,
+		})
+		r := callback(t)
+		if location := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(location, "/inboxes/all") {
+			t.Fatalf("redirect = %q", location)
+		}
+		token := sessionToken(r)
+		if token == "" {
+			t.Fatal("no login session cookie issued")
+		}
+		check := request("https://app.example.com/api/v1/portal/session")
+		check.RequestCtx.Request.Header.SetCookie("libredesk_session", token)
+		check.Context = f.app
+		deadline, err := f.app.auth.GetSessionValue(check, session2FAEnrollmentDeadline)
+		storedDeadline, ok := sessionInt64Value(deadline)
+		if err != nil || !ok || storedDeadline != enforcedAt+48*3600 {
+			t.Fatalf("session deadline = %v, %v", deadline, err)
+		}
+	})
 }
 
 func TestPortalOIDCSelfRegistration(t *testing.T) {

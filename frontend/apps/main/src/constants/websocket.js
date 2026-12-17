@@ -3,6 +3,7 @@ export const WS_EVENT = {
     NEW_CONVERSATION: 'new_conversation',
     MESSAGE_UPDATE: 'message_update',
     CONVERSATION_UPDATE: 'conversation_update',
+    CONVERSATION_DELETE: 'conversation_delete',
     CONTACT_UPDATE: 'contact_update',
     CONVERSATION_SUBSCRIBE: 'conversation_subscribe',
     LIST_SUBSCRIBE_REPLACE: 'list_subscribe_replace',

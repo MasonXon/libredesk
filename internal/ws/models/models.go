@@ -6,6 +6,7 @@ import "encoding/json"
 const (
 	MessageTypeMessageUpdate         = "message_update"
 	MessageTypeConversationUpdate    = "conversation_update"
+	MessageTypeConversationDelete    = "conversation_delete"
 	MessageTypeNewMessage            = "new_message"
 	MessageTypeNewConversation       = "new_conversation"
 	MessageTypeNewNotification       = "new_notification"

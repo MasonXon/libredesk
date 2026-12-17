@@ -42,6 +42,18 @@ export const useConversationStore = defineStore('conversation', () => {
   const notificationStore = useNotificationStore()
   const router = useRouter()
   const isViewingConversation = (uuid) => router.currentRoute.value.params.uuid === uuid
+  const closeConversationDetail = (uuid) => {
+    const route = router.currentRoute.value
+    if (route.params?.uuid !== uuid) return
+    const routeName = String(route.name || '')
+    if (!routeName.endsWith('-conversation')) return
+    const listName = routeName.replace(/-conversation$/, '')
+    const params = { ...route.params }
+    delete params.uuid
+    const target = router.resolve({ name: listName, params })
+    if (window.history.state?.back?.split('?')[0] === target.path) router.back()
+    else router.push(target)
+  }
 
   const selectedUUIDs = ref(new Set())
   const readStates = new Map()
@@ -542,6 +554,10 @@ export const useConversationStore = defineStore('conversation', () => {
       subscribeToConversation(uuid)
       cacheConversationData(uuid, conversation.data)
     } catch (error) {
+      if (error?.response?.status === 404) {
+        handleConversationDelete({ uuid })
+        return
+      }
       conversation.errorMessage = handleHTTPError(error).message
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
         variant: 'destructive',
@@ -561,6 +577,10 @@ export const useConversationStore = defineStore('conversation', () => {
         cacheConversationData(uuid, conversation.data)
       }
     } catch (error) {
+      if (error?.response?.status === 404) {
+        handleConversationDelete({ uuid })
+        return
+      }
       console.warn('silent conversation refetch failed', error)
     }
   }
@@ -1023,6 +1043,9 @@ export const useConversationStore = defineStore('conversation', () => {
       await api.updateConversationStatus(uuid, { status: v })
       notificationStore.markAssignmentAsReadForConversation(uuid)
       fetchSidebarCounts({ force: true })
+      if (v === CONVERSATION_DEFAULT_STATUSES.CLOSED && isCurrent()) {
+        closeConversationDetail(uuid)
+      }
     } catch (error) {
       if (previous !== null && isCurrent()) conversation.data.status = previous
       emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
@@ -1326,11 +1349,16 @@ export const useConversationStore = defineStore('conversation', () => {
   function handleConvPush (payload) {
     if (!payload || !payload.uuid) return
     rememberAssignee(payload)
+    const isCurrent = conversation.data?.uuid === payload.uuid
+    const wasClosed = isCurrent && conversation.data.status === CONVERSATION_DEFAULT_STATUSES.CLOSED
     if (mergeLiveUpdate(payload.uuid, payload)) {
-      if (conversation.data?.uuid === payload.uuid) {
+      if (isCurrent) {
         deepMerge(conversation.data, payload)
       }
       hydrateCustomerMessage(conversations.data.find(c => c.uuid === payload.uuid))
+      if (isCurrent && !wasClosed && conversation.data.status === CONVERSATION_DEFAULT_STATUSES.CLOSED) {
+        closeConversationDetail(payload.uuid)
+      }
       return
     }
     if (!canPushInsert(payload)) return
@@ -1343,10 +1371,50 @@ export const useConversationStore = defineStore('conversation', () => {
   }
 
   function mergeConversationUpdate (update) {
-    if (conversation.data?.uuid === update.uuid) {
+    const isCurrent = conversation.data?.uuid === update.uuid
+    const wasClosed = isCurrent && conversation.data.status === CONVERSATION_DEFAULT_STATUSES.CLOSED
+    if (isCurrent) {
       deepMerge(conversation.data, update)
     }
     mergeLiveUpdate(update.uuid, update)
+    if (isCurrent && !wasClosed && conversation.data.status === CONVERSATION_DEFAULT_STATUSES.CLOSED) {
+      closeConversationDetail(update.uuid)
+    }
+  }
+
+  function handleConversationDelete (payload) {
+    const uuid = payload?.uuid
+    if (!uuid) return
+
+    const rowIndex = conversations.data?.findIndex(c => c.uuid === uuid) ?? -1
+    if (rowIndex !== -1) {
+      conversations.data.splice(rowIndex, 1)
+      conversations.total = Math.max(0, conversations.total - 1)
+      if (selectedUUIDs.value.has(uuid)) {
+        const next = new Set(selectedUUIDs.value)
+        next.delete(uuid)
+        selectedUUIDs.value = next
+      }
+    }
+
+    conversationDataCache.delete(uuid)
+    messages.data.purgeConversation(uuid)
+    for (const [messageUUID, pending] of messages.pending) {
+      if (pending.conversationUUID === uuid) messages.pending.delete(messageUUID)
+    }
+    staleConversationUUIDs.delete(uuid)
+    const typingTimeoutForUUID = typingTimeoutsByUUID.get(uuid)
+    if (typingTimeoutForUUID !== undefined) {
+      clearTimeout(typingTimeoutForUUID)
+      typingTimeoutsByUUID.delete(uuid)
+    }
+    delete typingByUUID[uuid]
+
+    if (conversation.data?.uuid === uuid) {
+      conversation.data = null
+      resetTypingState()
+    }
+    closeConversationDetail(uuid)
   }
 
   function mergeContactUpdate (update) {
@@ -1540,6 +1608,7 @@ export const useConversationStore = defineStore('conversation', () => {
     addPendingNotification,
     mergeConversationUpdate,
     handleConvPush,
+    handleConversationDelete,
     mergeContactUpdate,
     addNewConversation,
     getContactFullName,

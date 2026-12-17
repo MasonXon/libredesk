@@ -7,7 +7,8 @@ const { conversationStore, connectionStore } = vi.hoisted(() => ({
   conversationStore: {
     conversations: { data: [{ uuid: 'conversation-a' }] },
     conversation: { data: { uuid: 'conversation-a' } },
-    refreshMessagesAfterReconnect: vi.fn()
+    refreshMessagesAfterReconnect: vi.fn(),
+    handleConversationDelete: vi.fn()
   },
   connectionStore: { setConnecting: vi.fn(), setConnectionFailed: vi.fn() }
 }))
@@ -127,5 +128,20 @@ describe('websocket reconnect timers', () => {
     expect(conversationStore.refreshMessagesAfterReconnect).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1000)
     expect(sockets).toHaveLength(3)
+  })
+})
+
+describe('websocket event dispatch', () => {
+  it('dispatches conversation_delete to the conversation store', () => {
+    const client = new WebSocketClient()
+    client.socket = {}
+    const payload = { uuid: 'conversation-a' }
+
+    client.handleMessage({
+      target: client.socket,
+      data: JSON.stringify({ type: WS_EVENT.CONVERSATION_DELETE, data: payload })
+    })
+
+    expect(conversationStore.handleConversationDelete).toHaveBeenCalledExactlyOnceWith(payload)
   })
 })

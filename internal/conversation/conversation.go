@@ -2292,6 +2292,9 @@ func (m *Manager) DeleteConversation(uuid string) error {
 	}
 	rows, _ := res.RowsAffected()
 	m.lo.Info("deleted conversation", "uuid", uuid, "rows_affected", rows)
+	if rows > 0 {
+		m.BroadcastConversationDelete(uuid)
+	}
 	return nil
 }
 

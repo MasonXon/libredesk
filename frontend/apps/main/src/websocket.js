@@ -131,6 +131,9 @@ export class WebSocketClient {
         [WS_EVENT.CONVERSATION_UPDATE]: () => {
           this.convStore.mergeConversationUpdate(data.data)
         },
+        [WS_EVENT.CONVERSATION_DELETE]: () => {
+          this.convStore.handleConversationDelete(data.data)
+        },
         [WS_EVENT.CONVERSATION_READ]: () => this.convStore.applyConversationRead(data.data),
         [WS_EVENT.CONTACT_UPDATE]: () => this.convStore.mergeContactUpdate(data.data),
         [WS_EVENT.TYPING]: () => {

@@ -76,6 +76,14 @@ func (m *Manager) BroadcastConversationUpdate(conversationUUID string, data map[
 	})
 }
 
+// BroadcastConversationDelete notifies list and open subscribers that a conversation was deleted.
+func (m *Manager) BroadcastConversationDelete(conversationUUID string) {
+	m.broadcastToConversationListSubs(conversationUUID, wsmodels.Message{
+		Type: wsmodels.MessageTypeConversationDelete,
+		Data: map[string]any{"uuid": conversationUUID},
+	})
+}
+
 // BroadcastConversationRead sends a user's new read state for a conversation to that user's open tabs.
 func (m *Manager) BroadcastConversationRead(userID int, state map[string]any) {
 	m.broadcastToUsers([]int{userID}, wsmodels.Message{

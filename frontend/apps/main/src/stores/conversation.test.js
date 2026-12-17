@@ -8,18 +8,32 @@ import { useUsersStore } from '@main/stores/users'
 import { useNotificationStore } from '@main/stores/notification'
 import { WebSocketClient } from '@main/websocket'
 
-const { api, route } = vi.hoisted(() => ({ route: { value: { params: { uuid: 'conversation-a' } } }, api: {
-  getConversationMessage: vi.fn(), getConversationMessages: vi.fn(), getConversationFirstMessage: vi.fn(),
-  getAllConversations: vi.fn(), updateAssigneeLastSeen: vi.fn(),
-  markConversationAsUnread: vi.fn(), getConversation: vi.fn(), getUsersCompact: vi.fn(),
-  promoteConversationPriority: vi.fn(),
-  updateConversationStatus: vi.fn(), updateAssignee: vi.fn(), removeAssignee: vi.fn(),
-  getSidebarCounts: vi.fn(), deleteMessage: vi.fn()
-} }))
+const { api, route, router, emitter } = vi.hoisted(() => {
+  const route = { value: { name: 'inbox-conversation', params: { uuid: 'conversation-a' } } }
+  const router = {
+    currentRoute: route,
+    push: vi.fn(),
+    back: vi.fn(),
+    resolve: vi.fn(location => ({ ...location, path: `/${location.name}` }))
+  }
+  return {
+    route,
+    router,
+    emitter: { emit: vi.fn() },
+    api: {
+      getConversationMessage: vi.fn(), getConversationMessages: vi.fn(), getConversationFirstMessage: vi.fn(),
+      getAllConversations: vi.fn(), updateAssigneeLastSeen: vi.fn(),
+      markConversationAsUnread: vi.fn(), getConversation: vi.fn(), getUsersCompact: vi.fn(),
+      promoteConversationPriority: vi.fn(),
+      updateConversationStatus: vi.fn(), updateAssignee: vi.fn(), removeAssignee: vi.fn(),
+      getSidebarCounts: vi.fn(), deleteMessage: vi.fn()
+    }
+  }
+})
 vi.mock('@main/api', () => ({ default: api }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ currentRoute: route }) }))
+vi.mock('vue-router', () => ({ useRouter: () => router }))
 vi.mock('@main/stores/user', () => ({ useUserStore: () => ({ userID: 7, user: {}, can: () => true }) }))
-vi.mock('@main/composables/useEmitter', () => ({ useEmitter: () => ({ emit: vi.fn() }) }))
+vi.mock('@main/composables/useEmitter', () => ({ useEmitter: () => emitter }))
 vi.mock('@main/websocket', async importOriginal => ({
   ...await importOriginal(),
   subscribeToConversation: vi.fn(),
@@ -38,7 +52,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   api.getConversationMessage.mockReset()
   api.getConversationMessages.mockReset()
-  route.value = { params: { uuid: 'conversation-a' } }
+  route.value = { name: 'inbox-conversation', params: { uuid: 'conversation-a' } }
+  router.resolve.mockImplementation(location => ({ ...location, path: `/${location.name}` }))
+  window.history.replaceState({}, '')
   api.getSidebarCounts.mockResolvedValue({ data: { data: {} } })
 })
 
@@ -1171,5 +1187,114 @@ describe('resolveDraftType', () => {
     store.setSelectedDraftType('conversation-a', 'reply')
 
     expect(store.resolveDraftType('conversation-a')).toBe('reply')
+  })
+})
+
+describe('conversation close and delete navigation', () => {
+  it('navigates to the list route when the current conversation is closed', async () => {
+    const store = setup()
+    store.conversation.data.status = 'Open'
+    api.updateConversationStatus.mockResolvedValueOnce()
+
+    await store.updateStatus('conversation-a', 'Closed')
+
+    expect(router.push).toHaveBeenCalledExactlyOnceWith({ name: 'inbox', params: {}, path: '/inbox' })
+  })
+
+  it('keeps the detail route when the current conversation is resolved', async () => {
+    const store = setup()
+    store.conversation.data.status = 'Open'
+    api.updateConversationStatus.mockResolvedValueOnce()
+
+    await store.updateStatus('conversation-a', 'Resolved')
+
+    expect(router.push).not.toHaveBeenCalled()
+    expect(router.back).not.toHaveBeenCalled()
+  })
+
+  it('uses history back when the previous entry is the list route', async () => {
+    const store = setup()
+    store.conversation.data.status = 'Open'
+    api.updateConversationStatus.mockResolvedValueOnce()
+    window.history.replaceState({ back: '/inbox?status=Open' }, '')
+
+    await store.updateStatus('conversation-a', 'Closed')
+
+    expect(router.back).toHaveBeenCalledOnce()
+    expect(router.push).not.toHaveBeenCalled()
+  })
+
+  it('navigates when a pushed update closes the open conversation', () => {
+    const store = setup()
+    store.conversation.data.status = 'Open'
+
+    store.handleConvPush({ uuid: 'conversation-a', status: 'Closed' })
+
+    expect(router.push).toHaveBeenCalledExactlyOnceWith({ name: 'inbox', params: {}, path: '/inbox' })
+  })
+
+  it('does not navigate twice for repeated closed updates', () => {
+    const store = setup()
+    store.conversation.data.status = 'Open'
+
+    store.mergeConversationUpdate({ uuid: 'conversation-a', status: 'Closed' })
+    store.mergeConversationUpdate({ uuid: 'conversation-a', status: 'Closed' })
+
+    expect(router.push).toHaveBeenCalledOnce()
+  })
+
+  it('clears state and navigates when the current conversation is deleted', async () => {
+    const store = setup()
+    store.conversations.data.push({ uuid: 'conversation-b' })
+    store.conversations.total = 2
+    store.toggleSelect('conversation-a')
+    store.messages.pending.set('inflight-message', { conversationUUID: 'conversation-a', updates: null })
+    api.getConversation.mockResolvedValueOnce({ data: { data: { uuid: 'conversation-a' } } })
+    await store.fetchConversation('conversation-a')
+
+    store.handleConversationDelete({ uuid: 'conversation-a' })
+
+    expect(store.conversation.data).toBeNull()
+    expect(store.conversations.data.map(c => c.uuid)).toEqual(['conversation-b'])
+    expect(store.conversations.total).toBe(1)
+    expect(store.isSelected('conversation-a')).toBe(false)
+    expect(store.messages.data.hasConversation('conversation-a')).toBe(false)
+    expect(store.messages.pending.has('inflight-message')).toBe(false)
+    expect(router.push).toHaveBeenCalledExactlyOnceWith({ name: 'inbox', params: {}, path: '/inbox' })
+
+    api.getConversation.mockResolvedValueOnce({ data: { data: { uuid: 'conversation-a' } } })
+    await store.fetchConversation('conversation-a')
+    expect(api.getConversation).toHaveBeenCalledTimes(2)
+  })
+
+  it('removes a non-current conversation without navigating', () => {
+    const store = setup()
+    store.conversations.data.push({ uuid: 'conversation-b' })
+    store.conversations.total = 2
+    store.conversation.data = { uuid: 'conversation-b', status: 'Open' }
+    route.value.params.uuid = 'conversation-b'
+
+    store.handleConversationDelete({ uuid: 'conversation-a' })
+
+    expect(store.conversation.data.uuid).toBe('conversation-b')
+    expect(store.conversations.data.map(c => c.uuid)).toEqual(['conversation-b'])
+    expect(store.conversations.total).toBe(1)
+    expect(router.push).not.toHaveBeenCalled()
+    expect(router.back).not.toHaveBeenCalled()
+  })
+
+  it('cleans up and navigates when fetching a deleted conversation returns 404', async () => {
+    const store = setup()
+    store.conversations.total = 1
+    api.getConversation.mockRejectedValueOnce({ response: { status: 404 } })
+
+    await store.fetchConversation('conversation-a')
+
+    expect(store.conversation.data).toBeNull()
+    expect(store.conversation.loading).toBe(false)
+    expect(store.conversations.data).toEqual([])
+    expect(store.conversations.total).toBe(0)
+    expect(emitter.emit).not.toHaveBeenCalled()
+    expect(router.push).toHaveBeenCalledExactlyOnceWith({ name: 'inbox', params: {}, path: '/inbox' })
   })
 })

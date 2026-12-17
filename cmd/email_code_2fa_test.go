@@ -20,7 +20,10 @@ func TestPortalEmailCodeRejectsAgentWithoutTOTP(t *testing.T) {
 	if err := portalAPIHandler(handlePortalLoginCode)(send); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(t, send, fasthttp.StatusOK)
+	requireStatus(t, send, fasthttp.StatusForbidden)
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
+	}
 	if f.mr.Exists(portalOTPPrefix + email) {
 		t.Fatal("agent without TOTP received an OTP")
 	}
@@ -56,7 +59,10 @@ func TestPortalEmailCodeRejectsAmbiguousAgentAndContactEmail(t *testing.T) {
 	if err := portalAPIHandler(handlePortalLoginCode)(send); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(t, send, fasthttp.StatusOK)
+	requireStatus(t, send, fasthttp.StatusForbidden)
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
+	}
 	if f.mr.Exists(portalOTPPrefix + email) {
 		t.Fatal("ambiguous email received an OTP")
 	}
@@ -91,7 +97,10 @@ func TestPortalEmailCodeRejectsDisabledAgentWithEnabledContact(t *testing.T) {
 	if err := portalAPIHandler(handlePortalLoginCode)(send); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(t, send, fasthttp.StatusOK)
+	requireStatus(t, send, fasthttp.StatusForbidden)
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
+	}
 	if f.mr.Exists(portalOTPPrefix + email) {
 		t.Fatal("email shared by disabled agent and enabled contact received an OTP")
 	}

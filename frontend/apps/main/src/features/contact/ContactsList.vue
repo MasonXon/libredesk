@@ -83,9 +83,37 @@
           </Avatar>
 
           <div class="min-w-0 flex-1">
-            <p class="truncate text-[13px] font-semibold text-ink">
-              {{ formatPersonName(contact) }}
-            </p>
+            <div class="flex min-w-0 items-center gap-1">
+              <p class="truncate text-[13px] font-semibold text-ink">
+                {{ formatPersonName(contact) }}
+              </p>
+              <Badge
+                v-if="contact.type === 'visitor'"
+                variant="secondary"
+                class="shrink-0 px-1.5 py-0 text-[10px] font-medium"
+              >
+                {{ $t('contact.type.visitor') }}
+              </Badge>
+              <Badge
+                v-else
+                :variant="contact.totp_enabled ? 'success' : 'secondary'"
+                class="shrink-0 px-1.5 py-0 text-[10px] font-medium"
+                :title="
+                  contact.totp_enabled
+                    ? $t('account.twoFactorEnabledHelp')
+                    : $t('account.twoFactorDisabledHelp')
+                "
+              >
+                {{ $t('globals.terms.twoFactor') }} {{ contact.totp_enabled ? '✓' : '✕' }}
+              </Badge>
+              <Badge
+                v-if="!contact.enabled"
+                variant="destructive"
+                class="shrink-0 px-1.5 py-0 text-[10px] font-medium"
+              >
+                {{ $t('globals.terms.blocked') }}
+              </Badge>
+            </div>
             <p class="truncate text-xs text-muted-foreground">{{ contact.email }}</p>
           </div>
 
@@ -138,6 +166,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Skeleton } from '@shared-ui/components/ui/skeleton'
 import { Avatar, AvatarImage, AvatarFallback } from '@shared-ui/components/ui/avatar'
+import { Badge } from '@shared-ui/components/ui/badge'
 import {
   Select,
   SelectContent,

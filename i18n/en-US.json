@@ -1762,6 +1762,7 @@
   "globals.terms.today": "Today",
   "globals.terms.translation": "Translation | Translations",
   "globals.terms.tryAgain": "Try again",
+  "globals.terms.twoFactor": "2FA",
   "globals.terms.type": "Type | Types",
   "globals.terms.typeMessage": "Type your message...",
   "globals.terms.typing": "Typing...",

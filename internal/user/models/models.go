@@ -60,6 +60,7 @@ type UserCompact struct {
 	LastName           string               `db:"last_name" json:"last_name"`
 	Email              null.String          `db:"email" json:"email"`
 	Enabled            bool                 `db:"enabled" json:"enabled"`
+	TOTPEnabled        bool                 `db:"totp_enabled" json:"totp_enabled"`
 	AvatarURL          null.String          `db:"avatar_url" json:"avatar_url"`
 	ExternalUserID     null.String          `db:"external_user_id" json:"external_user_id"`
 	AvailabilityStatus string               `db:"availability_status" json:"availability_status"`

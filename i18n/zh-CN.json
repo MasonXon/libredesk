@@ -1696,6 +1696,7 @@
   "globals.terms.today": "今天",
   "globals.terms.translation": "翻译 | 翻译",
   "globals.terms.tryAgain": "重试",
+  "globals.terms.twoFactor": "两步验证",
   "globals.terms.type": "类型 | 类型",
   "globals.terms.typeMessage": "输入您的消息...",
   "globals.terms.typing": "正在输入...",

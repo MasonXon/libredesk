@@ -67,6 +67,25 @@ export const createColumns = (t) => [
     }
   },
   {
+    accessorKey: 'totp_enabled',
+    meta: { compact: true },
+    enableGlobalFilter: false,
+    header: function () {
+      return h('div', null, t('globals.terms.twoFactor'))
+    },
+    cell: function ({ row }) {
+      return h(
+        'div',
+        null,
+        h(Badge, { variant: row.getValue('totp_enabled') ? 'success' : 'secondary' }, () =>
+          row.getValue('totp_enabled')
+            ? t('globals.terms.enabled')
+            : t('globals.terms.disabled')
+        )
+      )
+    }
+  },
+  {
     accessorKey: 'email',
     header: function () {
       return h('div', null, t('globals.terms.email'))

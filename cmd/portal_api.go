@@ -220,7 +220,21 @@ func handlePortalLoginCode(r *fastglue.Request) error {
 			}
 			return r.SendErrorEnvelope(fasthttp.StatusTooManyRequests, lcl.T("portal.tooManyCodeRequests"), nil, envelope.GeneralError)
 		}
-		if portalShouldSendLoginCode(app, email) {
+		_, lookupErr := portalEmailCodeUser(app, email)
+		if errors.Is(lookupErr, errPortalEmailCodeNotEligible) {
+			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
+				app.lo.Error("error releasing ineligible portal code reservation", "error", cleanupErr)
+			}
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, lcl.T("portal.emailCodeRequiresTwoFactor"), nil, envelope.PermissionError)
+		}
+		if lookupErr != nil && !errors.Is(lookupErr, errPortalEmailCodeNotFound) {
+			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
+				app.lo.Error("error releasing failed portal code lookup", "error", cleanupErr)
+			}
+			app.lo.Error("error checking portal account before sending login code", "error", lookupErr)
+			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		}
+		if lookupErr == nil {
 			if err := sendPortalLoginCode(app, email, portalLocale(app, r)); err != nil {
 				if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
 					app.lo.Error("error releasing failed portal code reservation", "error", cleanupErr)
@@ -265,7 +279,7 @@ func handlePortalLoginVerify(r *fastglue.Request) error {
 
 	user, err := portalEmailCodeUser(app, email)
 	if err != nil {
-		if errors.Is(err, errPortalEmailCodeNotEligible) {
+		if errors.Is(err, errPortalEmailCodeNotEligible) || errors.Is(err, errPortalEmailCodeNotFound) {
 			return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, lcl.T("portal.emailCodeRequiresTwoFactor"), nil))
 		}
 		app.lo.Error("error resolving email code login account", "email", email, "error", err)

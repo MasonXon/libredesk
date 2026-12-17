@@ -676,7 +676,21 @@ func handlePortalSendCode(r *fastglue.Request) error {
 			}
 			return loginPage("portal.tooManyCodeRequests")
 		}
-		if portalShouldSendLoginCode(app, email) {
+		_, lookupErr := portalEmailCodeUser(app, email)
+		if errors.Is(lookupErr, errPortalEmailCodeNotEligible) {
+			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
+				app.lo.Error("error releasing ineligible portal code reservation", "error", cleanupErr)
+			}
+			return loginPage("portal.emailCodeRequiresTwoFactor")
+		}
+		if lookupErr != nil && !errors.Is(lookupErr, errPortalEmailCodeNotFound) {
+			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
+				app.lo.Error("error releasing failed portal code lookup", "error", cleanupErr)
+			}
+			app.lo.Error("error checking portal account before sending login code", "error", lookupErr)
+			return renderPortalError(r, fasthttp.StatusInternalServerError)
+		}
+		if lookupErr == nil {
 			if err := sendPortalLoginCode(app, email, portalLocale(app, r)); err != nil {
 				if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
 					app.lo.Error("error releasing failed portal code reservation", "error", cleanupErr)
@@ -1688,7 +1702,7 @@ func portalAuthorName(lcl *i18n.I18n, msg cmodels.Message) string {
 // portalShouldSendLoginCode only sends login codes to an enabled account with TOTP enabled.
 func portalShouldSendLoginCode(app *App, email string) bool {
 	if _, err := portalEmailCodeUser(app, email); err != nil {
-		if !errors.Is(err, errPortalEmailCodeNotEligible) {
+		if !errors.Is(err, errPortalEmailCodeNotEligible) && !errors.Is(err, errPortalEmailCodeNotFound) {
 			app.lo.Error("error checking portal account before sending login code", "email", email, "error", err)
 		}
 		return false
@@ -1697,6 +1711,7 @@ func portalShouldSendLoginCode(app *App, email string) bool {
 }
 
 var errPortalEmailCodeNotEligible = errors.New("portal email code login not eligible")
+var errPortalEmailCodeNotFound = errors.New("portal email code login account not found")
 
 // portalEmailCodeUser resolves the single enabled agent or contact that may use an
 // emailed login code. Missing, disabled, non-TOTP, and ambiguous accounts are all rejected.
@@ -1734,7 +1749,7 @@ func portalEmailCodeUser(app *App, email string) (umodels.User, error) {
 		}
 		return *contact, nil
 	}
-	return umodels.User{}, errPortalEmailCodeNotEligible
+	return umodels.User{}, errPortalEmailCodeNotFound
 }
 
 var errPortalAgentEmail = errors.New("portal login rejected for agent email")

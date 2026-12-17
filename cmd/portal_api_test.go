@@ -216,8 +216,8 @@ func TestPortalAPILoginVerifyRejectsContactWithoutTOTP(t *testing.T) {
 	if err := portalAPIHandler(handlePortalLoginCode)(send); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(t, send, fasthttp.StatusOK)
-	if !jsonHasField(t, send, "sent", true) {
+	requireStatus(t, send, fasthttp.StatusForbidden)
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
 		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
 	}
 	if f.mr.Exists(portalOTPPrefix + "no-totp@example.com") {
@@ -304,6 +304,17 @@ func TestPortalAPILoginVerifyAgentCreatesAgentChallenge(t *testing.T) {
 func TestPortalAPILoginVerifyRejectsDisabledContact(t *testing.T) {
 	f := newPortalAPIFixture(t, "portal_api_disabled")
 	f.newUser(t, "contact", "disabled@example.com", false, "")
+	send := f.request("POST", testAppBaseURL+"/api/v1/portal/login/code", `{"email":"disabled@example.com"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginCode)(send); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, send, fasthttp.StatusForbidden)
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
+	}
+	if f.mr.Exists(portalOTPPrefix + "disabled@example.com") {
+		t.Fatal("disabled contact received an OTP")
+	}
 	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+"disabled@example.com", `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
 		t.Fatal(err)
 	}

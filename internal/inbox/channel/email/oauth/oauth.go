@@ -11,6 +11,8 @@ import (
 	"golang.org/x/oauth2/microsoft"
 )
 
+const microsoftGraphUserReadScope = "https://graph.microsoft.com/User.Read"
+
 // Provider represents an OAuth provider.
 type Provider string
 
@@ -84,6 +86,20 @@ func RefreshToken(ctx context.Context, provider Provider, clientID, clientSecret
 
 	src := cfg.TokenSource(ctx, oldToken)
 	return src.Token()
+}
+
+// RefreshMicrosoftGraphToken exchanges a Microsoft refresh token for a Graph User.Read access token.
+func RefreshMicrosoftGraphToken(ctx context.Context, clientID, clientSecret, tenantID, refreshToken string) (*oauth2.Token, error) {
+	if refreshToken == "" {
+		return nil, fmt.Errorf("refresh token is empty")
+	}
+	cfg := &oauth2.Config{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		Scopes:       []string{microsoftGraphUserReadScope},
+		Endpoint:     microsoft.AzureADEndpoint(tenantID),
+	}
+	return cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
 }
 
 // BuildAuthorizationURL builds the OAuth authorization URL.

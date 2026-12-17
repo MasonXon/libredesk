@@ -181,7 +181,7 @@ func handleOAuthCallback(r *fastglue.Request) error {
 	}
 
 	// Get user email from provider
-	userEmail, err := getUserEmailFromProvider(provider, token)
+	userEmail, err := getUserEmailFromProvider(ctx, provider, clientID, clientSecret, tenantID, token)
 	if err != nil {
 		app.lo.Error("Failed to get user email from provider", "error", err)
 		return r.Redirect("/admin/inboxes?error=email_fetch_failed", fasthttp.StatusFound, nil, "")
@@ -353,17 +353,52 @@ func handleOAuthCallback(r *fastglue.Request) error {
 }
 
 // getUserEmailFromProvider fetches the user's email from the OAuth provider.
-func getUserEmailFromProvider(provider string, token *oauth2.Token) (string, error) {
-	var userInfoURL string
+func getUserEmailFromProvider(ctx context.Context, provider, clientID, clientSecret, tenantID string, token *oauth2.Token) (string, error) {
 	switch provider {
 	case string(oauth.ProviderMicrosoft):
-		userInfoURL = "https://graph.microsoft.com/oidc/userinfo"
+		graphToken, err := oauth.RefreshMicrosoftGraphToken(ctx, clientID, clientSecret, tenantID, token.RefreshToken)
+		if err != nil {
+			return "", fmt.Errorf("refreshing Microsoft Graph token: %w", err)
+		}
+		return getUserEmailFromGraphURL(ctx, "https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName", graphToken.AccessToken)
 	case string(oauth.ProviderGoogle):
-		userInfoURL = "https://www.googleapis.com/oauth2/v2/userinfo"
+		return getUserEmailFromUserInfoURL("https://www.googleapis.com/oauth2/v2/userinfo", token.AccessToken)
 	default:
 		return "", fmt.Errorf("unsupported provider")
 	}
-	return getUserEmailFromUserInfoURL(userInfoURL, token.AccessToken)
+}
+
+func getUserEmailFromGraphURL(ctx context.Context, graphURL, accessToken string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, graphURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Microsoft Graph request failed: %s", resp.Status)
+	}
+
+	var result struct {
+		Mail              string `json:"mail"`
+		UserPrincipalName string `json:"userPrincipalName"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", err
+	}
+	if result.Mail != "" {
+		return result.Mail, nil
+	}
+	if result.UserPrincipalName != "" {
+		return result.UserPrincipalName, nil
+	}
+	return "", fmt.Errorf("email not found")
 }
 
 func getUserEmailFromUserInfoURL(userInfoURL, accessToken string) (string, error) {

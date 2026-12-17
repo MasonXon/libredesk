@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,13 +17,13 @@ func TestGetUserEmailFromUserInfoURL(t *testing.T) {
 		wantErr   bool
 	}{
 		{
-			name:      "microsoft email",
+			name:      "google email",
 			status:    http.StatusOK,
 			response:  map[string]any{"email": "user@example.com"},
 			wantEmail: "user@example.com",
 		},
 		{
-			name:      "microsoft preferred username",
+			name:      "google preferred username",
 			status:    http.StatusOK,
 			response:  map[string]any{"preferred_username": "user@example.com"},
 			wantEmail: "user@example.com",
@@ -61,8 +62,65 @@ func TestGetUserEmailFromUserInfoURL(t *testing.T) {
 	}
 }
 
+func TestGetUserEmailFromGraphURL(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		status    int
+		response  map[string]any
+		wantEmail string
+		wantErr   bool
+	}{
+		{
+			name:      "mail",
+			status:    http.StatusOK,
+			response:  map[string]any{"mail": "mail@example.com", "userPrincipalName": "upn@example.com"},
+			wantEmail: "mail@example.com",
+		},
+		{
+			name:      "user principal name fallback",
+			status:    http.StatusOK,
+			response:  map[string]any{"mail": "", "userPrincipalName": "user@example.com"},
+			wantEmail: "user@example.com",
+		},
+		{
+			name:     "non-200 response",
+			status:   http.StatusUnauthorized,
+			response: map[string]any{"mail": "mail@example.com"},
+			wantErr:  true,
+		},
+		{
+			name:     "missing email",
+			status:   http.StatusOK,
+			response: map[string]any{"id": "user-id"},
+			wantErr:  true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("method = %q, want GET", r.Method)
+				}
+				if r.Header.Get("Authorization") != "Bearer graph-token" {
+					t.Errorf("Authorization = %q, want Bearer graph-token", r.Header.Get("Authorization"))
+				}
+				w.WriteHeader(tt.status)
+				json.NewEncoder(w).Encode(tt.response)
+			}))
+			defer server.Close()
+
+			email, err := getUserEmailFromGraphURL(context.Background(), server.URL, "graph-token")
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, want error %v", err, tt.wantErr)
+			}
+			if email != tt.wantEmail {
+				t.Fatalf("email = %q, want %q", email, tt.wantEmail)
+			}
+		})
+	}
+}
+
 func TestGetUserEmailFromProviderRejectsUnknownProvider(t *testing.T) {
-	if _, err := getUserEmailFromProvider("unknown", nil /** token **/); err == nil {
+	if _, err := getUserEmailFromProvider(context.Background(), "unknown", "", "", "", nil); err == nil {
 		t.Fatal("unknown provider accepted")
 	}
 }

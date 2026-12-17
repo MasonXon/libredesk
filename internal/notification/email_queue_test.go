@@ -229,13 +229,14 @@ func TestClaimedEmailRemainsRecoverable(t *testing.T) {
 	}
 }
 
-func TestCheckerErrorReleasesEmailImmediately(t *testing.T) {
+func TestCheckerErrorRetriesWithBackoffThenDeletes(t *testing.T) {
 	db := testutil.NewDB(t, "notification_email_checker_error")
 	var userID int
 	if err := db.Get(&userID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'release@example.com', 'Agent', '') RETURNING id`); err != nil {
 		t.Fatal(err)
 	}
-	lo := logf.New(logf.Opts{})
+	var logs bytes.Buffer
+	lo := logf.New(logf.Opts{Writer: &logs})
 	queue, err := NewEmailQueue(EmailQueueOpts{
 		DB:      db,
 		Checker: emailDeliveryChecker{err: errors.New("checker unavailable")},
@@ -265,15 +266,38 @@ func TestCheckerErrorReleasesEmailImmediately(t *testing.T) {
 
 	queue.process(claimed[0])
 
-	due := queue.due()
-	if len(due) != 1 || due[0].ID != claimed[0].ID {
-		t.Fatalf("emails after checker error = %+v, want the released email immediately", due)
-	}
 	var attempts int
-	if err := db.Get(&attempts, `SELECT attempts FROM notification_email_queue WHERE id = $1`, claimed[0].ID); err != nil {
+	var sendAt time.Time
+	if err := db.QueryRow(`SELECT attempts, send_at FROM notification_email_queue WHERE id = $1`, claimed[0].ID).Scan(&attempts, &sendAt); err != nil {
 		t.Fatal(err)
 	}
-	if attempts != 0 {
-		t.Fatalf("attempts after checker error = %d, want 0", attempts)
+	if attempts != 1 {
+		t.Fatalf("attempts after checker error = %d, want 1", attempts)
+	}
+	if sendAt.Before(time.Now().Add(emailQueueRetryDelay - time.Second)) {
+		t.Fatalf("send_at after checker error = %v, want delayed by %v", sendAt, emailQueueRetryDelay)
+	}
+	if due := queue.due(); len(due) != 0 {
+		t.Fatalf("emails retried before checker backoff = %+v, want none", due)
+	}
+
+	for attempt := 2; attempt <= emailQueueMaxAttempts; attempt++ {
+		db.MustExec(`UPDATE notification_email_queue SET send_at = now() - interval '1 second' WHERE id = $1`, claimed[0].ID)
+		due := queue.due()
+		if len(due) != 1 {
+			t.Fatalf("emails due for checker attempt %d = %d, want 1", attempt, len(due))
+		}
+		queue.process(due[0])
+	}
+
+	var queued int
+	if err := db.Get(&queued, `SELECT COUNT(*) FROM notification_email_queue`); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 0 {
+		t.Fatalf("queued emails after checker retry limit = %d, want 0", queued)
+	}
+	if !strings.Contains(logs.String(), "level=error") || !strings.Contains(logs.String(), "retry limit reached") {
+		t.Fatalf("checker retry limit has no error log: %s", logs.String())
 	}
 }

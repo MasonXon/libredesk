@@ -29,7 +29,6 @@ type emailQueueQueries struct {
 	Claim   *sqlx.Stmt `query:"claim-due-notification-emails"`
 	Delete  *sqlx.Stmt `query:"delete-claimed-notification-email"`
 	Retry   *sqlx.Stmt `query:"retry-claimed-notification-email"`
-	Release *sqlx.Stmt `query:"release-claimed-notification-email"`
 }
 
 type queuedEmail struct {
@@ -116,8 +115,13 @@ func (q *EmailQueue) process(e queuedEmail) {
 		Type: e.Type, ConversationID: e.ConversationID, MessageID: e.MessageID, NotificationID: e.NotificationID,
 	}, models.NotificationChannelEmail)
 	if err != nil {
-		q.lo.Error("error checking notification email eligibility", "user_id", e.UserID, "error", err)
-		q.release(e)
+		if e.Attempts+1 >= emailQueueMaxAttempts {
+			discarded := q.delete(e)
+			q.lo.Error("notification email retry limit reached", "queue_id", e.ID, "user_id", e.UserID, "type", e.Type, "attempt", e.Attempts+1, "discarded", discarded, "error", err)
+			return
+		}
+		q.lo.Warn("notification email eligibility check failed, retrying", "queue_id", e.ID, "user_id", e.UserID, "type", e.Type, "attempt", e.Attempts+1, "error", err)
+		q.retry(e)
 		return
 	}
 	if !deliver {
@@ -173,11 +177,5 @@ func (q *EmailQueue) delete(e queuedEmail) bool {
 func (q *EmailQueue) retry(e queuedEmail) {
 	if _, err := q.q.Retry.Exec(e.ID, time.Now().Add(emailQueueRetryDelay), e.ClaimedAt); err != nil {
 		q.lo.Error("error scheduling notification email retry", "queue_id", e.ID, "user_id", e.UserID, "type", e.Type, "error", err)
-	}
-}
-
-func (q *EmailQueue) release(e queuedEmail) {
-	if _, err := q.q.Release.Exec(e.ID, e.ClaimedAt); err != nil {
-		q.lo.Error("error releasing claimed notification email", "queue_id", e.ID, "user_id", e.UserID, "type", e.Type, "error", err)
 	}
 }

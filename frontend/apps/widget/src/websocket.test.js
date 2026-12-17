@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, test, expect, beforeEach, vi } from 'vitest'
+import { describe, test, expect, afterEach, beforeEach, vi } from 'vitest'
 
 const chatStore = { addMessageToConversation: vi.fn(), currentConversation: null }
 const widgetStore = {
@@ -52,6 +52,16 @@ const newMessageFrame = (body) =>
 
 let WidgetWebSocketClient
 
+const setParentOrigin = (value) => {
+  window.history.replaceState({}, '', value ? `/?parent_origin=${encodeURIComponent(value)}` : '/')
+}
+
+const stubParent = () => {
+  const postMessage = vi.fn()
+  vi.stubGlobal('parent', { postMessage })
+  return postMessage
+}
+
 describe('Widget websocket client', () => {
   beforeEach(async () => {
     sockets.length = 0
@@ -59,6 +69,10 @@ describe('Widget websocket client', () => {
     vi.stubGlobal('WebSocket', FakeSocket)
     vi.useFakeTimers()
     WidgetWebSocketClient = (await import('./websocket.js')).WidgetWebSocketClient
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   const connected = () => {
@@ -143,5 +157,25 @@ describe('Widget websocket client', () => {
         data: { url: 'https://example.com/docs', title: 'Docs' }
       })
     ])
+  })
+
+  test('asks the parent for page info at the validated origin', () => {
+    setParentOrigin('https://example.com')
+    const post = stubParent()
+    connected()
+
+    sockets[0].emit('message', JSON.stringify({ type: 'joined' }))
+
+    expect(post).toHaveBeenCalledWith({ type: 'REQUEST_PAGE_INFO' }, 'https://example.com')
+  })
+
+  test.each([null, 'https://example.com/path'])('does not ask the parent without a valid origin: %s', (value) => {
+    setParentOrigin(value)
+    const post = stubParent()
+    connected()
+
+    sockets[0].emit('message', JSON.stringify({ type: 'joined' }))
+
+    expect(post).not.toHaveBeenCalled()
   })
 })

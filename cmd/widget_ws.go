@@ -13,6 +13,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/fasthttp/websocket"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -251,8 +252,11 @@ func handleInboxJoin(app *App, sc *safeConn, data json.RawMessage, token, client
 		return nil, nil, "", 0, fmt.Errorf("session does not belong to this inbox")
 	}
 
-	// Verify user exists and is enabled.
-	user, err := app.user.Get(session.UserID, "", []string{})
+	userTypes := []string{umodels.UserTypeContact}
+	if session.IsVisitor {
+		userTypes = []string{umodels.UserTypeVisitor}
+	}
+	user, err := app.user.Get(session.UserID, "", userTypes)
 	if err != nil || !user.Enabled {
 		return nil, nil, "", 0, fmt.Errorf("user not found or disabled")
 	}

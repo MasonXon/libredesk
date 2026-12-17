@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { getParentOrigin } from '../utils/parentOrigin.js'
 
 export const useWidgetStore = defineStore('widget', () => {
     // State
@@ -51,7 +52,8 @@ export const useWidgetStore = defineStore('widget', () => {
             collapseWidget()
         }
         // Tell the parent loader to hide the iframe.
-        window.parent.postMessage({ type: 'CLOSE_WIDGET' }, '*')
+        const parentOrigin = getParentOrigin()
+        if (parentOrigin) window.parent.postMessage({ type: 'CLOSE_WIDGET' }, parentOrigin)
     }
 
     const navigateToChat = () => {
@@ -116,14 +118,16 @@ export const useWidgetStore = defineStore('widget', () => {
     const expandWidget = () => {
         if (!isMobileFullScreen.value) {
             isExpanded.value = true
-            window.parent.postMessage({ type: 'EXPAND_WIDGET' }, '*')
+            const parentOrigin = getParentOrigin()
+            if (parentOrigin) window.parent.postMessage({ type: 'EXPAND_WIDGET' }, parentOrigin)
         }
     }
 
     const collapseWidget = () => {
         if (!isMobileFullScreen.value) {
             isExpanded.value = false
-            window.parent.postMessage({ type: 'COLLAPSE_WIDGET' }, '*')
+            const parentOrigin = getParentOrigin()
+            if (parentOrigin) window.parent.postMessage({ type: 'COLLAPSE_WIDGET' }, parentOrigin)
         }
     }
 

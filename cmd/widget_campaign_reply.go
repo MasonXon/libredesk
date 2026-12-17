@@ -25,6 +25,9 @@ func handleWidgetCampaignReply(r *fastglue.Request, req chatInitReq, inbox imode
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+	if contact.ID == 0 && delivery.ContactID != 0 {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, app.i18n.T("widget.conversationNotPermitted"), nil))
+	}
 	if delivery.Replied && delivery.ConversationUUID == "" {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.NotFoundError, app.i18n.T("globals.messages.notFound"), nil))
 	}
@@ -47,7 +50,7 @@ func handleWidgetCampaignReply(r *fastglue.Request, req chatInitReq, inbox imode
 			if err != nil {
 				return sendErrorEnvelope(r, err)
 			}
-			if contact.Type != "visitor" {
+			if !contact.Enabled || contact.Type != "visitor" {
 				return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, app.i18n.T("widget.conversationNotPermitted"), nil))
 			}
 			sessionToken, err = generateSessionToken(app, contact.ID, inbox.ID, true, "", defaultSessionTTL)

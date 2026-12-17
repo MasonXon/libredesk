@@ -35,4 +35,13 @@ describe('campaign delivery', () => {
     expect(store.invitation).toBeNull()
     expect(api.campaignEvent).not.toHaveBeenCalled()
   })
+
+  test.each([null, 'https://example.com/path'])('does not post without a valid parent origin: %s', (value) => {
+    window.history.replaceState({}, '', value ? `/?parent_origin=${encodeURIComponent(value)}` : '/')
+    const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {})
+
+    useProactiveStore().reset()
+
+    expect(post).not.toHaveBeenCalled()
+  })
 })

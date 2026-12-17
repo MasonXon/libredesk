@@ -2,6 +2,7 @@
 import { useChatStore } from './store/chat.js'
 import { useWidgetStore } from './store/widget.js'
 import { playNotificationSound } from '@shared-ui/composables/useNotificationSound.js'
+import { getParentOrigin } from './utils/parentOrigin.js'
 
 export const WS_EVENT = {
   JOIN: 'join',
@@ -100,8 +101,9 @@ export class WidgetWebSocketClient {
       const data = JSON.parse(event.data)
       const handlers = {
         [WS_EVENT.JOINED]: () => {
+          const parentOrigin = getParentOrigin()
           if (window.parent && window.parent !== window) {
-            window.parent.postMessage({ type: 'REQUEST_PAGE_INFO' }, '*')
+            if (parentOrigin) window.parent.postMessage({ type: 'REQUEST_PAGE_INFO' }, parentOrigin)
           }
         },
         [WS_EVENT.PONG]: () => {

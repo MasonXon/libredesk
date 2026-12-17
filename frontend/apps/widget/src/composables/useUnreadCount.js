@@ -1,5 +1,6 @@
 import { computed, watch } from 'vue'
 import { useChatStore } from '@widget/store/chat.js'
+import { getParentOrigin } from '@widget/utils/parentOrigin.js'
 
 export function useUnreadCount() {
   const chatStore = useChatStore()
@@ -17,11 +18,14 @@ export function useUnreadCount() {
   // Send unread count to parent widget.
   const sendUnreadCountToWidget = (count) => {
     try {
+      const parentOrigin = getParentOrigin()
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage({
-          type: 'UPDATE_UNREAD_COUNT',
-          count: count
-        }, '*')
+        if (parentOrigin) {
+          window.parent.postMessage({
+            type: 'UPDATE_UNREAD_COUNT',
+            count: count
+          }, parentOrigin)
+        }
       }
     } catch (error) {
       console.error('Failed to send unread count to widget:', error)

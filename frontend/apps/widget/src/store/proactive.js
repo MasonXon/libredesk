@@ -3,10 +3,11 @@ import { ref, watch } from 'vue'
 import api from '@widget/api/index.js'
 import { useWidgetStore } from '@widget/store/widget.js'
 import { useChatStore } from '@widget/store/chat.js'
+import { getParentOrigin } from '@widget/utils/parentOrigin.js'
 
 const postToParent = message => {
-  const target = new URLSearchParams(window.location.search).get('parent_origin')
-  if (target && target !== 'null') window.parent.postMessage(message, target)
+  const target = getParentOrigin()
+  if (target) window.parent.postMessage(message, target)
 }
 
 export const useProactiveStore = defineStore('proactive', () => {

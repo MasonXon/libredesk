@@ -4,8 +4,7 @@ import { useWidgetStore } from '@widget/store/widget.js'
 import { useChatStore } from '@widget/store/chat.js'
 import { useUserStore } from '@widget/store/user.js'
 import { getTextFromHTML } from '@shared-ui/utils/string.js'
-
-const parentOrigin = () => new URLSearchParams(window.location.search).get('parent_origin')
+import { getParentOrigin } from '@widget/utils/parentOrigin.js'
 
 export function useReplyPreviews() {
   const widget = useWidgetStore()
@@ -48,8 +47,8 @@ export function useReplyPreviews() {
               )?.thumbnail_url || ''
           }
         })
-      const target = parentOrigin()
-      if (!target || target === 'null') return
+      const target = getParentOrigin()
+      if (!target) return
       window.parent.postMessage(
         {
           type: 'REPLY_PREVIEWS',

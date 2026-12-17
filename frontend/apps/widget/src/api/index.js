@@ -1,12 +1,13 @@
 import axios from 'axios'
+import { getParentOrigin } from '../utils/parentOrigin.js'
 
 let _sessionToken = ''
 let _visitorToken = ''
 
 function postToParent(data) {
   if (!window.parent || window.parent === window) return
-  const target = new URLSearchParams(window.location.search).get('parent_origin')
-  if (!target || target === 'null') return
+  const target = getParentOrigin()
+  if (!target) return
   window.parent.postMessage(data, target)
 }
 

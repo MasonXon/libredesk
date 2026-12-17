@@ -28,6 +28,7 @@ import { useI18n } from 'vue-i18n'
 import { useProactiveStore } from '@widget/store/proactive.js'
 import { useReplyPreviews } from '@widget/composables/useReplyPreviews.js'
 import { resolveLanguage } from '@widget/utils/language.js'
+import { getParentOrigin } from '@widget/utils/parentOrigin.js'
 
 const widgetStore = useWidgetStore()
 const chatStore = useChatStore()
@@ -70,18 +71,21 @@ watch(
 
 onMounted(() => {
   setupParentMessageListeners()
-  window.parent.postMessage({ type: 'VUE_APP_READY' }, '*')
+  const parentOrigin = getParentOrigin()
+  if (parentOrigin) window.parent.postMessage({ type: 'VUE_APP_READY' }, parentOrigin)
 })
 
 const signalWidgetLoaded = async () => {
   if (widgetStore.config.help?.help_center_id) await help.load()
+  const parentOrigin = getParentOrigin()
+  if (!parentOrigin) return
   window.parent.postMessage(
     {
       type: 'WIDGET_LOADED',
       campaigns: widgetStore.config.has_campaigns,
       campaignDelay: widgetStore.config.campaign_delay_seconds || 0
     },
-    '*'
+    parentOrigin
   )
 }
 
@@ -134,9 +138,8 @@ const setLanguage = async (requested) => {
 // Listen for messages from parent window (widget.js)
 const setupParentMessageListeners = () => {
   window.addEventListener('message', async (event) => {
-    if (event.source !== window.parent || !event.data || typeof event.data !== 'object') return
-    const parentOrigin = new URLSearchParams(window.location.search).get('parent_origin')
-    if (parentOrigin && event.origin !== parentOrigin) return
+    const parentOrigin = getParentOrigin()
+    if (!parentOrigin || event.source !== window.parent || event.origin !== parentOrigin || !event.data || typeof event.data !== 'object') return
     if (event.data.campaignSessionKey) proactive.setSessionKey(event.data.campaignSessionKey)
     if (event.data.campaignBrowserKey) proactive.setBrowserKey(event.data.campaignBrowserKey)
     if (event.data.type == 'WIDGET_CLOSED') {

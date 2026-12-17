@@ -999,6 +999,38 @@ func TestPortalWidgetSessionBlocksForcedTwoFactorEnrollment(t *testing.T) {
 	})
 }
 
+func TestPortalWidgetSessionRejectsDisabledContact(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_widget_disabled_contact")
+	contactID := f.newUser(t, "contact", "disabled-widget@example.com", false, "")
+	token, err := createPortalSession(f.app, contactID, portalViaCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.request("GET", testAppBaseURL+"/portal/widget-session", "", map[string]string{portalSessionCookie: token}, "")
+	if err := handlePortalWidgetSession(r); err != nil {
+		t.Fatal(err)
+	}
+
+	requireStatus(t, r, fasthttp.StatusOK)
+	var body struct {
+		Data struct {
+			SessionToken string `json:"session_token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+		t.Fatalf("decoding widget session response: %v", err)
+	}
+	if body.Data.SessionToken != "" {
+		t.Fatalf("disabled contact received a widget token: %q", body.Data.SessionToken)
+	}
+	for _, key := range f.mr.Keys() {
+		if strings.HasPrefix(key, widgetSessionPrefix) {
+			t.Fatalf("disabled contact generated a widget session: %s", key)
+		}
+	}
+}
+
 type portalAPIMediaStore struct{}
 
 func (portalAPIMediaStore) Put(name, contentType string, content io.ReadSeeker) (string, error) {

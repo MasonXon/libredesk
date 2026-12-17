@@ -110,25 +110,7 @@
         }
 
         getCookieDomain () {
-            if (this.config.cookieDomain) return this.config.cookieDomain;
-            if (this._cookieDomain !== undefined) return this._cookieDomain;
-            var hostname = window.location.hostname;
-            if (/^(\d{1,3}\.){3}\d{1,3}$/.test(hostname) || hostname === 'localhost') {
-                this._cookieDomain = '';
-                return '';
-            }
-            var parts = hostname.split('.');
-            for (var i = parts.length - 1; i >= 0; i--) {
-                var domain = '.' + parts.slice(i).join('.');
-                document.cookie = '__ld_test__=1;domain=' + domain + ';path=/';
-                if (document.cookie.indexOf('__ld_test__') !== -1) {
-                    document.cookie = '__ld_test__=;domain=' + domain + ';path=/;max-age=0';
-                    this._cookieDomain = domain;
-                    return domain;
-                }
-            }
-            this._cookieDomain = '';
-            return '';
+            return this.config.cookieDomain || '';
         }
 
         setCookie (name, value) {

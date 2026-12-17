@@ -46,3 +46,45 @@ func TestWidgetWSClosesAfterJoinLimit(t *testing.T) {
 		t.Fatalf("expected policy violation close after join limit, got %v", err)
 	}
 }
+
+func TestWidgetWSJoinRejectsSessionUserTypeMismatch(t *testing.T) {
+	f := newPortalAPIFixture(t, "widget_ws_join_user_type")
+	var inboxID int
+	var inboxUUID string
+	if err := f.db.QueryRow(`INSERT INTO inboxes (name, channel, "from") VALUES ('Chat', 'livechat', '') RETURNING id, uuid`).Scan(&inboxID, &inboxUUID); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name             string
+		userType         string
+		sessionIsVisitor bool
+	}{
+		{name: "visitor session cannot act as a contact", userType: "contact", sessionIsVisitor: true},
+		{name: "contact session cannot act as a visitor", userType: "visitor", sessionIsVisitor: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var userID int
+			if err := f.db.Get(&userID, `INSERT INTO users (type, first_name, last_name) VALUES ($1, 'Test', '') RETURNING id`, tc.userType); err != nil {
+				t.Fatal(err)
+			}
+			token, err := generateSessionToken(f.app, userID, inboxID, tc.sessionIsVisitor, "", time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joinData, err := json.Marshal(WidgetInboxJoinRequest{InboxID: inboxUUID})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			client, liveChat, joinedInboxUUID, joinedUserID, err := handleInboxJoin(f.app, nil, joinData, token, "127.0.0.1")
+
+			if err == nil {
+				t.Fatal("mismatched session user type joined the inbox")
+			}
+			if client != nil || liveChat != nil || joinedInboxUUID != "" || joinedUserID != 0 {
+				t.Fatalf("mismatched session returned a joined client: %v %v %q %d", client, liveChat, joinedInboxUUID, joinedUserID)
+			}
+		})
+	}
+}

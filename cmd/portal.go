@@ -833,7 +833,7 @@ func handlePortalWidgetSession(r *fastglue.Request) error {
 			app.lo.Error("error loading portal widget contact", "contact_id", contactID, "error", err)
 			return r.SendEnvelope(map[string]any{"session_token": ""})
 		}
-		if force2FAEnrollmentBlocked(r, consts, contact) {
+		if !contact.Enabled || force2FAEnrollmentBlocked(r, consts, contact) {
 			return r.SendEnvelope(map[string]any{"session_token": ""})
 		}
 		return r.SendEnvelope(map[string]any{"session_token": portalWidgetSessionToken(app, token)})

@@ -67,6 +67,7 @@ var (
 
 const (
 	conversationsListMaxPageSize = 500
+	assigneeUpdateAttempts       = 3
 
 	automationNotifyEmailContent = `<p style="white-space: pre-line;">{{ .Message.Content }}</p>
 
@@ -1002,25 +1003,34 @@ func (c *Manager) StartConversationWaitingSince(conversationUUID string, at time
 
 // UpdateConversationUserAssignee sets the assignee of a conversation to a specifc user.
 func (c *Manager) UpdateConversationUserAssignee(uuid string, assigneeID int, actor umodels.User) error {
-	previousConversation, err := c.GetConversation(0, uuid, "")
-	if err != nil {
-		return err
+	for range assigneeUpdateAttempts {
+		previousConversation, err := c.GetConversation(0, uuid, "")
+		if err != nil {
+			return err
+		}
+
+		// Return early on a no-op write, else automation rules acting on the user assigned event re-trigger themselves.
+		if previousConversation.AssignedUserID.Valid && previousConversation.AssignedUserID.Int == assigneeID {
+			c.lo.Debug("no assignee update: conversation assignee unchanged", "uuid", uuid, "assignee_id", assigneeID)
+			return nil
+		}
+
+		if err := c.ValidateUserAssignee(assigneeID); err != nil {
+			return err
+		}
+
+		updated, err := c.updateAssignee(uuid, assigneeID, models.AssigneeTypeUser, previousConversation.AssignedUserID)
+		if err != nil {
+			return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		if !updated {
+			continue
+		}
+		return c.afterUserAssignedHooks(uuid, assigneeID, actor, amodels.PreviousValues(previousConversation))
 	}
 
-	// Return early on a no-op write, else automation rules acting on the user assigned event re-trigger themselves.
-	if previousConversation.AssignedUserID.Valid && previousConversation.AssignedUserID.Int == assigneeID {
-		c.lo.Debug("no assignee update: conversation assignee unchanged", "uuid", uuid, "assignee_id", assigneeID)
-		return nil
-	}
-
-	if err := c.ValidateUserAssignee(assigneeID); err != nil {
-		return err
-	}
-
-	if err := c.updateAssignee(uuid, assigneeID, models.AssigneeTypeUser); err != nil {
-		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
-	}
-	return c.afterUserAssignedHooks(uuid, assigneeID, actor, amodels.PreviousValues(previousConversation))
+	c.lo.Error("error assigning conversation user after concurrent updates", "uuid", uuid, "assignee_id", assigneeID)
+	return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 }
 
 // ValidateUserAssignee rejects classification assistants, agents who are disabled, or away and reassigning while the general setting blocks them.
@@ -1140,44 +1150,53 @@ func (c *Manager) afterUserAssignedHooks(uuid string, assigneeID int, actor umod
 
 // UpdateConversationTeamAssignee sets the assignee of a conversation to a specific team and sets the assigned user id to NULL.
 func (c *Manager) UpdateConversationTeamAssignee(uuid string, teamID int, actor umodels.User) error {
-	conversation, err := c.GetConversation(0, uuid, "")
-	if err != nil {
-		return err
-	}
-	previousAssignedTeamID := conversation.AssignedTeamID.Int
-	previousValues := amodels.PreviousValues(conversation)
-
-	if err := c.updateAssignee(uuid, teamID, models.AssigneeTypeTeam); err != nil {
-		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
-	}
-
-	// Assignment succeeded, errors after this point are non-critical and must not skip the remaining side effects.
-	if err := c.RecordAssigneeTeamChange(uuid, teamID, actor); err != nil {
-		c.lo.Error("error recording team assignee change", "uuid", uuid, "error", err)
-	}
-
-	// Team changed?
-	if previousAssignedTeamID != teamID {
-		// Remove assigned user if team has changed.
-		if err := c.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, actor); err != nil {
-			c.lo.Error("error removing conversation assignee after team change", "uuid", uuid, "error", err)
-		}
-
-		updatedConversation, err := c.GetConversation(0, uuid, "")
+	for range assigneeUpdateAttempts {
+		conversation, err := c.GetConversation(0, uuid, "")
 		if err != nil {
-			c.lo.Error("error fetching conversation after team assignment", "uuid", uuid, "error", err)
-		} else {
-			c.applyTeamSLA(updatedConversation, teamID)
-			c.automation.EvaluateConversationUpdateRules(updatedConversation, amodels.EventConversationTeamAssigned, previousValues, actor)
+			return err
 		}
+		previousAssignedTeamID := conversation.AssignedTeamID.Int
+		previousValues := amodels.PreviousValues(conversation)
+
+		updated, err := c.updateAssignee(uuid, teamID, models.AssigneeTypeTeam, conversation.AssignedTeamID)
+		if err != nil {
+			return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		if !updated {
+			continue
+		}
+
+		// Assignment succeeded, errors after this point are non-critical and must not skip the remaining side effects.
+		if err := c.RecordAssigneeTeamChange(uuid, teamID, actor); err != nil {
+			c.lo.Error("error recording team assignee change", "uuid", uuid, "error", err)
+		}
+
+		// Team changed?
+		if previousAssignedTeamID != teamID {
+			// Remove assigned user if team has changed.
+			if err := c.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, actor); err != nil {
+				c.lo.Error("error removing conversation assignee after team change", "uuid", uuid, "error", err)
+			}
+
+			updatedConversation, err := c.GetConversation(0, uuid, "")
+			if err != nil {
+				c.lo.Error("error fetching conversation after team assignment", "uuid", uuid, "error", err)
+			} else {
+				c.applyTeamSLA(updatedConversation, teamID)
+				c.automation.EvaluateConversationUpdateRules(updatedConversation, amodels.EventConversationTeamAssigned, previousValues, actor)
+			}
+		}
+
+		// Broadcast conversation update to widget clients.
+		c.BroadcastConversationToWidget(uuid, conversation.ContactID, conversation.InboxID, map[string]any{
+			"assigned_team_id": teamID,
+		})
+
+		return nil
 	}
 
-	// Broadcast conversation update to widget clients.
-	c.BroadcastConversationToWidget(uuid, conversation.ContactID, conversation.InboxID, map[string]any{
-		"assigned_team_id": teamID,
-	})
-
-	return nil
+	c.lo.Error("error assigning conversation team after concurrent updates", "uuid", uuid, "team_id", teamID)
+	return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 }
 
 // applyTeamSLA applies the team's SLA policy to the conversation if the team has one, logging failures.
@@ -1367,11 +1386,35 @@ func (c *Manager) UpdateConversationStatus(uuid string, statusID int, status, sn
 		return nil
 	}
 
-	// Update the conversation status.
-	if _, err := c.q.UpdateConversationStatus.Exec(uuid, status, snoozeUntil); err != nil {
+	activity, err := c.conversationActivityMessage(models.ActivityStatusChange, uuid, status, actor)
+	if err != nil {
+		return err
+	}
+
+	tx, err := c.db.Beginx()
+	if err != nil {
+		c.lo.Error("error beginning conversation status transaction", "error", err)
+		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Stmtx(c.q.UpdateConversationStatus).Exec(uuid, status, snoozeUntil); err != nil {
 		c.lo.Error("error updating conversation status", "error", err)
 		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
+
+	inlineUUIDs, err := c.InsertMessageTx(tx, activity)
+	if err != nil {
+		c.lo.Error("error inserting conversation status activity", "error", err)
+		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+
+	if err := tx.Commit(); err != nil {
+		c.lo.Error("error committing conversation status transaction", "error", err)
+		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+
+	c.AfterMessageInsert(activity, inlineUUIDs)
 
 	// Stamps a just-resolved resolution SLA immediately and recomputes the cached deadline.
 	if err := c.slaStore.EvaluateConversationSLA(conversationBeforeChange.ID); err != nil {
@@ -1397,11 +1440,6 @@ func (c *Manager) UpdateConversationStatus(uuid string, statusID int, status, sn
 		"actor_id":          actor.ID,
 		"conversation":      conversation,
 	})
-
-	// Record the status change as an activity.
-	if err := c.RecordStatusChange(status, uuid, actor); err != nil {
-		return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
-	}
 
 	agentData := map[string]any{"status": status}
 	if oldStatus != models.StatusResolved && status == models.StatusResolved {
@@ -1436,11 +1474,12 @@ func (c *Manager) UpdateConversationStatus(uuid string, statusID int, status, sn
 	} else if oldStatus == models.StatusSnoozed {
 		agentData["snoozed_until"] = nil
 	}
-	c.BroadcastConversationUpdate(uuid, agentData)
 
 	if conversation.ID != 0 {
 		c.automation.EvaluateConversationUpdateRules(conversation, amodels.EventConversationStatusChange, amodels.PreviousValues(conversationBeforeChange), actor)
 	}
+
+	c.BroadcastConversationUpdate(uuid, agentData)
 
 	// Broadcast conversation update to widget clients.
 	c.BroadcastConversationToWidget(uuid, conversationBeforeChange.ContactID, conversationBeforeChange.InboxID, map[string]any{
@@ -2667,24 +2706,34 @@ func (c *Manager) FilterAuthorizedListUUIDs(agentID int, uuids []string) ([]stri
 }
 
 // updateAssignee updates the team / user assignee of a conversation and broadcasts the reassignment to connected clients.
-func (c *Manager) updateAssignee(uuid string, assigneeID int, assigneeType string) error {
+func (c *Manager) updateAssignee(uuid string, assigneeID int, assigneeType string, previousAssigneeID null.Int) (bool, error) {
 	prev, prevErr := c.GetConversationListItem(uuid)
+	var (
+		result sql.Result
+		err    error
+	)
 	switch assigneeType {
 	case models.AssigneeTypeUser:
-		if _, err := c.q.UpdateConversationAssignedUser.Exec(uuid, assigneeID); err != nil {
-			c.lo.Error("error updating conversation assignee", "error", err)
-			return fmt.Errorf("updating assignee: %w", err)
-		}
+		result, err = c.q.UpdateConversationAssignedUser.Exec(uuid, assigneeID, previousAssigneeID)
 	case models.AssigneeTypeTeam:
-		if _, err := c.q.UpdateConversationAssignedTeam.Exec(uuid, assigneeID); err != nil {
-			c.lo.Error("error updating conversation assignee", "error", err)
-			return fmt.Errorf("updating assignee: %w", err)
-		}
+		result, err = c.q.UpdateConversationAssignedTeam.Exec(uuid, assigneeID, previousAssigneeID)
 	default:
-		return fmt.Errorf("invalid assignee type: %s", assigneeType)
+		return false, fmt.Errorf("invalid assignee type: %s", assigneeType)
+	}
+	if err != nil {
+		c.lo.Error("error updating conversation assignee", "error", err)
+		return false, fmt.Errorf("updating assignee: %w", err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		c.lo.Error("error counting updated conversation assignees", "error", err)
+		return false, fmt.Errorf("counting updated assignees: %w", err)
+	}
+	if updated == 0 {
+		return false, nil
 	}
 	c.broadcastReassignment(uuid, prev, prevErr)
-	return nil
+	return true, nil
 }
 
 // filterLocation returns the configured app timezone for resolving date filters. The builder normalizes invalid/empty values to UTC.

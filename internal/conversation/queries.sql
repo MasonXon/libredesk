@@ -673,7 +673,8 @@ SELECT inbox_id, contact_id FROM conversations WHERE uuid = $1;
 UPDATE conversations
 SET assigned_user_id = $2,
 updated_at = NOW()
-WHERE uuid = $1;
+WHERE uuid = $1
+    AND assigned_user_id IS NOT DISTINCT FROM $3;
 
 -- name: claim-unassigned-conversation
 -- Assigns only if the conversation is still unassigned in the team and the user is still an enabled, non-away agent of that team.
@@ -708,7 +709,8 @@ RETURNING contact_last_seen_at;
 UPDATE conversations
 SET assigned_team_id = $2,
 updated_at = NOW()
-WHERE uuid = $1;
+WHERE uuid = $1
+    AND assigned_team_id IS NOT DISTINCT FROM $3;
 
 -- name: update-conversation-subject
 UPDATE conversations

@@ -1038,18 +1038,18 @@ func (m *Manager) RecordTagRemoval(conversationUUID string, tag string, actor um
 	return m.InsertConversationActivity(models.ActivityTagRemoved, conversationUUID, tag, actor)
 }
 
-// InsertConversationActivity inserts an activity message.
-func (m *Manager) InsertConversationActivity(activityType, conversationUUID, newValue string, actor umodels.User) error {
+// conversationActivityMessage builds the activity record so callers can insert it in the same transaction as the change it describes.
+func (m *Manager) conversationActivityMessage(activityType, conversationUUID, newValue string, actor umodels.User) (*models.Message, error) {
 	content, err := m.getMessageActivityContent(activityType, newValue, actor.FullName())
 	if err != nil {
 		m.lo.Error("error could not generate activity content", "error", err)
-		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 
 	// Store the activity type structurally so callers can filter activities without parsing i18n content.
 	meta, _ := json.Marshal(map[string]string{"activity_type": activityType})
 
-	message := models.Message{
+	return &models.Message{
 		Type:             models.MessageActivity,
 		Status:           models.MessageStatusSent,
 		Content:          content,
@@ -1059,9 +1059,16 @@ func (m *Manager) InsertConversationActivity(activityType, conversationUUID, new
 		SenderID:         actor.ID,
 		SenderType:       models.SenderTypeAgent,
 		Meta:             meta,
-	}
+	}, nil
+}
 
-	if err := m.InsertMessage(&message); err != nil {
+// InsertConversationActivity inserts an activity message.
+func (m *Manager) InsertConversationActivity(activityType, conversationUUID, newValue string, actor umodels.User) error {
+	message, err := m.conversationActivityMessage(activityType, conversationUUID, newValue, actor)
+	if err != nil {
+		return err
+	}
+	if err := m.InsertMessage(message); err != nil {
 		m.lo.Error("error inserting activity message", "error", err)
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}

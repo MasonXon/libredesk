@@ -153,3 +153,8 @@ DELETE FROM notification_email_queue WHERE id = $1 AND updated_at = $2;
 UPDATE notification_email_queue
 SET send_at = $2, attempts = attempts + 1, updated_at = now()
 WHERE id = $1 AND updated_at = $3;
+
+-- name: release-claimed-notification-email
+UPDATE notification_email_queue
+SET send_at = now(), updated_at = now()
+WHERE id = $1 AND updated_at = $2;

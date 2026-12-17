@@ -18,12 +18,20 @@ type emailDeliveryProvider struct {
 	err error
 }
 
+type emailDeliveryChecker struct {
+	err error
+}
+
 func (p *emailDeliveryProvider) Send(Message) error {
 	return p.err
 }
 
 func (p *emailDeliveryProvider) Name() string {
 	return ProviderEmail
+}
+
+func (c emailDeliveryChecker) ShouldDeliver(int, models.NotificationReference, models.NotificationChannel) (bool, error) {
+	return false, c.err
 }
 
 func TestDelayedReplyEmailKeepsMessageReference(t *testing.T) {
@@ -218,5 +226,54 @@ func TestClaimedEmailRemainsRecoverable(t *testing.T) {
 	db.MustExec(`UPDATE notification_email_queue SET send_at = now() - interval '1 second'`)
 	if due := queue.due(); len(due) != 1 {
 		t.Fatalf("emails after lease expiry = %d, want 1", len(due))
+	}
+}
+
+func TestCheckerErrorReleasesEmailImmediately(t *testing.T) {
+	db := testutil.NewDB(t, "notification_email_checker_error")
+	var userID int
+	if err := db.Get(&userID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'release@example.com', 'Agent', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	lo := logf.New(logf.Opts{})
+	queue, err := NewEmailQueue(EmailQueueOpts{
+		DB:      db,
+		Checker: emailDeliveryChecker{err: errors.New("checker unavailable")},
+		Lo:      &lo,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	email := models.Email{
+		UserID:    userID,
+		Type:      models.NotificationTypeNewReply,
+		Recipient: "release@example.com",
+		Subject:   "Reply",
+		Content:   "Pending reply",
+	}
+	if !queue.SendAfter(email, -time.Second) {
+		t.Fatal("queueing email failed")
+	}
+
+	claimed := queue.due()
+	if len(claimed) != 1 {
+		t.Fatalf("claimed emails = %d, want 1", len(claimed))
+	}
+	if due := queue.due(); len(due) != 0 {
+		t.Fatalf("emails reclaimed before checker runs = %d, want 0", len(due))
+	}
+
+	queue.process(claimed[0])
+
+	due := queue.due()
+	if len(due) != 1 || due[0].ID != claimed[0].ID {
+		t.Fatalf("emails after checker error = %+v, want the released email immediately", due)
+	}
+	var attempts int
+	if err := db.Get(&attempts, `SELECT attempts FROM notification_email_queue WHERE id = $1`, claimed[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 0 {
+		t.Fatalf("attempts after checker error = %d, want 0", attempts)
 	}
 }

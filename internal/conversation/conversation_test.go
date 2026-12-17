@@ -9,6 +9,7 @@ import (
 	"time"
 
 	am "github.com/abhinavxd/libredesk/internal/authz/models"
+	"github.com/abhinavxd/libredesk/internal/automation"
 	amodels "github.com/abhinavxd/libredesk/internal/automation/models"
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/csat"
@@ -21,6 +22,7 @@ import (
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	"github.com/abhinavxd/libredesk/internal/ws"
 	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
+	"github.com/jmoiron/sqlx"
 	"github.com/jmoiron/sqlx/types"
 	"github.com/zerodha/logf"
 )
@@ -36,12 +38,27 @@ type assigneeSettingsStore struct {
 	blockAwayReassigning string
 }
 
+type assigneeInboxStore struct{ inboxStore }
+
+type assigneeTeamStore struct {
+	teamStore
+	team tmodels.Team
+}
+
 func (w *unassignWebhook) TriggerEvent(event wmodels.WebhookEvent, _ any) {
 	w.events = append(w.events, event)
 }
 
 func (s assigneeSettingsStore) Get(string) (types.JSONText, error) {
 	return types.JSONText(s.blockAwayReassigning), nil
+}
+
+func (assigneeInboxStore) Get(int) (inbox.Inbox, error) {
+	return nil, inbox.ErrInboxNotFound
+}
+
+func (s assigneeTeamStore) Get(int) (tmodels.Team, error) {
+	return s.team, nil
 }
 
 func TestCSATSubmissionBroadcastsSavedFeedback(t *testing.T) {
@@ -900,5 +917,238 @@ func TestAutoassignmentQuerySkipsManualTeams(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("assignment candidates = %v, want %v", got, want)
+	}
+}
+
+func TestUpdateConversationStatusRollsBackOnActivityFailure(t *testing.T) {
+	db := testutil.NewDB(t, "status_update_rollback")
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	lang := testutil.NewI18n(t)
+	m := &Manager{db: db, lo: &lo, i18n: lang, mediaStore: nilMetaMediaStore{}}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	var contact, inboxID int
+	if err := db.Get(&contact, `INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Inbox', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var uuid string
+	if err := db.Get(&uuid, `INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = 'Open')) RETURNING uuid`, contact, inboxID); err != nil {
+		t.Fatal(err)
+	}
+	var missingActor int
+	if err := db.Get(&missingActor, `SELECT nextval(pg_get_serial_sequence('users', 'id'))`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.UpdateConversationStatus(uuid, 0, models.StatusClosed, "", umodels.User{ID: missingActor, FirstName: "Agent"}); err == nil {
+		t.Fatal("status update succeeded despite activity insert failure")
+	}
+
+	var status string
+	if err := db.Get(&status, `SELECT cs.name FROM conversations c JOIN conversation_statuses cs ON cs.id = c.status_id WHERE c.uuid = $1`, uuid); err != nil {
+		t.Fatal(err)
+	}
+	if status != models.StatusOpen {
+		t.Fatalf("status after rollback = %q, want %q", status, models.StatusOpen)
+	}
+	var messages int
+	if err := db.Get(&messages, `SELECT COUNT(*) FROM conversation_messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.uuid = $1`, uuid); err != nil {
+		t.Fatal(err)
+	}
+	if messages != 0 {
+		t.Fatalf("messages after rollback = %d, want 0", messages)
+	}
+}
+
+func TestUpdateConversationAssigneeRetriesAfterConcurrentChange(t *testing.T) {
+	db := testutil.NewDB(t, "assignee_cas_retry")
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	lang := testutil.NewI18n(t)
+	engine, err := automation.New(automation.Opts{DB: db, Lo: &lo, I18n: lang})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contact, inboxID int
+	if err := db.Get(&contact, `INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Inbox', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var agents [3]int
+	for i := range agents {
+		if err := db.Get(&agents[i], `INSERT INTO users (type, first_name, last_name, enabled, availability_status)
+			VALUES ('agent', $1, '', true, 'online') RETURNING id`, fmt.Sprintf("Agent %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var teams [2]int
+	for i := range teams {
+		if err := db.Get(&teams[i], `INSERT INTO teams (name, conversation_assignment_type) VALUES ($1, 'Manual') RETURNING id`, fmt.Sprintf("Team %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &Manager{
+		db:           db,
+		lo:           &lo,
+		i18n:         lang,
+		mediaStore:   nilMetaMediaStore{},
+		webhookStore: nilMetaWebhookStore{},
+		wsHub:        ws.NewHub(&lo, nil /** userStore **/),
+		inboxStore:   assigneeInboxStore{},
+		userStore:    replyUserStore{agent: umodels.User{ID: agents[1], Enabled: true, AvailabilityStatus: umodels.Online}},
+		teamStore:    assigneeTeamStore{team: tmodels.Team{ID: teams[1], Name: "Team 1"}},
+		automation:   engine,
+	}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	newConversation := func(assignedUser, assignedTeam int) string {
+		var uuid string
+		if err := db.Get(&uuid, `INSERT INTO conversations (contact_id, inbox_id, status_id, assigned_user_id, assigned_team_id)
+			VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = 'Open'), NULLIF($3, 0), NULLIF($4, 0)) RETURNING uuid`,
+			contact, inboxID, assignedUser, assignedTeam); err != nil {
+			t.Fatal(err)
+		}
+		return uuid
+	}
+	assignment := func(uuid string) (userID, teamID int) {
+		t.Helper()
+		var got struct {
+			UserID int `db:"assigned_user_id"`
+			TeamID int `db:"assigned_team_id"`
+		}
+		if err := db.Get(&got, `SELECT COALESCE(assigned_user_id, 0) AS assigned_user_id, COALESCE(assigned_team_id, 0) AS assigned_team_id
+			FROM conversations WHERE uuid = $1`, uuid); err != nil {
+			t.Fatal(err)
+		}
+		return got.UserID, got.TeamID
+	}
+	activityCount := func(uuid, activityType string) int {
+		t.Helper()
+		var count int
+		if err := db.Get(&count, `SELECT COUNT(*) FROM conversation_messages m
+			JOIN conversations c ON c.id = m.conversation_id
+			WHERE c.uuid = $1 AND m.meta->>'activity_type' = $2`, uuid, activityType); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+
+	t.Run("user assignment retries after concurrent change", func(t *testing.T) {
+		uuid := newConversation(agents[0], 0)
+		err := runAssignmentWhileRowLocked(t, db, uuid,
+			func() error { return m.UpdateConversationUserAssignee(uuid, agents[1], umodels.User{ID: agents[1]}) },
+			func(tx *sqlx.Tx) error {
+				_, err := tx.Exec(`UPDATE conversations SET assigned_user_id = $2 WHERE uuid = $1`, uuid, agents[2])
+				return err
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := assignment(uuid); got != agents[1] {
+			t.Fatalf("assignee = %d, want %d", got, agents[1])
+		}
+		if count := activityCount(uuid, models.ActivitySelfAssign); count != 1 {
+			t.Fatalf("assignment activities = %d, want 1", count)
+		}
+	})
+
+	t.Run("user assignment skips hooks when concurrent update assigned target", func(t *testing.T) {
+		uuid := newConversation(agents[0], 0)
+		err := runAssignmentWhileRowLocked(t, db, uuid,
+			func() error { return m.UpdateConversationUserAssignee(uuid, agents[1], umodels.User{ID: agents[1]}) },
+			func(tx *sqlx.Tx) error {
+				_, err := tx.Exec(`UPDATE conversations SET assigned_user_id = $2 WHERE uuid = $1`, uuid, agents[1])
+				return err
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := assignment(uuid); got != agents[1] {
+			t.Fatalf("assignee = %d, want %d", got, agents[1])
+		}
+		if count := activityCount(uuid, models.ActivitySelfAssign); count != 0 {
+			t.Fatalf("assignment activities = %d, want 0", count)
+		}
+	})
+
+	t.Run("team assignment keeps assignee from retried snapshot", func(t *testing.T) {
+		uuid := newConversation(agents[0], teams[0])
+		err := runAssignmentWhileRowLocked(t, db, uuid,
+			func() error { return m.UpdateConversationTeamAssignee(uuid, teams[1], umodels.User{ID: agents[2]}) },
+			func(tx *sqlx.Tx) error {
+				_, err := tx.Exec(`UPDATE conversations SET assigned_team_id = $2 WHERE uuid = $1`, uuid, teams[1])
+				return err
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotUser, gotTeam := assignment(uuid)
+		if gotTeam != teams[1] || gotUser != agents[0] {
+			t.Fatalf("assignment after team retry = user %d team %d, want user %d team %d", gotUser, gotTeam, agents[0], teams[1])
+		}
+		if count := activityCount(uuid, models.ActivityAssignedTeamChange); count != 1 {
+			t.Fatalf("team assignment activities = %d, want 1", count)
+		}
+	})
+}
+
+func runAssignmentWhileRowLocked(t *testing.T, db *sqlx.DB, uuid string, assign func() error, competing func(*sqlx.Tx) error) error {
+	t.Helper()
+	tx, err := db.Beginx()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var lockedID int
+	if err := tx.Get(&lockedID, `SELECT id FROM conversations WHERE uuid = $1 FOR UPDATE`, uuid); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err := tx.Get(&pid, `SELECT pg_backend_pid()`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- assign()
+	}()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var blocked bool
+		if err := db.Get(&blocked, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, pid); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("assignment finished before reaching row lock: %v", err)
+		case <-timer.C:
+			t.Fatal("assignment did not reach row lock")
+		case <-tick.C:
+		}
+	}
+	if err := competing(tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		t.Fatal("assignment did not finish after row lock released")
+		return nil
 	}
 }

@@ -33,6 +33,13 @@ export function setTwoFactorRedirectHandler(handler) {
   twoFactorRedirectHandler = handler
 }
 
+let unauthorizedHandler = null
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = handler
+}
+
+const isLoginRequest = (url = '') => /(?:^|\/)login(?:\/|$)/.test(url.split('?')[0])
+
 http.interceptors.request.use((request) => {
   const token = getCSRFToken()
   if (token) {
@@ -62,6 +69,12 @@ let handlingTwoFactorSetup = false
 http.interceptors.response.use(
   (response) => response,
   async (error) => {
+    if (error.response?.status === 401) {
+      if (!error.config?.skipAuthRedirect && !isLoginRequest(error.config?.url)) {
+        unauthorizedHandler?.()
+      }
+    }
+
     const isSetupRequired =
       error.response?.status === 403 &&
       error.response?.data?.data?.code === 'two_factor_setup_required'

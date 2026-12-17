@@ -53,3 +53,51 @@ describe('portal two-factor deadline', () => {
     expect(resetTickets).toHaveBeenCalled()
   })
 })
+
+describe('portal session fetch', () => {
+  it('keeps the existing session when the request fails with a network error', async () => {
+    const store = usePortalStore()
+    store.authenticated = true
+    store.user = { type: 'agent', email: 'agent@example.com' }
+    store.redirectTo = '/inboxes/assigned'
+    getPortalSession.mockRejectedValue(new Error('network error'))
+
+    await expect(store.fetchSession(true)).resolves.toBe(true)
+
+    expect(store.authenticated).toBe(true)
+    expect(store.user).toEqual({ type: 'agent', email: 'agent@example.com' })
+    expect(store.redirectTo).toBe('/inboxes/assigned')
+    expect(store.loaded).toBe(false)
+  })
+
+  it('keeps the existing session when the request fails with a server error', async () => {
+    const store = usePortalStore()
+    store.authenticated = true
+    store.user = { type: 'contact', email: 'contact@example.com' }
+    store.redirectTo = '/portal'
+    getPortalSession.mockRejectedValue({ response: { status: 503 } })
+
+    await expect(store.fetchSession(true)).resolves.toBe(true)
+
+    expect(store.authenticated).toBe(true)
+    expect(store.user).toEqual({ type: 'contact', email: 'contact@example.com' })
+    expect(store.redirectTo).toBe('/portal')
+    expect(store.loaded).toBe(false)
+  })
+
+  it.each([401, 403])('clears the session when the request fails with %i', async (status) => {
+    const store = usePortalStore()
+    store.authenticated = true
+    store.user = { type: 'contact', email: 'contact@example.com' }
+    store.redirectTo = '/portal'
+    store.loaded = true
+    getPortalSession.mockRejectedValue({ response: { status } })
+
+    await expect(store.fetchSession(true)).resolves.toBe(false)
+
+    expect(store.authenticated).toBe(false)
+    expect(store.user).toBeNull()
+    expect(store.redirectTo).toBe('')
+    expect(store.loaded).toBe(true)
+  })
+})

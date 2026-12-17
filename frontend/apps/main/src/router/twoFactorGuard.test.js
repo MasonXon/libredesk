@@ -90,7 +90,7 @@ describe('twoFactorSetupRedirect with the real portal store', () => {
     ).toBeNull()
   })
 
-  it('clears a stale setup target when the portal session request fails', async () => {
+  it('clears a stale setup target when the portal session is unauthorized', async () => {
     const getPortalSession = vi.spyOn(api, 'getPortalSession')
     const store = usePortalStore()
 
@@ -106,7 +106,7 @@ describe('twoFactorSetupRedirect with the real portal store', () => {
     await store.fetchSession(true)
     expect(store.redirectTo).toBe('/account/profile?setup2fa=1')
 
-    getPortalSession.mockRejectedValueOnce(new Error('404'))
+    getPortalSession.mockRejectedValueOnce({ response: { status: 401 } })
     await expect(store.fetchSession(true)).resolves.toBe(false)
 
     expect(store.redirectTo).toBe('')

@@ -6,7 +6,7 @@ import { portalRedirect } from '@main/router/portalGuard'
 import { adminNavItems, reportsNavItems } from '@main/constants/navigation'
 import { permissions } from '@main/constants/permissions'
 import { getI18n } from '@main/i18n'
-import { abortRouteScope, setTwoFactorRedirectHandler } from '@main/api'
+import { abortRouteScope, setTwoFactorRedirectHandler, setUnauthorizedHandler } from '@main/api'
 import { resolveBrandName } from '@shared-ui/utils/brand'
 
 // Every admin/report page is listed in the navigation with the permission it
@@ -48,6 +48,12 @@ export const twoFactorSetupRedirect = (to, session) => {
   const query = new URLSearchParams({ setup2fa: '1' })
   if (next) query.set('next', next)
   return `${target}?${query.toString()}`
+}
+
+export const unauthorizedRedirect = (route) => {
+  if (route.path === '/' || route.path === '/portal/login') return null
+  const loginPath = route.path.startsWith('/portal') ? '/portal/login' : '/'
+  return `${loginPath}?next=${encodeURIComponent(route.fullPath)}`
 }
 
 const routes = [
@@ -937,6 +943,10 @@ const router = createRouter({
 })
 
 setTwoFactorRedirectHandler((target) => router.push(target))
+setUnauthorizedHandler(() => {
+  const target = unauthorizedRedirect(router.currentRoute.value)
+  if (target) window.location.replace(target)
+})
 
 const preloadErrors = new WeakSet()
 const reloadKey = 'libredesk:preload-reload'

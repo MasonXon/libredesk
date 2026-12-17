@@ -28,12 +28,15 @@ export const usePortalStore = defineStore('portal', {
         this.user = session.user || null
         this.redirectTo = session.redirect_to || ''
         this.twoFactorDeadline = Number(session.two_factor_deadline) || 0
-      } catch {
-        this.authenticated = false
-        this.user = null
-        this.redirectTo = ''
-      } finally {
         this.loaded = true
+      } catch (error) {
+        const status = error.response?.status
+        if (status === 401 || status === 403) {
+          this.authenticated = false
+          this.user = null
+          this.redirectTo = ''
+          this.loaded = true
+        }
       }
       return this.authenticated
     },

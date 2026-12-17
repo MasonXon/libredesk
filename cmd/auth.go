@@ -213,6 +213,18 @@ func handleOIDCCallback(r *fastglue.Request) error {
 		app.lo.Warn("oidc login rejected for non-agent user", "provider_id", providerID, "user_id", user.ID)
 		return redirectLoginError(r, oidcErrNoAccount, nextStr)
 	}
+	if user.TOTPEnabled {
+		token, err := createTOTPChallenge(app, user.ID, user.Type, nextStr)
+		if err != nil {
+			app.lo.Error("error creating oidc two-factor challenge", "user_id", user.ID, "error", err)
+			return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+		}
+		args := map[string]any{"two_factor_challenge": token}
+		if nextStr != "" {
+			args["next"] = nextStr
+		}
+		return r.RedirectURI("/", fasthttp.StatusFound, args, "")
+	}
 
 	if err := app.auth.SaveSession(amodels.User{
 		ID:        user.ID,

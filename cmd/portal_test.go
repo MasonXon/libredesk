@@ -512,6 +512,38 @@ func TestPortalOIDCVerifiedLogin(t *testing.T) {
 	}
 }
 
+func TestPortalOIDCRequiresTOTP(t *testing.T) {
+	f := newPortalOIDCFixture(t, "portal_oidc_totp")
+	var contactID int
+	if err := f.db.Get(&contactID, `
+		INSERT INTO users (type, first_name, last_name, email, enabled, totp_secret, totp_enabled)
+		VALUES ('contact', 'Customer', '', 'customer@example.com', true, $1, true)
+		RETURNING id
+	`, testTOTPSecret); err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.callback(t, "verified", "/portal/tickets")
+	location, err := url.Parse(string(r.RequestCtx.Response.Header.Peek("Location")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if location.Path != "/portal/login" {
+		t.Fatalf("redirect = %q", location)
+	}
+	token := location.Query().Get("two_factor_challenge")
+	if token == "" {
+		t.Fatalf("redirect = %q, want a two-factor challenge", location)
+	}
+	if len(r.RequestCtx.Response.Header.PeekCookie("libredesk_session")) != 0 {
+		t.Fatal("session cookie issued before the second factor")
+	}
+	challenge, err := readTOTPChallenge(f.app, token)
+	if err != nil || challenge.UserID != contactID || challenge.Type != umodels.UserTypeContact || challenge.Return != "/portal/tickets" {
+		t.Fatalf("challenge = %+v, %v", challenge, err)
+	}
+}
+
 func TestPortalOIDCRespectsForcedTwoFactorWindow(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_forced_2fa")
 	f.db.MustExec(`INSERT INTO users (type, first_name, last_name, email, enabled) VALUES ('contact', 'Customer', '', 'customer@example.com', true)`)

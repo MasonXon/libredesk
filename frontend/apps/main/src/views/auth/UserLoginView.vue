@@ -327,6 +327,7 @@ const {
   sendCodeAction,
   verifyCodeAction,
   verifyTwoFactorAction,
+  resumeTwoFactorFromQuery,
   cancelTwoFactor
 } = useUnifiedLogin({
   api,
@@ -370,6 +371,7 @@ onMounted(async () => {
     loginForm.value.email = demoCredentials.email
     loginForm.value.password = demoCredentials.password
   }
+  resumeTwoFactorFromQuery()
   fetchOIDCProviders()
   showOIDCError()
 })

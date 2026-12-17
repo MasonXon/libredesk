@@ -1038,6 +1038,14 @@ func startPortalSession(r *fastglue.Request, email, via, returnTo string) error 
 		app.lo.Error("error resolving portal contact", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
+	if u.TOTPEnabled {
+		token, err := createTOTPChallenge(app, u.ID, u.Type, returnTo)
+		if err != nil {
+			app.lo.Error("error creating portal two-factor challenge", "user_id", u.ID, "error", err)
+			return renderPortalError(r, fasthttp.StatusInternalServerError)
+		}
+		return r.RedirectURI("/portal/login", fasthttp.StatusSeeOther, map[string]any{"two_factor_challenge": token}, "")
+	}
 
 	dropLegacyPortalSession(r)
 	if err := app.auth.SaveSession(portalSessionUser(u), r); err != nil {

@@ -80,6 +80,19 @@ export function useUnifiedLogin ({
     twoFactorCode.value = ''
   }
 
+  const resumeTwoFactorFromQuery = () => {
+    const challenge = router.currentRoute.value.query.two_factor_challenge
+    if (typeof challenge !== 'string' || challenge === '') return
+    const isPortalLogin = router.currentRoute.value.path.startsWith('/portal')
+    startTwoFactor(
+      { challenge, user_type: isPortalLogin ? 'contact' : 'agent' },
+      isPortalLogin ? 'code' : 'password'
+    )
+    const query = { ...router.currentRoute.value.query }
+    delete query.two_factor_challenge
+    router.replace({ query })
+  }
+
   const startEnrollmentSetup = async (payload) => {
     const next = payload?.redirect_to || routeReturn()
     await portalStore.fetchSession(true).catch(() => {})
@@ -248,6 +261,7 @@ export function useUnifiedLogin ({
     sendCodeAction,
     verifyCodeAction,
     verifyTwoFactorAction,
+    resumeTwoFactorFromQuery,
     cancelTwoFactor
   }
 }

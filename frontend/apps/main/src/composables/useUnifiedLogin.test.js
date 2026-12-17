@@ -14,7 +14,8 @@ const i18n = {
 function makeLogin ({ query = {}, path = '/login', api = {} } = {}) {
   const router = {
     currentRoute: { value: { path, query } },
-    push: vi.fn()
+    push: vi.fn(),
+    replace: vi.fn()
   }
   const portalStore = {
     fetchSession: vi.fn().mockResolvedValue(true),
@@ -189,6 +190,66 @@ describe('useUnifiedLogin', () => {
     await login.verifyTwoFactorAction()
 
     expect(api.verifyPortalLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-2', code: '654321' })
+    expect(router.push).toHaveBeenCalledWith('/portal/tickets')
+  })
+
+  it('resumes an OIDC agent challenge from the query and keeps next', async () => {
+    const api = {
+      verifyLogin2FA: vi.fn().mockResolvedValue({
+        data: { data: { id: 1, type: 'agent', email: 'agent@example.com' } }
+      }),
+      verifyPortalLogin2FA: vi.fn()
+    }
+    const { login, router, userStore } = makeLogin({
+      api,
+      query: { two_factor_challenge: 'chal-oidc', next: '/inboxes/all' }
+    })
+
+    login.resumeTwoFactorFromQuery()
+
+    expect(login.twoFactor.value).toEqual({
+      challenge: 'chal-oidc',
+      mode: 'password',
+      userType: 'agent'
+    })
+    expect(router.replace).toHaveBeenCalledWith({ query: { next: '/inboxes/all' } })
+
+    login.twoFactorCode.value = '123456'
+    await login.verifyTwoFactorAction()
+
+    expect(api.verifyLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-oidc', code: '123456' })
+    expect(api.verifyPortalLogin2FA).not.toHaveBeenCalled()
+    expect(userStore.setCurrentUser).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
+    expect(router.push).toHaveBeenCalledWith('/inboxes/all')
+  })
+
+  it('resumes a portal challenge from the query', async () => {
+    const api = {
+      verifyPortalLogin2FA: vi.fn().mockResolvedValue({
+        data: { data: { user: { id: 9, type: 'contact' }, redirect_to: '/portal/tickets' } }
+      }),
+      verifyLogin2FA: vi.fn()
+    }
+    const { login, router } = makeLogin({
+      api,
+      path: '/portal/login',
+      query: { two_factor_challenge: 'chal-portal' }
+    })
+
+    login.resumeTwoFactorFromQuery()
+
+    expect(login.twoFactor.value).toEqual({
+      challenge: 'chal-portal',
+      mode: 'code',
+      userType: 'contact'
+    })
+    expect(router.replace).toHaveBeenCalledWith({ query: {} })
+
+    login.twoFactorCode.value = '654321'
+    await login.verifyTwoFactorAction()
+
+    expect(api.verifyPortalLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-portal', code: '654321' })
+    expect(api.verifyLogin2FA).not.toHaveBeenCalled()
     expect(router.push).toHaveBeenCalledWith('/portal/tickets')
   })
 

@@ -213,6 +213,75 @@ func TestAgentOIDCExistingAgentSignsIn(t *testing.T) {
 	}
 }
 
+func TestAgentOIDCRequiresTOTP(t *testing.T) {
+	f := newPortalOIDCFixture(t, "agent_oidc_totp")
+	var agentID int
+	if err := f.db.Get(&agentID, `
+		INSERT INTO users (type, email, first_name, enabled, totp_secret, totp_enabled)
+		VALUES ('agent', 'agent@example.com', 'Agent', true, $1, true)
+		RETURNING id
+	`, testTOTPSecret); err != nil {
+		t.Fatal(err)
+	}
+	activities, err := activitylog.New(activitylog.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.activityLog = activities
+
+	state := "agent-oidc-totp-state"
+	setup := request("https://app.example.com/")
+	setup.RequestCtx.Init2(nil, nil, false)
+	setup.Context = f.app
+	if err := setSessionValues(f.app, setup, map[string]any{
+		oidcStateSessKey:    state,
+		oidcNonceSessKey:    "test-nonce",
+		oidcVerifierSessKey: "test-verifier",
+		oidcNextSessKey:     "/inboxes/all",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sessionToken := responseCookie(t, setup, "libredesk_session")
+
+	r := request("https://app.example.com/api/v1/oidc/1/finish?code=agent&state=" + state)
+	r.RequestCtx.Init2(nil, nil, false)
+	r.Context = f.app
+	r.RequestCtx.SetUserValue("id", "1")
+	r.RequestCtx.Request.Header.SetCookie("libredesk_session", sessionToken)
+	if err := handleOIDCCallback(r); err != nil {
+		t.Fatal(err)
+	}
+
+	location, err := url.Parse(string(r.RequestCtx.Response.Header.Peek("Location")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if location.Path != "/" || location.Query().Get("next") != "/inboxes/all" {
+		t.Fatalf("redirect = %q", location)
+	}
+	token := location.Query().Get("two_factor_challenge")
+	if token == "" {
+		t.Fatalf("redirect = %q, want a two-factor challenge", location)
+	}
+	if len(r.RequestCtx.Response.Header.PeekCookie("libredesk_session")) != 0 {
+		t.Fatal("session cookie issued before the second factor")
+	}
+	challenge, err := readTOTPChallenge(f.app, token)
+	if err != nil || challenge.UserID != agentID || challenge.Type != umodels.UserTypeAgent || challenge.Return != "/inboxes/all" {
+		t.Fatalf("challenge = %+v, %v", challenge, err)
+	}
+	var lastLogin, activityCount int
+	if err := f.db.Get(&lastLogin, `SELECT COUNT(*) FROM users WHERE id = $1 AND last_login_at IS NOT NULL`, agentID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Get(&activityCount, `SELECT COUNT(*) FROM activity_logs`); err != nil {
+		t.Fatal(err)
+	}
+	if lastLogin != 0 || activityCount != 0 {
+		t.Fatalf("login recorded before the second factor: last_login=%d activity=%d", lastLogin, activityCount)
+	}
+}
+
 func TestAgentOIDCUnknownSSORequiresVerificationWhenConfigured(t *testing.T) {
 	f := newPortalOIDCFixture(t, "agent_oidc_verify")
 	insertSSOAccessAdmin(t, f)

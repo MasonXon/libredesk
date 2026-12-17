@@ -276,6 +276,25 @@ SELECT id, external_user_id FROM users
 WHERE email = $1 AND type = 'contact' AND deleted_at IS NULL
 ORDER BY (external_user_id IS NOT NULL) DESC, id ASC LIMIT 1;
 
+-- name: get-login-users-by-email
+SELECT
+    id,
+    email,
+    type,
+    enabled,
+    totp_enabled,
+    first_name,
+    COALESCE(last_name, '') AS last_name,
+    avatar_url
+FROM users
+WHERE email = $1
+    AND type IN ('agent', 'contact')
+    AND deleted_at IS NULL
+ORDER BY
+    CASE WHEN type = 'agent' THEN 0 ELSE 1 END,
+    (external_user_id IS NOT NULL) DESC,
+    id ASC;
+
 -- name: get-contact-by-email-without-ext-id
 SELECT id FROM users
 WHERE email = $1 AND type = 'contact' AND deleted_at IS NULL AND external_user_id IS NULL

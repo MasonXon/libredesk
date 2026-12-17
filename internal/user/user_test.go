@@ -94,6 +94,68 @@ func TestAgentListIncludesTeams(t *testing.T) {
 	}
 }
 
+func TestGetLoginUsersByEmail(t *testing.T) {
+	u, db := newTestManager(t)
+	const shared = "shared@example.com"
+	var agentID, contactID int
+	if err := db.Get(&agentID, `INSERT INTO users (type, email, first_name, totp_enabled)
+		VALUES ('agent', $1, 'Agent', true) RETURNING id`, shared); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&contactID, `INSERT INTO users (type, email, first_name, totp_enabled)
+		VALUES ('contact', $1, 'Contact', true) RETURNING id`, shared); err != nil {
+		t.Fatal(err)
+	}
+
+	users, err := u.GetLoginUsersByEmail(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 2 || users[0].ID != agentID || users[0].Type != models.UserTypeAgent ||
+		users[1].ID != contactID || users[1].Type != models.UserTypeContact {
+		t.Fatalf("login users = %+v, want agent %d then contact %d", users, agentID, contactID)
+	}
+	if !users[0].Enabled || !users[0].TOTPEnabled || !users[1].TOTPEnabled {
+		t.Fatalf("login users missing enabled/TOTP state: %+v", users)
+	}
+
+	const disabled = "disabled@example.com"
+	if _, err := db.Exec(`INSERT INTO users (type, email, first_name, enabled, totp_enabled)
+		VALUES ('contact', $1, 'Disabled', false, true)`, disabled); err != nil {
+		t.Fatal(err)
+	}
+	if users, err := u.GetLoginUsersByEmail(disabled); err != nil || len(users) != 1 || users[0].Enabled {
+		t.Fatalf("disabled login users = %+v, %v", users, err)
+	}
+
+	const deleted = "deleted@example.com"
+	if _, err := db.Exec(`INSERT INTO users (type, email, first_name, deleted_at, totp_enabled)
+		VALUES ('contact', $1, 'Deleted', now(), true)`, deleted); err != nil {
+		t.Fatal(err)
+	}
+	if users, err := u.GetLoginUsersByEmail(deleted); err != nil || len(users) != 0 {
+		t.Fatalf("deleted login users = %+v, %v", users, err)
+	}
+
+	const duplicateContact = "duplicate-contact@example.com"
+	var firstContactID, externalContactID int
+	if err := db.Get(&firstContactID, `INSERT INTO users (type, email, first_name)
+		VALUES ('contact', $1, 'First') RETURNING id`, duplicateContact); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&externalContactID, `INSERT INTO users (type, email, first_name, external_user_id)
+		VALUES ('contact', $1, 'External', 'ext-1') RETURNING id`, duplicateContact); err != nil {
+		t.Fatal(err)
+	}
+	users, err = u.GetLoginUsersByEmail(duplicateContact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 2 || users[0].ID != externalContactID || users[1].ID != firstContactID {
+		t.Fatalf("duplicate contact priority = %+v, want external %d then %d", users, externalContactID, firstContactID)
+	}
+}
+
 func TestUserListCountMatchesFilteredPages(t *testing.T) {
 	u, db := newTestManager(t)
 	for n := 1; n <= 5; n++ {

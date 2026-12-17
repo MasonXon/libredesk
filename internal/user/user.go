@@ -122,6 +122,7 @@ type queries struct {
 	InsertContact                    *sqlx.Stmt `query:"insert-contact"`
 	GetContactByEmail                *sqlx.Stmt `query:"get-contact-by-email"`
 	GetContactByEmailWithoutExtID    *sqlx.Stmt `query:"get-contact-by-email-without-ext-id"`
+	GetLoginUsersByEmail             *sqlx.Stmt `query:"get-login-users-by-email"`
 	IsEmailBlocked                   *sqlx.Stmt `query:"is-email-blocked"`
 	SetExternalUserID                *sqlx.Stmt `query:"set-external-user-id"`
 	SetContactPhoneIfMissing         *sqlx.Stmt `query:"set-contact-phone-if-missing"`
@@ -273,6 +274,16 @@ func (u *Manager) GetContactByEmail(email string) (models.User, error) {
 		return user, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return user, nil
+}
+
+// GetLoginUsersByEmail returns non-deleted agents and contacts sharing an email.
+func (u *Manager) GetLoginUsersByEmail(email string) ([]models.User, error) {
+	var users []models.User
+	if err := u.q.GetLoginUsersByEmail.Select(&users, email); err != nil {
+		u.lo.Error("error fetching login users by email", "email", email, "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return users, nil
 }
 
 // GetContactByEmailWithoutExtID retrieves a contact by email that has no external_user_id set.

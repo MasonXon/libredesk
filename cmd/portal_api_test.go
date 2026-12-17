@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	authpkg "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/conversation"
@@ -77,7 +78,11 @@ func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{auth: auth, user: users, conversation: conversations, setting: settings, inbox: inboxes, redis: rd, i18n: lcl, lo: &lo, fs: fs, wsHub: ws.NewHub(&lo, nil)}
+	activities, err := activitylog.New(activitylog.Opts{DB: db, Lo: &lo, I18n: lcl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{auth: auth, user: users, activityLog: activities, conversation: conversations, setting: settings, inbox: inboxes, redis: rd, i18n: lcl, lo: &lo, fs: fs, wsHub: ws.NewHub(&lo, nil)}
 	app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL})
 
 	original := ko
@@ -145,6 +150,7 @@ func responseCookie(t *testing.T, r *fastglue.Request, key string) string {
 func TestPortalAPILoginVerifyCreatesSharedSession(t *testing.T) {
 	f := newPortalAPIFixture(t, "portal_api_verify")
 	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
+	f.enableTOTP(t, contactID)
 	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+"jane@example.com", `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -156,68 +162,92 @@ func TestPortalAPILoginVerifyCreatesSharedSession(t *testing.T) {
 	}
 	requireStatus(t, r, fasthttp.StatusOK)
 
+	var challengeBody struct {
+		Data struct {
+			TwoFactorRequired bool   `json:"two_factor_required"`
+			Challenge         string `json:"challenge"`
+			UserType          string `json:"user_type"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &challengeBody); err != nil {
+		t.Fatal(err)
+	}
+	if !challengeBody.Data.TwoFactorRequired || challengeBody.Data.Challenge == "" || challengeBody.Data.UserType != "contact" {
+		t.Fatalf("login did not start a contact TOTP challenge: %s", r.RequestCtx.Response.Body())
+	}
+	if len(r.RequestCtx.Response.Header.PeekCookie("libredesk_session")) > 0 {
+		t.Fatal("session cookie issued before the second factor")
+	}
+
+	verify := f.request("POST", testAppBaseURL+"/api/v1/portal/login/2fa",
+		`{"challenge":"`+challengeBody.Data.Challenge+`","code":"`+currentTOTPCode(t)+`"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLogin2FA)(verify); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, verify, fasthttp.StatusOK)
+
 	var body struct {
 		Data struct {
 			User       portalJSONUser `json:"user"`
 			RedirectTo string         `json:"redirect_to"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+	if err := json.Unmarshal(verify.RequestCtx.Response.Body(), &body); err != nil {
 		t.Fatal(err)
 	}
 	if body.Data.User.ID != contactID || body.Data.User.Type != "contact" || body.Data.RedirectTo != "/portal" {
 		t.Fatalf("unexpected response: %+v", body.Data)
 	}
 
-	sessionCookie := responseCookie(t, r, "libredesk_session")
+	sessionCookie := responseCookie(t, verify, "libredesk_session")
 	user, err := f.app.auth.ValidateSession(f.request("GET", testAppBaseURL+"/", "", map[string]string{"libredesk_session": sessionCookie}, ""))
 	if err != nil || user.ID != contactID || user.Type != "contact" {
 		t.Fatalf("shared session user=%+v err=%v", user, err)
 	}
 }
 
-func TestPortalAPILoginVerifyRestrictsForcedEnrollment(t *testing.T) {
-	f := newPortalAPIFixture(t, "portal_api_forced_2fa")
-	contactID := f.newUser(t, "contact", "forced-portal@example.com", true, "")
-	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+"forced-portal@example.com", `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
+func TestPortalAPILoginVerifyRejectsContactWithoutTOTP(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_no_totp")
+	f.newUser(t, "contact", "no-totp@example.com", true, "")
+	if portalShouldSendLoginCode(f.app, "no-totp@example.com") {
+		t.Fatal("contact without TOTP would receive a login code")
+	}
+	send := f.request("POST", testAppBaseURL+"/api/v1/portal/login/code", `{"email":"no-totp@example.com"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginCode)(send); err != nil {
 		t.Fatal(err)
 	}
-	f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL, Force2FAAll: true})
+	requireStatus(t, send, fasthttp.StatusOK)
+	if !jsonHasField(t, send, "sent", true) {
+		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
+	}
+	if f.mr.Exists(portalOTPPrefix + "no-totp@example.com") {
+		t.Fatal("contact without TOTP received an OTP")
+	}
 
-	r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify",
-		`{"email":"forced-portal@example.com","code":"123456"}`, nil, "csrf")
-	if err := portalAPIHandler(handlePortalLoginVerify)(r); err != nil {
+	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+"no-totp@example.com", `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(t, r, fasthttp.StatusOK)
-
-	var body struct {
-		Data struct {
-			SetupRequired bool `json:"two_factor_setup_required"`
-			User          any  `json:"user"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+	verify := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify",
+		`{"email":"no-totp@example.com","code":"123456"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginVerify)(verify); err != nil {
 		t.Fatal(err)
 	}
-	if !body.Data.SetupRequired || body.Data.User != nil {
-		t.Fatalf("unexpected restricted portal login response: %s", r.RequestCtx.Response.Body())
+	requireStatus(t, verify, fasthttp.StatusForbidden)
+	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+		t.Fatalf("unexpected verify response: %s", verify.RequestCtx.Response.Body())
 	}
-	cookies := map[string]string{"libredesk_session": responseCookie(t, r, "libredesk_session")}
-	check := f.request("GET", testAppBaseURL+"/api/v1/portal/session", "", cookies, "")
-	pending, err := f.app.auth.GetSessionValue(check, session2FAEnrollmentPending)
-	if err != nil || !sessionBoolValue(pending) {
-		t.Fatalf("pending portal session value = %v, %v", pending, err)
-	}
-	user, err := f.app.auth.ValidateSession(check)
-	if err != nil || user.ID != contactID || user.Type != "contact" {
-		t.Fatalf("restricted session user = %+v, %v", user, err)
+	if len(verify.RequestCtx.Response.Header.PeekCookie("libredesk_session")) > 0 {
+		t.Fatal("contact without TOTP received a session cookie")
 	}
 }
 
-func TestPortalAPILoginVerifyRejectsAgentEmail(t *testing.T) {
+func TestPortalAPILoginVerifyAgentCreatesAgentChallenge(t *testing.T) {
 	f := newPortalAPIFixture(t, "portal_api_agent")
-	f.newUser(t, "agent", "agent@example.com", true, "")
+	agentID := f.newUser(t, "agent", "agent@example.com", true, "")
+	f.enableTOTP(t, agentID)
+	if !portalShouldSendLoginCode(f.app, "agent@example.com") {
+		t.Fatal("agent with TOTP should receive a login code")
+	}
 	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+"agent@example.com", `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -226,9 +256,48 @@ func TestPortalAPILoginVerifyRejectsAgentEmail(t *testing.T) {
 	if err := portalAPIHandler(handlePortalLoginVerify)(r); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(t, r, fasthttp.StatusForbidden)
-	if len(r.RequestCtx.Response.Header.Peek("Set-Cookie")) > 0 {
-		t.Fatalf("agent email received a session cookie: %s", r.RequestCtx.Response.Header.Peek("Set-Cookie"))
+	requireStatus(t, r, fasthttp.StatusOK)
+	if len(r.RequestCtx.Response.Header.PeekCookie("libredesk_session")) > 0 {
+		t.Fatal("agent received a session cookie before the TOTP step")
+	}
+
+	var challengeBody struct {
+		Data struct {
+			TwoFactorRequired bool   `json:"two_factor_required"`
+			Challenge         string `json:"challenge"`
+			UserType          string `json:"user_type"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &challengeBody); err != nil {
+		t.Fatal(err)
+	}
+	if !challengeBody.Data.TwoFactorRequired || challengeBody.Data.Challenge == "" || challengeBody.Data.UserType != "agent" {
+		t.Fatalf("agent email code did not start an agent TOTP challenge: %s", r.RequestCtx.Response.Body())
+	}
+
+	verify := f.request("POST", testAppBaseURL+"/api/v1/auth/login/2fa",
+		`{"challenge":"`+challengeBody.Data.Challenge+`","code":"`+currentTOTPCode(t)+`"}`, nil, "")
+	if err := sessionLogin(handleLogin2FA)(verify); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, verify, fasthttp.StatusOK)
+
+	var loginBody struct {
+		Data struct {
+			ID   int    `json:"id"`
+			Type string `json:"type"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(verify.RequestCtx.Response.Body(), &loginBody); err != nil {
+		t.Fatal(err)
+	}
+	if loginBody.Data.ID != agentID || loginBody.Data.Type != "agent" {
+		t.Fatalf("unexpected agent login response: %s", verify.RequestCtx.Response.Body())
+	}
+	sessionCookie := responseCookie(t, verify, "libredesk_session")
+	sessionUser, err := f.app.auth.ValidateSession(f.request("GET", testAppBaseURL+"/", "", map[string]string{"libredesk_session": sessionCookie}, ""))
+	if err != nil || sessionUser.ID != agentID || sessionUser.Type != "agent" {
+		t.Fatalf("agent session user=%+v err=%v", sessionUser, err)
 	}
 }
 
@@ -244,6 +313,9 @@ func TestPortalAPILoginVerifyRejectsDisabledContact(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, r, fasthttp.StatusForbidden)
+	if !bytes.Contains(r.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+		t.Fatalf("unexpected verify response: %s", r.RequestCtx.Response.Body())
+	}
 }
 
 func TestPortalAPISelfRegistrationDisabledSkipsUnknownContact(t *testing.T) {
@@ -274,7 +346,7 @@ func TestPortalAPISelfRegistrationDisabledSkipsUnknownContact(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, verify, fasthttp.StatusForbidden)
-	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.accountDisabled"))) {
+	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
 		t.Fatalf("unexpected verify response: %s", verify.RequestCtx.Response.Body())
 	}
 	if len(verify.RequestCtx.Response.Header.Peek("Set-Cookie")) > 0 {
@@ -289,10 +361,22 @@ func TestPortalAPISelfRegistrationDisabledSkipsUnknownContact(t *testing.T) {
 	}
 }
 
-func TestPortalAPISelfRegistrationEnabledCreatesContact(t *testing.T) {
+func TestPortalAPISelfRegistrationEnabledDoesNotCreateEmailCodeContact(t *testing.T) {
 	f := newPortalAPIFixture(t, "portal_api_self_registration_on")
 	const email = "new@example.com"
 	f.app.consts.Store(&constants{PortalEnabled: true, PortalSelfRegistrationEnabled: true, AppBaseURL: testAppBaseURL})
+
+	if portalShouldSendLoginCode(f.app, email) {
+		t.Fatal("unknown contact would receive a login code while self-registration is on")
+	}
+	send := f.request("POST", testAppBaseURL+"/api/v1/portal/login/code", `{"email":"new@example.com"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLoginCode)(send); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, send, fasthttp.StatusOK)
+	if f.mr.Exists(portalOTPPrefix + email) {
+		t.Fatal("unknown contact received an OTP")
+	}
 
 	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+email, `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
 		t.Fatal(err)
@@ -301,15 +385,20 @@ func TestPortalAPISelfRegistrationEnabledCreatesContact(t *testing.T) {
 	if err := portalAPIHandler(handlePortalLoginVerify)(verify); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(t, verify, fasthttp.StatusOK)
-	responseCookie(t, verify, "libredesk_session")
+	requireStatus(t, verify, fasthttp.StatusForbidden)
+	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+		t.Fatalf("unexpected verify response: %s", verify.RequestCtx.Response.Body())
+	}
+	if len(verify.RequestCtx.Response.Header.PeekCookie("libredesk_session")) > 0 {
+		t.Fatal("unknown contact received a session cookie")
+	}
 
 	var contacts int
 	if err := f.db.Get(&contacts, `SELECT COUNT(*) FROM users WHERE email = $1`, email); err != nil {
 		t.Fatal(err)
 	}
-	if contacts != 1 {
-		t.Fatalf("self-registration on created %d contacts, want 1", contacts)
+	if contacts != 0 {
+		t.Fatalf("email code login created %d contacts, want 0", contacts)
 	}
 }
 

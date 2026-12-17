@@ -155,7 +155,7 @@ describe('useUnifiedLogin', () => {
 
     await login.loginWithPassword({ email: 'agent@example.com', password: 'secret' })
 
-    expect(login.twoFactor.value).toEqual({ challenge: 'chal-1', mode: 'password' })
+    expect(login.twoFactor.value).toEqual({ challenge: 'chal-1', mode: 'password', userType: 'contact' })
     expect(userStore.setCurrentUser).not.toHaveBeenCalled()
 
     login.twoFactorCode.value = '123456'
@@ -170,7 +170,7 @@ describe('useUnifiedLogin', () => {
     const api = {
       sendPortalCode: vi.fn().mockResolvedValue({}),
       verifyPortalCode: vi.fn().mockResolvedValue({
-        data: { data: { two_factor_required: true, challenge: 'chal-2' } }
+        data: { data: { two_factor_required: true, challenge: 'chal-2', user_type: 'contact' } }
       }),
       verifyPortalLogin2FA: vi.fn().mockResolvedValue({
         data: { data: { user: { id: 9, type: 'contact' }, redirect_to: '/portal/tickets' } }
@@ -182,7 +182,7 @@ describe('useUnifiedLogin', () => {
     login.otpForm.value.code = '123456'
 
     await login.verifyCodeAction()
-    expect(login.twoFactor.value).toEqual({ challenge: 'chal-2', mode: 'code' })
+    expect(login.twoFactor.value).toEqual({ challenge: 'chal-2', mode: 'code', userType: 'contact' })
     expect(router.push).not.toHaveBeenCalled()
 
     login.twoFactorCode.value = '654321'
@@ -190,6 +190,36 @@ describe('useUnifiedLogin', () => {
 
     expect(api.verifyPortalLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-2', code: '654321' })
     expect(router.push).toHaveBeenCalledWith('/portal/tickets')
+  })
+
+  it('completes an agent emailed-code login through the agent 2FA API', async () => {
+    const api = {
+      sendPortalCode: vi.fn().mockResolvedValue({}),
+      verifyPortalCode: vi.fn().mockResolvedValue({
+        data: { data: { two_factor_required: true, challenge: 'chal-agent', user_type: 'agent' } }
+      }),
+      verifyPortalLogin2FA: vi.fn(),
+      verifyLogin2FA: vi.fn().mockResolvedValue({
+        data: { data: { id: 1, type: 'agent', email: 'agent@example.com' } }
+      })
+    }
+    const { login, router, userStore } = makeLogin({ api })
+    login.switchMode('code')
+    login.otpForm.value.email = 'agent@example.com'
+    login.otpForm.value.code = '123456'
+
+    await login.verifyCodeAction()
+    expect(login.twoFactor.value).toEqual({ challenge: 'chal-agent', mode: 'code', userType: 'agent' })
+    expect(api.verifyPortalLogin2FA).not.toHaveBeenCalled()
+    expect(router.push).not.toHaveBeenCalled()
+
+    login.twoFactorCode.value = '654321'
+    await login.verifyTwoFactorAction()
+
+    expect(api.verifyLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-agent', code: '654321' })
+    expect(api.verifyPortalLogin2FA).not.toHaveBeenCalled()
+    expect(userStore.setCurrentUser).toHaveBeenCalledWith(expect.objectContaining({ id: 1, type: 'agent' }))
+    expect(router.push).toHaveBeenCalledWith({ name: 'inboxes' })
   })
 
   it('routes a forced agent to the profile setup page without completing login', async () => {

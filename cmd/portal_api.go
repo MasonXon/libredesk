@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
@@ -234,7 +233,8 @@ func handlePortalLoginCode(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]any{"sent": true})
 }
 
-// handlePortalLoginVerify exchanges a customer sign-in code for the shared session.
+// handlePortalLoginVerify verifies an emailed login code and creates a TOTP challenge
+// for an agent or contact; it does not issue a session directly.
 func handlePortalLoginVerify(r *fastglue.Request) error {
 	var (
 		app = r.Context.(*App)
@@ -263,31 +263,29 @@ func handlePortalLoginVerify(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, lcl.T("portal.invalidCode"), nil, envelope.InputError)
 	}
 
-	contact, err := portalContactForLogin(app, email, lcl)
-	if errors.Is(err, errPortalAgentEmail) {
-		err = envelope.NewError(envelope.PermissionError, lcl.T("portal.agentEmail"), nil)
-	}
+	user, err := portalEmailCodeUser(app, email)
 	if err != nil {
+		if errors.Is(err, errPortalEmailCodeNotEligible) {
+			return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, lcl.T("portal.emailCodeRequiresTwoFactor"), nil))
+		}
+		app.lo.Error("error resolving email code login account", "email", email, "error", err)
 		return sendErrorEnvelope(r, err)
 	}
 
-	if contact.TOTPEnabled {
-		token, err := createTOTPChallenge(app, contact.ID, contact.Type, portalReturnPath(r, req.Return))
-		if err != nil {
-			app.lo.Error("error creating portal two-factor challenge", "contact_id", contact.ID, "error", err)
-			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
-		}
-		return r.SendEnvelope(map[string]any{"two_factor_required": true, "challenge": token})
+	returnPath := ""
+	if user.Type == umodels.UserTypeContact {
+		returnPath = portalReturnPath(r, req.Return)
 	}
-	consts := app.consts.Load().(*constants)
-	if force2FARequired(consts, contact) {
-		deadline := enrollmentDeadline(consts)
-		if deadline > time.Now().Unix() {
-			return completePortalGraceLogin(app, r, contact, req.Return, deadline)
-		}
-		return completeRestrictedPortalLogin(app, r, contact, req.Return)
+	token, err := createTOTPChallenge(app, user.ID, user.Type, returnPath)
+	if err != nil {
+		app.lo.Error("error creating email code two-factor challenge", "user_id", user.ID, "user_type", user.Type, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
-	return completePortalLogin(app, r, contact, req.Return)
+	return r.SendEnvelope(map[string]any{
+		"two_factor_required": true,
+		"challenge":           token,
+		"user_type":           user.Type,
+	})
 }
 
 // completePortalLogin issues the shared session after every factor has passed.

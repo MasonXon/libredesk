@@ -2160,6 +2160,7 @@
   "portal.attachmentTypeNotAllowed": "An attached file type isn't allowed. Your message was not sent. Remove the file and try again.",
   "portal.codeSentTo": "If {email} is reachable, a 6-digit code is on its way. It expires in 10 minutes.",
   "portal.createTicket": "Create ticket",
+  "portal.emailCodeRequiresTwoFactor": "Email code sign-in is only available for accounts with two-factor authentication enabled.",
   "portal.emptyMessage": "The message is empty. Nothing was sent. Write a message and try again.",
   "portal.emptySubject": "The subject is empty. The ticket was not created. Add a subject and try again.",
   "portal.invalidCode": "The code is incorrect or has expired. You're not signed in. Request a new code and try again.",

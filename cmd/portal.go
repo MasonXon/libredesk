@@ -1685,18 +1685,56 @@ func portalAuthorName(lcl *i18n.I18n, msg cmodels.Message) string {
 	return name
 }
 
-// portalShouldSendLoginCode keeps unknown addresses from receiving codes while self-registration is off.
+// portalShouldSendLoginCode only sends login codes to an enabled account with TOTP enabled.
 func portalShouldSendLoginCode(app *App, email string) bool {
-	if app.consts.Load().(*constants).PortalSelfRegistrationEnabled {
-		return true
-	}
-	if _, err := app.user.GetContactByEmail(email); err != nil {
-		if !userNotFound(err) {
-			app.lo.Error("error checking portal contact before sending login code", "email", email, "error", err)
+	if _, err := portalEmailCodeUser(app, email); err != nil {
+		if !errors.Is(err, errPortalEmailCodeNotEligible) {
+			app.lo.Error("error checking portal account before sending login code", "email", email, "error", err)
 		}
 		return false
 	}
 	return true
+}
+
+var errPortalEmailCodeNotEligible = errors.New("portal email code login not eligible")
+
+// portalEmailCodeUser resolves the single enabled agent or contact that may use an
+// emailed login code. Missing, disabled, non-TOTP, and ambiguous accounts are all rejected.
+func portalEmailCodeUser(app *App, email string) (umodels.User, error) {
+	users, err := app.user.GetLoginUsersByEmail(email)
+	if err != nil {
+		return umodels.User{}, err
+	}
+	var agent, contact *umodels.User
+	for i := range users {
+		switch users[i].Type {
+		case umodels.UserTypeAgent:
+			if agent != nil {
+				return umodels.User{}, errPortalEmailCodeNotEligible
+			}
+			agent = &users[i]
+		case umodels.UserTypeContact:
+			if contact == nil {
+				contact = &users[i]
+			}
+		}
+	}
+	if agent != nil && contact != nil {
+		return umodels.User{}, errPortalEmailCodeNotEligible
+	}
+	if agent != nil {
+		if !agent.Enabled || !agent.TOTPEnabled {
+			return umodels.User{}, errPortalEmailCodeNotEligible
+		}
+		return *agent, nil
+	}
+	if contact != nil {
+		if !contact.Enabled || !contact.TOTPEnabled {
+			return umodels.User{}, errPortalEmailCodeNotEligible
+		}
+		return *contact, nil
+	}
+	return umodels.User{}, errPortalEmailCodeNotEligible
 }
 
 var errPortalAgentEmail = errors.New("portal login rejected for agent email")

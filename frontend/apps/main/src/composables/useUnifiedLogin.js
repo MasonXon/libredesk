@@ -72,7 +72,11 @@ export function useUnifiedLogin ({
   }
 
   const startTwoFactor = (payload, mode) => {
-    twoFactor.value = { challenge: payload.challenge, mode }
+    twoFactor.value = {
+      challenge: payload.challenge,
+      mode,
+      userType: payload.user_type || payload.user?.type || 'contact'
+    }
     twoFactorCode.value = ''
   }
 
@@ -112,10 +116,11 @@ export function useUnifiedLogin ({
     isLoading.value = true
     try {
       const data = { challenge: twoFactor.value.challenge, code: twoFactorCode.value }
+      const useAgent2FA = twoFactor.value.mode !== 'code' || twoFactor.value.userType === 'agent'
       const response =
-        twoFactor.value.mode === 'code'
-          ? await api.verifyPortalLogin2FA(data)
-          : await api.verifyLogin2FA(data)
+        useAgent2FA
+          ? await api.verifyLogin2FA(data)
+          : await api.verifyPortalLogin2FA(data)
       // Keep the code form up while the session is loaded and the route changes.
       // Clearing it first flashed the password form back on screen and invited a second submit.
       await finishLogin(response?.data?.data)

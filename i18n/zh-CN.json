@@ -2358,6 +2358,7 @@
   "portal.codeSentTo": "如果 {email} 可接收邮件，6 位验证码已发送，10 分钟内有效。",
   "portal.createTicket": "创建工单",
   "portal.emailCodeRequiresTwoFactor": "邮箱验证码登录仅对已开启两步验证的账号开放。",
+  "portal.emailCodeTwoFactorHint": "邮箱验证码登录仅对已开启两步验证的账号开放。",
   "portal.emptyMessage": "消息为空，未发送任何内容。请填写消息后重试。",
   "portal.emptySubject": "主题为空，工单未创建。请填写主题后重试。",
   "portal.invalidCode": "验证码错误或已过期，您尚未登录。请重新获取验证码后再试。",

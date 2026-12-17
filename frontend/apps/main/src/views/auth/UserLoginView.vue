@@ -156,6 +156,7 @@
               v-model.trim="otpForm.email"
               :disabled="codeStep === 'code'"
             />
+            <p v-if="codeStep === 'email'" class="text-sm text-muted-foreground">{{ t('portal.emailCodeTwoFactorHint') }}</p>
           </div>
 
           <div v-if="codeStep === 'code'" class="space-y-2">

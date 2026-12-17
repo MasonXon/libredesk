@@ -224,7 +224,7 @@ SELECT availability_status FROM users WHERE id = $1;
 -- name: set-reset-password-token
 UPDATE users
 SET reset_password_token = $2, reset_password_token_expiry = now() + interval '1 day'
-WHERE id = $1 AND type = 'agent';
+WHERE id = $1 AND type IN ('agent', 'contact');
 
 -- name: set-password
 UPDATE users

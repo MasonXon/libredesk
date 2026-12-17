@@ -507,7 +507,7 @@ func handleResetPassword(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.Ts("globals.messages.empty", "name", "`email`"), nil, envelope.InputError)
 	}
 
-	agent, err := app.user.GetAgent(0, resetReq.Email)
+	agent, err := app.user.Get(0, resetReq.Email, []string{models.UserTypeAgent, models.UserTypeContact})
 	if err != nil {
 		// Send 200 even if user not found, to prevent email enumeration.
 		return r.SendEnvelope(true)

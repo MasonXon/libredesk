@@ -622,6 +622,26 @@ func TestContactCompanyRoundTrip(t *testing.T) {
 	}
 }
 
+func TestContactPasswordResetToken(t *testing.T) {
+	mgr, db := newTestManager(t)
+	var id int
+	if err := db.Get(&id, `INSERT INTO users (type, email, first_name, last_name) VALUES ('contact', 'reset-contact@example.com', 'Contact', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	token, err := mgr.SetResetPasswordToken(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resetID, err := mgr.ResetPassword(token, "Test-Password-456!")
+	if err != nil || resetID != id {
+		t.Fatalf("reset id = %d, err = %v", resetID, err)
+	}
+	user, err := mgr.VerifyPassword("reset-contact@example.com", []byte("Test-Password-456!"))
+	if err != nil || user.ID != id {
+		t.Fatalf("VerifyPassword: user=%d, err=%v", user.ID, err)
+	}
+}
+
 func TestCreateContactInitialPassword(t *testing.T) {
 	mgr, db := newTestManager(t)
 

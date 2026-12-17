@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -70,7 +71,7 @@ func handleWhatsAppWebhookVerify(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, "inbox not found", nil, envelope.NotFoundError)
 	}
 
-	if cfg.WebhookVerifyToken == "" || token != cfg.WebhookVerifyToken {
+	if cfg.WebhookVerifyToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(cfg.WebhookVerifyToken)) != 1 {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "verify token mismatch", nil, envelope.PermissionError)
 	}
 

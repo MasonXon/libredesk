@@ -1465,3 +1465,44 @@ func TestPortalWidgetCredentialLookupFailureKeepsRevocationIndex(t *testing.T) {
 		t.Fatal("logout left the regenerated credential usable")
 	}
 }
+
+func TestLegacyPortalSendCodeRejectsUnknownEmail(t *testing.T) {
+	f := newPortalOIDCFixture(t, "portal_legacy_send_code_unknown")
+	funcMap := getTmplFuncs(f.app.consts.Load().(*constants), f.app.i18n, f.app.fs)
+	webTpls, err := parseWebTemplates(funcMap, f.app.fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.tmpl, err = tmpl.New(f.app.lo, f.db, webTpls, nil, funcMap, f.app.i18n)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const email = "unknown@example.com"
+
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Init2(nil, nil, false)
+	ctx.Request.Header.SetMethod("POST")
+	ctx.Request.SetRequestURI("https://app.example.com/portal/login/code")
+	ctx.PostArgs().Set("email", email)
+	r := &fastglue.Request{RequestCtx: ctx, Context: f.app}
+
+	if err := handlePortalSendCode(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctx.Response.StatusCode(); got != fasthttp.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", got, fasthttp.StatusOK, ctx.Response.Body())
+	}
+	if !bytes.Contains(ctx.Response.Body(), []byte(html.EscapeString(f.app.i18n.T("portal.emailCodeUnavailable")))) {
+		t.Fatalf("unexpected send response: %s", ctx.Response.Body())
+	}
+	if f.mr.Exists(portalOTPPrefix + email) {
+		t.Fatal("unknown contact received an OTP")
+	}
+	if f.mr.Exists(portalOTPResendPrefix + email) {
+		t.Fatal("resend reservation was not released")
+	}
+	if sends, err := f.mr.Get(portalOTPSendsPrefix + email); err == nil && sends != "0" {
+		t.Fatalf("send counter = %s, want 0", sends)
+	}
+}

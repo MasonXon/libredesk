@@ -24,6 +24,7 @@ import (
 	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 	"github.com/abhinavxd/libredesk/internal/setting"
 	slamodels "github.com/abhinavxd/libredesk/internal/sla/models"
+	"github.com/abhinavxd/libredesk/internal/ssrf"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/abhinavxd/libredesk/internal/webhook"
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
@@ -135,6 +136,7 @@ type Manager struct {
 	enabled       atomic.Bool
 	encryptionKey string
 	i18n          *i18n.I18n
+	dialControl   ssrf.Control
 
 	// connMu guards the per-instance GitLab reachability state that rate-limits
 	// the "unreachable" log line.
@@ -288,6 +290,7 @@ type Opts struct {
 	QueueSize     int
 	EncryptionKey string
 	I18n          *i18n.I18n
+	DialControl   ssrf.Control
 }
 
 // New creates and returns a new instance of the Manager.
@@ -317,6 +320,7 @@ func New(opts Opts) (*Manager, error) {
 		seen:          map[string]time.Time{},
 		encryptionKey: opts.EncryptionKey,
 		i18n:          opts.I18n,
+		dialControl:   opts.DialControl,
 	}
 
 	if opts.Webhook != nil {

@@ -677,13 +677,13 @@ func handlePortalSendCode(r *fastglue.Request) error {
 			return loginPage("portal.tooManyCodeRequests")
 		}
 		_, lookupErr := portalEmailCodeUser(app, email)
-		if errors.Is(lookupErr, errPortalEmailCodeNotEligible) {
+		if errors.Is(lookupErr, errPortalEmailCodeNotEligible) || errors.Is(lookupErr, errPortalEmailCodeNotFound) {
 			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
-				app.lo.Error("error releasing ineligible portal code reservation", "error", cleanupErr)
+				app.lo.Error("error releasing unavailable portal code reservation", "error", cleanupErr)
 			}
-			return loginPage("portal.emailCodeRequiresTwoFactor")
+			return loginPage("portal.emailCodeUnavailable")
 		}
-		if lookupErr != nil && !errors.Is(lookupErr, errPortalEmailCodeNotFound) {
+		if lookupErr != nil {
 			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
 				app.lo.Error("error releasing failed portal code lookup", "error", cleanupErr)
 			}
@@ -701,7 +701,7 @@ func handlePortalSendCode(r *fastglue.Request) error {
 		}
 	}
 
-	// The response never reveals whether the address is known.
+	// Eligible addresses continue to the verification step.
 	return renderPortalPage(r, "portal-verify", lcl.T("globals.messages.enterCode"), map[string]interface{}{
 		"Email":  email,
 		"Return": returnTo,
@@ -815,7 +815,7 @@ func handlePortalWidgetSession(r *fastglue.Request) error {
 				app.lo.Error("error loading portal widget contact", "contact_id", sessUser.ID, "error", err)
 				return r.SendEnvelope(map[string]any{"session_token": ""})
 			}
-			if force2FAEnrollmentBlocked(r, consts, contact) {
+			if !contact.Enabled || force2FAEnrollmentBlocked(r, consts, contact) {
 				return r.SendEnvelope(map[string]any{"session_token": ""})
 			}
 			return r.SendEnvelope(map[string]any{

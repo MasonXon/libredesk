@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/macro/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/jmoiron/sqlx"
@@ -160,6 +161,68 @@ func TestSearchCompact(t *testing.T) {
 	for _, m := range noTeams {
 		if m.ID == myTeam.ID {
 			t.Error("team macro returned for an agent with no teams")
+		}
+	}
+}
+
+func TestVisibleMacros(t *testing.T) {
+	mgr, db := newTestManager(t)
+
+	var agentID, otherID, teamID, otherTeamID int
+	if err := db.Get(&agentID, `INSERT INTO users (type, email, first_name) VALUES ('agent', 'a@example.com', 'A') RETURNING id`); err != nil {
+		t.Fatalf("inserting agent: %v", err)
+	}
+	if err := db.Get(&otherID, `INSERT INTO users (type, email, first_name) VALUES ('agent', 'b@example.com', 'B') RETURNING id`); err != nil {
+		t.Fatalf("inserting agent: %v", err)
+	}
+	if err := db.Get(&teamID, `INSERT INTO teams (name, timezone, conversation_assignment_type) VALUES ('mine', 'UTC', 'Manual') RETURNING id`); err != nil {
+		t.Fatalf("inserting team: %v", err)
+	}
+	if err := db.Get(&otherTeamID, `INSERT INTO teams (name, timezone, conversation_assignment_type) VALUES ('theirs', 'UTC', 'Manual') RETURNING id`); err != nil {
+		t.Fatalf("inserting team: %v", err)
+	}
+
+	everyone := mustCreate(t, mgr, "everyone", "<p>x</p>", "all", nil, nil, []string{"replying"})
+	mine := mustCreate(t, mgr, "mine only", "<p>x</p>", "user", &agentID, nil, []string{"replying"})
+	theirs := mustCreate(t, mgr, "theirs only", "<p>x</p>", "user", &otherID, nil, []string{"replying"})
+	myTeam := mustCreate(t, mgr, "my team", "<p>x</p>", "team", nil, &teamID, []string{"replying"})
+	otherTeam := mustCreate(t, mgr, "other team", "<p>x</p>", "team", nil, &otherTeamID, []string{"replying"})
+
+	visible, err := mgr.GetAllVisible(agentID, []int{teamID})
+	if err != nil {
+		t.Fatalf("GetAllVisible: %v", err)
+	}
+	want := map[int]bool{everyone.ID: true, mine.ID: true, myTeam.ID: true}
+	if len(visible) != len(want) {
+		t.Fatalf("GetAllVisible returned %d macros, want %d", len(visible), len(want))
+	}
+	for _, m := range visible {
+		if !want[m.ID] {
+			t.Errorf("macro %q leaked past visibility scoping", m.Name)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		id   int
+		ok   bool
+	}{
+		{name: "all", id: everyone.ID, ok: true},
+		{name: "owner", id: mine.ID, ok: true},
+		{name: "team", id: myTeam.ID, ok: true},
+		{name: "other user", id: theirs.ID},
+		{name: "other team", id: otherTeam.ID},
+	} {
+		macro, err := mgr.GetVisible(tc.id, agentID, []int{teamID})
+		if tc.ok {
+			if err != nil || macro.ID != tc.id {
+				t.Fatalf("GetVisible(%s) = %+v, %v", tc.name, macro, err)
+			}
+			continue
+		}
+		envErr, ok := err.(envelope.Error)
+		if !ok || envErr.ErrorType != envelope.NotFoundError {
+			t.Fatalf("GetVisible(%s) error = %#v, want NotFoundError", tc.name, err)
 		}
 	}
 }

@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/abhinavxd/libredesk/internal/ssrf"
 )
 
 const (
@@ -171,8 +173,9 @@ func (c *jsonClient) doMultipart(ctx context.Context, path, field, filename, con
 }
 
 // newHTTPClient builds a client for the GitLab API.
-func newHTTPClient() *http.Client {
-	return &http.Client{Timeout: httpTimeout}
+func newHTTPClient(control ssrf.Control) *http.Client {
+	transport := ssrf.NewTransport(control, 3*time.Second)
+	return &http.Client{Timeout: httpTimeout, Transport: transport}
 }
 
 // truncate cuts a string to at most n bytes, preserving valid boundaries.
@@ -186,19 +189,19 @@ func truncate(s string, n int) string {
 // newGitHubHTTPClient builds a client that trusts a configured CA bundle, or
 // skips verification when explicitly allowed for TLS-intercepting proxies.
 func newGitHubHTTPClient(cfg Config) (*http.Client, error) {
-	return newTrackerHTTPClient(cfg.GitHubCACert, cfg.GitHubTLSInsecure, "github")
+	return newTrackerHTTPClient(cfg.GitHubCACert, cfg.GitHubTLSInsecure, "github", cfg.dialControl)
 }
 
 // newScionHTTPClient is the Scion counterpart of newGitHubHTTPClient.
 func newScionHTTPClient(cfg Config) (*http.Client, error) {
-	return newTrackerHTTPClient(cfg.ScionCACert, cfg.ScionTLSInsecure, "scion")
+	return newTrackerHTTPClient(cfg.ScionCACert, cfg.ScionTLSInsecure, "scion", cfg.dialControl)
 }
 
 // newTrackerHTTPClient builds a client that trusts a configured CA bundle, or
 // skips verification when explicitly allowed for TLS-intercepting proxies.
-func newTrackerHTTPClient(caCert string, insecure bool, provider string) (*http.Client, error) {
+func newTrackerHTTPClient(caCert string, insecure bool, provider string, control ssrf.Control) (*http.Client, error) {
 	if caCert == "" && !insecure {
-		return newHTTPClient(), nil
+		return newHTTPClient(control), nil
 	}
 
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
@@ -213,7 +216,7 @@ func newTrackerHTTPClient(caCert string, insecure bool, provider string) (*http.
 		tlsConfig.InsecureSkipVerify = true
 	}
 
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport := ssrf.NewTransport(control, 3*time.Second)
 	transport.TLSClientConfig = tlsConfig
 	return &http.Client{Timeout: httpTimeout, Transport: transport}, nil
 }

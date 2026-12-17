@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/integration/models"
+	"github.com/abhinavxd/libredesk/internal/ssrf"
 )
 
 const (
@@ -42,6 +43,7 @@ type Config struct {
 	StatusMap     []statusRule
 	RuleID        string
 	OutboundRules []outboundRule
+	dialControl   ssrf.Control
 
 	MailCustomer  bool
 	CloseOnClose  bool
@@ -275,6 +277,7 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		Name:         row.Name,
 		SyncInterval: parseDurationOr(row.SyncInterval, defaultSyncInterval),
 		InboxID:      row.InboxID,
+		dialControl:  m.dialControl,
 
 		MailCustomer:  row.MailCustomer,
 		CloseOnClose:  row.CloseOnClose,

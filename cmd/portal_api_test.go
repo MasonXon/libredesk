@@ -217,7 +217,7 @@ func TestPortalAPILoginVerifyRejectsContactWithoutTOTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, send, fasthttp.StatusForbidden)
-	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
 	}
 	if f.mr.Exists(portalOTPPrefix + "no-totp@example.com") {
@@ -233,7 +233,7 @@ func TestPortalAPILoginVerifyRejectsContactWithoutTOTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, verify, fasthttp.StatusForbidden)
-	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected verify response: %s", verify.RequestCtx.Response.Body())
 	}
 	if len(verify.RequestCtx.Response.Header.PeekCookie("libredesk_session")) > 0 {
@@ -309,7 +309,7 @@ func TestPortalAPILoginVerifyRejectsDisabledContact(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, send, fasthttp.StatusForbidden)
-	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
 	}
 	if f.mr.Exists(portalOTPPrefix + "disabled@example.com") {
@@ -324,7 +324,7 @@ func TestPortalAPILoginVerifyRejectsDisabledContact(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, r, fasthttp.StatusForbidden)
-	if !bytes.Contains(r.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(r.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected verify response: %s", r.RequestCtx.Response.Body())
 	}
 }
@@ -341,12 +341,18 @@ func TestPortalAPISelfRegistrationDisabledSkipsUnknownContact(t *testing.T) {
 	if err := portalAPIHandler(handlePortalLoginCode)(send); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(t, send, fasthttp.StatusOK)
-	if !jsonHasField(t, send, "sent", true) {
+	requireStatus(t, send, fasthttp.StatusForbidden)
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
 	}
 	if f.mr.Exists(portalOTPPrefix + email) {
 		t.Fatal("unknown contact received an OTP while self-registration is off")
+	}
+	if f.mr.Exists(portalOTPResendPrefix + email) {
+		t.Fatal("resend reservation was not released")
+	}
+	if sends, err := f.mr.Get(portalOTPSendsPrefix + email); err == nil && sends != "0" {
+		t.Fatalf("send counter = %s, want 0", sends)
 	}
 
 	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+email, `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
@@ -357,7 +363,7 @@ func TestPortalAPISelfRegistrationDisabledSkipsUnknownContact(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, verify, fasthttp.StatusForbidden)
-	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected verify response: %s", verify.RequestCtx.Response.Body())
 	}
 	if len(verify.RequestCtx.Response.Header.Peek("Set-Cookie")) > 0 {
@@ -384,9 +390,18 @@ func TestPortalAPISelfRegistrationEnabledDoesNotCreateEmailCodeContact(t *testin
 	if err := portalAPIHandler(handlePortalLoginCode)(send); err != nil {
 		t.Fatal(err)
 	}
-	requireStatus(t, send, fasthttp.StatusOK)
+	requireStatus(t, send, fasthttp.StatusForbidden)
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
+		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
+	}
 	if f.mr.Exists(portalOTPPrefix + email) {
 		t.Fatal("unknown contact received an OTP")
+	}
+	if f.mr.Exists(portalOTPResendPrefix + email) {
+		t.Fatal("resend reservation was not released")
+	}
+	if sends, err := f.mr.Get(portalOTPSendsPrefix + email); err == nil && sends != "0" {
+		t.Fatalf("send counter = %s, want 0", sends)
 	}
 
 	if err := f.app.redis.Set(t.Context(), portalOTPPrefix+email, `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
@@ -397,7 +412,7 @@ func TestPortalAPISelfRegistrationEnabledDoesNotCreateEmailCodeContact(t *testin
 		t.Fatal(err)
 	}
 	requireStatus(t, verify, fasthttp.StatusForbidden)
-	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected verify response: %s", verify.RequestCtx.Response.Body())
 	}
 	if len(verify.RequestCtx.Response.Header.PeekCookie("libredesk_session")) > 0 {

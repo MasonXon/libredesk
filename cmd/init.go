@@ -152,7 +152,7 @@ func (c *constants) LoginFooterHTML() template.HTML {
 	if c.LoginFooter == "" {
 		return ""
 	}
-	return template.HTML(c.BrandString(c.LoginFooter))
+	return template.HTML(loginFooterPolicy.Sanitize(c.BrandString(c.LoginFooter)))
 }
 
 // EmailLogoURL returns the configured logo as an absolute URL, or an empty
@@ -1400,6 +1400,7 @@ func initIntegration(
 	mediaStore *media.Manager,
 	webhook *webhook.Manager,
 	i18n *i18n.I18n,
+	dialControl ssrf.Control,
 ) *integration.Manager {
 	m, err := integration.New(integration.Opts{
 		DB:            db,
@@ -1415,6 +1416,7 @@ func initIntegration(
 		QueueSize:     ko.Int("integration.queue_size"),
 		EncryptionKey: ko.MustString("app.encryption_key"),
 		I18n:          i18n,
+		DialControl:   dialControl,
 	})
 	if err != nil {
 		log.Fatalf("error initializing integration manager: %v", err)

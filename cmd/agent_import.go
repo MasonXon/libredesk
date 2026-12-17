@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/valyala/fasthttp"
@@ -39,8 +40,9 @@ func handleImportAgents(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("importer.csvMustContainHeadersAndData"), nil, envelope.InputError)
 	}
 
+	actorID := r.RequestCtx.UserValue("user").(amodels.User).ID
 	err = app.importer.Submit("agents", func() error {
-		return processAgentImport(app, records)
+		return processAgentImport(app, records, actorID)
 	})
 
 	if err != nil {
@@ -60,7 +62,7 @@ func handleGetAgentImportStatus(r *fastglue.Request) error {
 	return r.SendEnvelope(status)
 }
 
-func processAgentImport(app *App, records [][]string) error {
+func processAgentImport(app *App, records [][]string, actorID int) error {
 	// Parse headers
 	headerMap := make(map[string]int)
 	for i, h := range records[0] {
@@ -186,6 +188,15 @@ func processAgentImport(app *App, records [][]string) error {
 			app.importer.AddLog("agents", app.i18n.Ts("importer.emailExists",
 				"row", rowStr,
 				"email", email))
+			continue
+		}
+
+		if err := ensureRoleGrantAllowed(app, actorID, roles); err != nil {
+			app.importer.UpdateCounts("agents", 0, 0, 1)
+			app.importer.AddLog("agents", app.i18n.Ts("importer.errorCreating",
+				"row", rowStr,
+				"email", email,
+				"error", err.Error()))
 			continue
 		}
 

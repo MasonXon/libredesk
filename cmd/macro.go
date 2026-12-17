@@ -15,8 +15,15 @@ import (
 
 // handleGetMacros returns all macros.
 func handleGetMacros(r *fastglue.Request) error {
-	var app = r.Context.(*App)
-	macros, err := app.macro.GetAll()
+	var (
+		app   = r.Context.(*App)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+	)
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	macros, err := app.macro.GetAllVisible(user.ID, user.Teams.IDs())
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -83,13 +90,18 @@ func handleSearchMacros(r *fastglue.Request) error {
 func handleGetMacro(r *fastglue.Request) error {
 	var (
 		app     = r.Context.(*App)
+		auser   = r.RequestCtx.UserValue("user").(amodels.User)
 		id, err = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
 	)
 	if err != nil || id == 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
 
-	macro, err := app.macro.Get(id)
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	macro, err := app.macro.GetVisible(id, user.ID, user.Teams.IDs())
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -190,7 +202,7 @@ func handleApplyMacro(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, app.i18n.T("status.deniedPermission"), nil))
 	}
 
-	macro, err := app.macro.Get(id)
+	macro, err := app.macro.GetVisible(id, user.ID, user.Teams.IDs())
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}

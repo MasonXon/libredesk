@@ -347,7 +347,17 @@ func (f portalAPIFixture) enableTOTP(t *testing.T, userID int) {
 
 func currentTOTPCode(t *testing.T) string {
 	t.Helper()
-	code, err := totp.GenerateCode(testTOTPSecret, time.Now())
+	return totpCodeAt(t, time.Now())
+}
+
+func nextTOTPCode(t *testing.T) string {
+	t.Helper()
+	return totpCodeAt(t, time.Now().Add(30*time.Second))
+}
+
+func totpCodeAt(t *testing.T, at time.Time) string {
+	t.Helper()
+	code, err := totp.GenerateCode(testTOTPSecret, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,6 +444,53 @@ func TestPortalLoginRequiresTOTP(t *testing.T) {
 	requireStatus(t, r, fasthttp.StatusBadRequest)
 }
 
+func TestTOTPChallengeDeletedAfterFiveFailures(t *testing.T) {
+	f := newPortalAPIFixture(t, "totp_challenge_lockout")
+	contactID := f.newUser(t, "contact", "lockout@example.com", true, "")
+	f.enableTOTP(t, contactID)
+	challenge := portalLoginWithTOTP(t, f, "lockout@example.com")
+
+	bad := "000000"
+	if bad == currentTOTPCode(t) {
+		bad = "111111"
+	}
+	for attempt := 1; attempt <= totpChallengeMaxAttempts; attempt++ {
+		r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/2fa",
+			`{"challenge":"`+challenge+`","code":"`+bad+`"}`, nil, "csrf")
+		if err := portalAPIHandler(handlePortalLogin2FA)(r); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, fasthttp.StatusBadRequest)
+	}
+
+	if _, err := readTOTPChallenge(f.app, challenge); err == nil {
+		t.Fatal("challenge survived five failed attempts")
+	}
+}
+
+func TestTOTPCodeCannotBeReplayed(t *testing.T) {
+	f := newPortalAPIFixture(t, "totp_code_replay")
+	contactID := f.newUser(t, "contact", "replay@example.com", true, "")
+	f.enableTOTP(t, contactID)
+	first := portalLoginWithTOTP(t, f, "replay@example.com")
+	second := portalLoginWithTOTP(t, f, "replay@example.com")
+	code := currentTOTPCode(t)
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/2fa",
+		`{"challenge":"`+first+`","code":"`+code+`"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLogin2FA)(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+
+	r = f.request("POST", testAppBaseURL+"/api/v1/portal/login/2fa",
+		`{"challenge":"`+second+`","code":"`+code+`"}`, nil, "csrf")
+	if err := portalAPIHandler(handlePortalLogin2FA)(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusBadRequest)
+}
+
 func TestPasswordLoginRequiresTOTPForContacts(t *testing.T) {
 	f := newPortalAPIFixture(t, "portal_api_totp_password_login")
 	contactID := f.newUser(t, "contact", "twofa-login@example.com", true, "")
@@ -505,9 +562,63 @@ func TestPortalPasswordChangeRequiresTOTP(t *testing.T) {
 	requireStatus(t, r, fasthttp.StatusBadRequest)
 
 	r = f.request("POST", testAppBaseURL+"/api/v1/portal/account/password",
-		`{"password":"Aa1!aaaaaa","password_confirmation":"Aa1!aaaaaa","totp_code":"`+currentTOTPCode(t)+`"}`, cookies, "csrf")
+		`{"password":"Aa1!aaaaaa","password_confirmation":"Aa1!aaaaaa","totp_code":"`+nextTOTPCode(t)+`"}`, cookies, "csrf")
 	if err := handler(r); err != nil {
 		t.Fatal(err)
 	}
 	requireStatus(t, r, fasthttp.StatusOK)
+}
+
+func TestLogin2FARejectsAccountWithoutTOTP(t *testing.T) {
+	f := newPortalAPIFixture(t, "login_2fa_without_totp")
+	for _, typ := range []string{umodels.UserTypeAgent, umodels.UserTypeContact} {
+		t.Run(typ, func(t *testing.T) {
+			userID := f.newUser(t, typ, "no-totp-"+typ+"@example.com", true, "")
+			challenge, err := createTOTPChallenge(f.app, userID, typ, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var r *fastglue.Request
+			if typ == umodels.UserTypeAgent {
+				r = f.request("POST", testAppBaseURL+"/api/v1/auth/login/2fa",
+					`{"challenge":"`+challenge+`","code":""}`, nil, "")
+				if err := sessionLogin(handleLogin2FA)(r); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r = f.request("POST", testAppBaseURL+"/api/v1/portal/login/2fa",
+					`{"challenge":"`+challenge+`","code":""}`, nil, "csrf")
+				if err := portalAPIHandler(handlePortalLogin2FA)(r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			requireStatus(t, r, fasthttp.StatusBadRequest)
+			if len(r.RequestCtx.Response.Header.PeekCookie("libredesk_session")) > 0 {
+				t.Fatal("session cookie issued without two-factor authentication")
+			}
+			attempts, err := f.app.redis.Get(t.Context(), totpChallengeAttemptsKey(challenge)).Int()
+			if err != nil || attempts != 1 {
+				t.Fatalf("challenge failures = %d, %v; want 1", attempts, err)
+			}
+			if _, err := readTOTPChallenge(f.app, challenge); err != nil {
+				t.Fatalf("challenge removed after one failed code: %v", err)
+			}
+		})
+	}
+}
+
+func TestVerifyTOTPCodeDisabledSkipsReplayKey(t *testing.T) {
+	f := newPortalAPIFixture(t, "verify_totp_disabled_replay")
+	userID := f.newUser(t, umodels.UserTypeContact, "no-totp-replay@example.com", true, "")
+	user, err := f.app.user.Get(userID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyTOTPCode(f.app, user, ""); err != nil {
+		t.Fatalf("verifyTOTPCode(disabled) = %v, want nil", err)
+	}
+	if f.mr.Exists(totpCodeReplayKey(user, "")) {
+		t.Fatal("disabled account wrote a TOTP replay key")
+	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/setting/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/microcosm-cc/bluemonday"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
@@ -22,6 +23,14 @@ type portalHelpCenterOption struct {
 	Name     string `json:"name"`
 	IsActive bool   `json:"is_active"`
 }
+
+var loginFooterPolicy = func() *bluemonday.Policy {
+	policy := bluemonday.NewPolicy()
+	policy.AllowElements("a", "br", "strong", "em", "span")
+	policy.AllowAttrs("href").OnElements("a")
+	policy.AllowURLSchemes("http", "https")
+	return policy
+}()
 
 // handleGetGeneralSettings fetches general settings, this endpoint is not behind auth as it has no sensitive data and is required for the app to function.
 func handleGetGeneralSettings(r *fastglue.Request) error {
@@ -67,6 +76,7 @@ func handleUpdateGeneralSettings(r *fastglue.Request) error {
 	req.BrandName = strings.TrimSpace(req.BrandName)
 	req.EmailFooter = strings.TrimSpace(req.EmailFooter)
 	req.LoginFooter = strings.TrimSpace(req.LoginFooter)
+	req.LoginFooter = loginFooterPolicy.Sanitize(req.LoginFooter)
 	req.FaviconURL = strings.TrimSpace(req.FaviconURL)
 	req.LogoURL = strings.TrimSpace(req.LogoURL)
 	req.Timezone = strings.TrimSpace(req.Timezone)

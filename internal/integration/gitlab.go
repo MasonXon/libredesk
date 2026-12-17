@@ -72,7 +72,7 @@ type gitlabClient struct {
 func newGitLabClient(cfg Config, project string) *gitlabClient {
 	return &gitlabClient{
 		c: &jsonClient{
-			client:  newHTTPClient(),
+			client:  newHTTPClient(cfg.dialControl),
 			baseURL: cfg.GitLabBaseURL,
 			headers: map[string]string{"PRIVATE-TOKEN": cfg.GitLabToken},
 		},

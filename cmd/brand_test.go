@@ -126,6 +126,14 @@ func TestLoginFooterHTML(t *testing.T) {
 			consts: constants{BrandName: "CSGHub", LoginFooter: `<span>Powered by libredesk</span>`},
 			want:   `<span>Powered by CSGHub</span>`,
 		},
+		{
+			name: "stored unsafe html is sanitized",
+			consts: constants{
+				BrandName:   "CSGHub",
+				LoginFooter: `<span onclick="evil()">Powered by libredesk</span><script>alert(1)</script><img src=x onerror=alert(1)>`,
+			},
+			want: `<span>Powered by CSGHub</span>`,
+		},
 	}
 
 	for _, tt := range tests {

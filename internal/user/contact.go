@@ -77,7 +77,15 @@ func (u *Manager) CreateContact(user *models.User) error {
 
 // UpdateContactBasicInfo updates only the name, email and phone of a contact.
 func (u *Manager) UpdateContactBasicInfo(id int, firstName, lastName, email, phoneNumber, phoneNumberCountryCode string) error {
-	if _, err := u.q.UpdateContactBasicInfo.Exec(id, firstName, lastName, strings.ToLower(strings.TrimSpace(email)), phoneNumber, phoneNumberCountryCode); err != nil {
+	email = strings.ToLower(strings.TrimSpace(email))
+	usedByAgent, err := u.emailUsedByOtherType(email, models.UserTypeContact, id)
+	if err != nil {
+		return err
+	}
+	if usedByAgent {
+		return envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+	}
+	if _, err := u.q.UpdateContactBasicInfo.Exec(id, firstName, lastName, email, phoneNumber, phoneNumberCountryCode); err != nil {
 		u.lo.Error("error updating contact basic info", "error", err)
 		return fmt.Errorf("updating contact basic info: %w", err)
 	}
@@ -86,6 +94,13 @@ func (u *Manager) UpdateContactBasicInfo(id int, firstName, lastName, email, pho
 
 func (u *Manager) UpdateContact(id int, user models.User, removeAvatar bool) error {
 	user.Email = null.NewString(strings.ToLower(strings.TrimSpace(user.Email.String)), user.Email.Valid)
+	usedByAgent, err := u.emailUsedByOtherType(user.Email.String, models.UserTypeContact, id)
+	if err != nil {
+		return err
+	}
+	if usedByAgent {
+		return envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+	}
 	if _, err := u.q.UpdateContact.Exec(id, user.FirstName, user.LastName, user.Email, removeAvatar, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country, user.Company); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return envelope.NewError(envelope.InputError, u.i18n.T("contact.alreadyExistsWithEmail"), nil)

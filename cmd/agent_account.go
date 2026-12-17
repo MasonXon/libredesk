@@ -118,7 +118,7 @@ func verifyAgentTOTP(app *App, r *fastglue.Request, agentID int, code string) er
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.user.VerifyTOTP(agent, code); err != nil {
+	if err := verifyTOTPCode(app, agent, code); err != nil {
 		return invalidTOTPCodeResponse(app, r)
 	}
 	return nil

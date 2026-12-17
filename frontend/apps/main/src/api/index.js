@@ -79,12 +79,16 @@ http.interceptors.response.use(
         // The current route still identifies the app if the session refresh fails.
       }
       const path = window.location.pathname
+      const search = new URLSearchParams(window.location.search)
       const isContact = userType === 'contact' || path === '/portal' || path.startsWith('/portal/')
       const target = isContact ? '/portal/account/profile' : '/account/profile'
-      if (path !== target && twoFactorRedirectHandler) {
+      const onTarget = path === target
+      const onSetupPage = onTarget && search.get('setup2fa') === '1'
+      if (!onSetupPage && twoFactorRedirectHandler) {
         const current = path + window.location.search
-        const query = new URLSearchParams({ setup2fa: '1' })
-        if (!current.startsWith('/account/profile') && !current.startsWith('/portal/account/profile')) {
+        const query = onTarget ? new URLSearchParams(window.location.search) : new URLSearchParams()
+        query.set('setup2fa', '1')
+        if (!onTarget && !current.startsWith('/account/profile') && !current.startsWith('/portal/account/profile')) {
           query.set('next', current)
         }
         twoFactorRedirectHandler(`${target}?${query.toString()}`)

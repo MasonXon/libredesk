@@ -759,3 +759,63 @@ func TestResolveContactSyncRejectsEmailUsedByAgent(t *testing.T) {
 		})
 	}
 }
+
+func TestCrossTypeEmailUpdatesRejected(t *testing.T) {
+	mgr, db := newTestManager(t)
+	agentID := insertAgent(t, db, "agent@example.com", "")
+	var contactID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, email, first_name) VALUES ('contact', 'contact@example.com', 'Customer') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+
+	emailOf := func(id int) string {
+		t.Helper()
+		var email string
+		if err := db.Get(&email, `SELECT COALESCE(email, '') FROM users WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		return email
+	}
+	requireSameEmailError(t, mgr, mgr.UpdateAgent(agentID, "Agent", "", "contact@example.com", nil, true, "", ""))
+	if got := emailOf(agentID); got != "agent@example.com" {
+		t.Fatalf("UpdateAgent changed email to %q", got)
+	}
+	requireSameEmailError(t, mgr, mgr.SetAgentEmail(agentID, "contact@example.com"))
+	if got := emailOf(agentID); got != "agent@example.com" {
+		t.Fatalf("SetAgentEmail changed email to %q", got)
+	}
+	requireSameEmailError(t, mgr, mgr.UpdateContactBasicInfo(contactID, "Customer", "", "agent@example.com", "", ""))
+	if got := emailOf(contactID); got != "contact@example.com" {
+		t.Fatalf("UpdateContactBasicInfo changed email to %q", got)
+	}
+	requireSameEmailError(t, mgr, mgr.UpdateContact(contactID, models.User{
+		FirstName: "Customer",
+		Email:     null.NewString("agent@example.com", true),
+	}, false))
+	if got := emailOf(contactID); got != "contact@example.com" {
+		t.Fatalf("UpdateContact changed email to %q", got)
+	}
+	requireSameEmailError(t, mgr, mgr.SetContactEmail(contactID, "agent@example.com"))
+	if got := emailOf(contactID); got != "contact@example.com" {
+		t.Fatalf("SetContactEmail changed email to %q", got)
+	}
+
+	if err := mgr.UpdateAgent(agentID, "Agent", "", "agent@example.com", nil, true, "", ""); err != nil {
+		t.Fatalf("UpdateAgent with own email: %v", err)
+	}
+	if err := mgr.SetAgentEmail(agentID, "agent@example.com"); err != nil {
+		t.Fatalf("SetAgentEmail with own email: %v", err)
+	}
+	if err := mgr.UpdateContactBasicInfo(contactID, "Customer", "", "contact@example.com", "", ""); err != nil {
+		t.Fatalf("UpdateContactBasicInfo with own email: %v", err)
+	}
+	if err := mgr.UpdateContact(contactID, models.User{
+		FirstName: "Customer",
+		Email:     null.NewString("contact@example.com", true),
+	}, false); err != nil {
+		t.Fatalf("UpdateContact with own email: %v", err)
+	}
+	if err := mgr.SetContactEmail(contactID, "contact@example.com"); err != nil {
+		t.Fatalf("SetContactEmail with own email: %v", err)
+	}
+}

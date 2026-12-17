@@ -84,7 +84,7 @@ func TestTOTPLifecycle(t *testing.T) {
 		t.Fatal("2FA state survived disable")
 	}
 	if err := manager.VerifyTOTP(disabled, ""); err != nil {
-		t.Fatalf("disabled account still requires a code: %v", err)
+		t.Fatalf("disabled account VerifyTOTP = %v, want nil", err)
 	}
 }
 

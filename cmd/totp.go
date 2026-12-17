@@ -12,13 +12,17 @@ import (
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
-	"github.com/abhinavxd/libredesk/internal/user"
+	userpkg "github.com/abhinavxd/libredesk/internal/user"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 )
 
-const totpChallengeTTL = 5 * time.Minute
+const (
+	totpChallengeTTL         = 5 * time.Minute
+	totpChallengeMaxAttempts = 5
+	totpCodeReplayTTL        = 90 * time.Second
+)
 
 type totpChallenge struct {
 	UserID int    `json:"user_id"`
@@ -251,13 +255,76 @@ func readTOTPChallenge(app *App, token string) (totpChallenge, error) {
 }
 
 func deleteTOTPChallenge(app *App, token string) {
-	if err := app.redis.Del(context.Background(), totpChallengeKey(strings.TrimSpace(token))).Err(); err != nil {
+	token = strings.TrimSpace(token)
+	if err := app.redis.Del(context.Background(), totpChallengeKey(token), totpChallengeAttemptsKey(token)).Err(); err != nil {
 		app.lo.Error("error deleting two-factor challenge", "error", err)
 	}
 }
 
 func totpChallengeKey(token string) string {
 	return "totp_challenge:" + token
+}
+
+func totpChallengeAttemptsKey(token string) string {
+	return "totp_challenge_attempts:" + token
+}
+
+func recordTOTPFailure(app *App, token string) {
+	token = strings.TrimSpace(token)
+	ctx := context.Background()
+	key := totpChallengeAttemptsKey(token)
+	attempts, err := app.redis.Incr(ctx, key).Result()
+	if err != nil {
+		app.lo.Error("error recording two-factor challenge failure", "error", err)
+		return
+	}
+	if attempts == 1 {
+		if err := app.redis.Expire(ctx, key, totpChallengeTTL).Err(); err != nil {
+			app.lo.Error("error expiring two-factor challenge failure count", "error", err)
+		}
+	}
+	if attempts >= totpChallengeMaxAttempts {
+		deleteTOTPChallenge(app, token)
+	}
+}
+
+func totpCodeReplayKey(user umodels.User, code string) string {
+	return "totp_used:" + user.Type + ":" + strconv.Itoa(user.ID) + ":" + strings.TrimSpace(code)
+}
+
+func markTOTPCodeUsed(app *App, user umodels.User, code string) error {
+	recorded, err := app.redis.SetNX(context.Background(), totpCodeReplayKey(user, code), "1", totpCodeReplayTTL).Result()
+	if err != nil {
+		app.lo.Error("error recording used two-factor code", "user_id", user.ID, "user_type", user.Type, "error", err)
+		return err
+	}
+	if !recorded {
+		return userpkg.ErrInvalidTOTPCode
+	}
+	return nil
+}
+
+func verifyTOTPCode(app *App, user umodels.User, code string) error {
+	if !user.TOTPEnabled {
+		return nil
+	}
+	code = strings.TrimSpace(code)
+	if err := app.user.VerifyTOTP(user, code); err != nil {
+		return err
+	}
+	return markTOTPCodeUsed(app, user, code)
+}
+
+func rejectUsedTOTPCode(app *App, user umodels.User, code string) error {
+	exists, err := app.redis.Exists(context.Background(), totpCodeReplayKey(user, code)).Result()
+	if err != nil {
+		app.lo.Error("error checking used two-factor code", "user_id", user.ID, "user_type", user.Type, "error", err)
+		return err
+	}
+	if exists > 0 {
+		return userpkg.ErrInvalidTOTPCode
+	}
+	return nil
 }
 
 var errInvalidTOTPChallenge = errors.New("invalid two-factor challenge")
@@ -282,7 +349,7 @@ func handleAgentTOTPSetup(r *fastglue.Request) error {
 	}
 	setup, err := app.user.SetupTOTP(auser.ID, totpIssuer(app), agent.Email.String)
 	if err != nil {
-		if errors.Is(err, user.ErrTOTPAlreadyEnabled) {
+		if errors.Is(err, userpkg.ErrTOTPAlreadyEnabled) {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("account.twoFactorAlreadyEnabled"), nil, envelope.InputError)
 		}
 		return sendErrorEnvelope(r, err)
@@ -306,7 +373,7 @@ func handleAgentTOTPEnable(r *fastglue.Request) error {
 	}
 	codes, err := app.user.EnableTOTP(auser.ID, req.Code)
 	if err != nil {
-		if errors.Is(err, user.ErrInvalidTOTPCode) {
+		if errors.Is(err, userpkg.ErrInvalidTOTPCode) {
 			return invalidTOTPCodeResponse(app, r)
 		}
 		return sendErrorEnvelope(r, err)
@@ -328,8 +395,20 @@ func handleAgentTOTPDisable(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
+	agent, err := app.user.Get(auser.ID, "", []string{umodels.UserTypeAgent})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if agent.TOTPEnabled {
+		if err := rejectUsedTOTPCode(app, agent, req.Code); err != nil {
+			if errors.Is(err, userpkg.ErrInvalidTOTPCode) {
+				return invalidTOTPCodeResponse(app, r)
+			}
+			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		}
+	}
 	if err := app.user.DisableTOTP(auser.ID, req.Code); err != nil {
-		if errors.Is(err, user.ErrInvalidTOTPCode) {
+		if errors.Is(err, userpkg.ErrInvalidTOTPCode) {
 			return invalidTOTPCodeResponse(app, r)
 		}
 		return sendErrorEnvelope(r, err)
@@ -350,7 +429,7 @@ func handlePortalTOTPSetup(r *fastglue.Request) error {
 	}
 	setup, err := app.user.SetupTOTP(contactID, totpIssuer(app), contact.Email.String)
 	if err != nil {
-		if errors.Is(err, user.ErrTOTPAlreadyEnabled) {
+		if errors.Is(err, userpkg.ErrTOTPAlreadyEnabled) {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("account.twoFactorAlreadyEnabled"), nil, envelope.InputError)
 		}
 		return sendErrorEnvelope(r, err)
@@ -374,7 +453,7 @@ func handlePortalTOTPEnable(r *fastglue.Request) error {
 	}
 	codes, err := app.user.EnableTOTP(contactID, req.Code)
 	if err != nil {
-		if errors.Is(err, user.ErrInvalidTOTPCode) {
+		if errors.Is(err, userpkg.ErrInvalidTOTPCode) {
 			return invalidTOTPCodeResponse(app, r)
 		}
 		return sendErrorEnvelope(r, err)
@@ -395,8 +474,20 @@ func handlePortalTOTPDisable(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
+	contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if contact.TOTPEnabled {
+		if err := rejectUsedTOTPCode(app, contact, req.Code); err != nil {
+			if errors.Is(err, userpkg.ErrInvalidTOTPCode) {
+				return invalidTOTPCodeResponse(app, r)
+			}
+			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+		}
+	}
 	if err := app.user.DisableTOTP(contactID, req.Code); err != nil {
-		if errors.Is(err, user.ErrInvalidTOTPCode) {
+		if errors.Is(err, userpkg.ErrInvalidTOTPCode) {
 			return invalidTOTPCodeResponse(app, r)
 		}
 		return sendErrorEnvelope(r, err)
@@ -428,7 +519,12 @@ func handleLogin2FA(r *fastglue.Request) error {
 	if !user.Enabled {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("user.accountDisabled"), nil))
 	}
-	if err := app.user.VerifyTOTP(user, req.Code); err != nil {
+	if !user.TOTPEnabled {
+		recordTOTPFailure(app, req.Challenge)
+		return invalidTOTPCodeResponse(app, r)
+	}
+	if err := verifyTOTPCode(app, user, req.Code); err != nil {
+		recordTOTPFailure(app, req.Challenge)
 		return invalidTOTPCodeResponse(app, r)
 	}
 	deleteTOTPChallenge(app, req.Challenge)

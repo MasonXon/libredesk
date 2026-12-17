@@ -183,7 +183,7 @@ func portalLogoutAuth(handler fastglue.FastRequestHandler) fastglue.FastRequestH
 	}
 }
 
-// handlePortalLoginCode sends a customer sign-in code. The response never reveals whether the address exists.
+// handlePortalLoginCode sends a customer sign-in code to eligible accounts.
 func handlePortalLoginCode(r *fastglue.Request) error {
 	var (
 		app = r.Context.(*App)
@@ -221,13 +221,13 @@ func handlePortalLoginCode(r *fastglue.Request) error {
 			return r.SendErrorEnvelope(fasthttp.StatusTooManyRequests, lcl.T("portal.tooManyCodeRequests"), nil, envelope.GeneralError)
 		}
 		_, lookupErr := portalEmailCodeUser(app, email)
-		if errors.Is(lookupErr, errPortalEmailCodeNotEligible) {
+		if errors.Is(lookupErr, errPortalEmailCodeNotEligible) || errors.Is(lookupErr, errPortalEmailCodeNotFound) {
 			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
-				app.lo.Error("error releasing ineligible portal code reservation", "error", cleanupErr)
+				app.lo.Error("error releasing unavailable portal code reservation", "error", cleanupErr)
 			}
-			return r.SendErrorEnvelope(fasthttp.StatusForbidden, lcl.T("portal.emailCodeRequiresTwoFactor"), nil, envelope.PermissionError)
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, lcl.T("portal.emailCodeUnavailable"), nil, envelope.PermissionError)
 		}
-		if lookupErr != nil && !errors.Is(lookupErr, errPortalEmailCodeNotFound) {
+		if lookupErr != nil {
 			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
 				app.lo.Error("error releasing failed portal code lookup", "error", cleanupErr)
 			}
@@ -280,7 +280,7 @@ func handlePortalLoginVerify(r *fastglue.Request) error {
 	user, err := portalEmailCodeUser(app, email)
 	if err != nil {
 		if errors.Is(err, errPortalEmailCodeNotEligible) || errors.Is(err, errPortalEmailCodeNotFound) {
-			return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, lcl.T("portal.emailCodeRequiresTwoFactor"), nil))
+			return sendErrorEnvelope(r, envelope.NewError(envelope.PermissionError, lcl.T("portal.emailCodeUnavailable"), nil))
 		}
 		app.lo.Error("error resolving email code login account", "email", email, "error", err)
 		return sendErrorEnvelope(r, err)
@@ -379,7 +379,12 @@ func handlePortalLogin2FA(r *fastglue.Request) error {
 	if err != nil || !contact.Enabled {
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, lcl.T("portal.accountDisabled"), nil, envelope.PermissionError)
 	}
-	if err := app.user.VerifyTOTP(contact, req.Code); err != nil {
+	if !contact.TOTPEnabled {
+		recordTOTPFailure(app, req.Challenge)
+		return invalidTOTPCodeResponse(app, r)
+	}
+	if err := verifyTOTPCode(app, contact, req.Code); err != nil {
+		recordTOTPFailure(app, req.Challenge)
 		return invalidTOTPCodeResponse(app, r)
 	}
 	deleteTOTPChallenge(app, req.Challenge)
@@ -555,7 +560,7 @@ func handlePortalAccountEmail(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.user.VerifyTOTP(contact, req.TOTPCode); err != nil {
+	if err := verifyTOTPCode(app, contact, req.TOTPCode); err != nil {
 		return invalidTOTPCodeResponse(app, r)
 	}
 	email := normalizePortalEmail(req.Email)
@@ -606,7 +611,7 @@ func handlePortalAccountPassword(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.user.VerifyTOTP(contact, req.TOTPCode); err != nil {
+	if err := verifyTOTPCode(app, contact, req.TOTPCode); err != nil {
 		return invalidTOTPCodeResponse(app, r)
 	}
 	if req.Password != req.PasswordConfirmation {

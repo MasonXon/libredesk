@@ -119,6 +119,31 @@ func force2FAEnforcedAt(t *testing.T, f generalSettingsFixture) int64 {
 	return enforcedAt
 }
 
+func TestUpdateGeneralSettingsSanitizesLoginFooter(t *testing.T) {
+	f := newGeneralSettingsFixture(t, "settings_login_footer")
+	const raw = `Welcome <strong>back</strong><br><span onclick="evil()">friend</span><em>!</em> <a href="https://example.com/help" target="_blank">Help</a> <a href="http://example.com">HTTP</a> <a href="javascript:alert(1)">bad</a> <a href="/relative">relative</a><script>alert(1)</script><img src=x onerror=alert(1)>`
+	const want = `Welcome <strong>back</strong><br><span>friend</span><em>!</em> <a href="https://example.com/help">Help</a> <a href="http://example.com">HTTP</a> bad relative`
+
+	r := generalSettingsRequest(t, f, map[string]any{"app.login_footer": raw})
+	if err := handleUpdateGeneralSettings(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.RequestCtx.Response.StatusCode(); got != fasthttp.StatusOK {
+		t.Fatalf("status = %d, body=%s", got, r.RequestCtx.Response.Body())
+	}
+
+	var stored string
+	if err := f.db.Get(&stored, `SELECT value #>> '{}' FROM settings WHERE "key" = 'app.login_footer'`); err != nil {
+		t.Fatal(err)
+	}
+	if stored != want {
+		t.Fatalf("stored login footer = %q, want %q", stored, want)
+	}
+	if got := f.app.consts.Load().(*constants).LoginFooter; got != want {
+		t.Fatalf("reloaded login footer = %q, want %q", got, want)
+	}
+}
+
 func TestHandleUpdateGeneralSettingsTracksForce2FAWindow(t *testing.T) {
 	f := newGeneralSettingsFixture(t, "settings_force_2fa_window")
 

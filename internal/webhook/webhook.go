@@ -44,6 +44,7 @@ const (
 	recoveryInterval  = 15 * time.Second
 	cleanupInterval   = time.Hour
 	deliveryRetention = 30 * 24 * time.Hour
+	maxResponseBody   = 4 << 20
 )
 
 var (
@@ -668,7 +669,7 @@ func (m *Manager) deliverSingleWebhook(webhook models.Webhook, task DeliveryTask
 	defer resp.Body.Close()
 
 	// Read response body
-	responseBody, err := io.ReadAll(resp.Body)
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
 	if err != nil {
 		m.lo.Error("error reading webhook response", "webhook_id", webhook.ID, "error", err)
 		responseBody = []byte(fmt.Sprintf("Error reading response: %v", err))

@@ -45,6 +45,9 @@ var (
 	// GenerateFromPassword is too long (i.e. > 72 bytes).
 	ErrPasswordTooLong = errors.New("password length exceeds 72 bytes")
 
+	// dummyPasswordHash keeps unknown-email logins on the same bcrypt path as real accounts.
+	dummyPasswordHash = []byte("$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+
 	PasswordHint = fmt.Sprintf("Password must be %d-%d characters long should contain at least one uppercase letter, one lowercase letter, one number, and one special character.", minPassword, maxPassword)
 )
 
@@ -181,6 +184,7 @@ func (u *Manager) VerifyPassword(email string, password []byte) (models.User, er
 	var user models.User
 	if err := u.q.GetUser.Get(&user, 0, email, pq.Array([]string{models.UserTypeAgent, models.UserTypeContact})); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, password)
 			u.lo.Warn("password login rejected: invalid credentials")
 			return user, envelope.NewError(envelope.InputError, u.i18n.T("user.invalidEmailPassword"), nil)
 		}
@@ -419,6 +423,13 @@ func (u *Manager) ResetPassword(token, password string) (int, error) {
 
 // SetContactEmail changes a contact's sign-in email, mapping a unique-index conflict to a safe message.
 func (u *Manager) SetContactEmail(id int, email string) error {
+	usedByAgent, err := u.emailUsedByOtherType(email, models.UserTypeContact, id)
+	if err != nil {
+		return err
+	}
+	if usedByAgent {
+		return envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+	}
 	if _, err := u.q.SetUserEmail.Exec(id, email); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return envelope.NewError(envelope.InputError, u.i18n.T("portal.emailInUse"), nil)
@@ -444,6 +455,13 @@ func (u *Manager) SetContactPassword(id int, password string) error {
 
 // SetAgentEmail changes an agent's sign-in email.
 func (u *Manager) SetAgentEmail(id int, email string) error {
+	usedByContact, err := u.emailUsedByOtherType(email, models.UserTypeAgent, id)
+	if err != nil {
+		return err
+	}
+	if usedByContact {
+		return envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+	}
 	var updatedID int
 	if err := u.q.SetAgentEmail.Get(&updatedID, id, email); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

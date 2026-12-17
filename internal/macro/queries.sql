@@ -34,6 +34,51 @@ FROM
 ORDER BY
     updated_at DESC;
 
+-- name: get-visible
+SELECT
+    id,
+    created_at,
+    updated_at,
+    name,
+    actions,
+    visibility,
+    visible_when,
+    message_content,
+    user_id,
+    team_id,
+    usage_count
+FROM
+    macros
+WHERE
+    id = $1
+    AND (
+        visibility = 'all'
+        OR (visibility = 'user' AND user_id = $2)
+        OR (visibility = 'team' AND team_id = ANY($3::bigint[]))
+    );
+
+-- name: get-all-visible
+SELECT
+    id,
+    created_at,
+    updated_at,
+    name,
+    actions,
+    visibility,
+    visible_when,
+    message_content,
+    user_id,
+    team_id,
+    usage_count
+FROM
+    macros
+WHERE
+    visibility = 'all'
+    OR (visibility = 'user' AND user_id = $1)
+    OR (visibility = 'team' AND team_id = ANY($2::bigint[]))
+ORDER BY
+    updated_at DESC;
+
 -- name: get-all-compact
 SELECT
     COUNT(*) OVER() AS total,

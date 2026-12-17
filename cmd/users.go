@@ -667,6 +667,9 @@ func handleGenerateAPIKey(r *fastglue.Request) error {
 	if user.Type != models.UserTypeAgent {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.Ts("globals.messages.notFound", "name", app.i18n.T("globals.terms.agent")), nil, envelope.NotFoundError)
 	}
+	if err := ensureRoleGrantAllowed(app, r.RequestCtx.UserValue("user").(amodels.User).ID, []string(user.Roles)); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 
 	// Generate API key and secret
 	apiKey, apiSecret, err := app.user.GenerateAPIKey(user.ID)
@@ -704,6 +707,9 @@ func handleRevokeAPIKey(r *fastglue.Request) error {
 	}
 	if user.Type != models.UserTypeAgent {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.Ts("globals.messages.notFound", "name", app.i18n.T("globals.terms.agent")), nil, envelope.NotFoundError)
+	}
+	if err := ensureRoleGrantAllowed(app, r.RequestCtx.UserValue("user").(amodels.User).ID, []string(user.Roles)); err != nil {
+		return sendErrorEnvelope(r, err)
 	}
 
 	// Revoke API key

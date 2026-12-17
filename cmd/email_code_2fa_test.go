@@ -21,7 +21,7 @@ func TestPortalEmailCodeRejectsAgentWithoutTOTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, send, fasthttp.StatusForbidden)
-	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
 	}
 	if f.mr.Exists(portalOTPPrefix + email) {
@@ -36,7 +36,7 @@ func TestPortalEmailCodeRejectsAgentWithoutTOTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, verify, fasthttp.StatusForbidden)
-	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected verify response: %s", verify.RequestCtx.Response.Body())
 	}
 	if len(verify.RequestCtx.Response.Header.PeekCookie("libredesk_session")) > 0 {
@@ -60,7 +60,7 @@ func TestPortalEmailCodeRejectsAmbiguousAgentAndContactEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, send, fasthttp.StatusForbidden)
-	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
 	}
 	if f.mr.Exists(portalOTPPrefix + email) {
@@ -75,7 +75,7 @@ func TestPortalEmailCodeRejectsAmbiguousAgentAndContactEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, verify, fasthttp.StatusForbidden)
-	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected verify response: %s", verify.RequestCtx.Response.Body())
 	}
 	if len(verify.RequestCtx.Response.Header.PeekCookie("libredesk_session")) > 0 {
@@ -98,7 +98,7 @@ func TestPortalEmailCodeRejectsDisabledAgentWithEnabledContact(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, send, fasthttp.StatusForbidden)
-	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(send.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected send response: %s", send.RequestCtx.Response.Body())
 	}
 	if f.mr.Exists(portalOTPPrefix + email) {
@@ -113,7 +113,7 @@ func TestPortalEmailCodeRejectsDisabledAgentWithEnabledContact(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, verify, fasthttp.StatusForbidden)
-	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeRequiresTwoFactor"))) {
+	if !bytes.Contains(verify.RequestCtx.Response.Body(), []byte(f.app.i18n.T("portal.emailCodeUnavailable"))) {
 		t.Fatalf("unexpected verify response: %s", verify.RequestCtx.Response.Body())
 	}
 	if len(verify.RequestCtx.Response.Header.PeekCookie("libredesk_session")) > 0 {

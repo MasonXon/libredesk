@@ -31,6 +31,8 @@ type Manager struct {
 type queries struct {
 	Get            *sqlx.Stmt `query:"get"`
 	GetAll         *sqlx.Stmt `query:"get-all"`
+	GetVisible     *sqlx.Stmt `query:"get-visible"`
+	GetAllVisible  *sqlx.Stmt `query:"get-all-visible"`
 	GetAllCompact  *sqlx.Stmt `query:"get-all-compact"`
 	SearchCompact  *sqlx.Stmt `query:"search-compact"`
 	Create         *sqlx.Stmt `query:"create"`
@@ -69,6 +71,19 @@ func (m *Manager) Get(id int) (models.Macro, error) {
 	return macro, nil
 }
 
+// GetVisible returns a macro only when it is visible to the given user.
+func (m *Manager) GetVisible(id, userID int, teamIDs []int) (models.Macro, error) {
+	macro := models.Macro{}
+	if err := m.q.GetVisible.Get(&macro, id, userID, pq.Array(teamIDs)); err != nil {
+		if err == sql.ErrNoRows {
+			return macro, envelope.NewError(envelope.NotFoundError, m.i18n.T("validation.notFoundMacro"), nil)
+		}
+		m.lo.Error("error getting visible macro", "error", err)
+		return macro, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return macro, nil
+}
+
 // Create adds a new macro.
 func (m *Manager) Create(name, messageContent string, userID, teamID *int, visibility string, visibleWhen []string, actions json.RawMessage) (models.Macro, error) {
 	var createdMacro models.Macro
@@ -97,6 +112,17 @@ func (m *Manager) GetAll() ([]models.Macro, error) {
 	err := m.q.GetAll.Select(&macros)
 	if err != nil {
 		m.lo.Error("error fetching macros", "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return macros, nil
+}
+
+// GetAllVisible returns all macros visible to the given user.
+func (m *Manager) GetAllVisible(userID int, teamIDs []int) ([]models.Macro, error) {
+	macros := make([]models.Macro, 0)
+	err := m.q.GetAllVisible.Select(&macros, userID, pq.Array(teamIDs))
+	if err != nil {
+		m.lo.Error("error fetching visible macros", "error", err)
 		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return macros, nil

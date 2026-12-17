@@ -31,7 +31,13 @@ export const twoFactorSetupRedirect = (to, session) => {
   } else if (session.isAgent && session.redirectTo === '/account/profile?setup2fa=1') {
     target = '/account/profile'
   }
-  if (!target || to.path === target) return null
+  if (!target) return null
+  if (to.path === target) {
+    if (to.query.setup2fa === '1') return null
+    const query = new URLSearchParams(to.query)
+    query.set('setup2fa', '1')
+    return `${target}?${query.toString()}`
+  }
 
   let next = ''
   if (to.path === '/portal' || to.path === '/' || to.path === '/portal/login') {

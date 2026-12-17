@@ -175,6 +175,14 @@ func (u *Manager) UpdateAgent(id int, firstName, lastName, email string, roles [
 		availability = null.StringFrom(availabilityStatus)
 	}
 
+	usedByContact, err := u.emailUsedByOtherType(email, models.UserTypeAgent, id)
+	if err != nil {
+		return err
+	}
+	if usedByContact {
+		return envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+	}
+
 	if _, err := u.q.UpdateAgent.Exec(id, firstName, lastName, email, pq.Array(roles), null.String{}, hashedPassword, enabled, availability); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return envelope.NewError(envelope.GeneralError, u.i18n.T("user.sameEmailAlreadyExists"), nil)

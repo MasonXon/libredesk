@@ -211,6 +211,9 @@ func handleGetContactNotes(r *fastglue.Request) error {
 	if contactID <= 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
+	if _, err := app.user.GetContactOrVisitor(contactID, ""); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	notes, err := app.user.GetNotes(contactID)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
@@ -226,6 +229,9 @@ func handleCreateContactNote(r *fastglue.Request) error {
 		auser        = r.RequestCtx.UserValue("user").(amodels.User)
 		req          = createContactNoteReq{}
 	)
+	if _, err := app.user.GetContactOrVisitor(contactID, ""); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
@@ -257,18 +263,25 @@ func handleDeleteContactNote(r *fastglue.Request) error {
 	if noteID <= 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
+	if _, err := app.user.GetContactOrVisitor(contactID, ""); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 
 	agent, err := app.user.GetAgentCachedOrLoad(auser.ID)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 
+	note, err := app.user.GetNote(noteID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if note.ContactID != contactID {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.NotFoundError, app.i18n.Ts("globals.messages.notFound", "name", app.i18n.T("globals.terms.note")), nil))
+	}
+
 	// Allow deletion of only own notes and not those created by others, but also allow `Admin` to delete any note.
 	if !agent.HasAdminRole() {
-		note, err := app.user.GetNote(noteID)
-		if err != nil {
-			return sendErrorEnvelope(r, err)
-		}
 		if note.UserID != auser.ID {
 			return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("errors.canOnlyDeleteOwnNote"), nil, envelope.InputError)
 		}

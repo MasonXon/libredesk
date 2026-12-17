@@ -26,6 +26,23 @@
             }}
           </span>
           <span
+            v-if="contact.type !== 'visitor'"
+            :title="
+              contact.totp_enabled
+                ? t('account.twoFactorEnabledHelp')
+                : t('account.twoFactorDisabledHelp')
+            "
+            class="shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold"
+            :class="
+              contact.totp_enabled
+                ? 'border-success/30 bg-success/10 text-success'
+                : 'border-border bg-surface-2 text-muted-foreground'
+            "
+          >
+            {{ t('globals.terms.twoFactor') }}
+            {{ t(contact.totp_enabled ? 'globals.terms.enabled' : 'globals.terms.disabled') }}
+          </span>
+          <span
             v-if="!contact.enabled"
             class="flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-semibold text-destructive"
           >

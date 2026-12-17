@@ -95,18 +95,6 @@
                 {{ $t('contact.type.visitor') }}
               </Badge>
               <Badge
-                v-else
-                :variant="contact.totp_enabled ? 'success' : 'secondary'"
-                class="shrink-0 px-1.5 py-0 text-[10px] font-medium"
-                :title="
-                  contact.totp_enabled
-                    ? $t('account.twoFactorEnabledHelp')
-                    : $t('account.twoFactorDisabledHelp')
-                "
-              >
-                {{ $t('globals.terms.twoFactor') }} {{ contact.totp_enabled ? '✓' : '✕' }}
-              </Badge>
-              <Badge
                 v-if="!contact.enabled"
                 variant="destructive"
                 class="shrink-0 px-1.5 py-0 text-[10px] font-medium"

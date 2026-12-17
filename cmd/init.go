@@ -188,11 +188,9 @@ func initConfig(ko *koanf.Koanf) {
 		},
 	}), nil)
 	if ko.String("app.server.client_ip_header") == "" {
-		header := "X-Client-IP"
 		if os.Getenv("RAILWAY_ENVIRONMENT_ID") != "" {
-			header = "X-Real-IP"
+			ko.Set("app.server.client_ip_header", "X-Real-IP")
 		}
-		ko.Set("app.server.client_ip_header", header)
 	}
 }
 

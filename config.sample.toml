@@ -22,7 +22,8 @@ address = "0.0.0.0:9000"
 socket = ""
 # Read the client IP only from this header. The reverse proxy must overwrite it.
 # Block direct access to the app port to prevent clients from spoofing this header.
-# Empty defaults to X-Client-IP, or X-Real-IP when RAILWAY_ENVIRONMENT_ID is set.
+# Empty uses the connection IP, unless RAILWAY_ENVIRONMENT_ID is set, which defaults to X-Real-IP.
+# For reverse-proxy deployments, set this to the header your proxy overwrites (for example, X-Real-IP or CF-Connecting-IP).
 # Missing or invalid header values use the connection IP.
 client_ip_header = ""
 # Do NOT disable secure cookies in production environment if you don't know exactly what you're doing!

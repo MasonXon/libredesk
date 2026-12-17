@@ -1,7 +1,6 @@
 package httputil
 
 import (
-	"cmp"
 	"net"
 	"strings"
 
@@ -45,7 +44,10 @@ func ValidateIPOrCIDR(entry string) bool {
 
 // ClientIP reads only the configured proxy header, falling back to the connection IP.
 func ClientIP(ctx *fasthttp.RequestCtx, header string) string {
-	value := strings.TrimSpace(string(ctx.Request.Header.Peek(cmp.Or(header, "X-Client-IP"))))
+	if header == "" {
+		return ctx.RemoteIP().String()
+	}
+	value := strings.TrimSpace(string(ctx.Request.Header.Peek(header)))
 	if ip := net.ParseIP(value); ip != nil {
 		return ip.String()
 	}

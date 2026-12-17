@@ -46,7 +46,7 @@ func TestClientIPHeaderConfig(t *testing.T) {
 		override   string
 		want       string
 	}{
-		{name: "default", want: "X-Client-IP"},
+		{name: "default", want: ""},
 		{name: "railway", railway: "environment-id", want: "X-Real-IP"},
 		{name: "explicit header", configured: "CF-Connecting-IP", want: "CF-Connecting-IP"},
 		{name: "explicit railway header", railway: "environment-id", configured: "X-Client-IP", want: "X-Client-IP"},

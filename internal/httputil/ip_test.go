@@ -68,7 +68,7 @@ func TestClientIP(t *testing.T) {
 		value  string
 		want   string
 	}{
-		{"default", "", "203.0.113.1", "203.0.113.1"},
+		{"empty header ignores X-Client-IP", "", "", "192.0.2.1"},
 		{"railway", "X-Real-IP", "203.0.113.2", "203.0.113.2"},
 		{"custom", "CF-Connecting-IP", "203.0.113.3", "203.0.113.3"},
 		{"lowercase header", "x-real-ip", "203.0.113.2", "203.0.113.2"},
@@ -89,13 +89,11 @@ func TestClientIP(t *testing.T) {
 			for _, header := range []string{"X-Client-IP", "X-Original-Forwarded-For", "X-Forwarded-For", "CF-Connecting-IP", "X-Real-IP"} {
 				ctx.Request.Header.Set(header, "198.51.100.99")
 			}
-			header := tt.header
-			if header == "" {
-				header = "X-Client-IP"
-			}
-			ctx.Request.Header.Del(header)
-			if tt.value != "" {
-				ctx.Request.Header.Set(header, tt.value)
+			if tt.header != "" {
+				ctx.Request.Header.Del(tt.header)
+				if tt.value != "" {
+					ctx.Request.Header.Set(tt.header, tt.value)
+				}
 			}
 			if got := ClientIP(&ctx, tt.header); got != tt.want {
 				t.Fatalf("ClientIP() = %q, want %q", got, tt.want)

@@ -1,10 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useUnifiedLogin } from './useUnifiedLogin'
 
 vi.mock('@shared-ui/utils/http.js', () => ({
   handleHTTPError: (error) => ({ message: error.message })
 }))
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 const i18n = {
   t: (key, values) => (values ? `${key}:${values.email || ''}` : key),
@@ -165,6 +169,27 @@ describe('useUnifiedLogin', () => {
     expect(api.verifyLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-1', code: '123456' })
     expect(userStore.setCurrentUser).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
     expect(router.push).toHaveBeenCalledWith({ name: 'inboxes' })
+  })
+
+  it('falls back to a browser navigation when the post-2FA route fails', async () => {
+    vi.stubGlobal('window', { location: { assign: vi.fn() } })
+    const api = {
+      login: vi.fn().mockResolvedValue({
+        data: { data: { two_factor_required: true, challenge: 'chal-1' } }
+      }),
+      verifyLogin2FA: vi.fn().mockResolvedValue({
+        data: { data: { id: 1, type: 'agent', email: 'agent@example.com' } }
+      })
+    }
+    const { login, router } = makeLogin({ api })
+    router.push.mockRejectedValue(new Error('Failed to fetch dynamically imported module'))
+
+    await login.loginWithPassword({ email: 'agent@example.com', password: 'secret' })
+    login.twoFactorCode.value = '123456'
+    await login.verifyTwoFactorAction()
+
+    expect(window.location.assign).toHaveBeenCalledWith('/inboxes/assigned')
+    expect(login.errorMessage.value).toBe('')
   })
 
   it('asks for a second factor after the emailed login code', async () => {

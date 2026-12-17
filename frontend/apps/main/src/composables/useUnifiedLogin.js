@@ -54,7 +54,12 @@ export function useUnifiedLogin ({
     await portalStore.fetchSession(true).catch(() => {})
     if (user?.type === 'contact') {
       portalStore.resetTickets()
-      await router.push(payload?.redirect_to || portalReturn() || '/portal')
+      const targetPath = payload?.redirect_to || portalReturn() || '/portal'
+      try {
+        await router.push(targetPath)
+      } catch {
+        window.location.assign(targetPath)
+      }
       return
     }
     if (user) {
@@ -64,10 +69,15 @@ export function useUnifiedLogin ({
     appSettingsStore.fetchSettings('general')
 
     const nextParam = router.currentRoute.value.query.next
-    if (nextParam) {
-      await router.push(nextParam)
-    } else {
-      await router.push({ name: 'inboxes' })
+    const targetPath = nextParam || '/inboxes/assigned'
+    try {
+      if (nextParam) {
+        await router.push(nextParam)
+      } else {
+        await router.push({ name: 'inboxes' })
+      }
+    } catch {
+      window.location.assign(targetPath)
     }
   }
 

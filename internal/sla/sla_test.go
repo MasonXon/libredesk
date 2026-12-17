@@ -572,6 +572,94 @@ func TestSendNotificationRetriesOnlyUndeliveredRecipients(t *testing.T) {
 	}
 }
 
+func TestSendNotificationRetriesProcessedWithoutResending(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "1h", "2h", "")
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+	appliedID := fetchApplied(t, db, conv)[0].ID
+	db.MustExec(`INSERT INTO scheduled_sla_notifications (applied_sla_id, metric, notification_type, recipients, send_at) VALUES ($1, 'first_response', 'warning', '{1}', NOW() - INTERVAL '1 min')`, appliedID)
+
+	layout := htmltemplate.Must(htmltemplate.New("base").Parse(`{{ define "header" }}<html><body>{{ end }}{{ define "footer" }}</body></html>{{ end }}`))
+	renderer, err := template.New(m.lo, db, nil, layout, htmltemplate.FuncMap{"RootURL": func() string { return "http://localhost" }}, m.i18n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := &stubNotificationDispatcher{succeed: 10}
+	m.template = renderer
+	m.dispatcher = dispatcher
+
+	db.MustExec(`CREATE FUNCTION fail_sla_processed_update() RETURNS trigger AS $$
+		BEGIN
+			RAISE EXCEPTION 'processed update failed';
+		END;
+		$$ LANGUAGE plpgsql`)
+	db.MustExec(`CREATE TRIGGER fail_sla_processed_update BEFORE UPDATE OF processed_at ON scheduled_sla_notifications
+		FOR EACH ROW EXECUTE FUNCTION fail_sla_processed_update()`)
+
+	var pending []models.ScheduledSLANotification
+	if err := m.q.GetScheduledSLANotifications.Select(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 {
+		t.Fatalf("pending notifications = %d, want 1", len(pending))
+	}
+	if err := m.SendNotification(pending[0]); err == nil {
+		t.Fatal("processed update failure was ignored")
+	}
+	if len(dispatcher.notifications) != 1 {
+		t.Fatalf("dispatched alerts = %d, want 1", len(dispatcher.notifications))
+	}
+	if got := queryInt(t, db, `SELECT cardinality(recipients) FROM scheduled_sla_notifications WHERE id = $1`, pending[0].ID); got != 0 {
+		t.Fatalf("pending recipients = %d, want 0", got)
+	}
+	if queryInt(t, db, `SELECT COUNT(*) FROM scheduled_sla_notifications WHERE id = $1 AND processed_at IS NOT NULL`, pending[0].ID) != 0 {
+		t.Fatal("failed processed update was persisted")
+	}
+
+	db.MustExec(`DROP TRIGGER fail_sla_processed_update ON scheduled_sla_notifications`)
+	if err := m.q.GetScheduledSLANotifications.Select(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 {
+		t.Fatalf("retryable notifications = %d, want 1", len(pending))
+	}
+	if err := m.SendNotification(pending[0]); err != nil {
+		t.Fatalf("retrying SendNotification: %v", err)
+	}
+	if len(dispatcher.notifications) != 1 {
+		t.Fatalf("dispatched alerts after retry = %d, want 1", len(dispatcher.notifications))
+	}
+	if queryInt(t, db, `SELECT COUNT(*) FROM scheduled_sla_notifications WHERE id = $1 AND processed_at IS NOT NULL`, pending[0].ID) != 1 {
+		t.Fatal("retried notification was not marked processed")
+	}
+}
+
+func TestScheduledNotificationsExcludeExhaustedAttempts(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "1h", "2h", "")
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+	appliedID := fetchApplied(t, db, conv)[0].ID
+	var exhaustedID, retryableID int
+	if err := db.Get(&exhaustedID, `INSERT INTO scheduled_sla_notifications (applied_sla_id, metric, notification_type, recipients, send_at, attempts)
+		VALUES ($1, 'first_response', 'warning', '{1}', NOW() - INTERVAL '1 min', 5) RETURNING id`, appliedID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&retryableID, `INSERT INTO scheduled_sla_notifications (applied_sla_id, metric, notification_type, recipients, send_at, attempts)
+		VALUES ($1, 'resolution', 'warning', '{1}', NOW() - INTERVAL '1 min', 4) RETURNING id`, appliedID); err != nil {
+		t.Fatal(err)
+	}
+
+	var pending []models.ScheduledSLANotification
+	if err := m.q.GetScheduledSLANotifications.Select(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].ID != retryableID || pending[0].ID == exhaustedID {
+		t.Fatalf("pending notifications = %+v, want only id %d", pending, retryableID)
+	}
+}
+
 func TestSendNotificationSurvivesBrokenEmailTemplate(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
@@ -1448,6 +1536,45 @@ func TestConcurrentBreachSchedulesNotificationOnce(t *testing.T) {
 
 	n := queryInt(t, db, `SELECT COUNT(*) FROM scheduled_sla_notifications WHERE applied_sla_id = $1 AND notification_type = 'breach'`, applied.ID)
 	if n != 1 {
+		t.Fatalf("scheduled breach notifications = %d, want 1", n)
+	}
+}
+
+func TestHandleSLABreachRetriesAfterNotificationFailure(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "1h", "", "")
+	db.MustExec(`UPDATE sla_policies SET notifications = '[{"type":"breach","time_delay_type":"immediately","time_delay":"","recipients":["assigned_user"]}]' WHERE id = $1`, policy)
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+	appliedID := fetchApplied(t, db, conv)[0].ID
+
+	db.MustExec(`CREATE FUNCTION fail_sla_notification_insert() RETURNS trigger AS $$
+		BEGIN
+			RAISE EXCEPTION 'notification insert failed';
+		END;
+		$$ LANGUAGE plpgsql`)
+	db.MustExec(`CREATE TRIGGER fail_sla_notification_insert BEFORE INSERT ON scheduled_sla_notifications
+		FOR EACH ROW EXECUTE FUNCTION fail_sla_notification_insert()`)
+
+	if _, err := m.handleSLABreach(appliedID, policy, MetricFirstResponse); err == nil {
+		t.Fatal("notification scheduling failure was ignored")
+	}
+	if row := fetchApplied(t, db, conv)[0]; row.FRBreached.Valid {
+		t.Fatalf("first_response_breached_at was not reset: %+v", row)
+	}
+
+	db.MustExec(`DROP TRIGGER fail_sla_notification_insert ON scheduled_sla_notifications`)
+	updated, err := m.handleSLABreach(appliedID, policy, MetricFirstResponse)
+	if err != nil {
+		t.Fatalf("retrying handleSLABreach: %v", err)
+	}
+	if !updated {
+		t.Fatal("retry did not update the breach timestamp")
+	}
+	if row := fetchApplied(t, db, conv)[0]; !row.FRBreached.Valid {
+		t.Fatalf("first_response_breached_at was not retried: %+v", row)
+	}
+	if n := queryInt(t, db, `SELECT COUNT(*) FROM scheduled_sla_notifications WHERE applied_sla_id = $1 AND notification_type = 'breach'`, appliedID); n != 1 {
 		t.Fatalf("scheduled breach notifications = %d, want 1", n)
 	}
 }

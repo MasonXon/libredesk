@@ -133,6 +133,7 @@ type queries struct {
 	InsertNextResponseSLAEvent        *sqlx.Stmt `query:"insert-next-response-sla-event"`
 	UpdateSLAPolicy                   *sqlx.Stmt `query:"update-sla-policy"`
 	UpdateAppliedSLABreachedAt        *sqlx.Stmt `query:"update-applied-sla-breached-at"`
+	ResetAppliedSLABreachedAt         *sqlx.Stmt `query:"reset-applied-sla-breached-at"`
 	UpdateAppliedSLAMetAt             *sqlx.Stmt `query:"update-applied-sla-met-at"`
 	UpdateConversationNextSLADeadline *sqlx.Stmt `query:"update-conversation-sla-deadline"`
 	LockConversations                 *sqlx.Stmt `query:"lock-conversations"`
@@ -313,7 +314,9 @@ func (m *Manager) ApplySLA(startTime time.Time, conversationID, assignedTeamID, 
 	if err != nil {
 		return sla, err
 	}
-	m.createNotificationSchedule(sla.Notifications, appliedSLAID, null.Int{}, deadlines, Breaches{})
+	if err := m.createNotificationSchedule(sla.Notifications, appliedSLAID, null.Int{}, deadlines, Breaches{}); err != nil {
+		m.lo.Error("error scheduling SLA notifications", "applied_sla_id", appliedSLAID, "error", err)
+	}
 
 	return sla, nil
 }
@@ -384,7 +387,9 @@ func (m *Manager) CreateNextResponseSLAEvent(conversationID, appliedSLAID, slaPo
 	// Create notification schedule for the next response SLA event.
 	deadlines.FirstResponse = null.Time{}
 	deadlines.Resolution = null.Time{}
-	m.createNotificationSchedule(slaPolicy.Notifications, appliedSLAID, null.IntFrom(slaEventID), deadlines, Breaches{})
+	if err := m.createNotificationSchedule(slaPolicy.Notifications, appliedSLAID, null.IntFrom(slaEventID), deadlines, Breaches{}); err != nil {
+		m.lo.Error("error scheduling next-response SLA notifications", "applied_sla_id", appliedSLAID, "error", err)
+	}
 
 	return deadlines.NextResponse.Time, nil
 }
@@ -531,9 +536,11 @@ func (m *Manager) evaluatePendingSLAEvents(ctx context.Context) error {
 				}
 				slaPolicyCache[event.SlaPolicyID] = slaPolicy
 			}
-			m.createNotificationSchedule(slaPolicy.Notifications, event.AppliedSLAID, null.IntFrom(event.ID), Deadlines{}, Breaches{
+			if err := m.createNotificationSchedule(slaPolicy.Notifications, event.AppliedSLAID, null.IntFrom(event.ID), Deadlines{}, Breaches{
 				NextResponse: null.TimeFrom(time.Now()),
-			})
+			}); err != nil {
+				m.lo.Error("error scheduling next-response breach notifications", "applied_sla_id", event.AppliedSLAID, "error", err)
+			}
 		}
 	}
 
@@ -819,8 +826,11 @@ func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANoti
 			return fmt.Errorf("sending SLA notification: %w", err)
 		}
 	}
+	if _, err := m.q.UpdateSLANotificationRecipients.Exec(scheduledNotification.ID, pq.StringArray{}); err != nil {
+		return fmt.Errorf("clearing SLA notification recipients: %w", err)
+	}
 	if _, err := m.q.UpdateSLANotificationProcessed.Exec(scheduledNotification.ID); err != nil {
-		m.lo.Error("error marking notification as processed", "error", err)
+		return fmt.Errorf("marking SLA notification processed: %w", err)
 	}
 	return nil
 }
@@ -891,7 +901,8 @@ func (m *Manager) getBusinessHoursAndTimezone(assignedTeamID int) (bmodels.Busin
 }
 
 // createNotificationSchedule creates a notification schedule in database for the applied SLA to be sent later.
-func (m *Manager) createNotificationSchedule(notifications models.SlaNotifications, appliedSLAID int, slaEventID null.Int, deadlines Deadlines, breaches Breaches) {
+func (m *Manager) createNotificationSchedule(notifications models.SlaNotifications, appliedSLAID int, slaEventID null.Int, deadlines Deadlines, breaches Breaches) error {
+	var scheduleErr error
 	scheduleNotification := func(sendAt time.Time, metric, notifType string, recipients []string) {
 		// Make sure the sendAt time is in not too far in the past.
 		if sendAt.Before(time.Now().Add(-5 * time.Minute)) {
@@ -901,6 +912,9 @@ func (m *Manager) createNotificationSchedule(notifications models.SlaNotificatio
 		m.lo.Debug("scheduling SLA notification", "send_at", sendAt, "applied_sla_id", appliedSLAID, "metric", metric, "type", notifType, "recipients", recipients)
 		if _, err := m.q.InsertScheduledSLANotification.Exec(appliedSLAID, slaEventID, metric, notifType, pq.Array(recipients), sendAt); err != nil {
 			m.lo.Error("error inserting scheduled SLA notification", "error", err)
+			if scheduleErr == nil {
+				scheduleErr = fmt.Errorf("inserting scheduled SLA notification: %w", err)
+			}
 		}
 	}
 
@@ -943,6 +957,7 @@ func (m *Manager) createNotificationSchedule(notifications models.SlaNotificatio
 			schedule(breaches.NextResponse, MetricNextResponse)
 		}
 	}
+	return scheduleErr
 }
 
 // evaluatePendingSLAs fetches pending SLAs and evaluates them, pending SLAs are applied SLAs that have not breached or met yet.
@@ -1057,6 +1072,12 @@ func (m *Manager) evaluateSLA(appliedSLA models.AppliedSLA) (bool, error) {
 // handleSLABreach processes a breach for the given SLA metric on an applied SLA.
 // It updates the breach timestamp and schedules breach notifications if applicable.
 func (m *Manager) handleSLABreach(appliedSLAID, slaPolicyID int, metric string) (bool, error) {
+	sla, err := m.Get(slaPolicyID)
+	if err != nil {
+		m.lo.Error("error fetching SLA for scheduling breach notification", "error", err)
+		return false, err
+	}
+
 	result, err := m.q.UpdateAppliedSLABreachedAt.Exec(appliedSLAID, metric)
 	if err != nil {
 		return false, err
@@ -1069,13 +1090,6 @@ func (m *Manager) handleSLABreach(appliedSLAID, slaPolicyID int, metric string) 
 		return false, nil
 	}
 
-	// Schedule notification for the breach if there are any.
-	sla, err := m.Get(slaPolicyID)
-	if err != nil {
-		m.lo.Error("error fetching SLA for scheduling breach notification", "error", err)
-		return false, err
-	}
-
 	var firstResponse, resolution null.Time
 	if metric == MetricFirstResponse {
 		firstResponse = null.TimeFrom(time.Now())
@@ -1084,10 +1098,16 @@ func (m *Manager) handleSLABreach(appliedSLAID, slaPolicyID int, metric string) 
 	}
 
 	// Create notification schedule.
-	m.createNotificationSchedule(sla.Notifications, appliedSLAID, null.Int{}, Deadlines{}, Breaches{
+	if err := m.createNotificationSchedule(sla.Notifications, appliedSLAID, null.Int{}, Deadlines{}, Breaches{
 		FirstResponse: firstResponse,
 		Resolution:    resolution,
-	})
+	}); err != nil {
+		if _, resetErr := m.q.ResetAppliedSLABreachedAt.Exec(appliedSLAID, metric); resetErr != nil {
+			m.lo.Error("error resetting SLA breach timestamp", "applied_sla_id", appliedSLAID, "metric", metric, "error", resetErr)
+			return false, fmt.Errorf("scheduling SLA breach notification: %w; resetting breach timestamp: %v", err, resetErr)
+		}
+		return false, fmt.Errorf("scheduling SLA breach notification: %w", err)
+	}
 
 	return true, nil
 }

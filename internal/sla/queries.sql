@@ -164,6 +164,15 @@ WHERE id = $1
   AND (($2 = 'first_response' AND first_response_breached_at IS NULL)
     OR ($2 = 'resolution' AND resolution_breached_at IS NULL));
 
+-- name: reset-applied-sla-breached-at
+UPDATE applied_slas SET
+   first_response_breached_at = CASE WHEN $2 = 'first_response' THEN NULL ELSE first_response_breached_at END,
+   resolution_breached_at = CASE WHEN $2 = 'resolution' THEN NULL ELSE resolution_breached_at END,
+   updated_at = NOW()
+WHERE id = $1
+  AND (($2 = 'first_response' AND first_response_met_at IS NULL)
+    OR ($2 = 'resolution' AND resolution_met_at IS NULL));
+
 -- name: update-applied-sla-met-at
 UPDATE applied_slas SET
    first_response_met_at = CASE WHEN $2 = 'first_response' THEN $3::timestamptz ELSE first_response_met_at END,
@@ -234,7 +243,7 @@ INSERT INTO scheduled_sla_notifications (
 -- name: get-scheduled-sla-notifications
 SELECT id, created_at, updated_at, applied_sla_id, sla_event_id, metric, notification_type, recipients, send_at, processed_at
 FROM scheduled_sla_notifications
-WHERE send_at <= NOW() AND processed_at IS NULL
+WHERE send_at <= NOW() AND processed_at IS NULL AND attempts < 5
 ORDER BY send_at;
 
 -- name: get-applied-sla

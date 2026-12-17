@@ -260,6 +260,81 @@ func TestDisabledAgentGetsNoConversations(t *testing.T) {
 	})
 }
 
+func TestReOpenConversationClearsResolvedAt(t *testing.T) {
+	db := testutil.NewDB(t, "reopen_clears_resolved_at")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo, i18n: testutil.NewI18n(t)}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	var contact, inbox int
+	if err := db.Get(&contact, `INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inbox, `INSERT INTO inboxes (name, channel) VALUES ('Inbox', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var uuid string
+	if err := db.Get(&uuid, `INSERT INTO conversations (contact_id, inbox_id, status_id, resolved_at)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = 'Resolved'), NOW()) RETURNING uuid`, contact, inbox); err != nil {
+		t.Fatal(err)
+	}
+
+	var id int
+	if err := m.q.ReOpenConversation.QueryRow(uuid).Scan(&id); err != nil {
+		t.Fatalf("reopening conversation: %v", err)
+	}
+	var resolved bool
+	if err := db.Get(&resolved, `SELECT resolved_at IS NOT NULL FROM conversations WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if resolved {
+		t.Fatal("reopening did not clear resolved_at")
+	}
+}
+
+func TestUpdateConversationStatusMaintainsResolvedAt(t *testing.T) {
+	db := testutil.NewDB(t, "status_resolved_at")
+	lo := logf.New(logf.Opts{})
+	m := &Manager{lo: &lo, i18n: testutil.NewI18n(t)}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	var contact, inbox int
+	if err := db.Get(&contact, `INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inbox, `INSERT INTO inboxes (name, channel) VALUES ('Inbox', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var uuid string
+	if err := db.Get(&uuid, `INSERT INTO conversations (contact_id, inbox_id, status_id, resolved_at)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = 'Resolved'), NOW() - INTERVAL '1 day') RETURNING uuid`, contact, inbox); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.q.UpdateConversationStatus.Exec(uuid, "Open", time.Now()); err != nil {
+		t.Fatalf("updating status to Open: %v", err)
+	}
+	var resolved bool
+	if err := db.Get(&resolved, `SELECT resolved_at IS NOT NULL FROM conversations WHERE uuid = $1`, uuid); err != nil {
+		t.Fatal(err)
+	}
+	if resolved {
+		t.Fatal("non-resolved status did not clear resolved_at")
+	}
+
+	if _, err := m.q.UpdateConversationStatus.Exec(uuid, "Resolved", time.Now()); err != nil {
+		t.Fatalf("updating status to Resolved: %v", err)
+	}
+	if err := db.Get(&resolved, `SELECT resolved_at IS NOT NULL FROM conversations WHERE uuid = $1`, uuid); err != nil {
+		t.Fatal(err)
+	}
+	if !resolved {
+		t.Fatal("resolved status did not stamp resolved_at")
+	}
+}
+
 func TestAwayReassigningAssigneeFollowsBlockSetting(t *testing.T) {
 	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
 	m := &Manager{lo: &lo, i18n: testutil.NewI18n(t)}

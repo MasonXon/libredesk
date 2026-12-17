@@ -160,14 +160,18 @@ UPDATE applied_slas SET
    first_response_breached_at = CASE WHEN $2 = 'first_response' THEN NOW() ELSE first_response_breached_at END,
    resolution_breached_at = CASE WHEN $2 = 'resolution' THEN NOW() ELSE resolution_breached_at END,
    updated_at = NOW()
-WHERE id = $1;
+WHERE id = $1
+  AND (($2 = 'first_response' AND first_response_breached_at IS NULL)
+    OR ($2 = 'resolution' AND resolution_breached_at IS NULL));
 
 -- name: update-applied-sla-met-at
 UPDATE applied_slas SET
-   first_response_met_at = CASE WHEN $2 = 'first_response' THEN NOW() ELSE first_response_met_at END,
-   resolution_met_at = CASE WHEN $2 = 'resolution' THEN NOW() ELSE resolution_met_at END,
+   first_response_met_at = CASE WHEN $2 = 'first_response' THEN $3::timestamptz ELSE first_response_met_at END,
+   resolution_met_at = CASE WHEN $2 = 'resolution' THEN $3::timestamptz ELSE resolution_met_at END,
    updated_at = NOW()
-WHERE id = $1;
+WHERE id = $1
+  AND (($2 = 'first_response' AND first_response_met_at IS NULL AND first_response_breached_at IS NULL)
+    OR ($2 = 'resolution' AND resolution_met_at IS NULL AND resolution_breached_at IS NULL));
 
 -- name: lock-conversations
 SELECT 1 FROM conversations WHERE id = ANY($1::INT[]) ORDER BY id FOR UPDATE;
@@ -268,17 +272,16 @@ LEFT JOIN conversation_statuses s ON c.status_id = s.id
 WHERE a.id = $1;
 
 -- name: claim-scheduled-sla-notification
--- The claim is the mutex: only one replica can flip processed_at from NULL.
+-- The lease keeps other replicas off the row while one of them sends it.
 UPDATE scheduled_sla_notifications
-SET processed_at = NOW(),
+SET send_at = NOW() + interval '5 minutes',
     attempts = attempts + 1,
     updated_at = NOW()
-WHERE id = $1 AND processed_at IS NULL
-RETURNING attempts;
+WHERE id = $1 AND processed_at IS NULL AND send_at <= NOW() AND attempts < 5;
 
 -- name: release-scheduled-sla-notification
 UPDATE scheduled_sla_notifications
-SET processed_at = NULL,
+SET send_at = NOW(),
     updated_at = NOW()
 WHERE id = $1 AND attempts < 5;
 
@@ -306,7 +309,7 @@ RETURNING id;
 -- name: set-latest-sla-event-met-at
 WITH updated AS (
   UPDATE sla_events
-  SET met_at = NOW()
+  SET met_at = $3::timestamptz
   WHERE id = (
     SELECT id FROM sla_events
     WHERE applied_sla_id = $1 AND type = $2 AND met_at IS NULL
@@ -323,12 +326,12 @@ JOIN applied_slas a ON a.id = u.applied_sla_id;
 UPDATE sla_events
 SET breached_at = NOW(),
     status = 'breached'
-WHERE id = $1;
+WHERE id = $1 AND status = 'pending';
 
 -- name: update-sla-event-as-met
 UPDATE sla_events
 SET status = 'met'
-WHERE id = $1;
+WHERE id = $1 AND status = 'pending' AND met_at IS NOT NULL;
 
 -- name: get-sla-event
 SELECT id, created_at, updated_at, applied_sla_id, sla_policy_id, type, deadline_at, met_at, breached_at

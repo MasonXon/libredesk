@@ -717,7 +717,7 @@ WITH new_status AS (
 )
 UPDATE conversations
 SET status_id        = (SELECT id FROM new_status),
-    resolved_at      = COALESCE(resolved_at, CASE WHEN (SELECT category FROM new_status) = 'resolved' THEN NOW() END),
+    resolved_at      = CASE WHEN (SELECT category FROM new_status) = 'resolved' THEN COALESCE(resolved_at, NOW()) ELSE NULL END,
     last_resolved_at = CASE WHEN (SELECT category FROM new_status) = 'resolved' THEN NOW() ELSE last_resolved_at END,
     closed_at        = COALESCE(closed_at,   CASE WHEN $2 = 'Closed'                                  THEN NOW() END),
     snoozed_until    = CASE WHEN $2 = 'Snoozed' THEN $3::timestamptz ELSE NULL END,
@@ -931,6 +931,7 @@ UPDATE conversations
 SET 
   status_id = (SELECT id FROM conversation_statuses WHERE name = 'Open'),
   snoozed_until = NULL,
+  resolved_at = NULL,
   updated_at = NOW(),
   assigned_user_id = CASE
     WHEN EXISTS (

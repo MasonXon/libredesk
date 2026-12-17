@@ -511,3 +511,68 @@ func TestCalculateDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestCalculateDeadlineOvernightIntervals(t *testing.T) {
+	tests := []struct {
+		name           string
+		startTime      time.Time
+		slaMinutes     int
+		businessHours  models.BusinessHours
+		expectedResult time.Time
+	}{
+		{
+			name:       "Interval from previous day still open",
+			startTime:  time.Date(2023, 10, 10, 1, 0, 0, 0, time.UTC),
+			slaMinutes: 30,
+			businessHours: models.BusinessHours{
+				Hours: mustMarshalJSON(map[string]models.WorkingHours{
+					"Monday": {Open: "22:00", Close: "02:00"},
+				}),
+			},
+			expectedResult: time.Date(2023, 10, 10, 1, 30, 0, 0, time.UTC),
+		},
+		{
+			name:       "Interval crosses midnight",
+			startTime:  time.Date(2023, 10, 9, 23, 0, 0, 0, time.UTC),
+			slaMinutes: 120,
+			businessHours: models.BusinessHours{
+				Hours: mustMarshalJSON(map[string]models.WorkingHours{
+					"Monday": {Open: "22:00", Close: "02:00"},
+				}),
+			},
+			expectedResult: time.Date(2023, 10, 10, 1, 0, 0, 0, time.UTC),
+		},
+		{
+			name:       "Close equal to open spans a full day",
+			startTime:  time.Date(2023, 10, 10, 10, 0, 0, 0, time.UTC),
+			slaMinutes: 60,
+			businessHours: models.BusinessHours{
+				Hours: mustMarshalJSON(map[string]models.WorkingHours{
+					"Tuesday": {Open: "09:00", Close: "09:00"},
+				}),
+			},
+			expectedResult: time.Date(2023, 10, 10, 11, 0, 0, 0, time.UTC),
+		},
+		{
+			name:       "Ended overnight interval is skipped",
+			startTime:  time.Date(2023, 10, 10, 3, 0, 0, 0, time.UTC),
+			slaMinutes: 30,
+			businessHours: models.BusinessHours{
+				Hours: mustMarshalJSON(map[string]models.WorkingHours{
+					"Monday":  {Open: "22:00", Close: "02:00"},
+					"Tuesday": {Open: "22:00", Close: "02:00"},
+				}),
+			},
+			expectedResult: time.Date(2023, 10, 10, 22, 30, 0, 0, time.UTC),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &Manager{}
+			result, err := m.CalculateDeadline(tt.startTime, tt.slaMinutes, tt.businessHours, "UTC")
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expectedResult, result)
+		})
+	}
+}

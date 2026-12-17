@@ -27,13 +27,18 @@ import (
 	"github.com/zerodha/logf"
 )
 
-type stubTeamStore struct{}
+type stubTeamStore struct {
+	team tmodels.Team
+}
 
 type stubUserStore struct{}
 
 type stubAppSettingsStore struct{}
 
-type stubBusinessHrsStore struct{ bh bmodels.BusinessHours }
+type stubBusinessHrsStore struct {
+	bh   bmodels.BusinessHours
+	byID map[int]bmodels.BusinessHours
+}
 
 type stubNotificationDispatcher struct {
 	err           error
@@ -53,7 +58,7 @@ type appliedRow struct {
 	ResBreached sql.NullTime `db:"resolution_breached_at"`
 }
 
-func (stubTeamStore) Get(id int) (tmodels.Team, error) { return tmodels.Team{}, nil }
+func (s stubTeamStore) Get(id int) (tmodels.Team, error) { return s.team, nil }
 
 func (stubUserStore) GetAgent(int, string) (umodels.User, error) {
 	return umodels.User{Enabled: true}, nil
@@ -64,6 +69,9 @@ func (stubAppSettingsStore) GetByPrefix(prefix string) (types.JSONText, error) {
 }
 
 func (s stubBusinessHrsStore) Get(id int) (bmodels.BusinessHours, error) {
+	if bh, ok := s.byID[id]; ok {
+		return bh, nil
+	}
 	return s.bh, nil
 }
 
@@ -370,7 +378,7 @@ func TestNextResponseEventLifecycle(t *testing.T) {
 	if _, err := m.CreateNextResponseSLAEvent(conv, appliedID, policy, 0); err != ErrUnmetSLAEventAlreadyExists {
 		t.Fatalf("expected duplicate unmet event to be rejected, got %v", err)
 	}
-	if _, err := m.SetLatestSLAEventMetAt(appliedID, MetricNextResponse); err != nil {
+	if _, err := m.SetLatestSLAEventMetAt(appliedID, MetricNextResponse, time.Now()); err != nil {
 		t.Fatalf("SetLatestSLAEventMetAt: %v", err)
 	}
 	if err := m.evaluatePendingSLAEvents(context.Background()); err != nil {
@@ -446,7 +454,7 @@ func TestNextResponseMetClearsConversationDeadline(t *testing.T) {
 		t.Fatal("expected conversation deadline to track the pending next-response event")
 	}
 
-	if _, err := m.SetLatestSLAEventMetAt(appliedID, MetricNextResponse); err != nil {
+	if _, err := m.SetLatestSLAEventMetAt(appliedID, MetricNextResponse, time.Now()); err != nil {
 		t.Fatalf("SetLatestSLAEventMetAt: %v", err)
 	}
 	if d := conversationDeadline(t, db, conv); d.Valid {
@@ -900,7 +908,7 @@ func TestScoredNextResponseHistorySurvivesReapply(t *testing.T) {
 	if _, err := m.CreateNextResponseSLAEvent(conv, oldID, p1, 0); err != nil {
 		t.Fatalf("CreateNextResponseSLAEvent: %v", err)
 	}
-	if _, err := m.SetLatestSLAEventMetAt(oldID, MetricNextResponse); err != nil {
+	if _, err := m.SetLatestSLAEventMetAt(oldID, MetricNextResponse, time.Now()); err != nil {
 		t.Fatalf("SetLatestSLAEventMetAt: %v", err)
 	}
 	if err := m.evaluatePendingSLAEvents(context.Background()); err != nil {
@@ -929,7 +937,7 @@ func TestMetButUntickedEventSurvivesReapply(t *testing.T) {
 	if _, err := m.CreateNextResponseSLAEvent(conv, oldID, p1, 0); err != nil {
 		t.Fatalf("CreateNextResponseSLAEvent: %v", err)
 	}
-	if _, err := m.SetLatestSLAEventMetAt(oldID, MetricNextResponse); err != nil {
+	if _, err := m.SetLatestSLAEventMetAt(oldID, MetricNextResponse, time.Now()); err != nil {
 		t.Fatalf("SetLatestSLAEventMetAt: %v", err)
 	}
 
@@ -1306,6 +1314,208 @@ func TestSLANotificationTemplateData(t *testing.T) {
 				t.Fatalf("rendered = %q, want %q", rendered.String(), tt.want)
 			}
 		})
+	}
+}
+
+func TestGetBusinessHoursAndTimezonePartialTeamOverride(t *testing.T) {
+	defaultBH := bmodels.BusinessHours{ID: 1}
+	teamBH := bmodels.BusinessHours{ID: 2}
+	store := stubBusinessHrsStore{byID: map[int]bmodels.BusinessHours{
+		1: defaultBH,
+		2: teamBH,
+	}}
+	tests := []struct {
+		name     string
+		team     tmodels.Team
+		wantBHID int
+		wantZone string
+	}{
+		{
+			name:     "team business hours with default timezone",
+			team:     tmodels.Team{BusinessHoursID: null.IntFrom(2)},
+			wantBHID: 2,
+			wantZone: "UTC",
+		},
+		{
+			name:     "team timezone with default business hours",
+			team:     tmodels.Team{Timezone: "Asia/Kolkata"},
+			wantBHID: 1,
+			wantZone: "Asia/Kolkata",
+		},
+		{
+			name:     "both team values override defaults",
+			team:     tmodels.Team{BusinessHoursID: null.IntFrom(2), Timezone: "Asia/Kolkata"},
+			wantBHID: 2,
+			wantZone: "Asia/Kolkata",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var lo logf.Logger
+			m := &Manager{
+				lo:               &lo,
+				teamStore:        stubTeamStore{team: tt.team},
+				appSettingsStore: stubAppSettingsStore{},
+				businessHrsStore: store,
+			}
+			bh, zone, err := m.getBusinessHoursAndTimezone(7)
+			if err != nil {
+				t.Fatalf("getBusinessHoursAndTimezone: %v", err)
+			}
+			if bh.ID != tt.wantBHID || zone != tt.wantZone {
+				t.Fatalf("got business hours %d and timezone %q, want %d and %q", bh.ID, zone, tt.wantBHID, tt.wantZone)
+			}
+		})
+	}
+}
+
+func TestEvaluateStampsActualMetAt(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "1h", "", "")
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+
+	metAt := time.Date(2025, 3, 1, 12, 0, 0, 0, time.UTC)
+	db.MustExec(`UPDATE conversations SET first_reply_at = $2 WHERE id = $1`, conv, metAt)
+	db.MustExec(`UPDATE applied_slas SET first_response_deadline_at = $2 WHERE conversation_id = $1`, conv, metAt.Add(time.Hour))
+
+	if err := m.evaluatePendingSLAs(context.Background()); err != nil {
+		t.Fatalf("evaluatePendingSLAs: %v", err)
+	}
+	row := fetchApplied(t, db, conv)[0]
+	if !row.FRMetAt.Valid || !row.FRMetAt.Time.Equal(metAt) {
+		t.Fatalf("first_response_met_at = %v, want %v", row.FRMetAt, metAt)
+	}
+}
+
+func TestSetLatestSLAEventMetAtUsesReplyTime(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "", "", "30m")
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+	appliedID := fetchApplied(t, db, conv)[0].ID
+	if _, err := m.CreateNextResponseSLAEvent(conv, appliedID, policy, 0); err != nil {
+		t.Fatalf("CreateNextResponseSLAEvent: %v", err)
+	}
+
+	replyAt := time.Date(2025, 3, 1, 12, 34, 56, 0, time.UTC)
+	got, err := m.SetLatestSLAEventMetAt(appliedID, MetricNextResponse, replyAt)
+	if err != nil {
+		t.Fatalf("SetLatestSLAEventMetAt: %v", err)
+	}
+	if !got.Equal(replyAt) {
+		t.Fatalf("returned met_at = %v, want %v", got, replyAt)
+	}
+	var stored time.Time
+	if err := db.Get(&stored, `SELECT met_at FROM sla_events WHERE applied_sla_id = $1`, appliedID); err != nil {
+		t.Fatalf("fetching event met_at: %v", err)
+	}
+	if !stored.Equal(replyAt) {
+		t.Fatalf("stored met_at = %v, want %v", stored, replyAt)
+	}
+}
+
+func TestConcurrentBreachSchedulesNotificationOnce(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "1h", "", "")
+	db.MustExec(`UPDATE sla_policies SET notifications = '[{"type":"breach","time_delay_type":"immediately","time_delay":"","recipients":["assigned_user"]}]' WHERE id = $1`, policy)
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+	db.MustExec(`UPDATE applied_slas SET first_response_deadline_at = NOW() - INTERVAL '1h' WHERE conversation_id = $1`, conv)
+
+	var applied models.AppliedSLA
+	if err := m.q.GetPendingAppliedSLAByConv.Get(&applied, conv); err != nil {
+		t.Fatalf("fetching pending applied SLA: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := m.evaluateSLA(applied); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent evaluateSLA: %v", err)
+	}
+
+	n := queryInt(t, db, `SELECT COUNT(*) FROM scheduled_sla_notifications WHERE applied_sla_id = $1 AND notification_type = 'breach'`, applied.ID)
+	if n != 1 {
+		t.Fatalf("scheduled breach notifications = %d, want 1", n)
+	}
+}
+
+func TestScheduledNotificationClaimLease(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "1h", "", "")
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+	appliedID := fetchApplied(t, db, conv)[0].ID
+
+	var id int
+	if err := db.Get(&id, `INSERT INTO scheduled_sla_notifications (applied_sla_id, metric, notification_type, recipients, send_at)
+		VALUES ($1, 'first_response', 'warning', '{1}', NOW() - INTERVAL '1 min') RETURNING id`, appliedID); err != nil {
+		t.Fatalf("inserting scheduled notification: %v", err)
+	}
+
+	result, err := m.q.ClaimSLANotification.Exec(id)
+	if err != nil {
+		t.Fatalf("claiming notification: %v", err)
+	}
+	if claimed, _ := result.RowsAffected(); claimed != 1 {
+		t.Fatalf("claimed rows = %d, want 1", claimed)
+	}
+
+	var (
+		attempts  int
+		sendAt    time.Time
+		processed sql.NullTime
+	)
+	if err := db.QueryRow(`SELECT attempts, send_at, processed_at FROM scheduled_sla_notifications WHERE id = $1`, id).Scan(&attempts, &sendAt, &processed); err != nil {
+		t.Fatalf("fetching claimed notification: %v", err)
+	}
+	if attempts != 1 || processed.Valid {
+		t.Fatalf("claimed notification attempts = %d, processed = %v, want 1 and NULL", attempts, processed)
+	}
+	if lease := time.Until(sendAt); lease < 4*time.Minute || lease > 6*time.Minute {
+		t.Fatalf("claim lease = %v, want about 5 minutes", lease)
+	}
+
+	result, err = m.q.ClaimSLANotification.Exec(id)
+	if err != nil {
+		t.Fatalf("second claim: %v", err)
+	}
+	if claimed, _ := result.RowsAffected(); claimed != 0 {
+		t.Fatalf("second claim rows = %d, want 0 while leased", claimed)
+	}
+
+	result, err = m.q.ReleaseSLANotification.Exec(id)
+	if err != nil {
+		t.Fatalf("releasing notification: %v", err)
+	}
+	if released, _ := result.RowsAffected(); released != 1 {
+		t.Fatalf("released rows = %d, want 1", released)
+	}
+	if err := db.QueryRow(`SELECT send_at, processed_at FROM scheduled_sla_notifications WHERE id = $1`, id).Scan(&sendAt, &processed); err != nil {
+		t.Fatalf("fetching released notification: %v", err)
+	}
+	if processed.Valid || time.Until(sendAt) > time.Second {
+		t.Fatalf("released notification send_at = %v, processed = %v; want due now and unprocessed", sendAt, processed)
+	}
+
+	result, err = m.q.ClaimSLANotification.Exec(id)
+	if err != nil {
+		t.Fatalf("claiming released notification: %v", err)
+	}
+	if claimed, _ := result.RowsAffected(); claimed != 1 {
+		t.Fatalf("claim after release rows = %d, want 1", claimed)
 	}
 }
 

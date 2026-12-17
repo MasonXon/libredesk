@@ -49,10 +49,6 @@ const (
 
 	// Caps how many conversation rows one recompute tx locks at once.
 	deadlineRecomputeBatchSize = 500
-
-	// A notification that keeps failing is dropped after this many attempts
-	// instead of being retried forever.
-	maxNotificationAttempts = 5
 )
 
 var metricLabels = map[string]string{
@@ -435,23 +431,23 @@ func (m *Manager) EvaluateConversationSLA(conversationID int) error {
 }
 
 // SetLatestSLAEventMetAt marks the latest SLA event as met for a given applied SLA.
-func (m *Manager) SetLatestSLAEventMetAt(appliedSLAID int, metric string) (time.Time, error) {
+func (m *Manager) SetLatestSLAEventMetAt(appliedSLAID int, metric string, metAt time.Time) (time.Time, error) {
 	var (
-		metAt          time.Time
+		recordedAt     time.Time
 		conversationID int
 	)
-	if err := m.q.SetLatestSLAEventMetAt.QueryRow(appliedSLAID, metric).Scan(&metAt, &conversationID); err != nil {
+	if err := m.q.SetLatestSLAEventMetAt.QueryRow(appliedSLAID, metric, metAt).Scan(&recordedAt, &conversationID); err != nil {
 		if err == sql.ErrNoRows {
 			m.lo.Debug("no SLA event found for applied SLA and metric to update `met_at` timestamp", "applied_sla_id", appliedSLAID, "metric", metric)
-			return metAt, ErrLatestSLAEventNotFound
+			return recordedAt, ErrLatestSLAEventNotFound
 		}
 		m.lo.Error("error marking SLA event as met", "error", err)
-		return metAt, fmt.Errorf("marking SLA event as met: %w", err)
+		return recordedAt, fmt.Errorf("marking SLA event as met: %w", err)
 	}
 	if err := m.RecomputeConversationNextSLADeadline(conversationID); err != nil {
 		m.lo.Error("error updating conversation next SLA deadline", "conversation_id", conversationID, "applied_sla_id", appliedSLAID, "error", err)
 	}
-	return metAt, nil
+	return recordedAt, nil
 }
 
 // evaluatePendingSLAEvents fetches pending SLA events, updates their status based on deadlines, and schedules notifications for breached SLAs.
@@ -487,27 +483,43 @@ func (m *Manager) evaluatePendingSLAEvents(ctx context.Context) error {
 		}
 
 		// Met at after the deadline or current time is after the deadline - mark event breached.
-		var hasBreached bool
+		var breached bool
 		if (event.MetAt.Valid && event.MetAt.Time.After(event.DeadlineAt)) || (time.Now().After(event.DeadlineAt) && !event.MetAt.Valid) {
-			hasBreached = true
-			if _, err := m.q.UpdateSLAEventAsBreached.Exec(event.ID); err != nil {
+			result, err := m.q.UpdateSLAEventAsBreached.Exec(event.ID)
+			if err != nil {
 				m.lo.Error("error marking SLA event as breached", "error", err)
 				continue
 			}
-			settledConvIDs = append(settledConvIDs, event.ConversationID)
+			affected, err := result.RowsAffected()
+			if err != nil {
+				m.lo.Error("error reading breached SLA event row count", "error", err)
+				continue
+			}
+			if affected > 0 {
+				breached = true
+				settledConvIDs = append(settledConvIDs, event.ConversationID)
+			}
 		}
 
 		// Met at before the deadline - mark event met.
 		if event.MetAt.Valid && event.MetAt.Time.Before(event.DeadlineAt) {
-			if _, err := m.q.UpdateSLAEventAsMet.Exec(event.ID); err != nil {
+			result, err := m.q.UpdateSLAEventAsMet.Exec(event.ID)
+			if err != nil {
 				m.lo.Error("error marking SLA event as met", "error", err)
 				continue
 			}
-			settledConvIDs = append(settledConvIDs, event.ConversationID)
+			affected, err := result.RowsAffected()
+			if err != nil {
+				m.lo.Error("error reading met SLA event row count", "error", err)
+				continue
+			}
+			if affected > 0 {
+				settledConvIDs = append(settledConvIDs, event.ConversationID)
+			}
 		}
 
 		// Schedule a breach notification if the event is not met at all and SLA breached.
-		if !event.MetAt.Valid && hasBreached {
+		if !event.MetAt.Valid && breached {
 			// Get policy from cache.
 			slaPolicy, ok := slaPolicyCache[event.SlaPolicyID]
 			if !ok {
@@ -610,17 +622,16 @@ func (m *Manager) SendNotifications(ctx context.Context) error {
 
 // SendNotification sends a SLA notification to agents, a schedule notification is always linked to an applied SLA and optionally to a SLA event.
 func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANotification) (err error) {
-	// Claiming is the cross-replica mutex: only the replica that flips
-	// processed_at from NULL sends. A failed send is released for a retry.
-	var attempts int
-	if err := m.q.ClaimSLANotification.Get(&attempts, scheduledNotification.ID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
+	// The lease keeps other replicas off the row while this one sends.
+	result, err := m.q.ClaimSLANotification.Exec(scheduledNotification.ID)
+	if err != nil {
 		return fmt.Errorf("claiming scheduled SLA notification: %w", err)
 	}
-	if attempts > maxNotificationAttempts {
-		m.lo.Error("dropping SLA notification after repeated failures", "scheduled_notification_id", scheduledNotification.ID, "attempts", attempts)
+	claimed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("reading scheduled SLA notification claim result: %w", err)
+	}
+	if claimed == 0 {
 		return nil
 	}
 	defer func() {
@@ -832,8 +843,12 @@ func (m *Manager) getBusinessHoursAndTimezone(assignedTeamID int) (bmodels.Busin
 	if assignedTeamID != 0 {
 		team, err := m.teamStore.Get(assignedTeamID)
 		if err == nil {
-			businessHrsID = team.BusinessHoursID.Int
-			timezone = team.Timezone
+			if team.BusinessHoursID.Valid {
+				businessHrsID = team.BusinessHoursID.Int
+			}
+			if team.Timezone != "" {
+				timezone = team.Timezone
+			}
 		}
 	}
 
@@ -850,8 +865,12 @@ func (m *Manager) getBusinessHoursAndTimezone(assignedTeamID int) (bmodels.Busin
 		}
 
 		businessHrsIDStr, _ := out["app.business_hours_id"].(string)
-		businessHrsID, _ = strconv.Atoi(businessHrsIDStr)
-		timezone, _ = out["app.timezone"].(string)
+		if businessHrsID == 0 {
+			businessHrsID, _ = strconv.Atoi(businessHrsIDStr)
+		}
+		if timezone == "" {
+			timezone, _ = out["app.timezone"].(string)
+		}
 	}
 
 	// If still not found, return error.
@@ -969,26 +988,39 @@ func (m *Manager) evaluateSLA(appliedSLA models.AppliedSLA) (bool, error) {
 		now := time.Now()
 		if !metAt.Valid && now.After(deadline) {
 			m.lo.Debug("SLA breached as current time is after deadline", "deadline", deadline, "now", now, "metric", metric)
-			if err := m.handleSLABreach(appliedSLA.ID, appliedSLA.SLAPolicyID, metric); err != nil {
+			updated, err := m.handleSLABreach(appliedSLA.ID, appliedSLA.SLAPolicyID, metric)
+			if err != nil {
 				return fmt.Errorf("updating SLA breach timestamp: %w", err)
 			}
-			changed = true
+			if updated {
+				changed = true
+			}
 			return nil
 		}
 
 		if metAt.Valid {
 			if metAt.Time.After(deadline) {
 				m.lo.Debug("SLA breached as met_at is after deadline", "deadline", deadline, "met_at", metAt.Time, "metric", metric)
-				if err := m.handleSLABreach(appliedSLA.ID, appliedSLA.SLAPolicyID, metric); err != nil {
+				updated, err := m.handleSLABreach(appliedSLA.ID, appliedSLA.SLAPolicyID, metric)
+				if err != nil {
 					return fmt.Errorf("updating SLA breach: %w", err)
 				}
-				changed = true
+				if updated {
+					changed = true
+				}
 			} else {
 				m.lo.Debug("SLA type met", "deadline", deadline, "met_at", metAt.Time, "metric", metric)
-				if _, err := m.q.UpdateAppliedSLAMetAt.Exec(appliedSLA.ID, metric); err != nil {
+				result, err := m.q.UpdateAppliedSLAMetAt.Exec(appliedSLA.ID, metric, metAt.Time)
+				if err != nil {
 					return fmt.Errorf("updating SLA met: %w", err)
 				}
-				changed = true
+				updated, err := result.RowsAffected()
+				if err != nil {
+					return fmt.Errorf("reading SLA met row count: %w", err)
+				}
+				if updated > 0 {
+					changed = true
+				}
 			}
 		}
 		return nil
@@ -1024,16 +1056,24 @@ func (m *Manager) evaluateSLA(appliedSLA models.AppliedSLA) (bool, error) {
 
 // handleSLABreach processes a breach for the given SLA metric on an applied SLA.
 // It updates the breach timestamp and schedules breach notifications if applicable.
-func (m *Manager) handleSLABreach(appliedSLAID, slaPolicyID int, metric string) error {
-	if _, err := m.q.UpdateAppliedSLABreachedAt.Exec(appliedSLAID, metric); err != nil {
-		return err
+func (m *Manager) handleSLABreach(appliedSLAID, slaPolicyID int, metric string) (bool, error) {
+	result, err := m.q.UpdateAppliedSLABreachedAt.Exec(appliedSLAID, metric)
+	if err != nil {
+		return false, err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if updated == 0 {
+		return false, nil
 	}
 
 	// Schedule notification for the breach if there are any.
 	sla, err := m.Get(slaPolicyID)
 	if err != nil {
 		m.lo.Error("error fetching SLA for scheduling breach notification", "error", err)
-		return err
+		return false, err
 	}
 
 	var firstResponse, resolution null.Time
@@ -1049,7 +1089,7 @@ func (m *Manager) handleSLABreach(appliedSLAID, slaPolicyID int, metric string) 
 		Resolution:    resolution,
 	})
 
-	return nil
+	return true, nil
 }
 
 // recomputeDeadlinesInBatches recomputes in fixed-size batches to bound the row lock each transaction holds.

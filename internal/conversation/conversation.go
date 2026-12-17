@@ -192,7 +192,7 @@ type WidgetConversationResponse struct {
 type slaStore interface {
 	ApplySLA(startTime time.Time, conversationID, assignedTeamID, slaID int) (slaModels.SLAPolicy, error)
 	CreateNextResponseSLAEvent(conversationID, appliedSLAID, slaPolicyID, assignedTeamID int) (time.Time, error)
-	SetLatestSLAEventMetAt(appliedSLAID int, metric string) (time.Time, error)
+	SetLatestSLAEventMetAt(appliedSLAID int, metric string, metAt time.Time) (time.Time, error)
 	EvaluateConversationSLA(conversationID int) error
 }
 

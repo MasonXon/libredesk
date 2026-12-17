@@ -286,6 +286,25 @@ func (u *Manager) GetLoginUsersByEmail(email string) ([]models.User, error) {
 	return users, nil
 }
 
+// emailUsedByOtherType reports whether a non-deleted login user of another type owns the email.
+func (u *Manager) emailUsedByOtherType(email, selfType string, selfID int) (bool, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return false, nil
+	}
+
+	users, err := u.GetLoginUsersByEmail(email)
+	if err != nil {
+		return false, err
+	}
+	for _, user := range users {
+		if user.ID != selfID && user.Type != selfType {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // GetContactByEmailWithoutExtID retrieves a contact by email that has no external_user_id set.
 func (u *Manager) GetContactByEmailWithoutExtID(email string) (models.User, error) {
 	var user models.User

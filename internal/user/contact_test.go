@@ -3,6 +3,7 @@ package user
 import (
 	"encoding/json/v2"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -40,6 +41,14 @@ func newContact(email, extID, firstName, lastName string) *models.User {
 		ExternalUserID: null.NewString(extID, extID != ""),
 		FirstName:      firstName,
 		LastName:       lastName,
+	}
+}
+
+func requireSameEmailError(t *testing.T, u *Manager, err error) {
+	t.Helper()
+	envErr, ok := err.(envelope.Error)
+	if !ok || envErr.ErrorType != envelope.InputError || envErr.Message != u.i18n.T("user.sameEmailAlreadyExists") {
+		t.Fatalf("error = %#v, want InputError with sameEmailAlreadyExists", err)
 	}
 }
 
@@ -169,11 +178,15 @@ func TestResolveContactReuse(t *testing.T) {
 		t.Fatalf("expected new contact, got %+v", r)
 	}
 
-	// An agent's email must never be resolved as the contact either.
+	// An agent's email is rejected instead of creating a contact.
 	agentEmail := newContact("agent@example.com", "", "NotAgent", "")
-	resolve(t, u, agentEmail, models.ContactReuse)
-	if agentEmail.ID == agentID {
-		t.Fatalf("resolved an agent (%d) as a contact by email", agentID)
+	err := u.ResolveContact(agentEmail, models.ContactReuse)
+	requireSameEmailError(t, u, err)
+	if agentEmail.ID != 0 {
+		t.Fatalf("rejected resolve returned contact ID %d", agentEmail.ID)
+	}
+	if n := countByEmail(t, db, "agent@example.com"); n != 1 {
+		t.Fatalf("expected only the agent with email agent@example.com, got %d rows", n)
 	}
 
 	// Soft-deleted contacts are not matched; a fresh contact is created.
@@ -339,12 +352,16 @@ func TestResolveContactSync(t *testing.T) {
 		t.Fatalf("email-matched contact was modified: %+v", r)
 	}
 
-	// An agent's email must never be matched.
+	// An agent's email is rejected instead of creating a contact.
 	agentID := insertAgent(t, db, "agent2@example.com", "")
 	notAgent := newContact("agent2@example.com", "", "NotAgent", "")
-	resolve(t, u, notAgent, models.ContactSync)
-	if notAgent.ID == agentID {
-		t.Fatalf("resolved an agent (%d) as a contact", agentID)
+	err := u.ResolveContact(notAgent, models.ContactSync)
+	requireSameEmailError(t, u, err)
+	if notAgent.ID != 0 {
+		t.Fatalf("rejected sync returned contact ID %d", notAgent.ID)
+	}
+	if n := countByEmail(t, db, "agent2@example.com"); n != 1 {
+		t.Fatalf("expected only the agent with email agent2@example.com, got %d rows", n)
 	}
 	if r := fetchRow(t, db, agentID); r.FirstName != "Agent" {
 		t.Fatalf("sync modified an agent row: %+v", r)
@@ -668,4 +685,77 @@ func TestCreateContactInitialPassword(t *testing.T) {
 			t.Fatal("empty password authenticated against random hash")
 		}
 	})
+}
+
+func TestCreateContactRejectsEmailUsedByAgent(t *testing.T) {
+	mgr, db := newTestManager(t)
+	const email = "shared-create-contact@example.com"
+	insertAgent(t, db, email, "")
+
+	c := newContact("  SHARED-CREATE-CONTACT@Example.COM  ", "", "Contact", "")
+	err := mgr.CreateContact(c)
+	requireSameEmailError(t, mgr, err)
+	if c.ID != 0 {
+		t.Fatalf("rejected CreateContact returned ID %d", c.ID)
+	}
+
+	var count int
+	if err := db.Get(&count, `SELECT COUNT(*) FROM users WHERE type = 'contact' AND email = $1`, email); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("created %d contacts with email used by an agent", count)
+	}
+}
+
+func TestResolveContactReuseRejectsEmailUsedByAgent(t *testing.T) {
+	mgr, db := newTestManager(t)
+	const email = "shared-reuse-contact@example.com"
+	insertAgent(t, db, email, "")
+
+	c := newContact("  SHARED-REUSE-CONTACT@Example.COM  ", "", "Contact", "")
+	err := mgr.ResolveContact(c, models.ContactReuse)
+	requireSameEmailError(t, mgr, err)
+	if c.ID != 0 {
+		t.Fatalf("rejected reuse returned ID %d", c.ID)
+	}
+
+	var count int
+	if err := db.Get(&count, `SELECT COUNT(*) FROM users WHERE type = 'contact' AND email = $1`, email); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("created %d contacts with email used by an agent", count)
+	}
+}
+
+func TestResolveContactSyncRejectsEmailUsedByAgent(t *testing.T) {
+	mgr, db := newTestManager(t)
+
+	for _, tc := range []struct {
+		name  string
+		email string
+		extID string
+	}{
+		{name: "without external ID", email: "shared-sync-contact@example.com"},
+		{name: "with external ID", email: "shared-sync-ext-contact@example.com", extID: "ext-shared-sync"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			insertAgent(t, db, tc.email, "")
+			c := newContact("  "+strings.ToUpper(tc.email)+"  ", tc.extID, "Contact", "")
+			err := mgr.ResolveContact(c, models.ContactSync)
+			requireSameEmailError(t, mgr, err)
+			if c.ID != 0 {
+				t.Fatalf("rejected sync returned ID %d", c.ID)
+			}
+
+			var count int
+			if err := db.Get(&count, `SELECT COUNT(*) FROM users WHERE type = 'contact' AND email = $1`, tc.email); err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatalf("created %d contacts with email used by an agent", count)
+			}
+		})
+	}
 }

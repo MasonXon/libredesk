@@ -127,6 +127,13 @@ func (u *Manager) CreateAgent(firstName, lastName, email string, roles []string,
 	var id = 0
 	avatarURL := null.String{}
 	email = strings.TrimSpace(strings.ToLower(email))
+	usedByContact, err := u.emailUsedByOtherType(email, models.UserTypeAgent, 0)
+	if err != nil {
+		return models.User{}, err
+	}
+	if usedByContact {
+		return models.User{}, envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+	}
 	if err := u.q.InsertAgent.QueryRow(email, firstName, lastName, hashedPassword, avatarURL, pq.Array(roles), passwordSet).Scan(&id); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("user.sameEmailAlreadyExists"), nil)

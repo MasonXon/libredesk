@@ -323,3 +323,20 @@ func TestCreateAgentInitialPassword(t *testing.T) {
 		}
 	})
 }
+
+func TestCreateAgentRejectsEmailUsedByContact(t *testing.T) {
+	mgr, db := newTestManager(t)
+	const email = "shared-agent@example.com"
+	db.MustExec(`INSERT INTO users (type, email, first_name, last_name) VALUES ('contact', $1, 'Contact', '')`, email)
+
+	_, err := mgr.CreateAgent("Agent", "", "  SHARED-AGENT@Example.COM  ", []string{"Agent"}, "Test-Password-456!")
+	requireSameEmailError(t, mgr, err)
+
+	var count int
+	if err := db.Get(&count, `SELECT COUNT(*) FROM users WHERE type = 'agent' AND email = $1`, email); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("created %d agents with email used by a contact", count)
+	}
+}

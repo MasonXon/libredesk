@@ -58,6 +58,13 @@ func (u *Manager) CreateContact(user *models.User) error {
 			return err
 		}
 	}
+	usedByAgent, err := u.emailUsedByOtherType(user.Email.String, models.UserTypeContact, 0)
+	if err != nil {
+		return err
+	}
+	if usedByAgent {
+		return envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+	}
 	if err := u.q.InsertContact.QueryRow(user.Email, user.FirstName, user.LastName, hashedPassword, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country, user.Company, passwordSet).Scan(&user.ID); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return envelope.NewError(envelope.InputError, u.i18n.T("contact.alreadyExistsWithEmail"), nil)
@@ -154,6 +161,14 @@ func (u *Manager) reuseContact(user *models.User) error {
 		return err
 	}
 
+	usedByAgent, err := u.emailUsedByOtherType(user.Email.String, models.UserTypeContact, 0)
+	if err != nil {
+		return err
+	}
+	if usedByAgent {
+		return envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+	}
+
 	password, err := u.newContactPassword()
 	if err != nil {
 		return err
@@ -201,6 +216,16 @@ func (u *Manager) syncContact(user *models.User) error {
 			}
 		}
 
+		if user.Email.Valid && user.Email.String != "" {
+			usedByAgent, err := u.emailUsedByOtherType(user.Email.String, models.UserTypeContact, 0)
+			if err != nil {
+				return err
+			}
+			if usedByAgent {
+				return envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
+			}
+		}
+
 		password, err := u.newContactPassword()
 		if err != nil {
 			return err
@@ -227,6 +252,16 @@ func (u *Manager) syncContact(user *models.User) error {
 			if envErr, ok := err.(envelope.Error); !ok || envErr.ErrorType != envelope.NotFoundError {
 				return err
 			}
+		}
+	}
+
+	if user.Email.Valid && user.Email.String != "" {
+		usedByAgent, err := u.emailUsedByOtherType(user.Email.String, models.UserTypeContact, 0)
+		if err != nil {
+			return err
+		}
+		if usedByAgent {
+			return envelope.NewError(envelope.InputError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
 		}
 	}
 

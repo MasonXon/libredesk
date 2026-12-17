@@ -1582,6 +1582,7 @@
   "globals.terms.name": "名称 | 名称",
   "globals.terms.nextSlaDeadline": "下一个 SLA 截止日期",
   "globals.terms.none": "无",
+  "globals.terms.notEnabled": "未启用",
   "globals.terms.notVerified": "未验证",
   "globals.terms.note": "备注 | 备注",
   "globals.terms.notification": "通知 | 通知",

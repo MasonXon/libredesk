@@ -1644,6 +1644,7 @@
   "globals.terms.name": "Name | Names",
   "globals.terms.nextSlaDeadline": "Next SLA deadline",
   "globals.terms.none": "None",
+  "globals.terms.notEnabled": "Not enabled",
   "globals.terms.notVerified": "Not verified",
   "globals.terms.note": "Note | Notes",
   "globals.terms.notification": "Notification | Notifications",

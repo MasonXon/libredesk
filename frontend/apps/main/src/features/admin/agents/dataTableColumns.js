@@ -80,7 +80,7 @@ export const createColumns = (t) => [
         h(Badge, { variant: row.getValue('totp_enabled') ? 'success' : 'secondary' }, () =>
           row.getValue('totp_enabled')
             ? t('globals.terms.enabled')
-            : t('globals.terms.disabled')
+            : t('globals.terms.notEnabled')
         )
       )
     }

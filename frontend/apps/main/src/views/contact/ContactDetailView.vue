@@ -40,7 +40,7 @@
             "
           >
             {{ t('globals.terms.twoFactor') }}
-            {{ t(contact.totp_enabled ? 'globals.terms.enabled' : 'globals.terms.disabled') }}
+            {{ t(contact.totp_enabled ? 'globals.terms.enabled' : 'globals.terms.notEnabled') }}
           </span>
           <span
             v-if="!contact.enabled"

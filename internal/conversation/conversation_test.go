@@ -1116,6 +1116,100 @@ func TestUpdateConversationAssigneeRetriesAfterConcurrentChange(t *testing.T) {
 	})
 }
 
+func TestUnassignConversationUserRecordsRemovalOnlyWhenRemoved(t *testing.T) {
+	db := testutil.NewDB(t, "unassign_user_activity")
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	lang := testutil.NewI18n(t)
+	users, err := user.New(lang, user.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{
+		db: db, lo: &lo, i18n: lang, userStore: users, mediaStore: nilMetaMediaStore{},
+		webhookStore: nilMetaWebhookStore{}, wsHub: ws.NewHub(&lo, nil /** userStore **/),
+		inboxStore: assigneeInboxStore{},
+	}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	var contact, inboxID int
+	if err := db.Get(&contact, `INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Inbox', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var agents [2]int
+	for i := range agents {
+		if err := db.Get(&agents[i], `INSERT INTO users (type, first_name, last_name, enabled, availability_status)
+			VALUES ('agent', $1, '', true, 'online') RETURNING id`, fmt.Sprintf("Agent %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newConversation := func(assignedUser int) string {
+		var uuid string
+		if err := db.Get(&uuid, `INSERT INTO conversations (contact_id, inbox_id, status_id, assigned_user_id)
+			VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = 'Open'), NULLIF($3, 0)) RETURNING uuid`,
+			contact, inboxID, assignedUser); err != nil {
+			t.Fatal(err)
+		}
+		return uuid
+	}
+	assignment := func(uuid string) int {
+		t.Helper()
+		var got int
+		if err := db.Get(&got, `SELECT COALESCE(assigned_user_id, 0) FROM conversations WHERE uuid = $1`, uuid); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	activityCount := func(uuid, activityType string) int {
+		t.Helper()
+		var count int
+		if err := db.Get(&count, `SELECT COUNT(*) FROM conversation_messages m
+			JOIN conversations c ON c.id = m.conversation_id
+			WHERE c.uuid = $1 AND m.meta->>'activity_type' = $2`, uuid, activityType); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	actor := umodels.User{ID: agents[1]}
+
+	t.Run("CAS miss records no removal activity", func(t *testing.T) {
+		uuid := newConversation(agents[0])
+		err := runAssignmentWhileRowLocked(t, db, uuid,
+			func() error { return m.UnassignConversationUser(uuid, actor) },
+			func(tx *sqlx.Tx) error {
+				_, err := tx.Exec(`UPDATE conversations SET assigned_user_id = $2 WHERE uuid = $1`, uuid, agents[1])
+				return err
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := assignment(uuid); got != agents[1] {
+			t.Fatalf("assignee = %d, want concurrent assignee %d", got, agents[1])
+		}
+		for _, activityType := range []string{models.ActivityAssigneeUserRemoved, models.ActivitySelfUnassign} {
+			if count := activityCount(uuid, activityType); count != 0 {
+				t.Fatalf("%s activities = %d, want 0", activityType, count)
+			}
+		}
+	})
+
+	t.Run("CAS hit records removal activity", func(t *testing.T) {
+		uuid := newConversation(agents[0])
+		if err := m.UnassignConversationUser(uuid, actor); err != nil {
+			t.Fatal(err)
+		}
+		if got := assignment(uuid); got != 0 {
+			t.Fatalf("assignee = %d, want 0", got)
+		}
+		if count := activityCount(uuid, models.ActivityAssigneeUserRemoved); count != 1 {
+			t.Fatalf("%s activities = %d, want 1", models.ActivityAssigneeUserRemoved, count)
+		}
+	})
+}
+
 func runAssignmentWhileRowLocked(t *testing.T, db *sqlx.DB, uuid string, assign func() error, competing func(*sqlx.Tx) error) error {
 	t.Helper()
 	tx, err := db.Beginx()

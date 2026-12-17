@@ -543,7 +543,7 @@ func (m *Manager) handoff(conv cmodels.Conversation, assistant models.Assistant,
 			return
 		}
 	}
-	if err := m.convo.RemoveConversationAssignee(conv.UUID, cmodels.AssigneeTypeUser, conv.AssignedUserID, actor); err != nil {
+	if _, err := m.convo.RemoveConversationAssignee(conv.UUID, cmodels.AssigneeTypeUser, conv.AssignedUserID, actor); err != nil {
 		m.lo.Error("error unassigning assistant on handoff", "conversation_uuid", conv.UUID, "error", err)
 		if !movedToTeam {
 			return

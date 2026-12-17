@@ -1174,7 +1174,7 @@ func (c *Manager) UpdateConversationTeamAssignee(uuid string, teamID int, actor 
 		// Team changed?
 		if previousAssignedTeamID != teamID {
 			// Remove assigned user if team has changed.
-			if err := c.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, conversation.AssignedUserID, actor); err != nil {
+			if _, err := c.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, conversation.AssignedUserID, actor); err != nil {
 				c.lo.Error("error removing conversation assignee after team change", "uuid", uuid, "error", err)
 			}
 
@@ -2191,11 +2191,12 @@ func (m *Manager) UnassignConversationUser(uuid string, actor umodels.User) erro
 	}
 	previousAssigneeID := conversation.AssignedUserID.Int
 
-	if err := m.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, conversation.AssignedUserID, actor); err != nil {
+	removed, err := m.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, conversation.AssignedUserID, actor)
+	if err != nil {
 		return err
 	}
 
-	if previousAssigneeID > 0 {
+	if removed && previousAssigneeID > 0 {
 		if err := m.RecordAssigneeUserRemoval(uuid, previousAssigneeID, actor); err != nil {
 			m.lo.Error("error recording assignee removal", "uuid", uuid, "assignee_id", previousAssigneeID, "error", err)
 		}
@@ -2204,23 +2205,23 @@ func (m *Manager) UnassignConversationUser(uuid string, actor umodels.User) erro
 }
 
 // RemoveConversationAssignee removes assigned user from a conversation.
-func (m *Manager) RemoveConversationAssignee(uuid, typ string, expected null.Int, actor umodels.User) error {
+func (m *Manager) RemoveConversationAssignee(uuid, typ string, expected null.Int, actor umodels.User) (bool, error) {
 	prev, prevErr := m.GetConversationListItem(uuid)
 	result, err := m.q.RemoveConversationAssignee.Exec(uuid, typ, expected)
 	if err != nil {
 		m.lo.Error("error removing conversation assignee", "error", err)
-		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorUpdatingConversation"), nil)
+		return false, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorUpdatingConversation"), nil)
 	}
 	removed, err := result.RowsAffected()
 	if err != nil {
 		m.lo.Error("error counting removed conversation assignees", "error", err)
-		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorUpdatingConversation"), nil)
+		return false, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorUpdatingConversation"), nil)
 	}
 	if removed == 0 {
-		return nil
+		return false, nil
 	}
 	m.afterAssigneeRemoved(uuid, typ, actor, prev, prevErr)
-	return nil
+	return true, nil
 }
 
 // afterAssigneeRemoved fires the webhook and broadcasts that follow a removed assignee, given the conversation's prior list item.

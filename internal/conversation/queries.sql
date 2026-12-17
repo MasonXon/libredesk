@@ -158,7 +158,7 @@ SELECT
         ORDER BY m.created_at ASC, m.id ASC
         LIMIT 1
     ) first_customer_message ON true
-ORDER BY page.sort_value %[3]s NULLS LAST
+ORDER BY page.sort_value %[3]s NULLS LAST, page.id %[3]s
 
 -- name: get-conversations-page-base
 SELECT conversations.id, %s AS sort_value
@@ -590,9 +590,15 @@ WHERE c.contact_id = $1 AND c.inbox_id = $2
 ORDER BY c.created_at DESC
 LIMIT 200;
 
+-- name: get-contact-portal-conversations-count
+SELECT COUNT(*)
+FROM conversations c
+LEFT JOIN conversation_statuses cs ON c.status_id = cs.id
+WHERE c.contact_id = $1
+    AND ($2 = '' OR ($2 = 'resolved' AND cs.category = 'resolved') OR ($2 = 'open' AND COALESCE(cs.category::TEXT, '') != 'resolved'));
+
 -- name: get-contact-portal-conversations
 SELECT
-    COUNT(*) OVER() AS total,
     c.created_at,
     c.uuid,
     c.reference_number,
@@ -643,7 +649,7 @@ SELECT
 FROM conversations c
 LEFT JOIN conversation_statuses cs ON c.status_id = cs.id
 WHERE c.contact_id = $1
-    AND c.subject ILIKE '%' || $2 || '%'
+    AND c.subject ILIKE $2 ESCAPE '\'
 ORDER BY COALESCE(c.last_interaction_at, c.created_at) DESC, c.id DESC
 LIMIT $3;
 

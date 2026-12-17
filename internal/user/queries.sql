@@ -12,7 +12,7 @@ SELECT (SELECT COUNT(*) FROM (%s) matching) AS total, users.id, users.avatar_url
     ) AS teams
 FROM page
 JOIN users ON users.id = page.id
-ORDER BY page.sort_value %s NULLS LAST
+ORDER BY page.sort_value %[3]s NULLS LAST, page.id %[3]s
 
 -- name: get-users-page-base
 SELECT users.id, %s AS sort_value

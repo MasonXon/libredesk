@@ -375,6 +375,7 @@ type queries struct {
 	GetConversationsPageBase            string     `query:"get-conversations-page-base"`
 	GetContactChatConversations         *sqlx.Stmt `query:"get-contact-chat-conversations"`
 	GetContactPortalConversations       *sqlx.Stmt `query:"get-contact-portal-conversations"`
+	GetContactPortalConversationsCount  *sqlx.Stmt `query:"get-contact-portal-conversations-count"`
 	SearchContactPortalConversations    *sqlx.Stmt `query:"search-contact-portal-conversations"`
 	MarkPortalConversationRead          *sqlx.Stmt `query:"mark-portal-conversation-read"`
 	GetPortalReplyCC                    *sqlx.Stmt `query:"get-portal-reply-cc"`
@@ -665,13 +666,14 @@ func (c *Manager) GetContactPortalConversations(contactID int, statusFilter stri
 	if page < 1 {
 		page = 1
 	}
+	var total int
+	if err := c.q.GetContactPortalConversationsCount.Get(&total, contactID, statusFilter); err != nil {
+		c.lo.Error("error counting portal conversations", "contact_id", contactID, "error", err)
+		return nil, 0, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
 	if err := c.q.GetContactPortalConversations.Select(&conversations, contactID, statusFilter, pageSize, (page-1)*pageSize); err != nil {
 		c.lo.Error("error fetching portal conversations", "contact_id", contactID, "error", err)
 		return nil, 0, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
-	}
-	total := 0
-	if len(conversations) > 0 {
-		total = conversations[0].Total
 	}
 	return conversations, total, nil
 }
@@ -682,7 +684,7 @@ func (c *Manager) SearchContactPortalConversations(contactID int, query string, 
 	if limit < 1 || limit > 50 {
 		limit = 10
 	}
-	if err := c.q.SearchContactPortalConversations.Select(&conversations, contactID, query, limit); err != nil {
+	if err := c.q.SearchContactPortalConversations.Select(&conversations, contactID, dbutil.ContainsPattern(query), limit); err != nil {
 		c.lo.Error("error searching portal conversations", "contact_id", contactID, "error", err)
 		return nil, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -2723,7 +2725,10 @@ func renderTagFilter(operator, value string, paramIndex int) (string, []any, err
 			return "", nil, fmt.Errorf("invalid tag IDs in filter: %w", err)
 		}
 		if len(tagIDs) == 0 {
-			return "", nil, nil
+			if operator == "not contains" {
+				return "TRUE", nil, nil
+			}
+			return "FALSE", nil, nil
 		}
 		op := "IN"
 		if operator == "not contains" {

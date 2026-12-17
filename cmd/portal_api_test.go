@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"mime/multipart"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -766,6 +767,50 @@ func TestPortalDataAPISearchScopesTicketsToContact(t *testing.T) {
 	}
 	if len(body.Data.Tickets) != 1 || body.Data.Tickets[0].Subject != "Billing issue" {
 		t.Fatalf("tickets = %+v, want only the caller's billing ticket", body.Data.Tickets)
+	}
+}
+
+func TestPortalDataAPISearchTreatsWildcardsLiterally(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_data_search_wildcards")
+	contactA := f.newUser(t, "contact", "a@example.com", true, "")
+	contactB := f.newUser(t, "contact", "b@example.com", true, "")
+	for _, subject := range []string{"Refund 100% approved", "Refund 1000 approved", "Login_error", "LoginXerror"} {
+		f.conversation(t, contactA, subject)
+	}
+	f.conversation(t, contactB, "Refund 100% secret")
+	cookie := f.session(t, contactA, "contact")
+
+	search := func(query string) []portalTicketDTO {
+		t.Helper()
+		r := f.request("GET", testAppBaseURL+"/api/v1/portal/search?query="+url.QueryEscape(query), "", map[string]string{"libredesk_session": cookie}, "")
+		if err := portalEnabled(portalContactAuth(handlePortalDataSearch))(r); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, fasthttp.StatusOK)
+		var body struct {
+			Data struct {
+				Tickets []portalTicketDTO `json:"tickets"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Data.Tickets
+	}
+
+	for _, tt := range []struct {
+		query string
+		want  string
+	}{
+		{"100%", "Refund 100% approved"},
+		{"_", "Login_error"},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			tickets := search(tt.query)
+			if len(tickets) != 1 || tickets[0].Subject != tt.want {
+				t.Fatalf("tickets = %+v, want only %q", tickets, tt.want)
+			}
+		})
 	}
 }
 

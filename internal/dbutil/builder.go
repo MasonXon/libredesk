@@ -129,7 +129,10 @@ func BuildPaginatedQuery(baseQuery string, existingArgs []any, opts PaginationOp
 		if order != "" && order != ASC && order != DESC {
 			return "", nil, fmt.Errorf("invalid order direction: %s", opts.Order)
 		}
-		query += fmt.Sprintf(" ORDER BY %s.%s %s NULLS LAST", model, field, order)
+		if order == "" {
+			order = ASC
+		}
+		query += fmt.Sprintf(" ORDER BY %s.%s %s NULLS LAST, %s.id %s", model, field, order, model, order)
 	}
 
 	offset := (opts.Page - 1) * opts.PageSize
@@ -152,11 +155,14 @@ func BuildCountedPaginatedQuery(payloadQuery, pageBase string, existingArgs []an
 	order := ""
 	if opts.OrderBy != "" {
 		order = strings.ToUpper(opts.Order)
+		if order == "" {
+			order = ASC
+		}
 	}
 	if opts.ReuseMatches {
 		pageOrder := ""
 		if opts.OrderBy != "" {
-			pageOrder = fmt.Sprintf(" ORDER BY sort_value %s NULLS LAST", order)
+			pageOrder = fmt.Sprintf(" ORDER BY sort_value %s NULLS LAST, id %s", order, order)
 		}
 		pageQuery = fmt.Sprintf("SELECT id, sort_value FROM matching%s LIMIT $%d OFFSET $%d",
 			pageOrder, len(pageArgs)-1, len(pageArgs))

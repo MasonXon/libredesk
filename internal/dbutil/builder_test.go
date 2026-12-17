@@ -67,6 +67,63 @@ func TestCountedPaginationSortValidation(t *testing.T) {
 	}
 }
 
+func TestPaginatedQueryTieBreaksByID(t *testing.T) {
+	for _, tt := range []struct {
+		name, order, wantOrder string
+	}{
+		{"default direction", "", "ASC"},
+		{"descending", "desc", "DESC"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			query, _, err := BuildPaginatedQuery(
+				"SELECT users.id, users.email AS sort_value FROM users WHERE users.deleted_at IS NULL",
+				nil,
+				PaginationOptions{Page: 1, PageSize: 2, OrderBy: "users.email", Order: tt.order},
+				"[]", testAllowed, nil,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := fmt.Sprintf("ORDER BY users.email %s NULLS LAST, users.id %s LIMIT $1 OFFSET $2", tt.wantOrder, tt.wantOrder)
+			if !strings.Contains(query, want) {
+				t.Fatalf("query = %s, want %s", query, want)
+			}
+		})
+	}
+}
+
+func TestCountedPaginationReuseMatchesTieBreaksByID(t *testing.T) {
+	payload := "WITH matching AS MATERIALIZED (%[2]s), page AS MATERIALIZED (%[1]s) SELECT page.*, (SELECT COUNT(*) FROM matching) AS total FROM page ORDER BY page.sort_value %[3]s NULLS LAST, page.id %[3]s"
+	for _, tt := range []struct {
+		name, order, wantOrder string
+	}{
+		{"default direction", "", "ASC"},
+		{"ascending", "asc", "ASC"},
+		{"descending", "desc", "DESC"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			query, _, err := BuildCountedPaginatedQuery(
+				payload,
+				"SELECT users.id, users.email AS sort_value FROM users WHERE users.deleted_at IS NULL",
+				nil,
+				PaginationOptions{Page: 1, PageSize: 2, OrderBy: "users.email", Order: tt.order, ReuseMatches: true},
+				"[]", testAllowed, nil,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantPage := fmt.Sprintf("SELECT id, sort_value FROM matching ORDER BY sort_value %s NULLS LAST, id %s LIMIT $1 OFFSET $2", tt.wantOrder, tt.wantOrder)
+			if !strings.Contains(query, wantPage) {
+				t.Fatalf("query = %s, want %s", query, wantPage)
+			}
+			wantOuter := fmt.Sprintf("ORDER BY page.sort_value %s NULLS LAST, page.id %s", tt.wantOrder, tt.wantOrder)
+			if !strings.Contains(query, wantOuter) {
+				t.Fatalf("query = %s, want %s", query, wantOuter)
+			}
+		})
+	}
+}
+
 func build(t *testing.T, filtersJSON string) (string, []any, error) {
 	t.Helper()
 	return BuildPaginatedQuery("SELECT 1 FROM conversations WHERE 1=1", nil, PaginationOptions{Page: 1, PageSize: 30}, filtersJSON, testAllowed, testRenderers)

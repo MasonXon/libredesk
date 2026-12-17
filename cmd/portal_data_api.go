@@ -139,9 +139,7 @@ func handlePortalDataSearch(r *fastglue.Request) error {
 	)
 	rows := make([]portalTicketDTO, 0)
 	if query != "" {
-		// Keep LIKE wildcards literal so a customer cannot widen the subject match.
-		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(query)
-		conversations, err := app.conversation.SearchContactPortalConversations(contactID, escaped, limit)
+		conversations, err := app.conversation.SearchContactPortalConversations(contactID, query, limit)
 		if err != nil {
 			return sendErrorEnvelope(r, err)
 		}

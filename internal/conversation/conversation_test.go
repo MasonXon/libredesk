@@ -840,6 +840,26 @@ func TestConversationListPaginationBeforeDetails(t *testing.T) {
 	}
 }
 
+func TestRenderTagFilterEmptySelection(t *testing.T) {
+	for _, tt := range []struct {
+		operator string
+		want     string
+	}{
+		{"contains", "FALSE"},
+		{"not contains", "TRUE"},
+	} {
+		t.Run(tt.operator, func(t *testing.T) {
+			clause, args, err := renderTagFilter(tt.operator, "[]", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if clause != tt.want || len(args) != 0 {
+				t.Fatalf("renderTagFilter(%q, []) = %q, %v, want %q and no args", tt.operator, clause, args, tt.want)
+			}
+		})
+	}
+}
+
 func TestAutoassignmentQuerySkipsManualTeams(t *testing.T) {
 	db := testutil.NewDB(t, "autoassignment_query")
 	var q queries

@@ -186,6 +186,13 @@ func TestGetContactPortalConversations(t *testing.T) {
 	if total != 4 || len(page2) != 1 {
 		t.Fatalf("page 2: want total=4 len=1, got total=%d len=%d", total, len(page2))
 	}
+	past, total, err := m.GetContactPortalConversations(contactID, "", 3, 3)
+	if err != nil {
+		t.Fatalf("fetching past last page: %v", err)
+	}
+	if total != 4 || len(past) != 0 {
+		t.Fatalf("past last page: want total=4 len=0, got total=%d len=%d", total, len(past))
+	}
 
 	// A contact with no conversations gets an empty page, not an error.
 	none, total, err := m.GetContactPortalConversations(999999, "", 1, 10)

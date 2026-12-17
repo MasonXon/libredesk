@@ -1579,6 +1579,38 @@ func TestHandleSLABreachRetriesAfterNotificationFailure(t *testing.T) {
 	}
 }
 
+func TestCreateNotificationScheduleRollsBackOnMidwayInsertFailure(t *testing.T) {
+	m, db := newTestManager(t)
+	policy := insertPolicy(t, db, "p1", "1h", "2h", "")
+	conv := insertConversation(t, db, "c1")
+	applySLA(t, m, conv, policy)
+	appliedID := fetchApplied(t, db, conv)[0].ID
+
+	db.MustExec(`CREATE FUNCTION fail_resolution_sla_notification_insert() RETURNS trigger AS $$
+		BEGIN
+			RAISE EXCEPTION 'notification insert failed';
+		END;
+		$$ LANGUAGE plpgsql`)
+	db.MustExec(`CREATE TRIGGER fail_resolution_sla_notification_insert BEFORE INSERT ON scheduled_sla_notifications
+		FOR EACH ROW WHEN (NEW.metric = 'resolution') EXECUTE FUNCTION fail_resolution_sla_notification_insert()`)
+
+	now := time.Now()
+	notifications := models.SlaNotifications{
+		{Type: NotificationTypeWarning, TimeDelayType: "immediately", Recipients: []string{"assigned_user"}, Metric: MetricFirstResponse},
+		{Type: NotificationTypeWarning, TimeDelayType: "immediately", Recipients: []string{"assigned_user"}, Metric: MetricResolution},
+	}
+	err := m.createNotificationSchedule(notifications, appliedID, null.Int{}, Deadlines{
+		FirstResponse: null.TimeFrom(now.Add(time.Hour)),
+		Resolution:    null.TimeFrom(now.Add(2 * time.Hour)),
+	}, Breaches{})
+	if err == nil {
+		t.Fatal("midway notification insert failure was ignored")
+	}
+	if n := queryInt(t, db, `SELECT COUNT(*) FROM scheduled_sla_notifications WHERE applied_sla_id = $1`, appliedID); n != 0 {
+		t.Fatalf("scheduled notifications after rollback = %d, want 0", n)
+	}
+}
+
 func TestScheduledNotificationClaimLease(t *testing.T) {
 	m, db := newTestManager(t)
 	policy := insertPolicy(t, db, "p1", "1h", "", "")

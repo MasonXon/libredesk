@@ -902,20 +902,25 @@ func (m *Manager) getBusinessHoursAndTimezone(assignedTeamID int) (bmodels.Busin
 
 // createNotificationSchedule creates a notification schedule in database for the applied SLA to be sent later.
 func (m *Manager) createNotificationSchedule(notifications models.SlaNotifications, appliedSLAID int, slaEventID null.Int, deadlines Deadlines, breaches Breaches) error {
-	var scheduleErr error
-	scheduleNotification := func(sendAt time.Time, metric, notifType string, recipients []string) {
+	tx, err := m.opts.DB.Beginx()
+	if err != nil {
+		return fmt.Errorf("starting scheduled SLA notification transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	insert := tx.Stmtx(m.q.InsertScheduledSLANotification)
+	scheduleNotification := func(sendAt time.Time, metric, notifType string, recipients []string) error {
 		// Make sure the sendAt time is in not too far in the past.
 		if sendAt.Before(time.Now().Add(-5 * time.Minute)) {
 			m.lo.Warn("skipping scheduling notification as it is in the past", "send_at", sendAt, "applied_sla_id", appliedSLAID, "metric", metric, "type", notifType)
-			return
+			return nil
 		}
 		m.lo.Debug("scheduling SLA notification", "send_at", sendAt, "applied_sla_id", appliedSLAID, "metric", metric, "type", notifType, "recipients", recipients)
-		if _, err := m.q.InsertScheduledSLANotification.Exec(appliedSLAID, slaEventID, metric, notifType, pq.Array(recipients), sendAt); err != nil {
+		if _, err := insert.Exec(appliedSLAID, slaEventID, metric, notifType, pq.Array(recipients), sendAt); err != nil {
 			m.lo.Error("error inserting scheduled SLA notification", "error", err)
-			if scheduleErr == nil {
-				scheduleErr = fmt.Errorf("inserting scheduled SLA notification: %w", err)
-			}
+			return fmt.Errorf("inserting scheduled SLA notification: %w", err)
 		}
+		return nil
 	}
 
 	// Insert scheduled entries for each notification.
@@ -934,7 +939,7 @@ func (m *Manager) createNotificationSchedule(notifications models.SlaNotificatio
 			notif.Metric = MetricAll
 		}
 
-		schedule := func(target null.Time, metricType string) {
+		schedule := func(target null.Time, metricType string) error {
 			if target.Valid && (notif.Metric == metricType || notif.Metric == MetricAll) {
 				var sendAt time.Time
 				if notif.Type == NotificationTypeWarning {
@@ -942,22 +947,35 @@ func (m *Manager) createNotificationSchedule(notifications models.SlaNotificatio
 				} else {
 					sendAt = target.Time.Add(delayDur)
 				}
-				scheduleNotification(sendAt, metricType, notif.Type, notif.Recipients)
+				return scheduleNotification(sendAt, metricType, notif.Type, notif.Recipients)
 			}
+			return nil
 		}
 
 		switch notif.Type {
 		case NotificationTypeWarning:
-			schedule(deadlines.FirstResponse, MetricFirstResponse)
-			schedule(deadlines.Resolution, MetricResolution)
-			schedule(deadlines.NextResponse, MetricNextResponse)
+			if err := schedule(deadlines.FirstResponse, MetricFirstResponse); err != nil {
+				return err
+			}
+			if err := schedule(deadlines.Resolution, MetricResolution); err != nil {
+				return err
+			}
+			if err := schedule(deadlines.NextResponse, MetricNextResponse); err != nil {
+				return err
+			}
 		case NotificationTypeBreach:
-			schedule(breaches.FirstResponse, MetricFirstResponse)
-			schedule(breaches.Resolution, MetricResolution)
-			schedule(breaches.NextResponse, MetricNextResponse)
+			if err := schedule(breaches.FirstResponse, MetricFirstResponse); err != nil {
+				return err
+			}
+			if err := schedule(breaches.Resolution, MetricResolution); err != nil {
+				return err
+			}
+			if err := schedule(breaches.NextResponse, MetricNextResponse); err != nil {
+				return err
+			}
 		}
 	}
-	return scheduleErr
+	return tx.Commit()
 }
 
 // evaluatePendingSLAs fetches pending SLAs and evaluates them, pending SLAs are applied SLAs that have not breached or met yet.

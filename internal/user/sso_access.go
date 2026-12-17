@@ -123,11 +123,11 @@ func (u *Manager) approveSSOAccessRequest(id, actorID int, decision, firstName, 
 	switch decision {
 	case models.SSOAccessDecisionAgent:
 		err = tx.Stmtx(u.q.InsertAgent).QueryRow(
-			request.Email, firstName, lastName, password, null.String{}, pq.Array([]string{rmodels.RoleAgent}),
+			request.Email, firstName, lastName, password, null.String{}, pq.Array([]string{rmodels.RoleAgent}), false,
 		).Scan(&userID)
 	case models.SSOAccessDecisionContact:
 		err = tx.Stmtx(u.q.InsertContact).QueryRow(
-			request.Email, firstName, lastName, password, null.String{}, null.String{}, null.String{}, null.String{},
+			request.Email, firstName, lastName, password, null.String{}, null.String{}, null.String{}, null.String{}, false,
 		).Scan(&userID)
 	default:
 		return models.SSOAccessRequest{}, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidRole"), nil)

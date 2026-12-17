@@ -135,7 +135,7 @@
           <FormMessage />
         </FormItem> </FormField
     ></FormGrid>
-    <FormField v-slot="{ field }" name="new_password" v-if="!isNewForm">
+    <FormField v-slot="{ field }" name="new_password">
       <FormItem class="max-w-xl">
         <FormLabel>{{ t('globals.terms.setPassword') }}</FormLabel>
         <FormControl>

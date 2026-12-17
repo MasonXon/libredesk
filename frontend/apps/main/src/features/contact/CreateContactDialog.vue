@@ -10,6 +10,7 @@
         :onSubmit="onSubmit"
         :onCancel="() => $emit('update:open', false)"
         :submitLabel="t('globals.messages.create')"
+        :showPassword="true"
       />
     </DialogContent>
   </Dialog>

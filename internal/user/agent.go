@@ -100,17 +100,34 @@ func (u *Manager) GetAgentsCompactByIDs(ids []int) ([]models.UserCompact, error)
 }
 
 // CreateAgent creates a new agent user.
-func (u *Manager) CreateAgent(firstName, lastName, email string, roles []string) (models.User, error) {
-	password, err := u.generatePassword()
-	if err != nil {
-		u.lo.Error("error generating password", "error", err)
-		return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+func (u *Manager) CreateAgent(firstName, lastName, email string, roles []string, newPassword string) (models.User, error) {
+	var (
+		hashedPassword []byte
+		passwordSet    bool
+		err            error
+	)
+	if newPassword != "" {
+		if !IsStrongPassword(newPassword) {
+			return models.User{}, envelope.NewError(envelope.InputError, PasswordHint, nil)
+		}
+		hashedPassword, err = bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+		if err != nil {
+			u.lo.Error("error generating bcrypt password", "error", err)
+			return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		passwordSet = true
+	} else {
+		hashedPassword, err = u.generatePassword()
+		if err != nil {
+			u.lo.Error("error generating password", "error", err)
+			return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
 	}
 
 	var id = 0
 	avatarURL := null.String{}
 	email = strings.TrimSpace(strings.ToLower(email))
-	if err := u.q.InsertAgent.QueryRow(email, firstName, lastName, password, avatarURL, pq.Array(roles)).Scan(&id); err != nil {
+	if err := u.q.InsertAgent.QueryRow(email, firstName, lastName, hashedPassword, avatarURL, pq.Array(roles), passwordSet).Scan(&id); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return models.User{}, envelope.NewError(envelope.GeneralError, u.i18n.T("user.sameEmailAlreadyExists"), nil)
 		}

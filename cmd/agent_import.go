@@ -190,7 +190,7 @@ func processAgentImport(app *App, records [][]string) error {
 		}
 
 		// Create agent
-		agent, err := app.user.CreateAgent(firstName, lastName, email, roles)
+		agent, err := app.user.CreateAgent(firstName, lastName, email, roles, "")
 		if err != nil {
 			app.importer.UpdateCounts("agents", 0, 0, 1)
 			app.importer.AddLog("agents", app.i18n.Ts("importer.errorCreating",

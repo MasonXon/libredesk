@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/jmoiron/sqlx"
@@ -600,4 +601,71 @@ func TestContactCompanyRoundTrip(t *testing.T) {
 	if got.Company.Valid {
 		t.Fatalf("company = %+v, want cleared", got.Company)
 	}
+}
+
+func TestCreateContactInitialPassword(t *testing.T) {
+	mgr, db := newTestManager(t)
+
+	t.Run("strong password", func(t *testing.T) {
+		const password = "Test-Password-123!"
+		c := newContact("contact@example.com", "", "Contact", "One")
+		c.NewPassword = password
+		if err := mgr.CreateContact(c); err != nil {
+			t.Fatalf("CreateContact: %v", err)
+		}
+		if c.NewPassword != "" {
+			t.Fatal("plaintext password retained on contact")
+		}
+		if _, err := mgr.VerifyPassword("contact@example.com", []byte(password)); err != nil {
+			t.Fatalf("VerifyPassword: %v", err)
+		}
+		var passwordSet bool
+		if err := db.Get(&passwordSet, `SELECT "password_set" FROM users WHERE id = $1`, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		if !passwordSet {
+			t.Fatal("password_set = false, want true")
+		}
+		var hash string
+		if err := db.Get(&hash, `SELECT "password" FROM users WHERE id = $1`, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		if hash == password {
+			t.Fatal("stored password is plaintext")
+		}
+	})
+
+	t.Run("weak password", func(t *testing.T) {
+		c := newContact("weak-contact@example.com", "", "Weak", "Contact")
+		c.NewPassword = "weak"
+		err := mgr.CreateContact(c)
+		envErr, ok := err.(envelope.Error)
+		if !ok || envErr.ErrorType != envelope.InputError || envErr.Message != PasswordHint {
+			t.Fatalf("CreateContact error = %#v, want InputError with PasswordHint", err)
+		}
+		var count int
+		if err := db.Get(&count, `SELECT COUNT(*) FROM users WHERE email = $1`, "weak-contact@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("created %d contacts for weak password", count)
+		}
+	})
+
+	t.Run("empty password uses random password", func(t *testing.T) {
+		c := newContact("random-contact@example.com", "", "Random", "Contact")
+		if err := mgr.CreateContact(c); err != nil {
+			t.Fatalf("CreateContact: %v", err)
+		}
+		var passwordSet bool
+		if err := db.Get(&passwordSet, `SELECT "password_set" FROM users WHERE id = $1`, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		if passwordSet {
+			t.Fatal("password_set = true, want false")
+		}
+		if _, err := mgr.VerifyPassword("random-contact@example.com", []byte("")); err == nil {
+			t.Fatal("empty password authenticated against random hash")
+		}
+	})
 }

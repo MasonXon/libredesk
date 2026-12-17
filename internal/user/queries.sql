@@ -235,7 +235,7 @@ RETURNING id;
 -- name: insert-agent
 WITH inserted_user AS (
   INSERT INTO users (email, type, first_name, last_name, "password", "password_set", avatar_url)
-  VALUES ($1, 'agent', $2, $3, $4, false, $5)
+  VALUES ($1, 'agent', $2, $3, $4, $7, $5)
   RETURNING id AS user_id
 )
 INSERT INTO user_roles (user_id, role_id)
@@ -378,8 +378,8 @@ SET enabled = $3, updated_at = NOW()
 WHERE id = $1 AND type = $2;
 
 -- name: insert-contact
-INSERT INTO users (email, type, first_name, last_name, "password", phone_number, phone_number_country_code, country, company)
-VALUES ($1, 'contact', $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO users (email, type, first_name, last_name, "password", phone_number, phone_number_country_code, country, company, "password_set")
+VALUES ($1, 'contact', $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING id;
 
 -- name: update-contact

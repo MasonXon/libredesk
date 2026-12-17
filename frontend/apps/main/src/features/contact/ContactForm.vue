@@ -34,6 +34,16 @@
       </div>
     </div>
 
+    <FormField v-if="showPassword" v-slot="{ field }" name="new_password">
+      <FormItem class="max-w-xl">
+        <FormLabel>{{ t('globals.terms.setPassword') }}</FormLabel>
+        <FormControl>
+          <Input type="password" v-bind="field" />
+        </FormControl>
+        <FormMessage />
+      </FormItem>
+    </FormField>
+
     <div :class="FIELD_GRID_CLASS">
       <div :class="FIELD_COLUMN_CLASS">
         <FormField v-slot="{ componentField }" name="company">
@@ -117,7 +127,8 @@ const props = defineProps({
   onSubmit: { type: Function, required: true },
   submitLabel: { type: String, default: '' },
   onCancel: { type: Function, default: null },
-  showActions: { type: Boolean, default: true }
+  showActions: { type: Boolean, default: true },
+  showPassword: { type: Boolean, default: false }
 })
 
 defineExpose({ submit: () => props.onSubmit() })

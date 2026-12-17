@@ -36,6 +36,19 @@ export const createFormSchema = (t) => z.object({
         .or(z.literal(''))
         .optional()
         .nullable(),
+    new_password: z
+        .string()
+        .min(10, {
+            message: t('globals.messages.strongPassword', { min: 10, max: 72 })
+        })
+        .max(72, {
+            message: t('globals.messages.strongPassword', { min: 10, max: 72 })
+        })
+        .refine(val => /[a-z]/.test(val), t('globals.messages.strongPassword', { min: 10, max: 72 }))
+        .refine(val => /[A-Z]/.test(val), t('globals.messages.strongPassword', { min: 10, max: 72 }))
+        .refine(val => /\d/.test(val), t('globals.messages.strongPassword', { min: 10, max: 72 }))
+        .refine(val => /[\W_]/.test(val), t('globals.messages.strongPassword', { min: 10, max: 72 }))
+        .optional(),
 }).superRefine((data, ctx) => {
     if (!data.email && !data.phone_number) {
         ctx.addIssue({

@@ -3,6 +3,8 @@ package user
 import (
 	"fmt"
 	"testing"
+
+	"github.com/abhinavxd/libredesk/internal/envelope"
 )
 
 func TestGetAgentsCompactPagination(t *testing.T) {
@@ -259,4 +261,65 @@ func TestMarkAgentOffline(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCreateAgentInitialPassword(t *testing.T) {
+	mgr, db := newTestManager(t)
+
+	t.Run("strong password", func(t *testing.T) {
+		const password = "Test-Password-123!"
+		agent, err := mgr.CreateAgent("Ada", "Lovelace", "ada@example.com", []string{"Agent"}, password)
+		if err != nil {
+			t.Fatalf("CreateAgent: %v", err)
+		}
+		if _, err := mgr.VerifyPassword("ada@example.com", []byte(password)); err != nil {
+			t.Fatalf("VerifyPassword: %v", err)
+		}
+		var passwordSet bool
+		if err := db.Get(&passwordSet, `SELECT "password_set" FROM users WHERE id = $1`, agent.ID); err != nil {
+			t.Fatal(err)
+		}
+		if !passwordSet {
+			t.Fatal("password_set = false, want true")
+		}
+		var hash string
+		if err := db.Get(&hash, `SELECT "password" FROM users WHERE id = $1`, agent.ID); err != nil {
+			t.Fatal(err)
+		}
+		if hash == password {
+			t.Fatal("stored password is plaintext")
+		}
+	})
+
+	t.Run("weak password", func(t *testing.T) {
+		_, err := mgr.CreateAgent("Weak", "Agent", "weak@example.com", []string{"Agent"}, "weak")
+		envErr, ok := err.(envelope.Error)
+		if !ok || envErr.ErrorType != envelope.InputError || envErr.Message != PasswordHint {
+			t.Fatalf("CreateAgent error = %#v, want InputError with PasswordHint", err)
+		}
+		var count int
+		if err := db.Get(&count, `SELECT COUNT(*) FROM users WHERE email = $1`, "weak@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("created %d users for weak password", count)
+		}
+	})
+
+	t.Run("empty password uses random password", func(t *testing.T) {
+		agent, err := mgr.CreateAgent("Random", "Agent", "random@example.com", []string{"Agent"}, "")
+		if err != nil {
+			t.Fatalf("CreateAgent: %v", err)
+		}
+		var passwordSet bool
+		if err := db.Get(&passwordSet, `SELECT "password_set" FROM users WHERE id = $1`, agent.ID); err != nil {
+			t.Fatal(err)
+		}
+		if passwordSet {
+			t.Fatal("password_set = true, want false")
+		}
+		if _, err := mgr.VerifyPassword("random@example.com", []byte("")); err == nil {
+			t.Fatal("empty password authenticated against random hash")
+		}
+	})
 }

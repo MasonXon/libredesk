@@ -265,7 +265,7 @@ func handleCreateAgent(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 
-	agent, err := app.user.CreateAgent(req.FirstName, req.LastName, req.Email, req.Roles)
+	agent, err := app.user.CreateAgent(req.FirstName, req.LastName, req.Email, req.Roles, req.NewPassword)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -275,7 +275,7 @@ func handleCreateAgent(r *fastglue.Request) error {
 		app.team.UpsertUserTeams(agent.ID, req.Teams)
 	}
 
-	if req.SendWelcomeEmail {
+	if req.NewPassword == "" && req.SendWelcomeEmail {
 		// Generate reset token.
 		resetToken, err := app.user.SetResetPasswordToken(agent.ID)
 		if err != nil {

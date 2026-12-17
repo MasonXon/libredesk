@@ -363,5 +363,6 @@ func contactFromForm(r *fastglue.Request) (models.User, *multipart.Form, error) 
 		PhoneNumberCountryCode: optional("phone_number_country_code"),
 		Country:                optional("country"),
 		Company:                optional("company"),
+		NewPassword:            value("new_password"),
 	}, form, nil
 }

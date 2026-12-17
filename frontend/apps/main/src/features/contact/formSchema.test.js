@@ -27,7 +27,8 @@ describe('Contact Form Schema', () => {
     })
 
     test('first_name missing', () => {
-        const { first_name, ...form } = validForm
+        const form = { ...validForm }
+        delete form.first_name
         expect(() => schema.parse(form)).toThrow()
     })
 
@@ -52,7 +53,8 @@ describe('Contact Form Schema', () => {
     })
 
     test('email missing', () => {
-        const { email, ...form } = validForm
+        const form = { ...validForm }
+        delete form.email
         expect(() => schema.parse(form)).toThrow()
     })
 
@@ -101,5 +103,41 @@ describe('Contact Form Schema', () => {
 
     test('empty object', () => {
         expect(() => schema.parse({})).toThrow()
+    })
+
+    test('new password optional', () => {
+        expect(() => schema.parse(validForm)).not.toThrow()
+    })
+
+    test('accepts strong new password', () => {
+        expect(() => schema.parse({ ...validForm, new_password: 'Test-Password-123!' })).not.toThrow()
+    })
+
+    test('rejects weak new password', () => {
+        expect(() => schema.parse({ ...validForm, new_password: 'weak' })).toThrow()
+    })
+
+    test('rejects new password too short', () => {
+        expect(() => schema.parse({ ...validForm, new_password: 'Pass1!' })).toThrow()
+    })
+
+    test('rejects new password too long', () => {
+        expect(() => schema.parse({ ...validForm, new_password: 'P'.repeat(73) + 'a1!' })).toThrow()
+    })
+
+    test('rejects new password without uppercase', () => {
+        expect(() => schema.parse({ ...validForm, new_password: 'password123!' })).toThrow()
+    })
+
+    test('rejects new password without lowercase', () => {
+        expect(() => schema.parse({ ...validForm, new_password: 'PASSWORD123!' })).toThrow()
+    })
+
+    test('rejects new password without number', () => {
+        expect(() => schema.parse({ ...validForm, new_password: 'Password!@#$' })).toThrow()
+    })
+
+    test('rejects new password without special character', () => {
+        expect(() => schema.parse({ ...validForm, new_password: 'Password123' })).toThrow()
     })
 })

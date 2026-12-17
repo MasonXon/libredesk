@@ -9,6 +9,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/volatiletech/null/v9"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // ResolveContact resolves user.ID to a contact by external_user_id or email, creating one if absent; policy decides if a matched contact may be updated.
@@ -27,9 +28,27 @@ func (u *Manager) ResolveContact(user *models.User, policy models.ContactPolicy)
 
 // CreateContact inserts an agent-created contact. Channel-sourced contacts go through ResolveContact.
 func (u *Manager) CreateContact(user *models.User) error {
-	password, err := u.newContactPassword()
-	if err != nil {
-		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	var (
+		hashedPassword []byte
+		passwordSet    bool
+		err            error
+	)
+	if user.NewPassword != "" {
+		if !IsStrongPassword(user.NewPassword) {
+			return envelope.NewError(envelope.InputError, PasswordHint, nil)
+		}
+		hashedPassword, err = bcrypt.GenerateFromPassword([]byte(user.NewPassword), bcrypt.DefaultCost)
+		if err != nil {
+			u.lo.Error("error generating bcrypt password", "error", err)
+			return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
+		passwordSet = true
+		user.NewPassword = ""
+	} else {
+		hashedPassword, err = u.newContactPassword()
+		if err != nil {
+			return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
 	}
 	user.Email = null.NewString(strings.ToLower(strings.TrimSpace(user.Email.String)), user.Email.Valid)
 	if user.Email.Valid {
@@ -39,7 +58,7 @@ func (u *Manager) CreateContact(user *models.User) error {
 			return err
 		}
 	}
-	if err := u.q.InsertContact.QueryRow(user.Email, user.FirstName, user.LastName, password, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country, user.Company).Scan(&user.ID); err != nil {
+	if err := u.q.InsertContact.QueryRow(user.Email, user.FirstName, user.LastName, hashedPassword, user.PhoneNumber, user.PhoneNumberCountryCode, user.Country, user.Company, passwordSet).Scan(&user.ID); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return envelope.NewError(envelope.InputError, u.i18n.T("contact.alreadyExistsWithEmail"), nil)
 		}

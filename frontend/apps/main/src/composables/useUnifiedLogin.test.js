@@ -11,9 +11,9 @@ const i18n = {
   te: () => false
 }
 
-function makeLogin ({ query = {}, api = {} } = {}) {
+function makeLogin ({ query = {}, path = '/login', api = {} } = {}) {
   const router = {
-    currentRoute: { value: { query } },
+    currentRoute: { value: { path, query } },
     push: vi.fn()
   }
   const portalStore = {
@@ -43,6 +43,11 @@ function makeLogin ({ query = {}, api = {} } = {}) {
 describe('useUnifiedLogin', () => {
   it('defaults to password login', () => {
     const { login } = makeLogin()
+    expect(login.loginMode.value).toBe('password')
+  })
+
+  it('defaults to password login on the portal path too', () => {
+    const { login } = makeLogin({ path: '/portal/login' })
     expect(login.loginMode.value).toBe('password')
   })
 

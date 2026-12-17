@@ -4,8 +4,8 @@ import { validateEmail } from '@shared-ui/utils/string'
 import { useEmitter } from './useEmitter'
 import { EMITTER_EVENTS } from '../constants/emitterEvents'
 
-// Shared state for the one login page: agents and customers sign in with a
-// password, and customers can switch to an emailed code instead.
+// Shared state for the one login page: every route starts on the username /
+// password form, and portal-enabled deployments can switch to an emailed code instead.
 export function useUnifiedLogin ({
   api,
   router,
@@ -16,9 +16,7 @@ export function useUnifiedLogin ({
   passwordForm,
   onFailure
 }) {
-  const loginMode = ref(
-    router.currentRoute.value.path?.startsWith('/portal') ? 'code' : 'password'
-  )
+  const loginMode = ref('password')
   const codeStep = ref('email')
   const otpForm = ref({ email: '', code: '' })
   const isLoading = ref(false)

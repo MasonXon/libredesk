@@ -8,6 +8,11 @@ const contact = { isContact: true, isAgent: false }
 const targets = {
   login: { name: 'login', path: '/' },
   portalLogin: { name: 'portal-login', path: '/portal/login' },
+  portalTwoFactor: {
+    name: 'portal-login',
+    path: '/portal/login',
+    query: { two_factor_challenge: 'challenge-id' }
+  },
   portalHome: { name: 'portal-tickets', path: '/portal' },
   portalTicket: { name: 'portal-ticket', path: '/portal/tickets/123' },
   agentInbox: { name: 'inboxes', path: '/inboxes/assigned' }
@@ -42,6 +47,11 @@ describe('portalRedirect', () => {
   it('keeps agents out of the portal', () => {
     expect(portalRedirect(targets.portalHome, agent)).toBe('/inboxes/assigned')
     expect(portalRedirect(targets.portalLogin, agent)).toBe('/inboxes/assigned')
+  })
+
+  it('allows an existing portal session to reach the two-factor challenge', () => {
+    expect(portalRedirect(targets.portalTwoFactor, contact)).toBeNull()
+    expect(portalRedirect(targets.portalTwoFactor, agent)).toBeNull()
   })
 
   it('leaves agents on agent routes', () => {

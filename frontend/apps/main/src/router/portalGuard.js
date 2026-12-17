@@ -4,6 +4,7 @@ export function portalRedirect (to, session) {
   const isPortalPath = to.path === '/portal' || to.path.startsWith('/portal/')
 
   if (to.name === 'portal-login') {
+    if (to.query?.two_factor_challenge) return null
     if (session.isContact) return '/portal'
     if (session.isAgent) return '/inboxes/assigned'
     return null

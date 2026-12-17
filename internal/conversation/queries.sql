@@ -931,7 +931,9 @@ SET
     assigned_user_id = CASE WHEN $2 = 'user' THEN NULL ELSE assigned_user_id END,
     assigned_team_id = CASE WHEN $2 = 'team' THEN NULL ELSE assigned_team_id END,
     updated_at = NOW()
-WHERE uuid = $1;
+WHERE uuid = $1
+  AND (($2 = 'user' AND assigned_user_id IS NOT DISTINCT FROM $3)
+    OR ($2 = 'team' AND assigned_team_id IS NOT DISTINCT FROM $3));
 
 -- name: re-open-conversation
 -- Open conversation if it is not already open and unset the assigned user if they are away and reassigning, disabled or deleted.

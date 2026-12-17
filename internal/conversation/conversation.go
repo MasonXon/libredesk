@@ -1174,7 +1174,7 @@ func (c *Manager) UpdateConversationTeamAssignee(uuid string, teamID int, actor 
 		// Team changed?
 		if previousAssignedTeamID != teamID {
 			// Remove assigned user if team has changed.
-			if err := c.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, actor); err != nil {
+			if err := c.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, conversation.AssignedUserID, actor); err != nil {
 				c.lo.Error("error removing conversation assignee after team change", "uuid", uuid, "error", err)
 			}
 
@@ -2191,7 +2191,7 @@ func (m *Manager) UnassignConversationUser(uuid string, actor umodels.User) erro
 	}
 	previousAssigneeID := conversation.AssignedUserID.Int
 
-	if err := m.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, actor); err != nil {
+	if err := m.RemoveConversationAssignee(uuid, models.AssigneeTypeUser, conversation.AssignedUserID, actor); err != nil {
 		return err
 	}
 
@@ -2204,11 +2204,20 @@ func (m *Manager) UnassignConversationUser(uuid string, actor umodels.User) erro
 }
 
 // RemoveConversationAssignee removes assigned user from a conversation.
-func (m *Manager) RemoveConversationAssignee(uuid, typ string, actor umodels.User) error {
+func (m *Manager) RemoveConversationAssignee(uuid, typ string, expected null.Int, actor umodels.User) error {
 	prev, prevErr := m.GetConversationListItem(uuid)
-	if _, err := m.q.RemoveConversationAssignee.Exec(uuid, typ); err != nil {
+	result, err := m.q.RemoveConversationAssignee.Exec(uuid, typ, expected)
+	if err != nil {
 		m.lo.Error("error removing conversation assignee", "error", err)
 		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorUpdatingConversation"), nil)
+	}
+	removed, err := result.RowsAffected()
+	if err != nil {
+		m.lo.Error("error counting removed conversation assignees", "error", err)
+		return envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.errorUpdatingConversation"), nil)
+	}
+	if removed == 0 {
+		return nil
 	}
 	m.afterAssigneeRemoved(uuid, typ, actor, prev, prevErr)
 	return nil

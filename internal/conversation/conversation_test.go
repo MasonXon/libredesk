@@ -1097,6 +1097,23 @@ func TestUpdateConversationAssigneeRetriesAfterConcurrentChange(t *testing.T) {
 			t.Fatalf("team assignment activities = %d, want 1", count)
 		}
 	})
+
+	t.Run("team assignment keeps concurrent user assignment", func(t *testing.T) {
+		uuid := newConversation(agents[0], teams[0])
+		err := runAssignmentWhileRowLocked(t, db, uuid,
+			func() error { return m.UpdateConversationTeamAssignee(uuid, teams[1], umodels.User{ID: agents[2]}) },
+			func(tx *sqlx.Tx) error {
+				_, err := tx.Exec(`UPDATE conversations SET assigned_user_id = $2 WHERE uuid = $1`, uuid, agents[2])
+				return err
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotUser, gotTeam := assignment(uuid)
+		if gotTeam != teams[1] || gotUser != agents[2] {
+			t.Fatalf("assignment after team update = user %d team %d, want user %d team %d", gotUser, gotTeam, agents[2], teams[1])
+		}
+	})
 }
 
 func runAssignmentWhileRowLocked(t *testing.T, db *sqlx.DB, uuid string, assign func() error, competing func(*sqlx.Tx) error) error {

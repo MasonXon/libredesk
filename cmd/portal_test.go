@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/abhinavxd/libredesk/internal/oidc"
-	"html"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -237,63 +236,6 @@ func TestPortalLoginRotatesCSRFCookie(t *testing.T) {
 	requireStatus(t, r, fasthttp.StatusSeeOther)
 	if token := responseCookie(t, r, "csrf_token"); token == "" || token == before {
 		t.Fatalf("portal login did not rotate the csrf token: %q", token)
-	}
-}
-
-func TestPortalLoginPageApprovalNotices(t *testing.T) {
-	f := newPortalAPIFixture(t, "portal_login_approval_notices")
-	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n", "../static:static")
-	if err != nil {
-		t.Fatal(err)
-	}
-	providers, err := oidc.New(oidc.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n}, portalTestSettings{rootURL: testAppBaseURL})
-	if err != nil {
-		t.Fatal(err)
-	}
-	funcMap := getTmplFuncs(f.app.consts.Load().(*constants), f.app.i18n, fs)
-	webTpls, err := parseWebTemplates(funcMap, fs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.app.tmpl, err = tmpl.New(f.app.lo, f.db, webTpls, nil, funcMap, f.app.i18n)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.app.oidc = providers
-	f.app.fs = fs
-
-	for _, tc := range []struct {
-		errorCode string
-		textKey   string
-		class     string
-	}{
-		{"oidc_pending_approval", "portal.oidcPendingApproval", "pt-notice"},
-		{"oidc_request_rejected", "portal.oidcRequestRejected", "pt-error"},
-	} {
-		t.Run(tc.errorCode, func(t *testing.T) {
-			r := request(testAppBaseURL + "/portal/login?error=" + tc.errorCode)
-			r.Context = f.app
-			if err := handlePortalLoginPage(r); err != nil {
-				t.Fatal(err)
-			}
-			body := string(r.RequestCtx.Response.Body())
-			if !strings.Contains(body, tc.class) {
-				t.Fatalf("response does not contain %q: %s", tc.class, body)
-			}
-			if !strings.Contains(body, html.EscapeString(portalI18n(f.app, r).T(tc.textKey))) {
-				t.Fatalf("response does not contain %q", tc.textKey)
-			}
-			otherClass := "pt-error"
-			if tc.class == "pt-error" {
-				otherClass = "pt-notice"
-			}
-			if strings.Contains(body, otherClass) {
-				t.Fatalf("response unexpectedly contains %q", otherClass)
-			}
-			if tc.class == "pt-notice" && !strings.Contains(body, `role="status"`) {
-				t.Fatal("pending notice is not announced as a status")
-			}
-		})
 	}
 }
 
@@ -1510,46 +1452,5 @@ func TestPortalWidgetCredentialLookupFailureKeepsRevocationIndex(t *testing.T) {
 	}
 	if mr.Exists(widgetSessionPrefix + replacement) {
 		t.Fatal("logout left the regenerated credential usable")
-	}
-}
-
-func TestLegacyPortalSendCodeRejectsUnknownEmail(t *testing.T) {
-	f := newPortalOIDCFixture(t, "portal_legacy_send_code_unknown")
-	funcMap := getTmplFuncs(f.app.consts.Load().(*constants), f.app.i18n, f.app.fs)
-	webTpls, err := parseWebTemplates(funcMap, f.app.fs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.app.tmpl, err = tmpl.New(f.app.lo, f.db, webTpls, nil, funcMap, f.app.i18n)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	const email = "unknown@example.com"
-
-	ctx := &fasthttp.RequestCtx{}
-	ctx.Init2(nil, nil, false)
-	ctx.Request.Header.SetMethod("POST")
-	ctx.Request.SetRequestURI("https://app.example.com/portal/login/code")
-	ctx.PostArgs().Set("email", email)
-	r := &fastglue.Request{RequestCtx: ctx, Context: f.app}
-
-	if err := handlePortalSendCode(r); err != nil {
-		t.Fatal(err)
-	}
-	if got := ctx.Response.StatusCode(); got != fasthttp.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", got, fasthttp.StatusOK, ctx.Response.Body())
-	}
-	if !bytes.Contains(ctx.Response.Body(), []byte(html.EscapeString(f.app.i18n.T("portal.emailCodeUnavailable")))) {
-		t.Fatalf("unexpected send response: %s", ctx.Response.Body())
-	}
-	if f.mr.Exists(portalOTPPrefix + email) {
-		t.Fatal("unknown contact received an OTP")
-	}
-	if f.mr.Exists(portalOTPResendPrefix + email) {
-		t.Fatal("resend reservation was not released")
-	}
-	if sends, err := f.mr.Get(portalOTPSendsPrefix + email); err == nil && sends != "0" {
-		t.Fatalf("send counter = %s, want 0", sends)
 	}
 }

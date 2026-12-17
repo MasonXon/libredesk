@@ -606,142 +606,6 @@ func handlePortalCreateTicket(r *fastglue.Request) error {
 	return r.RedirectURI("/portal/tickets/"+conversation.ReferenceNumber, fasthttp.StatusSeeOther, nil, "")
 }
 
-func handlePortalLoginPage(r *fastglue.Request) error {
-	var (
-		app       = r.Context.(*App)
-		lcl       = portalI18n(app, r)
-		errMsg    = ""
-		noticeMsg = ""
-	)
-	switch string(r.RequestCtx.QueryArgs().Peek("error")) {
-	case "oidc":
-		errMsg = lcl.T("portal.oidcFailed")
-	case "oidc_email_unverified":
-		errMsg = lcl.T("portal.oidcEmailUnverified")
-	case "oidc_pending_approval":
-		noticeMsg = lcl.T("portal.oidcPendingApproval")
-	case "oidc_request_rejected":
-		errMsg = lcl.T("portal.oidcRequestRejected")
-	case "agent_email":
-		errMsg = lcl.T("portal.agentEmail")
-	case "disabled":
-		errMsg = lcl.T("portal.accountDisabled")
-	}
-	return renderPortalPage(r, "portal-login", lcl.T("auth.signInButton"), map[string]interface{}{
-		"Providers": portalOIDCProviders(app),
-		"Error":     errMsg,
-		"Notice":    noticeMsg,
-		"Return":    portalReturnPath(r, string(r.RequestCtx.QueryArgs().Peek("return"))),
-	})
-}
-
-func handlePortalSendCode(r *fastglue.Request) error {
-	var (
-		app       = r.Context.(*App)
-		lcl       = portalI18n(app, r)
-		email     = normalizePortalEmail(string(r.RequestCtx.FormValue("email")))
-		returnTo  = portalReturnPath(r, string(r.RequestCtx.FormValue("return")))
-		ctx       = context.Background()
-		loginPage = func(errKey string) error {
-			return renderPortalPage(r, "portal-login", lcl.T("auth.signInButton"), map[string]interface{}{
-				"Providers": portalOIDCProviders(app),
-				"Error":     lcl.T(errKey),
-				"Return":    returnTo,
-			})
-		}
-	)
-	if !validPortalEmail(email) {
-		return loginPage("portal.invalidEmail")
-	}
-
-	// Resend throttle and send cap, both per address.
-	reservation, err := stringutil.RandomAlphanumeric(32)
-	if err != nil {
-		return renderPortalError(r, fasthttp.StatusInternalServerError)
-	}
-	ok, err := app.redis.SetNX(ctx, portalOTPResendPrefix+email, reservation, portalOTPResendTTL).Result()
-	if err != nil {
-		app.lo.Error("error throttling portal otp sends", "error", err)
-		return renderPortalError(r, fasthttp.StatusInternalServerError)
-	}
-	if ok {
-		sends, err := incrPortalOTPSendsScript.Run(ctx, app.redis, []string{portalOTPSendsPrefix + email}, int(portalOTPSendsTTL.Seconds())).Int()
-		if err != nil {
-			app.lo.Error("error counting portal otp sends", "error", err)
-			return renderPortalError(r, fasthttp.StatusInternalServerError)
-		}
-		if sends > portalOTPMaxSends {
-			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
-				app.lo.Error("error releasing capped portal code reservation", "error", cleanupErr)
-			}
-			return loginPage("portal.tooManyCodeRequests")
-		}
-		_, lookupErr := portalEmailCodeUser(app, email)
-		if errors.Is(lookupErr, errPortalEmailCodeNotEligible) || errors.Is(lookupErr, errPortalEmailCodeNotFound) {
-			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
-				app.lo.Error("error releasing unavailable portal code reservation", "error", cleanupErr)
-			}
-			return loginPage("portal.emailCodeUnavailable")
-		}
-		if lookupErr != nil {
-			if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
-				app.lo.Error("error releasing failed portal code lookup", "error", cleanupErr)
-			}
-			app.lo.Error("error checking portal account before sending login code", "error", lookupErr)
-			return renderPortalError(r, fasthttp.StatusInternalServerError)
-		}
-		if lookupErr == nil {
-			if err := sendPortalLoginCode(app, email, portalLocale(app, r)); err != nil {
-				if cleanupErr := releasePortalOTPSendScript.Run(ctx, app.redis, []string{portalOTPResendPrefix + email, portalOTPSendsPrefix + email}, reservation).Err(); cleanupErr != nil {
-					app.lo.Error("error releasing failed portal code reservation", "error", cleanupErr)
-				}
-				app.lo.Error("error sending portal login code", "error", err)
-				return renderPortalError(r, fasthttp.StatusInternalServerError)
-			}
-		}
-	}
-
-	// Eligible addresses continue to the verification step.
-	return renderPortalPage(r, "portal-verify", lcl.T("globals.messages.enterCode"), map[string]interface{}{
-		"Email":  email,
-		"Return": returnTo,
-	})
-}
-
-// The verify page's state arrives with the login POST, so a direct GET has nothing to render.
-func handlePortalVerifyPage(r *fastglue.Request) error {
-	return r.RedirectURI("/portal/login", fasthttp.StatusFound, nil, "")
-}
-
-func handlePortalVerifyCode(r *fastglue.Request) error {
-	var (
-		app      = r.Context.(*App)
-		lcl      = portalI18n(app, r)
-		email    = normalizePortalEmail(string(r.RequestCtx.FormValue("email")))
-		code     = strings.TrimSpace(string(r.RequestCtx.FormValue("code")))
-		returnTo = portalReturnPath(r, string(r.RequestCtx.FormValue("return")))
-		ctx      = context.Background()
-	)
-	if !validPortalEmail(email) {
-		return redirectPortalLogin(r)
-	}
-
-	res, err := checkPortalOTPScript.Run(ctx, app.redis, []string{portalOTPPrefix + email}, code, portalOTPMaxAttempts).Int()
-	if err != nil {
-		app.lo.Error("error checking portal otp", "error", err)
-		return renderPortalError(r, fasthttp.StatusInternalServerError)
-	}
-	if res != 1 {
-		return renderPortalPage(r, "portal-verify", lcl.T("globals.messages.enterCode"), map[string]interface{}{
-			"Email":  email,
-			"Error":  lcl.T("portal.invalidCode"),
-			"Return": returnTo,
-		})
-	}
-
-	return startPortalSession(r, email, portalViaCode, returnTo)
-}
-
 // handlePortalLogout also drops the widget session minted alongside the portal one.
 func handlePortalLogout(r *fastglue.Request) error {
 	var (
@@ -775,24 +639,6 @@ func dropLegacyPortalSession(r *fastglue.Request) {
 		}
 	}
 	clearPortalSessionCookie(r)
-}
-
-func handlePortalSetLocale(r *fastglue.Request) error {
-	var (
-		app  = r.Context.(*App)
-		lang = string(r.RequestCtx.QueryArgs().Peek("lang"))
-	)
-	if !app.consts.Load().(*constants).PortalEnabled {
-		r.RequestCtx.NotFound()
-		return nil
-	}
-	if slices.Contains(portalLocales(app), lang) {
-		setPortalLocaleCookie(r, lang)
-	} else {
-		clearPortalLocaleCookie(r)
-	}
-	redirectPath(r.RequestCtx, portalReturnPath(r, string(r.RequestCtx.QueryArgs().Peek("return"))), fasthttp.StatusSeeOther)
-	return nil
 }
 
 func handlePortalWidgetSession(r *fastglue.Request) error {
@@ -1078,20 +924,6 @@ func startPortalSession(r *fastglue.Request, email, via, returnTo string) error 
 	}
 	app.lo.Info("portal login successful", "contact_id", u.ID, "via", via)
 	return r.Redirect(redirectURL, fasthttp.StatusSeeOther, nil, "")
-}
-
-func finishPortalLogin(r *fastglue.Request, contactID int, returnTo, via string) error {
-	app := r.Context.(*App)
-	token, err := createPortalSession(app, contactID, via)
-	if err != nil {
-		app.lo.Error("error creating portal session", "error", err)
-		return renderPortalError(r, fasthttp.StatusInternalServerError)
-	}
-	// A same-name cookie left at /portal is more specific than the one below and would win the lookup.
-	clearPortalCookie(r, portalSessionCookie, "/portal")
-	setPortalCookie(r, portalSessionCookie, token, "/", portalSessionTTL)
-	app.lo.Info("portal login successful", "contact_id", contactID)
-	return r.Redirect(returnTo, fasthttp.StatusSeeOther, nil, "")
 }
 
 func sendPortalLoginCode(app *App, email, locale string) error {

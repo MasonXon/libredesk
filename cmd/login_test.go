@@ -32,7 +32,7 @@ func TestLoginIssuesRoleAwareSharedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo, EncryptionKey: "0123456789abcdef0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +67,7 @@ func TestLoginIssuesRoleAwareSharedSession(t *testing.T) {
 			ctx.Request.Header.SetMethod("POST")
 			ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/auth/login")
 			ctx.Request.Header.SetContentType("application/json")
+			ctx.Request.Header.SetCookie("csrf_token", "stale-csrf")
 			ctx.Request.SetBodyString(`{"email":"` + email + `","password":"secret"}`)
 			r := &fastglue.Request{RequestCtx: ctx, Context: app}
 
@@ -75,6 +76,9 @@ func TestLoginIssuesRoleAwareSharedSession(t *testing.T) {
 			}
 			if got := ctx.Response.StatusCode(); got != fasthttp.StatusOK {
 				t.Fatalf("login status = %d, body=%s", got, ctx.Response.Body())
+			}
+			if token := responseCookie(t, r, "csrf_token"); token == "" || token == "stale-csrf" {
+				t.Fatalf("login did not rotate the csrf token: %q", token)
 			}
 			var body struct {
 				Data umodels.User `json:"data"`
@@ -162,7 +166,7 @@ func TestLoginRejectsWrongPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo, EncryptionKey: "0123456789abcdef0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +220,7 @@ func TestContactPasswordLoginAfterPortalPasswordSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo, EncryptionKey: "0123456789abcdef0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}

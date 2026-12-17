@@ -96,7 +96,7 @@ func TestOIDCEmailVerification(t *testing.T) {
 		{name: "verification cannot transfer between emails", email: "", verified: true, verifyEmail: true, userInfo: map[string]any{"sub": "test-user", "email": "other@example.com"}, wantUserInfo: true},
 		{name: "blank email", email: " \t", verified: true, verifyEmail: true, userInfo: map[string]any{"sub": "test-user", "email": " \t", "email_verified": true}, wantUserInfo: true},
 		{name: "verification disabled unverified", email: "agent@example.com", verified: false, want: true},
-		{name: "verification disabled missing", reload: true, email: "agent@example.com", want: true},
+		{name: "verification disabled missing", email: "agent@example.com", want: true},
 		{name: "verification disabled empty email", userInfo: map[string]any{"sub": "test-user"}, wantUserInfo: true},
 		{name: "failed reload enforces verification before failure", reload: true, failReload: true, email: "agent@example.com", verified: false, verifyEmail: true},
 		{name: "failed reload enforces verification after failure", reload: true, failReload: true, failureFirst: true, email: "agent@example.com", verified: false, verifyEmail: true},
@@ -104,6 +104,7 @@ func TestOIDCEmailVerification(t *testing.T) {
 		{name: "failed reload verifies through userinfo", reload: true, failReload: true, failureFirst: true, email: "agent@example.com", verifyEmail: true, userInfo: map[string]any{"sub": "test-user", "email": "agent@example.com", "email_verified": true}, want: true, wantUserInfo: true},
 		{name: "failed reload rejects missing verification", reload: true, failReload: true, email: "agent@example.com", verifyEmail: true, userInfo: map[string]any{"sub": "test-user", "email": "agent@example.com"}, wantUserInfo: true},
 		{name: "failed reload cannot disable verification", reload: true, failReload: true, email: "agent@example.com", verified: false},
+		{name: "successful reload cannot disable verification", reload: true, email: "agent@example.com", verified: false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var token string
@@ -212,6 +213,78 @@ func TestRemovedProviderStaysDisabledWhenReloadFails(t *testing.T) {
 	if _, _, err := a.ExchangeOIDCToken(t.Context(), 1, "code", "" /** code_verifier **/, "" /** nonce **/); err == nil {
 		t.Fatal("removed provider still accepts callbacks")
 	}
+}
+
+func TestReloadPreservesTightenedEmailVerification(t *testing.T) {
+	server := newOIDCDiscoveryServer(t)
+
+	lo := logf.New(logf.Opts{})
+	redirectURL := func() (string, error) { return "https://app.example.com/finish", nil }
+	verified := Provider{ID: 1, ProviderURL: server.URL, ClientID: "desk", VerifyEmail: true, RedirectURL: redirectURL}
+	plain := Provider{ID: 2, ProviderURL: server.URL, ClientID: "desk", RedirectURL: redirectURL}
+	a, err := New(Config{Providers: []Provider{verified, plain}}, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	verified.VerifyEmail = false
+	if err := a.Reload(Config{Providers: []Provider{verified, plain}}); err != nil {
+		t.Fatal(err)
+	}
+	if !a.providers[1].verifyEmail || !a.cfg.Providers[0].VerifyEmail {
+		t.Fatal("reload relaxed verification from the previous config")
+	}
+
+	current := a.providers[2]
+	current.verifyEmail = true
+	a.providers[2] = current
+	a.cfg.Providers[1].VerifyEmail = false
+	if err := a.Reload(Config{Providers: []Provider{verified, plain}}); err != nil {
+		t.Fatal(err)
+	}
+	if !a.providers[2].verifyEmail || !a.cfg.Providers[1].VerifyEmail {
+		t.Fatal("reload relaxed verification from the initialized provider")
+	}
+}
+
+func TestFailedReloadPreservesTightenedEmailVerification(t *testing.T) {
+	server := newOIDCDiscoveryServer(t)
+
+	lo := logf.New(logf.Opts{})
+	provider := Provider{ID: 1, ProviderURL: server.URL, ClientID: "desk", RedirectURL: func() (string, error) { return "https://app.example.com/finish", nil }}
+	a, err := New(Config{Providers: []Provider{provider}}, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	provider.VerifyEmail = true
+	unavailable := Provider{ID: 2, ProviderURL: server.URL + "/unavailable"}
+	if err := a.Reload(Config{Providers: []Provider{provider, unavailable}}); err == nil {
+		t.Fatal("expected failed discovery")
+	}
+	if !a.providers[1].verifyEmail {
+		t.Fatal("failed reload relaxed verification on an initialized provider")
+	}
+}
+
+func newOIDCDiscoveryServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/openid-configuration" {
+			http.NotFound(w, r)
+			return
+		}
+		issuer := "http://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                 issuer,
+			"authorization_endpoint": issuer + "/authorize",
+			"token_endpoint":         issuer + "/token",
+			"jwks_uri":               issuer + "/jwks",
+		})
+	}))
+	t.Cleanup(server.Close)
+	return server
 }
 
 func TestSessionValidationPreservesUserType(t *testing.T) {
@@ -651,6 +724,59 @@ func sessionAuthForTest(t *testing.T, lifetime time.Duration) (*Auth, *redis.Cli
 		t.Fatal(err)
 	}
 	return a, rd, mr
+}
+
+func TestCSRFCookieSetAndRotation(t *testing.T) {
+	a := &Auth{}
+
+	r := sessionRequest("" /** cookie **/)
+	if err := a.SetCSRFCookie(r); err != nil {
+		t.Fatal(err)
+	}
+	first := responseCookieValue(t, r, "csrf_token")
+	if first == "" {
+		t.Fatal("SetCSRFCookie issued an empty token")
+	}
+
+	keep := sessionRequest("" /** cookie **/)
+	keep.RequestCtx.Request.Header.SetCookie("csrf_token", first)
+	if err := a.SetCSRFCookie(keep); err != nil {
+		t.Fatal(err)
+	}
+	var cookie fasthttp.Cookie
+	cookie.SetKey("csrf_token")
+	if keep.RequestCtx.Response.Header.Cookie(&cookie) {
+		t.Fatal("SetCSRFCookie replaced an existing token")
+	}
+
+	rotate := sessionRequest("" /** cookie **/)
+	rotate.RequestCtx.Request.Header.SetCookie("csrf_token", first)
+	if err := a.RotateCSRFCookie(rotate); err != nil {
+		t.Fatal(err)
+	}
+	rotated := responseCookieValue(t, rotate, "csrf_token")
+	if rotated == "" || rotated == first {
+		t.Fatalf("rotated token = %q, want a new token", rotated)
+	}
+
+	rotateAgain := sessionRequest("" /** cookie **/)
+	rotateAgain.RequestCtx.Request.Header.SetCookie("csrf_token", rotated)
+	if err := a.RotateCSRFCookie(rotateAgain); err != nil {
+		t.Fatal(err)
+	}
+	if again := responseCookieValue(t, rotateAgain, "csrf_token"); again == rotated {
+		t.Fatal("repeated rotation reused the previous token")
+	}
+}
+
+func responseCookieValue(t *testing.T, r *fastglue.Request, key string) string {
+	t.Helper()
+	var cookie fasthttp.Cookie
+	cookie.SetKey(key)
+	if !r.RequestCtx.Response.Header.Cookie(&cookie) {
+		t.Fatalf("missing %s cookie", key)
+	}
+	return string(cookie.Value())
 }
 
 func sessionRequest(cookie string) *fastglue.Request {

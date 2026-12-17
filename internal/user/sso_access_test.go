@@ -15,7 +15,7 @@ import (
 func TestCreateSSOAccessRequestIsIdempotent(t *testing.T) {
 	db := testutil.NewDB(t, "sso_access_create")
 	lo := logf.New(logf.Opts{})
-	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestCreateSSOAccessRequestIsIdempotent(t *testing.T) {
 func TestListPendingSSOAccessRequestsOrdersOldestFirst(t *testing.T) {
 	db := testutil.NewDB(t, "sso_access_list")
 	lo := logf.New(logf.Opts{})
-	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestListPendingSSOAccessRequestsOrdersOldestFirst(t *testing.T) {
 func TestGetSSOAccessRecipientsFiltersAndDeduplicates(t *testing.T) {
 	db := testutil.NewDB(t, "sso_access_recipients")
 	lo := logf.New(logf.Opts{})
-	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestGetSSOAccessRecipientsFiltersAndDeduplicates(t *testing.T) {
 func TestApproveSSOAccessRequestAgent(t *testing.T) {
 	db := testutil.NewDB(t, "sso_access_approve_agent")
 	lo := logf.New(logf.Opts{})
-	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestApproveSSOAccessRequestAgent(t *testing.T) {
 func TestApproveSSOAccessRequestContactAndReject(t *testing.T) {
 	db := testutil.NewDB(t, "sso_access_approve_contact")
 	lo := logf.New(logf.Opts{})
-	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestApproveSSOAccessRequestContactAndReject(t *testing.T) {
 func TestApproveSSOAccessRequestLeavesEmailConflictPending(t *testing.T) {
 	db := testutil.NewDB(t, "sso_access_email_conflict")
 	lo := logf.New(logf.Opts{})
-	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
 	if err != nil {
 		t.Fatal(err)
 	}

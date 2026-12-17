@@ -223,6 +223,10 @@ func handleOIDCCallback(r *fastglue.Request) error {
 	}, r); err != nil {
 		return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 	}
+	if err := app.auth.RotateCSRFCookie(r); err != nil {
+		app.lo.Error("error rotating csrf cookie", "error", err)
+		return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+	}
 
 	restricted2FA := false
 	consts := app.consts.Load().(*constants)

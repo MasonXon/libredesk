@@ -225,6 +225,21 @@ func responseCookies(r *fastglue.Request) []string {
 	return cookies
 }
 
+func TestPortalLoginRotatesCSRFCookie(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_login_csrf_rotation")
+	f.newUser(t, "contact", "rotate@example.com", true, "")
+
+	before := "csrf-before-portal-login"
+	r := f.request("GET", testAppBaseURL+"/portal", "", map[string]string{"csrf_token": before}, "")
+	if err := startPortalSession(r, "rotate@example.com", portalViaCode, "/portal"); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusSeeOther)
+	if token := responseCookie(t, r, "csrf_token"); token == "" || token == before {
+		t.Fatalf("portal login did not rotate the csrf token: %q", token)
+	}
+}
+
 func TestPortalLoginPageApprovalNotices(t *testing.T) {
 	f := newPortalAPIFixture(t, "portal_login_approval_notices")
 	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n", "../static:static")
@@ -775,7 +790,7 @@ func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo, EncryptionKey: "0123456789abcdef0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -927,7 +942,7 @@ func TestPortalPageAuth(t *testing.T) {
 	db := testutil.NewDB(t, "portal_page_auth")
 	lo := logf.New(logf.Opts{})
 	lcl := testutil.NewI18n(t)
-	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo, EncryptionKey: "0123456789abcdef0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1407,7 +1422,7 @@ func TestPortalWidgetCredentialLookupFailureKeepsRevocationIndex(t *testing.T) {
 	db := testutil.NewDB(t, "portal_widget_redis")
 	lo := logf.New(logf.Opts{})
 	lang := testutil.NewI18n(t)
-	users, err := user.New(lang, user.Opts{DB: db, Lo: &lo})
+	users, err := user.New(lang, user.Opts{DB: db, Lo: &lo, EncryptionKey: "0123456789abcdef0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}

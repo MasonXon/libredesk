@@ -351,8 +351,8 @@ func savePortalLoginSession(app *App, r *fastglue.Request, contact umodels.User)
 	if err := app.auth.SaveSession(portalSessionUser(contact), r); err != nil {
 		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if err := app.auth.SetCSRFCookie(r); err != nil {
-		app.lo.Error("error setting csrf cookie", "error", err)
+	if err := app.auth.RotateCSRFCookie(r); err != nil {
+		app.lo.Error("error rotating csrf cookie", "error", err)
 		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return nil

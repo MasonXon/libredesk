@@ -54,7 +54,7 @@ func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo})
+	users, err := user.New(lcl, user.Opts{DB: db, Lo: &lo, EncryptionKey: "0123456789abcdef0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +145,28 @@ func responseCookie(t *testing.T, r *fastglue.Request, key string) string {
 		t.Fatalf("missing %s cookie", key)
 	}
 	return string(cookie.Value())
+}
+
+func TestPortalAPILoginSessionRotatesCSRFCookie(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_api_csrf_rotation")
+	f.newUser(t, "contact", "rotate@example.com", true, "")
+	found, err := f.app.user.GetContactByEmail("rotate@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact, err := f.app.user.Get(found.ID, "", []string{"contact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := "csrf-before-portal-api-login"
+	r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/verify", "", map[string]string{"csrf_token": before}, "")
+	if err := savePortalLoginSession(f.app, r, contact); err != nil {
+		t.Fatal(err)
+	}
+	if token := responseCookie(t, r, "csrf_token"); token == "" || token == before {
+		t.Fatalf("portal login did not rotate the csrf token: %q", token)
+	}
 }
 
 func TestPortalAPILoginVerifyCreatesSharedSession(t *testing.T) {

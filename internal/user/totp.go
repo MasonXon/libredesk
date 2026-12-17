@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/abhinavxd/libredesk/internal/crypto"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/pquerna/otp/totp"
 	qrcode "github.com/skip2/go-qrcode"
@@ -47,7 +48,12 @@ func (u *Manager) SetupTOTP(id int, issuer, account string) (TOTPSetup, error) {
 	if err != nil {
 		return TOTPSetup{}, fmt.Errorf("generating totp key: %w", err)
 	}
-	if _, err := u.q.SetTOTPSecret.Exec(id, key.Secret()); err != nil {
+	encryptedSecret, err := crypto.Encrypt(key.Secret(), u.encryptionKey)
+	if err != nil {
+		u.lo.Error("error encrypting totp secret", "user_id", id, "error", err)
+		return TOTPSetup{}, fmt.Errorf("encrypting totp secret: %w", err)
+	}
+	if _, err := u.q.SetTOTPSecret.Exec(id, encryptedSecret); err != nil {
 		u.lo.Error("error storing totp secret", "user_id", id, "error", err)
 		return TOTPSetup{}, fmt.Errorf("storing totp secret: %w", err)
 	}
@@ -72,7 +78,12 @@ func (u *Manager) EnableTOTP(id int, code string) ([]string, error) {
 	if !user.TOTPSecret.Valid || user.TOTPSecret.String == "" {
 		return nil, ErrInvalidTOTPCode
 	}
-	if !totp.Validate(strings.TrimSpace(code), user.TOTPSecret.String) {
+	secret, err := crypto.Decrypt(user.TOTPSecret.String, u.encryptionKey)
+	if err != nil {
+		u.lo.Error("error decrypting totp secret", "user_id", id, "error", err)
+		return nil, ErrInvalidTOTPCode
+	}
+	if !totp.Validate(strings.TrimSpace(code), secret) {
 		return nil, ErrInvalidTOTPCode
 	}
 
@@ -126,8 +137,15 @@ func (u *Manager) VerifyTOTP(user models.User, code string) error {
 	if code == "" {
 		return ErrInvalidTOTPCode
 	}
-	if user.TOTPSecret.Valid && totp.Validate(code, user.TOTPSecret.String) {
-		return nil
+	if user.TOTPSecret.Valid {
+		secret, err := crypto.Decrypt(user.TOTPSecret.String, u.encryptionKey)
+		if err != nil {
+			u.lo.Error("error decrypting totp secret", "user_id", user.ID, "error", err)
+			return ErrInvalidTOTPCode
+		}
+		if totp.Validate(code, secret) {
+			return nil
+		}
 	}
 	return u.consumeRecoveryCode(user, code)
 }

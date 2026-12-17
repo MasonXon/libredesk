@@ -69,6 +69,41 @@ func expectNoEmail(t *testing.T, messages <-chan notifier.Message) {
 	}
 }
 
+func TestAgentOIDCLoginRotatesCSRFCookie(t *testing.T) {
+	f := newPortalOIDCFixture(t, "agent_oidc_csrf_rotation")
+	f.db.MustExec(`INSERT INTO users (type, first_name, last_name, email, enabled) VALUES ('agent', 'Agent', '', 'agent@example.com', true)`)
+	activities, err := activitylog.New(activitylog.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.activityLog = activities
+
+	state := "agent-oidc-csrf-state"
+	r := request("https://app.example.com/api/v1/oidc/1/finish?code=agent&state=" + state)
+	r.RequestCtx.Init2(nil, nil, false)
+	r.Context = f.app
+	r.RequestCtx.SetUserValue("id", "1")
+	if err := setSessionValues(f.app, r, map[string]any{
+		oidcStateSessKey:    state,
+		oidcNonceSessKey:    "test-nonce",
+		oidcVerifierSessKey: "test-verifier",
+		oidcNextSessKey:     "/inboxes/all",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.RequestCtx.Request.Header.SetCookie("libredesk_session", responseCookie(t, r, "libredesk_session"))
+	r.RequestCtx.Request.Header.SetCookie("csrf_token", "stale-csrf")
+	if err := handleOIDCCallback(r); err != nil {
+		t.Fatal(err)
+	}
+	if location := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(location, "/inboxes/all") {
+		t.Fatalf("redirect = %q", location)
+	}
+	if token := responseCookie(t, r, "csrf_token"); token == "" || token == "stale-csrf" {
+		t.Fatalf("oidc login did not rotate the csrf token: %q", token)
+	}
+}
+
 func insertSSOAccessAdmin(t *testing.T, f portalOIDCFixture) int {
 	t.Helper()
 	var id int

@@ -24,11 +24,13 @@ type userRow struct {
 	Type      string
 }
 
+const testEncryptionKey = "0123456789abcdef0123456789abcdef"
+
 func newTestManager(t *testing.T) (*Manager, *sqlx.DB) {
 	t.Helper()
 	db := testutil.NewDB(t, "user_contact")
 	lo := logf.New(logf.Opts{})
-	mgr, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo})
+	mgr, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
 	if err != nil {
 		t.Fatalf("creating user manager: %v", err)
 	}

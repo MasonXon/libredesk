@@ -58,12 +58,13 @@ const (
 
 // Manager handles user-related operations.
 type Manager struct {
-	lo           *logf.Logger
-	i18n         *i18n.I18n
-	q            queries
-	db           *sqlx.DB
-	agentCache   map[int]cachedAgent
-	agentCacheMu sync.RWMutex
+	lo            *logf.Logger
+	i18n          *i18n.I18n
+	q             queries
+	db            *sqlx.DB
+	encryptionKey string
+	agentCache    map[int]cachedAgent
+	agentCacheMu  sync.RWMutex
 
 	lastActiveFlushAt   map[int]time.Time
 	lastActiveFlushAtMu sync.Mutex
@@ -76,8 +77,9 @@ type cachedAgent struct {
 
 // Opts contains options for initializing the Manager.
 type Opts struct {
-	DB *sqlx.DB
-	Lo *logf.Logger
+	DB            *sqlx.DB
+	Lo            *logf.Logger
+	EncryptionKey string
 }
 
 // queries contains prepared SQL queries.
@@ -174,6 +176,7 @@ func New(i18n *i18n.I18n, opts Opts) (*Manager, error) {
 		lo:                opts.Lo,
 		i18n:              i18n,
 		db:                opts.DB,
+		encryptionKey:     opts.EncryptionKey,
 		agentCache:        make(map[int]cachedAgent),
 		lastActiveFlushAt: make(map[int]time.Time),
 	}, nil

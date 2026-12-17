@@ -1,9 +1,11 @@
 package user
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/crypto"
 	"github.com/pquerna/otp/totp"
 )
 
@@ -24,6 +26,16 @@ func TestTOTPLifecycle(t *testing.T) {
 	}
 	if setup.Secret == "" || setup.URI == "" || setup.QRCode == "" {
 		t.Fatalf("incomplete setup payload: %+v", setup)
+	}
+	var storedSecret string
+	if err := db.Get(&storedSecret, `SELECT totp_secret FROM users WHERE id = $1`, agentID); err != nil {
+		t.Fatal(err)
+	}
+	if !crypto.IsEncrypted(storedSecret) || strings.Contains(storedSecret, setup.Secret) {
+		t.Fatalf("stored totp secret = %q, want encrypted value", storedSecret)
+	}
+	if decrypted, err := crypto.Decrypt(storedSecret, testEncryptionKey); err != nil || decrypted != setup.Secret {
+		t.Fatalf("stored totp secret decrypted = %q, err = %v", decrypted, err)
 	}
 	setup, err = manager.SetupTOTP(agentID, "LibreDesk", "totp@example.com")
 	if err != nil {
@@ -110,5 +122,63 @@ func TestTOTPEnableRejectsWrongCode(t *testing.T) {
 	}
 	if agent.TOTPEnabled {
 		t.Fatal("2FA enabled by a wrong code")
+	}
+}
+
+func TestTOTPReadsLegacyPlaintextSecret(t *testing.T) {
+	manager, db := newTestManager(t)
+	var agentID int
+	if err := db.Get(&agentID, `
+		INSERT INTO users (type, first_name, last_name, email)
+		VALUES ('agent', 'Legacy', '', 'totp-legacy@example.com')
+		RETURNING id
+	`); err != nil {
+		t.Fatal(err)
+	}
+	secret := "JBSWY3DPEHPK3PXP"
+	if _, err := db.Exec(`UPDATE users SET totp_secret = $1 WHERE id = $2`, secret, agentID); err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.EnableTOTP(agentID, code); err != nil {
+		t.Fatalf("enabling legacy plaintext secret: %v", err)
+	}
+	agent, err := manager.Get(agentID, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.VerifyTOTP(agent, code); err != nil {
+		t.Fatalf("verifying legacy plaintext secret: %v", err)
+	}
+}
+
+func TestTOTPRejectsUndecryptableSecret(t *testing.T) {
+	manager, db := newTestManager(t)
+	var agentID int
+	if err := db.Get(&agentID, `
+		INSERT INTO users (type, first_name, last_name, email)
+		VALUES ('agent', 'Broken', '', 'totp-broken@example.com')
+		RETURNING id
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE users SET totp_secret = $1 WHERE id = $2`, crypto.EncryptedPrefix+"not-ciphertext", agentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.EnableTOTP(agentID, "000000"); err != ErrInvalidTOTPCode {
+		t.Fatalf("EnableTOTP error = %v, want ErrInvalidTOTPCode", err)
+	}
+	if _, err := db.Exec(`UPDATE users SET totp_enabled = true WHERE id = $1`, agentID); err != nil {
+		t.Fatal(err)
+	}
+	agent, err := manager.Get(agentID, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.VerifyTOTP(agent, "000000"); err != ErrInvalidTOTPCode {
+		t.Fatalf("VerifyTOTP error = %v, want ErrInvalidTOTPCode", err)
 	}
 }

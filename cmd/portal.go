@@ -1044,8 +1044,8 @@ func startPortalSession(r *fastglue.Request, email, via, returnTo string) error 
 		app.lo.Error("error saving portal session", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
-	if err := app.auth.SetCSRFCookie(r); err != nil {
-		app.lo.Error("error setting csrf cookie", "error", err)
+	if err := app.auth.RotateCSRFCookie(r); err != nil {
+		app.lo.Error("error rotating csrf cookie", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
 	redirectURL := returnTo

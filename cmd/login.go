@@ -123,9 +123,8 @@ func saveSessionLogin(app *App, r *fastglue.Request, user umodels.User) error {
 	}, r); err != nil {
 		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	// Set CSRF cookie if not already set.
-	if err := app.auth.SetCSRFCookie(r); err != nil {
-		app.lo.Error("error setting csrf cookie", "error", err)
+	if err := app.auth.RotateCSRFCookie(r); err != nil {
+		app.lo.Error("error rotating csrf cookie", "error", err)
 		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 

@@ -30,8 +30,10 @@ func Encrypt(plaintext, key string) (string, error) {
 	}
 
 	if IsEncrypted(plaintext) {
-		// Already encrypted, return as-is
-		return plaintext, nil
+		// A plaintext value may start with the prefix, so only a ciphertext this key opens is already encrypted.
+		if _, err := Decrypt(plaintext, key); err == nil {
+			return plaintext, nil
+		}
 	}
 
 	if len(key) != 32 {

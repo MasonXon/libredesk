@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/envelope"
@@ -356,53 +354,46 @@ func handleOAuthCallback(r *fastglue.Request) error {
 
 // getUserEmailFromProvider fetches the user's email from the OAuth provider.
 func getUserEmailFromProvider(provider string, token *oauth2.Token) (string, error) {
+	var userInfoURL string
 	switch provider {
 	case string(oauth.ProviderMicrosoft):
-		idToken, ok := token.Extra("id_token").(string)
-		if !ok {
-			return "", fmt.Errorf("no id_token")
-		}
-
-		parts := strings.Split(idToken, ".")
-		if len(parts) < 2 {
-			return "", fmt.Errorf("invalid id_token")
-		}
-
-		payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-		if err != nil {
-			return "", err
-		}
-
-		var claims map[string]any
-		json.Unmarshal(payload, &claims)
-
-		if email, ok := claims["email"].(string); ok && email != "" {
-			return email, nil
-		}
-		if upn, ok := claims["preferred_username"].(string); ok {
-			return upn, nil
-		}
-		return "", fmt.Errorf("email not found")
+		userInfoURL = "https://graph.microsoft.com/oidc/userinfo"
 	case string(oauth.ProviderGoogle):
-		req, _ := http.NewRequest("GET", "https://www.googleapis.com/oauth2/v2/userinfo", nil)
-		req.Header.Set("Authorization", "Bearer "+token.AccessToken)
+		userInfoURL = "https://www.googleapis.com/oauth2/v2/userinfo"
+	default:
+		return "", fmt.Errorf("unsupported provider")
+	}
+	return getUserEmailFromUserInfoURL(userInfoURL, token.AccessToken)
+}
 
-		resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
-		if err != nil {
-			return "", err
-		}
-		defer resp.Body.Close()
+func getUserEmailFromUserInfoURL(userInfoURL, accessToken string) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, userInfoURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
 
-		var result map[string]interface{}
-		json.NewDecoder(resp.Body).Decode(&result)
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
 
-		if email, ok := result["email"].(string); ok {
-			return email, nil
-		}
-		return "", fmt.Errorf("email not found")
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("userinfo request failed: %s", resp.Status)
 	}
 
-	return "", fmt.Errorf("unsupported provider")
+	var result map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", err
+	}
+	if email, ok := result["email"].(string); ok && email != "" {
+		return email, nil
+	}
+	if upn, ok := result["preferred_username"].(string); ok && upn != "" {
+		return upn, nil
+	}
+	return "", fmt.Errorf("email not found")
 }
 
 // getProviderDefaults returns provider-specific SMTP and IMAP configurations.

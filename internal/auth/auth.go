@@ -158,8 +158,21 @@ func (a *Auth) Reload(cfg Config) error {
 	a.providerMu.Lock()
 	defer a.providerMu.Unlock()
 
-	// A failed reload updates retry settings but cannot relax email verification.
-	for _, provider := range cfg.Providers {
+	// Email verification can only tighten, so incoming settings are ORed with
+	// the previous config and the provider already in use.
+	cfgProviders := slices.Clone(cfg.Providers)
+	for i := range cfgProviders {
+		if current, ok := a.providers[cfgProviders[i].ID]; ok && current.verifyEmail {
+			cfgProviders[i].VerifyEmail = true
+		}
+		if previous, ok := a.configuredProvider(cfgProviders[i].ID); ok && previous.VerifyEmail {
+			cfgProviders[i].VerifyEmail = true
+		}
+	}
+
+	// Persist retry settings before discovery so a failed reload keeps the new
+	// configuration and verification cannot be relaxed.
+	for _, provider := range cfgProviders {
 		if current, ok := a.providers[provider.ID]; ok {
 			if provider.VerifyEmail {
 				current.verifyEmail = true
@@ -167,13 +180,11 @@ func (a *Auth) Reload(cfg Config) error {
 			}
 			continue
 		}
-		for i, p := range a.cfg.Providers {
-			if p.ID != provider.ID {
-				continue
+		for i, previous := range a.cfg.Providers {
+			if previous.ID == provider.ID {
+				a.cfg.Providers[i] = provider
+				break
 			}
-			provider.VerifyEmail = provider.VerifyEmail || p.VerifyEmail
-			a.cfg.Providers[i] = provider
-			break
 		}
 	}
 
@@ -181,13 +192,13 @@ func (a *Auth) Reload(cfg Config) error {
 	providers := make(map[int]oidcProvider)
 	redirectURLs := make(map[int]func() (string, error))
 
-	for _, provider := range cfg.Providers {
+	for _, provider := range cfgProviders {
 		if err := a.initProvider(provider, oauthCfgs, providers, redirectURLs); err != nil {
 			return envelope.NewError(envelope.GeneralError, err.Error(), nil)
 		}
 	}
 
-	a.cfg.Providers = slices.Clone(cfg.Providers)
+	a.cfg.Providers = cfgProviders
 	a.oauthCfgs = oauthCfgs
 	a.providers = providers
 	a.redirectURLs = redirectURLs
@@ -481,25 +492,29 @@ func (a *Auth) GetSessionValue(r *fastglue.Request, key string) (any, error) {
 
 // SetCSRFCookie sets the CSRF token in the response cookie if not already set.
 func (a *Auth) SetCSRFCookie(r *fastglue.Request) error {
+	if r.RequestCtx.Request.Header.Cookie("csrf_token") != nil {
+		return nil
+	}
+	return a.RotateCSRFCookie(r)
+}
+
+// RotateCSRFCookie always issues a fresh CSRF token.
+func (a *Auth) RotateCSRFCookie(r *fastglue.Request) error {
 	a.sessionMu.RLock()
 	defer a.sessionMu.RUnlock()
 
-	cookie := r.RequestCtx.Request.Header.Cookie("csrf_token")
-	if cookie == nil {
-		token, err := generateCSRFToken()
-		if err != nil {
-			return err
-		}
-		var csrfCookie fasthttp.Cookie
-		csrfCookie.SetKey("csrf_token")
-		csrfCookie.SetValue(token)
-		csrfCookie.SetPath("/")
-		csrfCookie.SetSecure(a.cfg.SecureCookies)
-		csrfCookie.SetHTTPOnly(false)
-		csrfCookie.SetSameSite(fasthttp.CookieSameSiteLaxMode)
-		r.RequestCtx.Response.Header.SetCookie(&csrfCookie)
-		return nil
+	token, err := generateCSRFToken()
+	if err != nil {
+		return err
 	}
+	var csrfCookie fasthttp.Cookie
+	csrfCookie.SetKey("csrf_token")
+	csrfCookie.SetValue(token)
+	csrfCookie.SetPath("/")
+	csrfCookie.SetSecure(a.cfg.SecureCookies)
+	csrfCookie.SetHTTPOnly(false)
+	csrfCookie.SetSameSite(fasthttp.CookieSameSiteLaxMode)
+	r.RequestCtx.Response.Header.SetCookie(&csrfCookie)
 	return nil
 }
 

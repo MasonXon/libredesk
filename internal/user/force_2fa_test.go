@@ -57,7 +57,7 @@ func TestForce2FAScopeAny(t *testing.T) {
 func TestGetForce2FARecipients(t *testing.T) {
 	db := testutil.NewDB(t, "force_2fa_recipients")
 	lo := logf.New(logf.Opts{Writer: io.Discard})
-	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
 	if err != nil {
 		t.Fatal(err)
 	}

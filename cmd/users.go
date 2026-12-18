@@ -267,8 +267,14 @@ func ensureRoleGrantAllowed(app *App, actorID int, roleNames []string) error {
 	if err != nil {
 		return err
 	}
+	// Admin and the built-in System account are trusted even if the stored role
+	// permissions lag behind a schema upgrade.
+	if actor.HasAdminRole() || actor.IsSystemUser() {
+		return nil
+	}
 	for perm := range granted {
 		if !slices.Contains(actor.Permissions, perm) {
+			app.lo.Warn("role grant denied", "actor_id", actorID, "permission", perm)
 			return envelope.NewError(envelope.PermissionError, app.i18n.T("status.deniedPermission"), nil)
 		}
 	}

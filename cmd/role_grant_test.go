@@ -69,6 +69,23 @@ func waitForAgentImport(t *testing.T, app *App) {
 	}
 }
 
+func TestEnsureRoleGrantAllowedTrustsAdminAndSystem(t *testing.T) {
+	app, db := newCreateTestApp(t, "role_grant_admin_bypass")
+	if _, err := db.Exec(`UPDATE roles SET permissions = array_remove(permissions, 'view:manage') WHERE name = 'Admin'`); err != nil {
+		t.Fatal(err)
+	}
+
+	adminID := insertAgentWithRole(t, db, "admin-bypass@example.com", "Admin")
+	if err := ensureRoleGrantAllowed(app, adminID, []string{"Agent"}); err != nil {
+		t.Fatalf("Admin should be allowed to grant Agent: %v", err)
+	}
+
+	systemID := insertAgentWithRole(t, db, "System", "Admin")
+	if err := ensureRoleGrantAllowed(app, systemID, []string{"Agent"}); err != nil {
+		t.Fatalf("System should be allowed to grant Agent: %v", err)
+	}
+}
+
 func TestAgentImportEnforcesActorRoleGrants(t *testing.T) {
 	app, db := newCreateTestApp(t, "agent_import_role_grant")
 	teams, err := team.New(team.Opts{DB: db, Lo: app.lo, I18n: app.i18n})

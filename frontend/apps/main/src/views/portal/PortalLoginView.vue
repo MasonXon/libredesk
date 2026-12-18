@@ -1,5 +1,5 @@
 <template>
-  <UserLoginView />
+  <UserLoginView audience="portal" />
 </template>
 
 <script setup>

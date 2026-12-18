@@ -29,6 +29,7 @@ func agentOIDCCallback(t *testing.T, f portalOIDCFixture, code string) *fastglue
 		oidcStateSessKey:    state,
 		oidcNonceSessKey:    "test-nonce",
 		oidcVerifierSessKey: "test-verifier",
+		oidcRoleSessKey:     oidcRoleAgent,
 		oidcNextSessKey:     "/inboxes/all",
 	}); err != nil {
 		t.Fatal(err)
@@ -87,6 +88,7 @@ func TestAgentOIDCLoginRotatesCSRFCookie(t *testing.T) {
 		oidcStateSessKey:    state,
 		oidcNonceSessKey:    "test-nonce",
 		oidcVerifierSessKey: "test-verifier",
+		oidcRoleSessKey:     oidcRoleAgent,
 		oidcNextSessKey:     "/inboxes/all",
 	}); err != nil {
 		t.Fatal(err)
@@ -174,20 +176,34 @@ func TestAgentOIDCUnknownSSOCreatesPendingRequestAndNotifies(t *testing.T) {
 	expectNoEmail(t, f.emailMessages)
 }
 
-func TestAgentOIDCUnknownSSOWithContactEmailIsRejected(t *testing.T) {
-	f := newPortalOIDCFixture(t, "agent_oidc_contact_email")
+func TestAgentOIDCRejectsNonAgentEmails(t *testing.T) {
+	f := newPortalOIDCFixture(t, "agent_oidc_non_agent_emails")
 	f.db.MustExec(`INSERT INTO users (type, email, first_name) VALUES ('contact', 'unknown@example.com', 'Contact')`)
+	f.db.MustExec(`INSERT INTO users (type, email, first_name) VALUES ('visitor', 'customer@example.com', 'Visitor')`)
+	f.db.MustExec(`INSERT INTO users (type, email, first_name) VALUES ('ai_assistant', 'agent@example.com', 'Assistant')`)
 
-	r := agentOIDCCallback(t, f, "unknown")
-	if got := loginRedirectError(t, r); got != oidcErrNoAccount {
-		t.Fatalf("redirect error = %q, want %s", got, oidcErrNoAccount)
-	}
-	var count int
-	if err := f.db.Get(&count, `SELECT COUNT(*) FROM sso_access_requests`); err != nil {
-		t.Fatal(err)
-	}
-	if count != 0 {
-		t.Fatalf("non-agent email created %d requests", count)
+	for _, tc := range []struct {
+		code    string
+		account string
+		wantErr string
+	}{
+		{"unknown", "contact", oidcErrRoleMismatch},
+		{"verified", "visitor", oidcErrRoleMismatch},
+		{"agent", "ai_assistant", oidcErrNoAccount},
+	} {
+		t.Run(tc.account, func(t *testing.T) {
+			r := agentOIDCCallback(t, f, tc.code)
+			if got := loginRedirectError(t, r); got != tc.wantErr {
+				t.Fatalf("redirect error = %q, want %s", got, tc.wantErr)
+			}
+			var count int
+			if err := f.db.Get(&count, `SELECT COUNT(*) FROM sso_access_requests`); err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatalf("non-agent email created %d requests", count)
+			}
+		})
 	}
 }
 
@@ -237,6 +253,7 @@ func TestAgentOIDCRequiresTOTP(t *testing.T) {
 		oidcStateSessKey:    state,
 		oidcNonceSessKey:    "test-nonce",
 		oidcVerifierSessKey: "test-verifier",
+		oidcRoleSessKey:     oidcRoleAgent,
 		oidcNextSessKey:     "/inboxes/all",
 	}); err != nil {
 		t.Fatal(err)

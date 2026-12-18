@@ -454,6 +454,34 @@ func TestPortalOIDCVerifiedLogin(t *testing.T) {
 	}
 }
 
+func TestPortalOIDCRejectsFlowWithoutRole(t *testing.T) {
+	f := newPortalOIDCFixture(t, "portal_oidc_missing_role")
+	state := portalOIDCStatePrefix + "missing-role"
+	if err := f.rd.HSet(t.Context(), portalOIDCFlowPrefix+state, map[string]any{
+		"nonce":         "test-nonce",
+		"provider_id":   "1",
+		"code_verifier": "test-verifier",
+		"return_to":     "/portal",
+	}).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	r := request("https://app.example.com/api/v1/oidc/1/finish?code=verified&state=" + state)
+	r.RequestCtx.Init2(nil, nil, false)
+	r.Context = f.app
+	r.RequestCtx.SetUserValue("id", "1")
+	r.RequestCtx.Request.Header.SetCookie(portalOIDCStateCookie, state)
+	if err := handlePortalOIDCCallback(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error=oidc") {
+		t.Fatalf("redirect = %q", got)
+	}
+	if len(r.RequestCtx.Response.Header.PeekCookie("libredesk_session")) != 0 {
+		t.Fatal("flow without role issued a session")
+	}
+}
+
 func TestPortalOIDCRequiresTOTP(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_totp")
 	var contactID int
@@ -567,6 +595,7 @@ func TestAgentOIDCRespectsForcedTwoFactorWindow(t *testing.T) {
 			oidcStateSessKey:    "agent-state",
 			oidcNonceSessKey:    "test-nonce",
 			oidcVerifierSessKey: "test-verifier",
+			oidcRoleSessKey:     oidcRoleAgent,
 			oidcNextSessKey:     "/inboxes/all",
 		}); err != nil {
 			t.Fatal(err)
@@ -800,7 +829,13 @@ func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
 func (f portalOIDCFixture) callback(t *testing.T, code, returnTo string) *fastglue.Request {
 	t.Helper()
 	state := portalOIDCStatePrefix + code
-	if err := f.rd.HSet(t.Context(), portalOIDCFlowPrefix+state, map[string]any{"nonce": "test-nonce", "provider_id": "1", "code_verifier": "test-verifier", "return_to": returnTo}).Err(); err != nil {
+	if err := f.rd.HSet(t.Context(), portalOIDCFlowPrefix+state, map[string]any{
+		"role":          oidcRolePortal,
+		"nonce":         "test-nonce",
+		"provider_id":   "1",
+		"code_verifier": "test-verifier",
+		"return_to":     returnTo,
+	}).Err(); err != nil {
 		t.Fatal(err)
 	}
 	r := request("https://app.example.com/api/v1/oidc/1/finish?code=" + code + "&state=" + state)

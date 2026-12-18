@@ -7,6 +7,7 @@ import { EMITTER_EVENTS } from '../constants/emitterEvents'
 // Shared state for the one login page: every route starts on the username /
 // password form, and portal-enabled deployments can switch to an emailed code instead.
 export function useUnifiedLogin ({
+  audience,
   api,
   router,
   portalStore,
@@ -93,7 +94,7 @@ export function useUnifiedLogin ({
   const resumeTwoFactorFromQuery = () => {
     const challenge = router.currentRoute.value.query.two_factor_challenge
     if (typeof challenge !== 'string' || challenge === '') return
-    const isPortalLogin = router.currentRoute.value.path.startsWith('/portal')
+    const isPortalLogin = audience === 'portal'
     startTwoFactor(
       { challenge, user_type: isPortalLogin ? 'contact' : 'agent' },
       isPortalLogin ? 'code' : 'password'
@@ -159,7 +160,7 @@ export function useUnifiedLogin ({
     infoMessage.value = ''
     isLoading.value = true
     try {
-      const response = await api.login({ email, password })
+      const response = await api.login({ email, password, audience })
       const data = response?.data?.data
       if (data?.two_factor_required) {
         startTwoFactor(data, 'password')
@@ -172,8 +173,7 @@ export function useUnifiedLogin ({
       showGraceNotice(data)
       await finishLogin(data)
     } catch (error) {
-      const isPortalLogin = router.currentRoute.value.path?.startsWith('/portal')
-      if (isPortalLogin && error.response?.data?.error_type === 'InputException') {
+      if (audience === 'portal' && error.response?.data?.error_type === 'InputException') {
         errorMessage.value = t('user.invalidEmailPassword')
         onFailure?.()
       } else {

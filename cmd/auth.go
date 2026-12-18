@@ -27,6 +27,12 @@ const (
 	oidcErrEmailNotVerified = "oidc_email_not_verified"
 	oidcErrPendingApproval  = "oidc_pending_approval"
 	oidcErrRequestRejected  = "oidc_request_rejected"
+	oidcErrRoleMismatch     = "oidc_role_mismatch"
+
+	agentOIDCStatePrefix = "agent-"
+	oidcRoleSessKey      = "oidc_role"
+	oidcRoleAgent        = "agent"
+	oidcRolePortal       = "portal"
 )
 
 var (
@@ -48,25 +54,21 @@ func handleOIDCLogin(r *fastglue.Request) error {
 		return redirectLoginError(r, oidcErrLoginFailed, next)
 	}
 
-	// Set a state and save it in the session, to prevent CSRF attacks.
-	state, err := stringutil.RandomAlphanumeric(32)
-	if err != nil {
-		app.lo.Error("error generating state", "error", err)
-		return redirectLoginError(r, oidcErrLoginFailed, next)
-	}
-
 	// The nonce binds the ID token to this login attempt, preventing replay.
 	nonce, err := stringutil.RandomAlphanumeric(32)
 	if err != nil {
 		app.lo.Error("error generating nonce", "error", err)
 		return redirectLoginError(r, oidcErrLoginFailed, next)
 	}
+	// The state prefix identifies the agent flow before the callback reads session values.
+	state := agentOIDCStatePrefix + nonce
 	codeVerifier := oauth2.GenerateVerifier()
 
 	sessionValues := map[string]any{
 		oidcStateSessKey:    state,
 		oidcNonceSessKey:    nonce,
 		oidcVerifierSessKey: codeVerifier,
+		oidcRoleSessKey:     oidcRoleAgent,
 		// For redirecting after login
 		oidcNextSessKey: next,
 	}
@@ -104,6 +106,15 @@ func handleOIDCCallback(r *fastglue.Request) error {
 	if err != nil {
 		app.lo.Debug("OIDC callback rejected: invalid provider ID", "error", err)
 		return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+	}
+	if !strings.HasPrefix(state, agentOIDCStatePrefix) {
+		app.lo.Warn("OIDC login rejected: callback is not an agent flow", "provider_id", providerID, "ip", ip)
+		return redirectLoginError(r, oidcErrSessionExpired, nextStr)
+	}
+	role, err := app.auth.GetSessionValue(r, oidcRoleSessKey)
+	if err != nil || role != oidcRoleAgent {
+		app.lo.Warn("OIDC login rejected: session is not an agent flow", "provider_id", providerID, "ip", ip)
+		return redirectLoginError(r, oidcErrSessionExpired, nextStr)
 	}
 
 	app.lo.Debug("oidc callback received", "provider_id", providerID, "has_code", code != "")
@@ -166,12 +177,10 @@ func handleOIDCCallback(r *fastglue.Request) error {
 	user, err := app.user.GetAgent(0, email)
 	if err != nil {
 		if userNotFound(err) {
-			account, accountErr := app.user.Get(0, email, []string{
-				models.UserTypeAgent, models.UserTypeContact, models.UserTypeVisitor, models.UserTypeAIAssistant,
-			})
+			account, accountErr := app.user.GetContactOrVisitor(0, email)
 			if accountErr == nil {
 				app.lo.Warn("oidc email belongs to a non-agent account", "provider_id", providerID, "account_type", account.Type)
-				return redirectLoginError(r, oidcErrNoAccount, nextStr)
+				return redirectLoginError(r, oidcErrRoleMismatch, nextStr)
 			}
 			if !userNotFound(accountErr) {
 				return redirectLoginError(r, oidcErrLoginFailed, nextStr)

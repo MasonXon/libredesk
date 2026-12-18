@@ -22,6 +22,18 @@
           <p class="text-sm text-muted-foreground">{{ t('auth.signIn') }}</p>
         </div>
 
+        <Tabs
+          v-if="!twoFactor"
+          :model-value="audience"
+          @update:model-value="switchAudience"
+          class="w-full"
+        >
+          <TabsList :class="portalEnabled ? 'grid w-full grid-cols-2' : 'grid w-full grid-cols-1'">
+            <TabsTrigger value="agent">{{ t('auth.agentTab') }}</TabsTrigger>
+            <TabsTrigger v-if="portalEnabled" value="portal">{{ t('auth.customerTab') }}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+
         <form v-if="twoFactor" @submit.prevent="verifyTwoFactorAction" class="space-y-3">
           <div class="space-y-2">
             <Label for="two-factor-code" class="text-muted-foreground">
@@ -117,7 +129,7 @@
               {{ t('auth.forgotPassword') }}
             </router-link>
             <button
-              v-if="portalEnabled"
+              v-if="portalEnabled && audience === 'portal'"
               type="button"
               class="text-sm text-muted-foreground hover:text-foreground transition-colors"
               @click="switchMode('code')"
@@ -138,7 +150,7 @@
         </form>
 
         <form
-          v-else-if="portalEnabled && loginMode === 'code'"
+          v-else-if="portalEnabled && audience === 'portal' && loginMode === 'code'"
           @submit.prevent="codeStep === 'email' ? sendCodeAction() : verifyCodeAction()"
           class="space-y-3"
         >
@@ -226,7 +238,7 @@
           class="w-full bg-destructive/10 text-destructive border-destructive/20 p-3 rounded-md text-sm"
         />
 
-        <div v-if="enabledOIDCProviders.length && !twoFactor" class="space-y-3">
+        <div v-if="visibleOIDCProviders.length && !twoFactor" class="space-y-3">
           <div v-if="localLoginEnabled" class="relative">
             <div class="absolute inset-0 flex items-center">
               <span class="w-full border-t border-border"></span>
@@ -237,7 +249,7 @@
           </div>
 
           <Button
-            v-for="oidcProvider in enabledOIDCProviders"
+            v-for="oidcProvider in visibleOIDCProviders"
             :key="oidcProvider.id"
             variant="outline"
             type="button"
@@ -268,9 +280,33 @@ export const oidcErrorKeys = {
   oidc_email_not_verified: 'auth.oidcEmailNotVerified',
   oidc_pending_approval: 'auth.oidcPendingApproval',
   oidc_request_rejected: 'auth.oidcRequestRejected',
+  oidc_role_mismatch: 'auth.oidcRoleMismatch',
   oidc_login_failed: 'auth.oidcLoginFailed',
   agent_email: 'portal.agentEmail',
   disabled: 'portal.accountDisabled'
+}
+
+const isPortalNext = (next) =>
+  next === '/portal' || next.startsWith('/portal/') || next.startsWith('/portal?')
+
+export const loginRouteForAudience = (audience, query = {}) => {
+  const next = typeof query.next === 'string' ? query.next : ''
+  const nextIsPortal = isPortalNext(next)
+  if (audience === 'portal') {
+    return { path: '/portal/login', query: nextIsPortal ? { next } : {} }
+  }
+  return { path: '/', query: next && !nextIsPortal ? { next } : {} }
+}
+
+export const oidcLoginURL = (audience, providerId, query = {}) => {
+  const next = typeof query.next === 'string' ? query.next : ''
+  if (audience === 'portal') {
+    const returnTo = isPortalNext(next) ? next : '/portal'
+    return `/portal/oidc/${providerId}/login?return=${encodeURIComponent(returnTo)}`
+  }
+  return next
+    ? `/api/v1/oidc/${providerId}/login?next=${encodeURIComponent(next)}`
+    : `/api/v1/oidc/${providerId}/login`
 }
 </script>
 
@@ -286,6 +322,7 @@ import { Error } from '@shared-ui/components/ui/error'
 import { Card, CardContent } from '@shared-ui/components/ui/card'
 import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
+import { Tabs, TabsList, TabsTrigger } from '@shared-ui/components/ui/tabs'
 import { useEmitter } from '@main/composables/useEmitter'
 import { useUnifiedLogin } from '@main/composables/useUnifiedLogin'
 import { useUserStore } from '@main/stores/user'
@@ -296,6 +333,10 @@ import { useAppSettingsStore } from '@main/stores/appSettings'
 import AuthLayout from '@/layouts/auth/AuthLayout.vue'
 import { Eye, EyeOff } from 'lucide-vue-next'
 import { resolveBrandName } from '@shared-ui/utils/brand'
+
+const props = defineProps({
+  audience: { type: String, default: 'agent' }
+})
 
 const emitter = useEmitter()
 const { t } = useI18n()
@@ -330,6 +371,7 @@ const {
   resumeTwoFactorFromQuery,
   cancelTwoFactor
 } = useUnifiedLogin({
+  audience: props.audience,
   api,
   router,
   portalStore,
@@ -342,6 +384,10 @@ const {
 const switchMode = (mode) => {
   submitted.value = false
   switchLoginMode(mode)
+}
+const switchAudience = (audience) => {
+  if (audience === props.audience) return
+  router.push(loginRouteForAudience(audience, router.currentRoute.value.query))
 }
 const oidcProviders = ref([])
 const brandName = computed(() => resolveBrandName(appSettingsStore.public_config))
@@ -404,22 +450,11 @@ const fetchOIDCProviders = async () => {
 }
 
 const redirectToOIDC = (provider) => {
-  // Portal logins use the portal OIDC flow, which only issues contact sessions.
-  if (isPortalLogin.value) {
-    const next = router.currentRoute.value.query.next
-    const returnTo =
-      typeof next === 'string' && (next === '/portal' || next.startsWith('/portal/'))
-        ? next
-        : '/portal'
-    window.location.href = `/portal/oidc/${provider.id}/login?return=${encodeURIComponent(returnTo)}`
-    return
-  }
-  // Pass the 'next' parameter to OIDC login if it exists
-  const nextParam = router.currentRoute.value.query.next
-  const url = nextParam
-    ? `/api/v1/oidc/${provider.id}/login?next=${encodeURIComponent(nextParam)}`
-    : `/api/v1/oidc/${provider.id}/login`
-  window.location.href = url
+  window.location.href = oidcLoginURL(
+    props.audience,
+    provider.id,
+    router.currentRoute.value.query
+  )
 }
 
 const validateForm = () => {
@@ -445,14 +480,19 @@ const loginAction = () => {
   })
 }
 
-const isPortalLogin = computed(() => router.currentRoute.value.path.startsWith('/portal'))
+const agentOIDCProviders = computed(() =>
+  oidcProviders.value.filter((provider) => !provider.disabled)
+)
 
-const enabledOIDCProviders = computed(() => {
-  // Portal logins only accept providers explicitly enabled for the portal.
-  return oidcProviders.value.filter(
-    (provider) => !provider.disabled && (!isPortalLogin.value || provider.enabled_for_portal)
+const portalOIDCProviders = computed(() =>
+  oidcProviders.value.filter(
+    (provider) => !provider.disabled && provider.enabled_for_portal
   )
-})
+)
+
+const visibleOIDCProviders = computed(() =>
+  props.audience === 'portal' ? portalOIDCProviders.value : agentOIDCProviders.value
+)
 
 const localLoginEnabled = computed(
   () => appSettingsStore.public_config?.['auth.local_login_enabled'] !== false
@@ -464,9 +504,13 @@ const portalEnabled = computed(
 
 // SSO-only deployments still let customers use the email-code form.
 watch(
-  [localLoginEnabled, portalEnabled],
-  ([local, portal]) => {
-    if (!local && portal) switchLoginMode('code')
+  [localLoginEnabled, portalEnabled, () => props.audience],
+  ([local, portal, audience]) => {
+    if (!local && portal && audience === 'portal') {
+      switchLoginMode('code')
+    } else if (audience !== 'portal' && loginMode.value === 'code') {
+      switchLoginMode('password')
+    }
   },
   { immediate: true }
 )

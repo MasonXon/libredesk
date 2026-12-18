@@ -10,4 +10,8 @@ describe('login SSO approval notices', () => {
   it('maps a rejected request to an error key', () => {
     expect(oidcErrorKeys.oidc_request_rejected).toBe('auth.oidcRequestRejected')
   })
+
+  it('maps an account role mismatch to the customer tab hint', () => {
+    expect(oidcErrorKeys.oidc_role_mismatch).toBe('auth.oidcRoleMismatch')
+  })
 })

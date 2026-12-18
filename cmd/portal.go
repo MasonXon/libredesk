@@ -731,6 +731,7 @@ func handlePortalOIDCLogin(r *fastglue.Request) error {
 	ctx := context.Background()
 	pipe := app.redis.TxPipeline()
 	pipe.HSet(ctx, portalOIDCFlowPrefix+state, map[string]any{
+		"role":          oidcRolePortal,
 		"nonce":         idNonce,
 		"code_verifier": codeVerifier,
 		"provider_id":   providerID,
@@ -784,7 +785,7 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 	ctx := context.Background()
 	flow, err := app.redis.HGetAll(ctx, portalOIDCFlowPrefix+state).Result()
 	app.redis.Del(ctx, portalOIDCFlowPrefix+state)
-	if err != nil || flow["nonce"] == "" || flow["provider_id"] != strconv.Itoa(providerID) {
+	if err != nil || flow["role"] != oidcRolePortal || flow["nonce"] == "" || flow["provider_id"] != strconv.Itoa(providerID) {
 		app.lo.Error("portal oidc flow expired or does not match the callback", "provider_id", providerID, "error", err)
 		return redirectPortalLoginError(r, "oidc")
 	}

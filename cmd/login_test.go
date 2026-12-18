@@ -209,6 +209,90 @@ func TestLoginRejectsWrongPassword(t *testing.T) {
 	}
 }
 
+func TestLoginAudienceMatrix(t *testing.T) {
+	f := newPortalAPIFixture(t, "login_audience_matrix")
+	hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.newUser(t, umodels.UserTypeAgent, "agent@example.com", true, string(hash))
+	f.newUser(t, umodels.UserTypeContact, "customer@example.com", true, string(hash))
+
+	login := func(t *testing.T, email, audience, credential string) *fastglue.Request {
+		t.Helper()
+		payload := map[string]string{"email": email, "password": credential}
+		if audience != "" {
+			payload["audience"] = audience
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := f.request("POST", testAppBaseURL+"/api/v1/auth/login", string(body), nil, "")
+		if err := handleLogin(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	for _, tc := range []struct {
+		name           string
+		email          string
+		audience       string
+		Password       string
+		wantStatus     int
+		wantType       string
+		wantErrorType  string
+		wantMessageKey string
+	}{
+		{"agent signs in on agent tab", "agent@example.com", "agent", "secret", fasthttp.StatusOK, "agent", "", ""},
+		{"contact signs in on portal tab", "customer@example.com", "portal", "secret", fasthttp.StatusOK, "contact", "", ""},
+		{"portal tab rejects agent", "agent@example.com", "portal", "secret", fasthttp.StatusForbidden, "", "PermissionException", "auth.useAgentSignIn"},
+		{"agent tab rejects contact", "customer@example.com", "agent", "secret", fasthttp.StatusForbidden, "", "PermissionException", "auth.useCustomerSignIn"},
+		{"empty audience keeps legacy agent login", "agent@example.com", "", "secret", fasthttp.StatusOK, "agent", "", ""},
+		{"empty audience keeps legacy contact login", "customer@example.com", "", "secret", fasthttp.StatusOK, "contact", "", ""},
+		{"invalid audience rejected", "agent@example.com", "admin", "secret", fasthttp.StatusBadRequest, "", "InputException", "globals.messages.badRequest"},
+		{"wrong password hides agent role on portal tab", "agent@example.com", "portal", "wrong", fasthttp.StatusBadRequest, "", "InputException", "user.invalidEmailPassword"},
+		{"wrong password hides contact role on agent tab", "customer@example.com", "agent", "wrong", fasthttp.StatusBadRequest, "", "InputException", "user.invalidEmailPassword"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := login(t, tc.email, tc.audience, tc.Password)
+			requireStatus(t, r, tc.wantStatus)
+			if tc.wantStatus == fasthttp.StatusOK {
+				if len(r.RequestCtx.Response.Header.PeekCookie("libredesk_session")) == 0 {
+					t.Fatal("successful login issued no session cookie")
+				}
+				var body struct {
+					Data umodels.User `json:"data"`
+				}
+				if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+					t.Fatal(err)
+				}
+				if body.Data.Type != tc.wantType {
+					t.Fatalf("login type = %q, want %q", body.Data.Type, tc.wantType)
+				}
+				return
+			}
+			if len(r.RequestCtx.Response.Header.PeekCookie("libredesk_session")) != 0 {
+				t.Fatal("rejected login issued a session cookie")
+			}
+			var body struct {
+				Message   string `json:"message"`
+				ErrorType string `json:"error_type"`
+			}
+			if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.ErrorType != tc.wantErrorType {
+				t.Fatalf("error type = %q, want %q", body.ErrorType, tc.wantErrorType)
+			}
+			if want := f.app.i18n.T(tc.wantMessageKey); body.Message != want {
+				t.Fatalf("error message = %q, want %q", body.Message, want)
+			}
+		})
+	}
+}
+
 func TestContactPasswordLoginAfterPortalPasswordSetup(t *testing.T) {
 	db := testutil.NewDB(t, "cmd_login_portal_password")
 	lo := logf.New(logf.Opts{Writer: io.Discard})

@@ -15,7 +15,7 @@ const i18n = {
   te: () => false
 }
 
-function makeLogin ({ query = {}, path = '/login', api = {} } = {}) {
+function makeLogin ({ query = {}, path = '/login', audience = 'agent', api = {} } = {}) {
   const router = {
     currentRoute: { value: { path, query } },
     push: vi.fn(),
@@ -32,6 +32,7 @@ function makeLogin ({ query = {}, path = '/login', api = {} } = {}) {
   const appSettingsStore = { fetchSettings: vi.fn() }
   const passwordForm = ref({ email: '', password: '' })
   const login = useUnifiedLogin({
+    audience,
     api,
     router,
     portalStore,
@@ -51,8 +52,8 @@ describe('useUnifiedLogin', () => {
     expect(login.loginMode.value).toBe('password')
   })
 
-  it('defaults to password login on the portal path too', () => {
-    const { login } = makeLogin({ path: '/portal/login' })
+  it('defaults to password login for the portal audience too', () => {
+    const { login } = makeLogin({ audience: 'portal' })
     expect(login.loginMode.value).toBe('password')
   })
 
@@ -62,11 +63,15 @@ describe('useUnifiedLogin', () => {
         data: { data: { id: 7, type: 'contact', email: 'jane@example.com' } }
       })
     }
-    const { login, router, userStore } = makeLogin({ api })
+    const { login, router, userStore } = makeLogin({ audience: 'portal', api })
 
     await login.loginWithPassword({ email: 'jane@example.com', password: 'secret' })
 
-    expect(api.login).toHaveBeenCalledWith({ email: 'jane@example.com', password: 'secret' })
+    expect(api.login).toHaveBeenCalledWith({
+      email: 'jane@example.com',
+      password: 'secret',
+      audience: 'portal'
+    })
     expect(userStore.setCurrentUser).not.toHaveBeenCalled()
     expect(router.push).toHaveBeenCalledWith('/portal')
   })
@@ -77,7 +82,11 @@ describe('useUnifiedLogin', () => {
         data: { data: { id: 7, type: 'contact', email: 'jane@example.com' } }
       })
     }
-    const { login, router } = makeLogin({ api, query: { next: '/portal/tickets/123' } })
+    const { login, router } = makeLogin({
+      audience: 'portal',
+      api,
+      query: { next: '/portal/tickets/123' }
+    })
 
     await login.loginWithPassword({ email: 'jane@example.com', password: 'secret' })
 
@@ -90,7 +99,11 @@ describe('useUnifiedLogin', () => {
         data: { data: { id: 7, type: 'contact', email: 'jane@example.com' } }
       })
     }
-    const { login, router } = makeLogin({ api, query: { next: '/admin/general' } })
+    const { login, router } = makeLogin({
+      audience: 'portal',
+      api,
+      query: { next: '/admin/general' }
+    })
 
     await login.loginWithPassword({ email: 'jane@example.com', password: 'secret' })
 
@@ -110,6 +123,11 @@ describe('useUnifiedLogin', () => {
 
     await login.loginWithPassword({ email: 'agent@example.com', password: 'secret' })
 
+    expect(api.login).toHaveBeenCalledWith({
+      email: 'agent@example.com',
+      password: 'secret',
+      audience: 'agent'
+    })
     expect(userStore.setCurrentUser).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }))
     expect(appSettingsStore.fetchSettings).toHaveBeenCalledWith('general')
     expect(router.push).toHaveBeenCalledWith('/inboxes/all')
@@ -227,6 +245,7 @@ describe('useUnifiedLogin', () => {
     }
     const { login, router, userStore } = makeLogin({
       api,
+      path: '/portal/login',
       query: { two_factor_challenge: 'chal-oidc', next: '/inboxes/all' }
     })
 
@@ -257,7 +276,8 @@ describe('useUnifiedLogin', () => {
     }
     const { login, router } = makeLogin({
       api,
-      path: '/portal/login',
+      audience: 'portal',
+      path: '/',
       query: { two_factor_challenge: 'chal-portal' }
     })
 
@@ -276,6 +296,28 @@ describe('useUnifiedLogin', () => {
     expect(api.verifyPortalLogin2FA).toHaveBeenCalledWith({ challenge: 'chal-portal', code: '654321' })
     expect(api.verifyLogin2FA).not.toHaveBeenCalled()
     expect(router.push).toHaveBeenCalledWith('/portal/tickets')
+  })
+
+  it('uses the audience, not the path, for invalid credentials', async () => {
+    const invalidCredentials = {
+      response: { data: { error_type: 'InputException' } },
+      message: 'input error'
+    }
+    const portal = makeLogin({
+      audience: 'portal',
+      path: '/',
+      api: { login: vi.fn().mockRejectedValue(invalidCredentials) }
+    })
+    await portal.login.loginWithPassword({ email: 'jane@example.com', password: 'wrong' })
+    expect(portal.login.errorMessage.value).toBe('user.invalidEmailPassword')
+
+    const agent = makeLogin({
+      audience: 'agent',
+      path: '/portal/login',
+      api: { login: vi.fn().mockRejectedValue(invalidCredentials) }
+    })
+    await agent.login.loginWithPassword({ email: 'agent@example.com', password: 'wrong' })
+    expect(agent.login.errorMessage.value).toBe('input error')
   })
 
   it('completes an agent emailed-code login through the agent 2FA API', async () => {

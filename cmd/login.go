@@ -14,6 +14,7 @@ import (
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+	Audience string `json:"audience"`
 }
 
 // handleLogin logs in the user and returns the user.
@@ -42,6 +43,10 @@ func handleLogin(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}
 
+	if loginReq.Audience != "" && loginReq.Audience != "agent" && loginReq.Audience != "portal" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
+
 	if loginReq.Email == "" || loginReq.Password == "" {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
 	}
@@ -55,6 +60,17 @@ func handleLogin(r *fastglue.Request) error {
 	// Check if user is enabled.
 	if !user.Enabled {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("user.accountDisabled"), nil))
+	}
+
+	switch loginReq.Audience {
+	case "agent":
+		if user.Type != umodels.UserTypeAgent {
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("auth.useCustomerSignIn"), nil, envelope.PermissionError)
+		}
+	case "portal":
+		if user.Type != umodels.UserTypeContact {
+			return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("auth.useAgentSignIn"), nil, envelope.PermissionError)
+		}
 	}
 
 	if user.TOTPEnabled {

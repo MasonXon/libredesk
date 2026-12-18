@@ -163,7 +163,7 @@
           <img
             :src="totpSetup.qr_code"
             alt=""
-            class="h-40 w-40 rounded-lg border border-border bg-white p-2"
+            class="h-64 w-64 rounded-lg border border-border bg-white p-2 [image-rendering:pixelated]"
           />
           <div class="space-y-1">
             <p class="text-xs text-muted-foreground">{{ $t('account.twoFactorManualKey') }}</p>

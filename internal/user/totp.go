@@ -58,7 +58,7 @@ func (u *Manager) SetupTOTP(id int, issuer, account string) (TOTPSetup, error) {
 		return TOTPSetup{}, fmt.Errorf("storing totp secret: %w", err)
 	}
 	uri := key.URL()
-	png, err := qrcode.Encode(uri, qrcode.Medium, 256)
+	png, err := qrcode.Encode(uri, qrcode.Medium, 512)
 	if err != nil {
 		return TOTPSetup{}, fmt.Errorf("encoding totp qr code: %w", err)
 	}

@@ -189,9 +189,12 @@
 
         <template v-else-if="recoveryCodes.length">
           <p class="text-xs text-muted-foreground">{{ $t('account.twoFactorRecoveryHelp') }}</p>
-          <ul class="grid gap-0.5 rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs leading-tight">
-            <li v-for="code in recoveryCodes" :key="code">{{ code }}</li>
-          </ul>
+          <div class="relative">
+            <ul class="grid gap-0.5 rounded-md border border-border bg-muted px-3 py-2 pr-9 font-mono text-xs leading-tight">
+              <li v-for="code in recoveryCodes" :key="code">{{ code }}</li>
+            </ul>
+            <CopyButton :text="recoveryCodes.join('\n')" class="absolute right-1 top-1" />
+          </div>
           <div class="flex flex-wrap gap-2">
             <Button type="button" variant="outline" @click="downloadRecoveryCodes">
               {{ $t('account.twoFactorDownloadRecovery') }}
@@ -251,6 +254,7 @@ import { Button } from '@shared-ui/components/ui/button'
 import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
 import { AvatarUpload } from '@shared-ui/components/ui/avatar'
+import CopyButton from '../../../components/button/CopyButton.vue'
 import { useEmitter } from '../../../composables/useEmitter'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { EMITTER_EVENTS } from '../../../constants/emitterEvents.js'

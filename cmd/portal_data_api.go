@@ -101,13 +101,10 @@ func handlePortalDataTickets(r *fastglue.Request) error {
 		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
 		lcl       = portalI18n(app, r)
 		filter    = string(r.RequestCtx.QueryArgs().Peek("status"))
-		page, _   = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("page")))
+		page      = parsePageNumber(string(r.RequestCtx.QueryArgs().Peek("page")))
 	)
 	if filter != "open" && filter != "resolved" {
 		filter = ""
-	}
-	if page < 1 {
-		page = 1
 	}
 	conversations, total, err := app.conversation.GetContactPortalConversations(contactID, filter, page, portalTicketsPageSize)
 	if err != nil {
@@ -139,6 +136,9 @@ func handlePortalDataSearch(r *fastglue.Request) error {
 	)
 	rows := make([]portalTicketDTO, 0)
 	if query != "" {
+		if err := validateSearchQuery(app, query); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
 		conversations, err := app.conversation.SearchContactPortalConversations(contactID, query, limit)
 		if err != nil {
 			return sendErrorEnvelope(r, err)
@@ -160,10 +160,7 @@ func handlePortalDataTicket(r *fastglue.Request) error {
 	if err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusNotFound, lcl.T("globals.messages.notFound"), nil, envelope.NotFoundError)
 	}
-	page, _ := strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("page")))
-	if page < 1 {
-		page = 1
-	}
+	page := parsePageNumber(string(r.RequestCtx.QueryArgs().Peek("page")))
 	private := false
 	messages, _, err := app.conversation.GetConversationMessages(conversation.UUID, page, portalMessagesPageSize, &private, []string{cmodels.MessageIncoming, cmodels.MessageOutgoing})
 	if err != nil {

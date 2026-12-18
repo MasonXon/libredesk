@@ -1,9 +1,12 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"time"
 
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	authzmodels "github.com/abhinavxd/libredesk/internal/authz/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	smodels "github.com/abhinavxd/libredesk/internal/sla/models"
 	"github.com/valyala/fasthttp"
@@ -12,14 +15,26 @@ import (
 
 // handleGetSLAs returns all SLAs.
 func handleGetSLAs(r *fastglue.Request) error {
-	var (
-		app = r.Context.(*App)
-	)
+	app := r.Context.(*App)
+	auser := r.RequestCtx.UserValue("user").(amodels.User)
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	slas, err := app.sla.GetAll()
 	if err != nil {
-		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, err.Error(), nil, "")
+		return sendErrorEnvelope(r, err)
+	}
+	if !slices.Contains(user.Permissions, authzmodels.PermSLAManage) {
+		redactSLANotifications(slas)
 	}
 	return r.SendEnvelope(slas)
+}
+
+func redactSLANotifications(slas []smodels.SLAPolicy) {
+	for i := range slas {
+		slas[i].Notifications = nil
+	}
 }
 
 // handleGetSLA returns the SLA with the given ID.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -19,23 +20,24 @@ import (
 
 const (
 	maxPageSize = 500
+	maxPage     = 100000
 	maxIDsParam = 200
 )
 
 // initHandlers initializes the HTTP routes and handlers for the application.
 func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	// Authentication.
-	g.POST("/api/v1/auth/login", rateLimit(sessionLogin(handleLogin), "auth"))
-	g.POST("/api/v1/auth/login/2fa", rateLimit(sessionLogin(handleLogin2FA), "auth"))
+	g.POST("/api/v1/auth/login", rateLimit(checkCSRF(sessionLogin(handleLogin)), "auth"))
+	g.POST("/api/v1/auth/login/2fa", rateLimit(checkCSRF(sessionLogin(handleLogin2FA)), "auth"))
 	g.POST("/api/v1/auth/logout", sharedSessionAuth(handleLogout))
 	g.GET("/api/v1/oidc/{id}/login", rateLimit(handleOIDCLogin, "auth"))
 	g.GET("/api/v1/oidc/{id}/finish", rateLimit(sessionLogin(handleOIDCCallback), "auth"))
 
 	// Customer portal sign-in and session. These share the agent session cookie and CSRF cookie.
 	g.GET("/api/v1/portal/session", rateLimit(portalEnabled(handlePortalSession), "portal"))
-	g.POST("/api/v1/portal/login/code", rateLimit(portalEnabled(portalCSRF(handlePortalLoginCode)), "portal_auth"))
-	g.POST("/api/v1/portal/login/verify", rateLimit(portalEnabled(portalCSRF(handlePortalLoginVerify)), "portal_auth"))
-	g.POST("/api/v1/portal/login/2fa", rateLimit(portalEnabled(portalCSRF(handlePortalLogin2FA)), "portal_auth"))
+	g.POST("/api/v1/portal/login/code", rateLimit(portalEnabled(checkCSRF(handlePortalLoginCode)), "portal_auth"))
+	g.POST("/api/v1/portal/login/verify", rateLimit(portalEnabled(checkCSRF(handlePortalLoginVerify)), "portal_auth"))
+	g.POST("/api/v1/portal/login/2fa", rateLimit(portalEnabled(checkCSRF(handlePortalLogin2FA)), "portal_auth"))
 
 	// Customer portal data. Every route here is contact-only and scoped to the signed-in contact.
 	g.GET("/api/v1/portal/config", rateLimit(portalEnabled(handlePortalDataConfig), "portal"))
@@ -232,7 +234,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 
 	// Teams.
 	g.GET("/api/v1/teams/compact", auth(handleGetTeamsCompact))
-	g.GET("/api/v1/teams/stats", auth(handleGetTeamStats))
+	g.GET("/api/v1/teams/stats", perm(handleGetTeamStats, "users:manage"))
 	g.GET("/api/v1/teams", perm(handleGetTeams, "teams:manage"))
 	g.GET("/api/v1/teams/{id}", perm(handleGetTeam, "teams:manage"))
 	g.POST("/api/v1/teams", perm(handleCreateTeam, "teams:manage"))
@@ -306,7 +308,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.DELETE("/api/v1/templates/{id}", perm(handleDeleteTemplate, "templates:manage"))
 
 	// Business hours.
-	g.GET("/api/v1/business-hours", auth(handleGetBusinessHours))
+	g.GET("/api/v1/business-hours", perm(handleGetBusinessHours, "business_hours:manage"))
 	g.GET("/api/v1/business-hours/{id}", perm(handleGetBusinessHour, "business_hours:manage"))
 	g.POST("/api/v1/business-hours", perm(handleCreateBusinessHours, "business_hours:manage"))
 	g.PUT("/api/v1/business-hours/{id}", perm(handleUpdateBusinessHours, "business_hours:manage"))
@@ -605,7 +607,24 @@ func serveWidgetIndexPage(r *fastglue.Request) error {
 func serveStaticFiles(r *fastglue.Request) error {
 	app := r.Context.(*App)
 
-	filePath := string(r.RequestCtx.Path())
+	requested, ok := r.RequestCtx.UserValue("all").(string)
+	if !ok || requested == "" {
+		return r.SendErrorEnvelope(http.StatusNotFound, app.i18n.T("validation.notFoundFile"), nil, envelope.NotFoundError)
+	}
+	decoded, err := url.PathUnescape(requested)
+	if err != nil || strings.ContainsRune(decoded, '\x00') || strings.Contains(decoded, "\\") || strings.HasPrefix(decoded, "/") {
+		return r.SendErrorEnvelope(http.StatusNotFound, app.i18n.T("validation.notFoundFile"), nil, envelope.NotFoundError)
+	}
+	for _, segment := range strings.Split(decoded, "/") {
+		if segment == ".." {
+			return r.SendErrorEnvelope(http.StatusNotFound, app.i18n.T("validation.notFoundFile"), nil, envelope.NotFoundError)
+		}
+	}
+	clean := path.Clean(decoded)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) {
+		return r.SendErrorEnvelope(http.StatusNotFound, app.i18n.T("validation.notFoundFile"), nil, envelope.NotFoundError)
+	}
+	filePath := path.Join("/static/public", clean)
 
 	file, err := app.fs.Get(filePath)
 	if err != nil {
@@ -753,13 +772,22 @@ func getIDsParam(r *fastglue.Request, name string) []int {
 	return ids
 }
 
+// parsePageNumber clamps page input so pagination offsets never overflow.
+func parsePageNumber(raw string) int {
+	page, err := strconv.Atoi(raw)
+	if err != nil || page < 1 {
+		return 1
+	}
+	if page > maxPage {
+		return maxPage
+	}
+	return page
+}
+
 // getPagination extracts page and page_size from query params with defaults.
 func getPagination(r *fastglue.Request) (page, pageSize int) {
-	page, _ = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("page")))
+	page = parsePageNumber(string(r.RequestCtx.QueryArgs().Peek("page")))
 	pageSize, _ = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("page_size")))
-	if page < 1 {
-		page = 1
-	}
 	if pageSize < 1 {
 		pageSize = 30
 	}
@@ -771,11 +799,8 @@ func getPagination(r *fastglue.Request) (page, pageSize int) {
 
 // getOptionalPagination reads page/page_size, returning pageSize 0 (fetch everything) when absent.
 func getOptionalPagination(r *fastglue.Request) (page, pageSize int) {
-	page, _ = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("page")))
+	page = parsePageNumber(string(r.RequestCtx.QueryArgs().Peek("page")))
 	pageSize, _ = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("page_size")))
-	if page < 1 {
-		page = 1
-	}
 	if pageSize < 0 {
 		pageSize = 0
 	}

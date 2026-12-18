@@ -208,7 +208,7 @@ func (u *Manager) GetAllUsers(page, pageSize int, userTypes []string, order, ord
 	query, qArgs, err := u.makeUserListQuery(page, pageSize, userTypes, order, orderBy, filtersJSON, location)
 	if err != nil {
 		u.lo.Error("error creating user list query", "error", err)
-		return nil, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return nil, envelope.NewError(envelope.InputError, u.i18n.T("globals.messages.badRequest"), nil)
 	}
 
 	// Start a read-only txn.

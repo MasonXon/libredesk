@@ -51,9 +51,12 @@ func handleGetRoles(r *fastglue.Request) error {
 // handleGetRole returns a single role
 func handleGetRole(r *fastglue.Request) error {
 	var (
-		app   = r.Context.(*App)
-		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+		app = r.Context.(*App)
 	)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil || id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
 	role, err := app.role.Get(id)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
@@ -64,9 +67,12 @@ func handleGetRole(r *fastglue.Request) error {
 // handleDeleteRole deletes a role
 func handleDeleteRole(r *fastglue.Request) error {
 	var (
-		app   = r.Context.(*App)
-		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+		app = r.Context.(*App)
 	)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil || id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
 	userIDs, _ := app.user.GetUserIDsByRole(id)
 	if err := app.role.Delete(id); err != nil {
 		return sendErrorEnvelope(r, err)
@@ -100,10 +106,15 @@ func handleCreateRole(r *fastglue.Request) error {
 // handleUpdateRole updates a role
 func handleUpdateRole(r *fastglue.Request) error {
 	var (
-		app   = r.Context.(*App)
+		app = r.Context.(*App)
+	)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil || id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
+	var (
 		auser = r.RequestCtx.UserValue("user").(amodels.User)
 		ip    = httputil.ClientIP(r.RequestCtx, app.clientIPHeader)
-		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
 		req   = models.Role{}
 	)
 	if err := r.Decode(&req, "json"); err != nil {

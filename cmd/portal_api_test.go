@@ -481,6 +481,41 @@ func TestPortalAPILoginVerifyRequiresCSRF(t *testing.T) {
 	requireStatus(t, r, fasthttp.StatusForbidden)
 }
 
+func TestPortalLoginEndpointsRequireJSONAndCSRF(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_login_endpoint_hardening")
+	endpoints := []struct {
+		name    string
+		path    string
+		handler fastglue.FastRequestHandler
+	}{
+		{"code", "/api/v1/portal/login/code", portalAPIHandler(handlePortalLoginCode)},
+		{"verify", "/api/v1/portal/login/verify", portalAPIHandler(handlePortalLoginVerify)},
+		{"2FA", "/api/v1/portal/login/2fa", portalAPIHandler(handlePortalLogin2FA)},
+	}
+	for _, endpoint := range endpoints {
+		t.Run(endpoint.name, func(t *testing.T) {
+			r := f.request("POST", testAppBaseURL+endpoint.path, `{"email":"jane@example.com","code":"123456"}`, nil, "csrf")
+			r.RequestCtx.Request.Header.SetContentType("application/x-www-form-urlencoded")
+			r.RequestCtx.Request.Header.Set("Origin", testAppBaseURL)
+			if err := endpoint.handler(r); err != nil {
+				t.Fatal(err)
+			}
+			requireStatus(t, r, fasthttp.StatusUnsupportedMediaType)
+
+			for _, csrf := range []string{"", "wrong"} {
+				r := f.request("POST", testAppBaseURL+endpoint.path, `{"email":"jane@example.com","code":"123456"}`, nil, csrf)
+				if csrf == "wrong" {
+					r.RequestCtx.Request.Header.Set("X-CSRFTOKEN", "other")
+				}
+				if err := endpoint.handler(r); err != nil {
+					t.Fatal(err)
+				}
+				requireStatus(t, r, fasthttp.StatusForbidden)
+			}
+		})
+	}
+}
+
 func TestPortalAPILoginCodeRejectsInvalidEmail(t *testing.T) {
 	f := newPortalAPIFixture(t, "portal_api_email")
 	r := f.request("POST", testAppBaseURL+"/api/v1/portal/login/code", `{"email":"not-an-email"}`, nil, "csrf")

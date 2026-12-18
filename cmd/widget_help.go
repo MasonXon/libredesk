@@ -71,6 +71,9 @@ func handleWidgetHelpSearch(r *fastglue.Request) error {
 	if query == "" {
 		return r.SendEnvelope([]hcmodels.Article{})
 	}
+	if err := validateSearchQuery(app, query); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	articles, err := app.helpcenter.SearchPublishedArticles(helpCenter.Slug, query, resolveQueryLocale(r, helpCenter), publicSearchLimit)
 	if err != nil {
 		return sendErrorEnvelope(r, err)

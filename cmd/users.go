@@ -15,6 +15,7 @@ import (
 	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	tmpl "github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
@@ -26,6 +27,17 @@ const (
 	// Bounds the request body only; the stored file is capped by image.AvatarMaxDim regardless.
 	maxAvatarSizeMB = 10
 )
+
+type compactAgentDTO struct {
+	ID                 int                  `json:"id"`
+	Type               string               `json:"type"`
+	FirstName          string               `json:"first_name"`
+	LastName           string               `json:"last_name"`
+	Enabled            bool                 `json:"enabled"`
+	AvatarURL          null.String          `json:"avatar_url"`
+	AvailabilityStatus string               `json:"availability_status"`
+	Teams              tmodels.TeamsCompact `json:"teams"`
+}
 
 type resetPasswordRequest struct {
 	Email string `json:"email"`
@@ -83,14 +95,31 @@ func handleGetAgentsCompact(r *fastglue.Request) error {
 		if err != nil {
 			return sendErrorEnvelope(r, err)
 		}
-		return r.SendEnvelope(agents)
+		return r.SendEnvelope(compactAgentDTOs(agents))
 	}
 	page, pageSize := getOptionalPagination(r)
 	agents, err := app.user.GetAgentsCompact(query, userType, enabledOnly, page, pageSize)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	return r.SendEnvelope(agents)
+	return r.SendEnvelope(compactAgentDTOs(agents))
+}
+
+func compactAgentDTOs(agents []models.UserCompact) []compactAgentDTO {
+	dtos := make([]compactAgentDTO, 0, len(agents))
+	for _, agent := range agents {
+		dtos = append(dtos, compactAgentDTO{
+			ID:                 agent.ID,
+			Type:               agent.Type,
+			FirstName:          agent.FirstName,
+			LastName:           agent.LastName,
+			Enabled:            agent.Enabled,
+			AvatarURL:          agent.AvatarURL,
+			AvailabilityStatus: agent.AvailabilityStatus,
+			Teams:              agent.Teams,
+		})
+	}
+	return dtos
 }
 
 // handleGetAgent returns an agent.

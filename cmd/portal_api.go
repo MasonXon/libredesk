@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"mime/multipart"
-	"net/http"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -67,32 +66,13 @@ func portalEnabled(handler fastglue.FastRequestHandler) fastglue.FastRequestHand
 
 // portalCSRF enforces the shared session CSRF cookie/header pair on mutating requests.
 func portalCSRF(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
-	return func(r *fastglue.Request) error {
-		app := r.Context.(*App)
-		method := string(r.RequestCtx.Method())
-		if method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete {
-			cookieToken := string(r.RequestCtx.Request.Header.Cookie("csrf_token"))
-			hdrToken := string(r.RequestCtx.Request.Header.Peek("X-CSRFTOKEN"))
-			if cookieToken == "" || hdrToken == "" || cookieToken != hdrToken {
-				return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("auth.csrfTokenMismatch"), nil, envelope.PermissionError)
-			}
-		}
-		return handler(r)
-	}
+	return checkCSRF(handler)
 }
 
 // sharedSessionAuth accepts either role for endpoints both sides share, such as logout.
 func sharedSessionAuth(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
-	return func(r *fastglue.Request) error {
+	return checkCSRF(func(r *fastglue.Request) error {
 		app := r.Context.(*App)
-		method := string(r.RequestCtx.Method())
-		if method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete {
-			cookieToken := string(r.RequestCtx.Request.Header.Cookie("csrf_token"))
-			hdrToken := string(r.RequestCtx.Request.Header.Peek("X-CSRFTOKEN"))
-			if cookieToken == "" || hdrToken == "" || cookieToken != hdrToken {
-				return r.SendErrorEnvelope(fasthttp.StatusForbidden, app.i18n.T("auth.csrfTokenMismatch"), nil, envelope.PermissionError)
-			}
-		}
 		sessUser, err := app.auth.ValidateSession(r)
 		if err != nil || sessUser.ID <= 0 {
 			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("auth.invalidOrExpiredSession"), nil, envelope.GeneralError)
@@ -105,7 +85,7 @@ func sharedSessionAuth(handler fastglue.FastRequestHandler) fastglue.FastRequest
 			Type:      sessUser.Type,
 		})
 		return handler(r)
-	}
+	})
 }
 
 // portalContactAuth requires a shared session whose role is contact and a still-enabled contact.
@@ -187,6 +167,11 @@ func portalLogoutAuth(handler fastglue.FastRequestHandler) fastglue.FastRequestH
 func handlePortalLoginCode(r *fastglue.Request) error {
 	var (
 		app = r.Context.(*App)
+	)
+	if !hasJSONContentType(r) {
+		return r.SendErrorEnvelope(fasthttp.StatusUnsupportedMediaType, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	var (
 		lcl = portalI18n(app, r)
 		req portalLoginRequest
 		ctx = context.Background()
@@ -252,6 +237,11 @@ func handlePortalLoginCode(r *fastglue.Request) error {
 func handlePortalLoginVerify(r *fastglue.Request) error {
 	var (
 		app = r.Context.(*App)
+	)
+	if !hasJSONContentType(r) {
+		return r.SendErrorEnvelope(fasthttp.StatusUnsupportedMediaType, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	var (
 		lcl = portalI18n(app, r)
 		req portalLoginRequest
 		ctx = context.Background()
@@ -362,6 +352,11 @@ func savePortalLoginSession(app *App, r *fastglue.Request, contact umodels.User)
 func handlePortalLogin2FA(r *fastglue.Request) error {
 	var (
 		app = r.Context.(*App)
+	)
+	if !hasJSONContentType(r) {
+		return r.SendErrorEnvelope(fasthttp.StatusUnsupportedMediaType, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
+	var (
 		lcl = portalI18n(app, r)
 		req login2FARequest
 	)

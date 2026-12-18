@@ -281,3 +281,161 @@ func TestContactPasswordLoginAfterPortalPasswordSetup(t *testing.T) {
 		t.Fatalf("session user=%+v err=%v", sessUser, err)
 	}
 }
+
+func TestLoginEndpointsRequireJSONAndCSRF(t *testing.T) {
+	app := newValidatorTestApp(t)
+	app.consts.Store(&constants{AppBaseURL: testAppBaseURL, PortalEnabled: true})
+	request := func(path, body, csrf string) *fastglue.Request {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+		ctx.Request.Header.SetMethod("POST")
+		ctx.Request.SetRequestURI(testAppBaseURL + path)
+		ctx.Request.Header.SetContentType("application/json")
+		ctx.Request.SetBodyString(body)
+		if csrf != "" {
+			ctx.Request.Header.SetCookie("csrf_token", csrf)
+			ctx.Request.Header.Set("X-CSRFTOKEN", csrf)
+		}
+		return &fastglue.Request{RequestCtx: ctx, Context: app}
+	}
+	endpoints := []struct {
+		name    string
+		path    string
+		handler fastglue.FastRequestHandler
+	}{
+		{"portal login code", "/api/v1/portal/login/code", portalEnabled(checkCSRF(handlePortalLoginCode))},
+		{"portal login verify", "/api/v1/portal/login/verify", portalEnabled(checkCSRF(handlePortalLoginVerify))},
+		{"portal login 2FA", "/api/v1/portal/login/2fa", portalEnabled(checkCSRF(handlePortalLogin2FA))},
+		{"agent login", "/api/v1/auth/login", checkCSRF(sessionLogin(handleLogin))},
+		{"agent login 2FA", "/api/v1/auth/login/2fa", checkCSRF(sessionLogin(handleLogin2FA))},
+	}
+
+	for _, endpoint := range endpoints {
+		t.Run(endpoint.name, func(t *testing.T) {
+			t.Run("form-urlencoded", func(t *testing.T) {
+				r := request(endpoint.path, `{"email":"x@example.com","code":"123456"}`, "csrf")
+				r.RequestCtx.Request.Header.SetContentType("application/x-www-form-urlencoded")
+				r.RequestCtx.Request.Header.Set("Origin", testAppBaseURL)
+				if err := endpoint.handler(r); err != nil {
+					t.Fatal(err)
+				}
+				requireStatus(t, r, fasthttp.StatusUnsupportedMediaType)
+			})
+
+			t.Run("missing token", func(t *testing.T) {
+				r := request(endpoint.path, `{"email":"x@example.com","code":"123456"}`, "")
+				if err := endpoint.handler(r); err != nil {
+					t.Fatal(err)
+				}
+				requireStatus(t, r, fasthttp.StatusForbidden)
+			})
+
+			t.Run("mismatched token", func(t *testing.T) {
+				r := request(endpoint.path, `{"email":"x@example.com","code":"123456"}`, "csrf")
+				r.RequestCtx.Request.Header.Set("X-CSRFTOKEN", "other")
+				if err := endpoint.handler(r); err != nil {
+					t.Fatal(err)
+				}
+				requireStatus(t, r, fasthttp.StatusForbidden)
+			})
+		})
+	}
+}
+
+func TestLoginEndpointsAcceptSameOriginJSON(t *testing.T) {
+	f := newPortalAPIFixture(t, "login_endpoint_same_origin")
+	request := func(path, body string) *fastglue.Request {
+		r := f.request("POST", testAppBaseURL+path, body, nil, "csrf")
+		r.RequestCtx.Request.Header.Set("Origin", testAppBaseURL)
+		return r
+	}
+	setPassword := func(id int) {
+		t.Helper()
+		hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.db.Exec(`UPDATE users SET "password" = $1, "password_set" = true WHERE id = $2`, string(hash), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("agent login", func(t *testing.T) {
+		agentID := f.newUser(t, "agent", "same-origin-agent@example.com", true, "")
+		setPassword(agentID)
+		r := request("/api/v1/auth/login", `{"email":"same-origin-agent@example.com","password":"secret"}`)
+		if err := checkCSRF(sessionLogin(handleLogin))(r); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, fasthttp.StatusOK)
+	})
+
+	t.Run("agent login 2FA", func(t *testing.T) {
+		agentID := f.newUser(t, "agent", "same-origin-agent-2fa@example.com", true, "")
+		setPassword(agentID)
+		f.enableTOTP(t, agentID)
+
+		login := request("/api/v1/auth/login", `{"email":"same-origin-agent-2fa@example.com","password":"secret"}`)
+		if err := checkCSRF(sessionLogin(handleLogin))(login); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, login, fasthttp.StatusOK)
+		challenge := loginChallenge(t, login)
+
+		verify := request("/api/v1/auth/login/2fa", `{"challenge":"`+challenge+`","code":"`+currentTOTPCode(t)+`"}`)
+		if err := checkCSRF(sessionLogin(handleLogin2FA))(verify); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, verify, fasthttp.StatusOK)
+	})
+
+	t.Run("portal login code", func(t *testing.T) {
+		const email = "same-origin-code@example.com"
+		if err := f.app.redis.Set(t.Context(), portalOTPResendPrefix+email, "held", portalOTPResendTTL).Err(); err != nil {
+			t.Fatal(err)
+		}
+		r := request("/api/v1/portal/login/code", `{"email":"`+email+`"}`)
+		if err := portalEnabled(checkCSRF(handlePortalLoginCode))(r); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, fasthttp.StatusOK)
+	})
+
+	t.Run("portal login verify and 2FA", func(t *testing.T) {
+		const email = "same-origin-contact@example.com"
+		contactID := f.newUser(t, "contact", email, true, "")
+		f.enableTOTP(t, contactID)
+		if err := f.app.redis.Set(t.Context(), portalOTPPrefix+email, `{"code":"123456"}`, portalOTPTTL).Err(); err != nil {
+			t.Fatal(err)
+		}
+
+		verify := request("/api/v1/portal/login/verify", `{"email":"`+email+`","code":"123456"}`)
+		if err := portalEnabled(checkCSRF(handlePortalLoginVerify))(verify); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, verify, fasthttp.StatusOK)
+		challenge := loginChallenge(t, verify)
+
+		login := request("/api/v1/portal/login/2fa", `{"challenge":"`+challenge+`","code":"`+currentTOTPCode(t)+`"}`)
+		if err := portalEnabled(checkCSRF(handlePortalLogin2FA))(login); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, login, fasthttp.StatusOK)
+	})
+}
+
+func loginChallenge(t *testing.T, r *fastglue.Request) string {
+	t.Helper()
+	var body struct {
+		Data struct {
+			Challenge string `json:"challenge"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Data.Challenge == "" {
+		t.Fatalf("login response has no challenge: %s", r.RequestCtx.Response.Body())
+	}
+	return body.Data.Challenge
+}

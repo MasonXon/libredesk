@@ -857,6 +857,11 @@ func handleHelpCenterSearch(r *fastglue.Request) error {
 		slug  = r.RequestCtx.UserValue("slug").(string)
 		query = strings.TrimSpace(string(r.RequestCtx.QueryArgs().Peek("q")))
 	)
+	if query != "" {
+		if err := validateSearchQuery(app, query); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
 	helpCenter, err := app.helpcenter.GetHelpCenterBySlug(slug)
 	if err != nil {
 		return renderHelpCenterPageError(r, nil, err)
@@ -1057,6 +1062,9 @@ func handlePublicHelpCenterSearch(r *fastglue.Request) error {
 	}
 	if query == "" {
 		return r.SendEnvelope([]hcmodels.Article{})
+	}
+	if err := validateSearchQuery(app, query); err != nil {
+		return sendErrorEnvelope(r, err)
 	}
 	locale := resolveQueryLocale(r, helpCenter)
 	articles, err := app.helpcenter.SearchPublishedArticles(slug, query, locale, publicSearchLimit)
@@ -1401,9 +1409,9 @@ func urlHostname(raw string) string {
 
 func hostWithoutPort(h string) string {
 	if host, _, err := net.SplitHostPort(h); err == nil {
-		return host
+		return strings.Trim(host, "[]")
 	}
-	return h
+	return strings.Trim(h, "[]")
 }
 
 func urlOrigin(raw string) string {

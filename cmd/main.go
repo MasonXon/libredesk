@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -96,6 +97,7 @@ const (
 	sampleEncKey = "your-32-char-random-string-here!"
 
 	serverShutdownTimeout = 8 * time.Second
+	maxRequestURILength   = 8192
 )
 
 // App is the global app context which is passed and injected in the http handlers.
@@ -410,16 +412,8 @@ func main() {
 		ReadBufferSize:       ko.Int("app.server.read_buffer_size"),
 	}
 
-	// The app only sees plain HTTP from the reverse proxy, but fasthttp builds redirect
-	// Locations from the request URI. Trust the proxy's X-Forwarded-Proto so trailing-slash
-	// redirects keep the external https scheme instead of downgrading to http.
 	handler := g.Handler()
-	s.Handler = func(ctx *fasthttp.RequestCtx) {
-		if string(ctx.Request.Header.Peek("X-Forwarded-Proto")) == "https" {
-			ctx.URI().SetScheme("https")
-		}
-		handler(ctx)
-	}
+	s.Handler = wrapServerHandler(app, handler)
 
 	go func() {
 		lo.Info("server starting", "address", ko.String("app.server.address"))
@@ -479,6 +473,29 @@ func main() {
 	lo.Info("shutting down redis")
 	rdb.Close()
 	lo.Info("shutdown complete")
+}
+
+func wrapServerHandler(app *App, handler fasthttp.RequestHandler) fasthttp.RequestHandler {
+	return func(ctx *fasthttp.RequestCtx) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				app.lo.Error("panic while serving request", "panic", recovered, "stack", string(debug.Stack()))
+				ctx.Error("Internal Server Error", fasthttp.StatusInternalServerError)
+			}
+		}()
+
+		if len(ctx.RequestURI()) > maxRequestURILength {
+			ctx.Error("Request URI Too Long", fasthttp.StatusRequestURITooLong)
+			return
+		}
+		// The app only sees plain HTTP from the reverse proxy, but fasthttp builds redirect
+		// Locations from the request URI. Trust the proxy's X-Forwarded-Proto so trailing-slash
+		// redirects keep the external https scheme instead of downgrading to http.
+		if string(ctx.Request.Header.Peek("X-Forwarded-Proto")) == "https" {
+			ctx.URI().SetScheme("https")
+		}
+		handler(ctx)
+	}
 }
 
 // onUsersOffline returns a callback for MonitorUserAvailability that broadcasts

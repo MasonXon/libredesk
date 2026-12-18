@@ -24,6 +24,7 @@ import (
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	vmodels "github.com/abhinavxd/libredesk/internal/view/models"
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
+	"github.com/google/uuid"
 	"github.com/valyala/fasthttp"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
@@ -831,8 +832,11 @@ func handleUpdateContactCustomAttributes(r *fastglue.Request) error {
 }
 
 // enforceConversationAccess fetches the conversation and checks if the user has access to it.
-func enforceConversationAccess(app *App, uuid string, user umodels.User) (*cmodels.Conversation, error) {
-	conversation, err := app.conversation.GetConversation(0, uuid, "")
+func enforceConversationAccess(app *App, conversationUUID string, user umodels.User) (*cmodels.Conversation, error) {
+	if _, err := uuid.Parse(conversationUUID); err != nil {
+		return nil, envelope.NewError(envelope.NotFoundError, app.i18n.T("globals.messages.notFound"), nil)
+	}
+	conversation, err := app.conversation.GetConversation(0, conversationUUID, "")
 	if err != nil {
 		return nil, err
 	}

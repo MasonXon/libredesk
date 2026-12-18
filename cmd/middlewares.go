@@ -1,7 +1,10 @@
 package main
 
 import (
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -24,9 +27,7 @@ const (
 	rateLimitPaidKey = "rate_limit_paid"
 )
 
-// authenticateUser handles both API key and session-based authentication
-// Returns the authenticated user or an error
-// For session-based auth, CSRF is checked for POST/PUT/DELETE requests
+// authenticateUser handles both API key and session-based authentication.
 func authenticateUser(r *fastglue.Request, app *App) (models.User, error) {
 	var user models.User
 
@@ -48,17 +49,8 @@ func authenticateUser(r *fastglue.Request, app *App) (models.User, error) {
 		return user, envelope.NewError(envelope.GeneralError, app.i18n.T("auth.invalidOrExpiredSession"), nil)
 	}
 
-	// Session-based authentication - Check CSRF first.
-	method := string(r.RequestCtx.Method())
-	if method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete {
-		cookieToken := string(r.RequestCtx.Request.Header.Cookie("csrf_token"))
-		hdrToken := string(r.RequestCtx.Request.Header.Peek("X-CSRFTOKEN"))
-
-		// Match CSRF token from cookie and header.
-		if cookieToken == "" || hdrToken == "" || cookieToken != hdrToken {
-			app.lo.Warn("csrf token mismatch", "method", method, "cookie_present", cookieToken != "", "header_present", hdrToken != "")
-			return user, envelope.NewError(envelope.PermissionError, app.i18n.T("auth.csrfTokenMismatch"), nil)
-		}
+	if err := validateCSRF(r); err != nil {
+		return user, err
 	}
 
 	// Validate session and fetch user.
@@ -107,6 +99,11 @@ func tryAuth(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
 		// Try to authenticate user using shared authentication logic, but don't return errors
 		user, err := authenticateUser(r, app)
 		if err != nil {
+			if len(r.RequestCtx.Request.Header.Cookie("libredesk_session")) > 0 {
+				if csrfErr := validateCSRF(r); csrfErr != nil {
+					return sendErrorEnvelope(r, csrfErr)
+				}
+			}
 			// Authentication failed, but this is optional, so continue without user
 			return handler(r)
 		}
@@ -121,6 +118,77 @@ func tryAuth(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
 
 		return handler(r)
 	}
+}
+
+// checkCSRF keeps unauthenticated mutation routes on the same CSRF policy as authenticateUser.
+func checkCSRF(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
+	return func(r *fastglue.Request) error {
+		if err := validateCSRF(r); err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+		return handler(r)
+	}
+}
+
+func validateCSRF(r *fastglue.Request) error {
+	switch string(r.RequestCtx.Method()) {
+	case http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch:
+	default:
+		return nil
+	}
+
+	app := r.Context.(*App)
+	method := string(r.RequestCtx.Method())
+	cookieToken := string(r.RequestCtx.Request.Header.Cookie("csrf_token"))
+	hdrToken := string(r.RequestCtx.Request.Header.Peek("X-CSRFTOKEN"))
+	if cookieToken == "" || hdrToken == "" || cookieToken != hdrToken {
+		app.lo.Warn("csrf token mismatch", "method", method, "cookie_present", cookieToken != "", "header_present", hdrToken != "")
+		return envelope.NewError(envelope.PermissionError, app.i18n.T("auth.csrfTokenMismatch"), nil)
+	}
+
+	source := string(r.RequestCtx.Request.Header.Peek("Origin"))
+	if source == "" {
+		source = string(r.RequestCtx.Request.Header.Peek("Referer"))
+	}
+	if source != "" && !sameOriginHost(app, source, r.RequestCtx.Host()) {
+		app.lo.Warn("csrf origin mismatch", "method", method, "host", string(r.RequestCtx.Host()))
+		return envelope.NewError(envelope.PermissionError, app.i18n.T("auth.csrfTokenMismatch"), nil)
+	}
+	return nil
+}
+
+func sameOriginHost(app *App, source string, requestHost []byte) bool {
+	u, err := url.Parse(strings.TrimSpace(source))
+	if err != nil || u.Host == "" || len(requestHost) == 0 {
+		return false
+	}
+	sourceHost := u.Hostname()
+	requestHostname := hostWithoutPort(string(requestHost))
+	if sourceHost == "" || requestHostname == "" {
+		return false
+	}
+	if strings.EqualFold(sourceHost, requestHostname) {
+		return true
+	}
+	if baseURL := app.consts.Load().(*constants).AppBaseURL; baseURL != "" {
+		if base, err := url.Parse(baseURL); err == nil && base.Hostname() != "" && strings.EqualFold(sourceHost, base.Hostname()) {
+			return true
+		}
+	}
+	return isLoopbackHost(sourceHost) && isLoopbackHost(requestHostname)
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func hasJSONContentType(r *fastglue.Request) bool {
+	mediaType, _, err := mime.ParseMediaType(string(r.RequestCtx.Request.Header.ContentType()))
+	return err == nil && strings.EqualFold(mediaType, "application/json")
 }
 
 // auth validates the session or API key and adds the user to the request context.

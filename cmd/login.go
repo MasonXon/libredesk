@@ -22,6 +22,9 @@ func handleLogin(r *fastglue.Request) error {
 		app      = r.Context.(*App)
 		loginReq loginRequest
 	)
+	if !hasJSONContentType(r) {
+		return r.SendErrorEnvelope(fasthttp.StatusUnsupportedMediaType, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
 
 	if localLoginDisabledInConfig() {
 		oidcProviders, err := app.oidc.GetAll()

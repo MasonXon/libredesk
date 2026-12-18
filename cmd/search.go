@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	authzmodels "github.com/abhinavxd/libredesk/internal/authz/models"
@@ -15,6 +17,7 @@ import (
 
 const (
 	minSearchQueryLength = 3
+	maxSearchQueryBytes  = 256
 
 	maxConversationSearchLimit = 1000
 	maxMessageSearchLimit      = 30
@@ -134,10 +137,20 @@ func searchTerm(r *fastglue.Request) (*App, amodels.User, string, error) {
 	app := r.Context.(*App)
 	user, _ := r.RequestCtx.UserValue("user").(amodels.User)
 	term := string(r.RequestCtx.QueryArgs().Peek("query"))
+	if err := validateSearchQuery(app, term); err != nil {
+		return app, user, "", err
+	}
 	if len(term) < minSearchQueryLength {
 		return app, user, "", envelope.NewError(envelope.InputError, app.i18n.Ts("search.minQueryLength", "length", fmt.Sprintf("%d", minSearchQueryLength)), nil)
 	}
 	return app, user, term, nil
+}
+
+func validateSearchQuery(app *App, term string) error {
+	if strings.ContainsRune(term, '\x00') || !utf8.ValidString(term) || len(term) > maxSearchQueryBytes {
+		return envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.badRequest"), nil)
+	}
+	return nil
 }
 
 func searchLimit(r *fastglue.Request, max int) int {

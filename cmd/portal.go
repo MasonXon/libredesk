@@ -279,13 +279,10 @@ func handlePortalTickets(r *fastglue.Request) error {
 		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
 		lcl       = portalI18n(app, r)
 		filter    = string(r.RequestCtx.QueryArgs().Peek("status"))
-		page, _   = strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("page")))
+		page      = parsePageNumber(string(r.RequestCtx.QueryArgs().Peek("page")))
 	)
 	if filter != "open" && filter != "resolved" {
 		filter = ""
-	}
-	if page < 1 {
-		page = 1
 	}
 
 	conversations, total, err := app.conversation.GetContactPortalConversations(contactID, filter, page, portalTicketsPageSize)
@@ -344,10 +341,7 @@ func renderPortalTicket(r *fastglue.Request, conversation cmodels.Conversation, 
 	app := r.Context.(*App)
 	lcl := portalI18n(app, r)
 
-	page, err := strconv.Atoi(string(r.RequestCtx.QueryArgs().Peek("page")))
-	if err != nil || page < 1 {
-		page = 1
-	}
+	page := parsePageNumber(string(r.RequestCtx.QueryArgs().Peek("page")))
 	private := false
 	messages, _, err := app.conversation.GetConversationMessages(conversation.UUID, page, portalMessagesPageSize, &private, []string{cmodels.MessageIncoming, cmodels.MessageOutgoing})
 	if err != nil {

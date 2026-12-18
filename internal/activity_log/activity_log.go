@@ -61,7 +61,7 @@ func (m *Manager) GetAll(order, orderBy, filtersJSON string, page, pageSize int,
 	query, qArgs, err := m.makeQuery(page, pageSize, order, orderBy, filtersJSON, location)
 	if err != nil {
 		m.lo.Error("error creating activity log list query", "error", err)
-		return nil, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return nil, envelope.NewError(envelope.InputError, m.i18n.T("globals.messages.badRequest"), nil)
 	}
 
 	// Start a read-only txn.

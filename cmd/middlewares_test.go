@@ -349,3 +349,136 @@ func TestAgentAccessRefusedOnHelpCenterDomain(t *testing.T) {
 	}
 	checkAppSession(t)
 }
+
+func TestCheckCSRFOriginAndReferer(t *testing.T) {
+	app := newValidatorTestApp(t)
+	tests := []struct {
+		name       string
+		method     string
+		origin     string
+		referer    string
+		cookie     string
+		header     string
+		wantStatus int
+		wantCalled bool
+	}{
+		{"same origin", fasthttp.MethodPost, testAppBaseURL, "", "csrf", "csrf", fasthttp.StatusOK, true},
+		{"same-site referer", fasthttp.MethodPost, "", testAppBaseURL + "/inboxes/assigned", "csrf", "csrf", fasthttp.StatusOK, true},
+		{"no browser source", fasthttp.MethodPost, "", "", "csrf", "csrf", fasthttp.StatusOK, true},
+		{"cross-site origin", fasthttp.MethodPost, "https://evil.example.com", "", "csrf", "csrf", fasthttp.StatusForbidden, false},
+		{"cross-site referer", fasthttp.MethodPost, "", "https://evil.example.com/inboxes", "csrf", "csrf", fasthttp.StatusForbidden, false},
+		{"origin null", fasthttp.MethodPost, "null", "", "csrf", "csrf", fasthttp.StatusForbidden, false},
+		{"missing token", fasthttp.MethodPost, testAppBaseURL, "", "", "", fasthttp.StatusForbidden, false},
+		{"mismatched token", fasthttp.MethodPost, testAppBaseURL, "", "cookie", "header", fasthttp.StatusForbidden, false},
+		{"cross-site patch", fasthttp.MethodPatch, "https://evil.example.com", "", "csrf", "csrf", fasthttp.StatusForbidden, false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			handler := checkCSRF(func(r *fastglue.Request) error {
+				called = true
+				r.RequestCtx.SetStatusCode(fasthttp.StatusOK)
+				return nil
+			})
+			ctx := &fasthttp.RequestCtx{}
+			ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+			ctx.Request.Header.SetMethod(tc.method)
+			ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/settings/general")
+			if tc.origin != "" {
+				ctx.Request.Header.Set("Origin", tc.origin)
+			}
+			if tc.referer != "" {
+				ctx.Request.Header.Set("Referer", tc.referer)
+			}
+			if tc.cookie != "" {
+				ctx.Request.Header.SetCookie("csrf_token", tc.cookie)
+			}
+			if tc.header != "" {
+				ctx.Request.Header.Set("X-CSRFTOKEN", tc.header)
+			}
+			if err := handler(&fastglue.Request{RequestCtx: ctx, Context: app}); err != nil {
+				t.Fatal(err)
+			}
+			if got := ctx.Response.StatusCode(); got != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body=%s", got, tc.wantStatus, ctx.Response.Body())
+			}
+			if called != tc.wantCalled {
+				t.Fatalf("handler called = %v, want %v", called, tc.wantCalled)
+			}
+		})
+	}
+}
+
+func TestSameOriginHost(t *testing.T) {
+	app := newValidatorTestApp(t)
+	tests := []struct {
+		name        string
+		source      string
+		requestHost string
+		want        bool
+	}{
+		{"same host different ports", "https://desk.example.com:8443", "desk.example.com:9443", true},
+		{"app base url behind proxy", "https://desk.example.com", "internal-app:9000", true},
+		{"localhost to ipv4 loopback", "http://localhost:8000", "127.0.0.1:9000", true},
+		{"ipv4 loopback to ipv6 loopback", "http://127.0.0.1:8000", "[::1]:9000", true},
+		{"localhost to ipv6 loopback", "http://localhost:5173", "[::1]:9000", true},
+		{"cross-site host", "https://evil.example.com", "desk.example.com", false},
+		{"origin null", "null", "desk.example.com", false},
+		{"empty source host", "https:///path", "desk.example.com", false},
+		{"empty request host", "https://desk.example.com", "", false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sameOriginHost(app, tc.source, []byte(tc.requestHost)); got != tc.want {
+				t.Fatalf("sameOriginHost(%q, %q) = %v, want %v", tc.source, tc.requestHost, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthenticateUserAllowsAPIKeyWithoutCSRF(t *testing.T) {
+	f := newPortalAPIFixture(t, "csrf_api_key")
+	agentID := f.newUser(t, "agent", "api-key@example.com", true, "")
+	hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE users SET api_key = 'api-key', api_secret = $1 WHERE id = $2`, string(hash), agentID); err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/settings/general", "", nil, "")
+	r.RequestCtx.Request.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("api-key:secret")))
+	user, err := authenticateUser(r, f.app)
+	if err != nil || user.ID != agentID {
+		t.Fatalf("API key auth = %+v, %v", user, err)
+	}
+}
+
+func TestTryAuthRejectsSessionWithBadCSRF(t *testing.T) {
+	app := newValidatorTestApp(t)
+	called := false
+	handler := tryAuth(func(r *fastglue.Request) error {
+		called = true
+		return r.SendEnvelope(true)
+	})
+
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+	ctx.Request.Header.SetMethod(fasthttp.MethodPost)
+	ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/agents/reset-password")
+	ctx.Request.Header.SetCookie("libredesk_session", "session")
+	ctx.Request.Header.SetCookie("csrf_token", "cookie")
+	ctx.Request.Header.Set("X-CSRFTOKEN", "wrong")
+	if err := handler(&fastglue.Request{RequestCtx: ctx, Context: app}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctx.Response.StatusCode(); got != fasthttp.StatusForbidden {
+		t.Fatalf("status = %d, want %d; body=%s", got, fasthttp.StatusForbidden, ctx.Response.Body())
+	}
+	if called {
+		t.Fatal("handler ran after CSRF rejection")
+	}
+}

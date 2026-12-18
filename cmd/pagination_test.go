@@ -78,6 +78,8 @@ func TestGetPaginationDefaultsAndClamps(t *testing.T) {
 		{"page=abc&page_size=abc", 1, 30},
 		{"page=3&page_size=50", 3, 50},
 		{"page_size=100000", 1, maxPageSize},
+		{"page=100001&page_size=50", maxPage, 50},
+		{"page=9223372036854775808", 1, 30},
 	}
 
 	for _, tc := range tests {
@@ -100,12 +102,35 @@ func TestGetOptionalPaginationFetchesEverythingWithoutParams(t *testing.T) {
 		{"page_size=-5", 1, 0},
 		{"page=2&page_size=50", 2, 50},
 		{"page_size=100000", 1, maxPageSize},
+		{"page=100001&page_size=50", maxPage, 50},
 	}
 
 	for _, tc := range tests {
 		page, pageSize := getOptionalPagination(requestWithQuery(tc.query))
 		if page != tc.wantPage || pageSize != tc.wantPageSize {
 			t.Fatalf("query %q = page %d size %d, want page %d size %d", tc.query, page, pageSize, tc.wantPage, tc.wantPageSize)
+		}
+	}
+}
+
+func TestParsePageNumber(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want int
+	}{
+		{"", 1},
+		{"0", 1},
+		{"-4", 1},
+		{"abc", 1},
+		{"9223372036854775808", 1},
+		{"42", 42},
+		{"100000", maxPage},
+		{"100001", maxPage},
+		{"9223372036854775807", maxPage},
+	}
+	for _, tc := range tests {
+		if got := parsePageNumber(tc.raw); got != tc.want {
+			t.Fatalf("parsePageNumber(%q) = %d, want %d", tc.raw, got, tc.want)
 		}
 	}
 }

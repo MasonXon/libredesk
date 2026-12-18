@@ -7,12 +7,15 @@ import (
 	"net/url"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	authzmodels "github.com/abhinavxd/libredesk/internal/authz/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
@@ -23,6 +26,7 @@ import (
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	wtmodels "github.com/abhinavxd/libredesk/internal/whatsapp/template/models"
 	"github.com/valyala/fasthttp"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
 )
 
@@ -38,11 +42,19 @@ var csatTemplateLocks = &keyedLock{entries: make(map[string]*keyedLockEntry)}
 
 // handleGetInboxes returns all inboxes
 func handleGetInboxes(r *fastglue.Request) error {
-	var app = r.Context.(*App)
+	var (
+		app   = r.Context.(*App)
+		auser = r.RequestCtx.UserValue("user").(amodels.User)
+	)
+	user, err := app.user.GetAgentCachedOrLoad(auser.ID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
 	inboxes, err := app.inbox.GetAll()
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+	canManage := slices.Contains(user.Permissions, authzmodels.PermInboxesManage)
 	rootURL, _ := app.setting.GetAppRootURL()
 	for i := range inboxes {
 		if err := inboxes[i].ClearPasswords(); err != nil {
@@ -50,16 +62,29 @@ func handleGetInboxes(r *fastglue.Request) error {
 			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 		}
 		setComputedInboxFieldsWithRoot(app, &inboxes[i], rootURL)
+		if !canManage {
+			redactInboxForNonManager(&inboxes[i])
+		}
 	}
 	return r.SendEnvelope(inboxes)
+}
+
+func redactInboxForNonManager(inbox *imodels.Inbox) {
+	inbox.Config = nil
+	inbox.Secret = null.String{}
+	inbox.WebhookURL = ""
+	inbox.TokenInvalid = false
 }
 
 // handleGetInbox returns an inbox by ID
 func handleGetInbox(r *fastglue.Request) error {
 	var (
-		app   = r.Context.(*App)
-		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+		app = r.Context.(*App)
 	)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil || id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
 	inbox, err := app.inbox.GetDBRecord(id)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
@@ -234,9 +259,9 @@ func handleUpdateInbox(r *fastglue.Request) error {
 		inbox = imodels.Inbox{}
 	)
 	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
-	if err != nil || id == 0 {
+	if err != nil || id <= 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
-			app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+			app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
 	}
 
 	if err := r.Decode(&inbox, "json"); err != nil {
@@ -298,9 +323,9 @@ func handleToggleInbox(r *fastglue.Request) error {
 		app = r.Context.(*App)
 	)
 	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
-	if err != nil || id == 0 {
+	if err != nil || id <= 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest,
-			app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+			app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
 	}
 
 	toggledInbox, err := app.inbox.Toggle(r.RequestCtx, id)
@@ -326,11 +351,14 @@ func handleToggleInbox(r *fastglue.Request) error {
 // handleDeleteInbox deletes an inbox
 func handleDeleteInbox(r *fastglue.Request) error {
 	var (
-		app   = r.Context.(*App)
-		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+		app = r.Context.(*App)
 	)
+	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	if err != nil || id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
+	}
 	deleted, recErr := app.inbox.GetDBRecord(id)
-	err := app.inbox.SoftDelete(id)
+	err = app.inbox.SoftDelete(id)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -348,7 +376,7 @@ func handleDeleteInbox(r *fastglue.Request) error {
 func handleVerifySendForInboxAlias(r *fastglue.Request) error {
 	app := r.Context.(*App)
 	id, err := strconv.Atoi(r.RequestCtx.UserValue("id").(string))
-	if err != nil || id == 0 {
+	if err != nil || id <= 0 {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
 	}
 	var request struct {

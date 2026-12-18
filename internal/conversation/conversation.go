@@ -920,7 +920,7 @@ func (c *Manager) GetConversations(viewingUserID, userID int, teamIDs []int, lis
 	query, qArgs, err := c.makeConversationsListQuery(viewingUserID, userID, teamIDs, listTypes, c.q.GetConversations, order, orderBy, page, pageSize, filters)
 	if err != nil {
 		c.lo.Error("error making conversations query", "error", err)
-		return conversations, envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return conversations, envelope.NewError(envelope.InputError, c.i18n.T("globals.messages.badRequest"), nil)
 	}
 
 	tx, err := c.db.BeginTxx(context.Background(), &sql.TxOptions{

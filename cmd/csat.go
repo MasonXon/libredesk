@@ -231,6 +231,10 @@ func truncateFeedback(s string) string {
 
 func renderCSATPage(r *fastglue.Request, name string, data map[string]any) error {
 	app := r.Context.(*App)
+	r.RequestCtx.Response.Header.Set("X-Content-Type-Options", "nosniff")
+	r.RequestCtx.Response.Header.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	r.RequestCtx.Response.Header.Set("X-Frame-Options", "SAMEORIGIN")
+	r.RequestCtx.Response.Header.Set("Content-Security-Policy", "frame-ancestors 'self'")
 	if err := app.tmpl.RenderWebPage(r.RequestCtx, name, data); err != nil {
 		app.lo.Error("error rendering CSAT page", "template", name, "error", err)
 		return err

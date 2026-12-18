@@ -501,6 +501,9 @@ func handleLogin2FA(r *fastglue.Request) error {
 		app = r.Context.(*App)
 		req login2FARequest
 	)
+	if !hasJSONContentType(r) {
+		return r.SendErrorEnvelope(fasthttp.StatusUnsupportedMediaType, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
+	}
 	if err := r.Decode(&req, "json"); err != nil {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("errors.parsingRequest"), nil, envelope.InputError)
 	}

@@ -340,3 +340,13 @@ func TestCreateAgentRejectsEmailUsedByContact(t *testing.T) {
 		t.Fatalf("created %d agents with email used by a contact", count)
 	}
 }
+
+func TestGetAllUsersRejectsInvalidOrderBy(t *testing.T) {
+	mgr, _ := newTestManager(t)
+
+	_, err := mgr.GetAllUsers(1, 30, []string{"agent"}, "ASC", "users.not_a_column", "", "")
+	envErr, ok := err.(envelope.Error)
+	if !ok || envErr.ErrorType != envelope.InputError || envErr.Message != mgr.i18n.T("globals.messages.badRequest") {
+		t.Fatalf("error = %#v, want InputError badRequest", err)
+	}
+}

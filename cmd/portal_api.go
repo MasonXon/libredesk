@@ -156,6 +156,12 @@ func portalLogoutAuth(handler fastglue.FastRequestHandler) fastglue.FastRequestH
 		if cookieToken == "" || reqToken == "" || cookieToken != reqToken {
 			return r.RedirectURI("/portal/login", fasthttp.StatusSeeOther, nil, "")
 		}
+		if len(r.RequestCtx.Request.Header.Peek("X-CSRFTOKEN")) == 0 {
+			r.RequestCtx.Request.Header.Set("X-CSRFTOKEN", reqToken)
+		}
+		if err := app.auth.ValidateCSRFToken(r); err != nil {
+			return r.RedirectURI("/portal/login", fasthttp.StatusSeeOther, nil, "")
+		}
 		if sessUser, err := app.auth.ValidateSession(r); err != nil || sessUser.ID <= 0 {
 			return r.RedirectURI("/portal/login", fasthttp.StatusSeeOther, nil, "")
 		}
@@ -338,10 +344,11 @@ func completeRestrictedPortalLogin(app *App, r *fastglue.Request, contact umodel
 
 func savePortalLoginSession(app *App, r *fastglue.Request, contact umodels.User) error {
 	dropLegacyPortalSession(r)
-	if err := app.auth.SaveSession(portalSessionUser(contact), r); err != nil {
+	sid, err := app.auth.SaveSession(portalSessionUser(contact), r)
+	if err != nil {
 		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if err := app.auth.RotateCSRFCookie(r); err != nil {
+	if err := app.auth.RotateCSRFCookieForSession(r, sid); err != nil {
 		app.lo.Error("error rotating csrf cookie", "error", err)
 		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -584,8 +591,13 @@ func handlePortalAccountEmail(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.auth.SaveSession(portalSessionUser(updated), r); err != nil {
+	sid, err := app.auth.SaveSession(portalSessionUser(updated), r)
+	if err != nil {
 		app.lo.Error("error refreshing portal session after email change", "contact_id", contactID, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	if err := app.auth.RotateCSRFCookieForSession(r, sid); err != nil {
+		app.lo.Error("error rotating csrf cookie after email change", "contact_id", contactID, "error", err)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 	return r.SendEnvelope(map[string]any{"user": portalSessionUserJSON(app, updated)})

@@ -105,8 +105,13 @@ func handleAgentAccountEmail(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.auth.SaveSession(portalSessionUser(updated), r); err != nil {
+	sid, err := app.auth.SaveSession(portalSessionUser(updated), r)
+	if err != nil {
 		app.lo.Error("error refreshing agent session after email change", "agent_id", auser.ID, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	if err := app.auth.RotateCSRFCookieForSession(r, sid); err != nil {
+		app.lo.Error("error rotating csrf cookie after email change", "agent_id", auser.ID, "error", err)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 	return r.SendEnvelope(updated)
@@ -157,8 +162,13 @@ func handleAgentAccountPassword(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.auth.SaveSession(portalSessionUser(updated), r); err != nil {
+	sid, err := app.auth.SaveSession(portalSessionUser(updated), r)
+	if err != nil {
 		app.lo.Error("error refreshing agent session after password change", "agent_id", auser.ID, "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	if err := app.auth.RotateCSRFCookieForSession(r, sid); err != nil {
+		app.lo.Error("error rotating csrf cookie after password change", "agent_id", auser.ID, "error", err)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
 	return r.SendEnvelope(map[string]any{"password_set": true})

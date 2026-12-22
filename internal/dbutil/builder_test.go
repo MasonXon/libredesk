@@ -237,6 +237,47 @@ func TestTooManyGroupsRejected(t *testing.T) {
 	}
 }
 
+func TestInputValidationErrorsAreMarked(t *testing.T) {
+	cases := []struct {
+		name    string
+		filters string
+		opts    PaginationOptions
+	}{
+		{"invalid page", "[]", PaginationOptions{Page: 0, PageSize: 10}},
+		{"invalid page size", "[]", PaginationOptions{Page: 1, PageSize: 0}},
+		{"invalid order", "[]", PaginationOptions{Page: 1, PageSize: 10, OrderBy: "users.email", Order: "BOGUS"}},
+		{"invalid orderBy", "[]", PaginationOptions{Page: 1, PageSize: 10, OrderBy: "users.nope", Order: "ASC"}},
+		{"invalid filters JSON", "{", PaginationOptions{Page: 1, PageSize: 10}},
+		{"invalid model", `[{"model":"nope","field":"id","operator":"equals","value":"1"}]`, PaginationOptions{Page: 1, PageSize: 10}},
+		{"invalid field", `[{"model":"users","field":"nope","operator":"equals","value":"1"}]`, PaginationOptions{Page: 1, PageSize: 10}},
+		{"invalid operator", `[{"model":"users","field":"email","operator":"wat","value":"1"}]`, PaginationOptions{Page: 1, PageSize: 10}},
+		{"invalid in values", `[{"model":"users","field":"email","operator":"in","value":"[]"}]`, PaginationOptions{Page: 1, PageSize: 10}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := BuildPaginatedQuery("SELECT 1 WHERE 1=1", nil, tc.opts, tc.filters, testAllowed, nil)
+			if !IsInputError(err) {
+				t.Fatalf("error = %v, want input error", err)
+			}
+		})
+	}
+
+	_, _, err := BuildPaginatedQuery(
+		"SELECT 1 WHERE 1=1", nil,
+		PaginationOptions{Page: 1, PageSize: 10},
+		`[{"model":"conversations","field":"tags","operator":"wat","value":"1"}]`,
+		testAllowed, testRenderers,
+	)
+	if !IsInputError(err) {
+		t.Fatalf("renderer error = %v, want input error", err)
+	}
+
+	err = ValidateFilters(`[{"model":"conversations","field":"tags","operator":"wat","value":"1"}]`, testAllowed, testRenderers)
+	if !IsInputError(err) {
+		t.Fatalf("renderer validation error = %v, want input error", err)
+	}
+}
+
 func TestTooManyConditionsRejected(t *testing.T) {
 	leaf := `{"model":"conversations","field":"status_id","operator":"equals","value":"1"}`
 	leaves := make([]string, maxFilterConditions+1)

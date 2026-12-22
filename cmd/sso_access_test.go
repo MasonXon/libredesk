@@ -25,7 +25,7 @@ func agentOIDCCallback(t *testing.T, f portalOIDCFixture, code string) *fastglue
 	r.RequestCtx.Init2(nil, nil, false)
 	r.Context = f.app
 	r.RequestCtx.SetUserValue("id", "1")
-	if err := setSessionValues(f.app, r, map[string]any{
+	if _, err := setSessionValues(f.app, r, map[string]any{
 		oidcStateSessKey:    state,
 		oidcNonceSessKey:    "test-nonce",
 		oidcVerifierSessKey: "test-verifier",
@@ -84,7 +84,7 @@ func TestAgentOIDCLoginRotatesCSRFCookie(t *testing.T) {
 	r.RequestCtx.Init2(nil, nil, false)
 	r.Context = f.app
 	r.RequestCtx.SetUserValue("id", "1")
-	if err := setSessionValues(f.app, r, map[string]any{
+	if _, err := setSessionValues(f.app, r, map[string]any{
 		oidcStateSessKey:    state,
 		oidcNonceSessKey:    "test-nonce",
 		oidcVerifierSessKey: "test-verifier",
@@ -103,6 +103,45 @@ func TestAgentOIDCLoginRotatesCSRFCookie(t *testing.T) {
 	}
 	if token := responseCookie(t, r, "csrf_token"); token == "" || token == "stale-csrf" {
 		t.Fatalf("oidc login did not rotate the csrf token: %q", token)
+	}
+}
+
+func TestAgentOIDCLoginBindsCSRFCookieToNewSession(t *testing.T) {
+	f := newPortalOIDCFixture(t, "agent_oidc_login_csrf_binding")
+
+	r := request("https://app.example.com/api/v1/oidc/1/login")
+	r.RequestCtx.Init2(nil, nil, false)
+	r.Context = f.app
+	r.RequestCtx.SetUserValue("id", "1")
+	if err := handleOIDCLogin(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusFound)
+
+	sessionCookie := responseCookie(t, r, "libredesk_session")
+	csrfToken := responseCookie(t, r, "csrf_token")
+	if strings.Count(csrfToken, ".") != 1 {
+		t.Fatalf("csrf token = %q, want signed random.mac", csrfToken)
+	}
+
+	csrfRequest := func(session string) *fastglue.Request {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Init(&fasthttp.Request{}, nil, nil)
+		ctx.Request.Header.SetMethod(fasthttp.MethodPost)
+		ctx.Request.SetRequestURI("https://app.example.com/api/v1/settings/general")
+		ctx.Request.Header.Set("Origin", "https://app.example.com")
+		if session != "" {
+			ctx.Request.Header.SetCookie("libredesk_session", session)
+		}
+		ctx.Request.Header.SetCookie("csrf_token", csrfToken)
+		ctx.Request.Header.Set("X-CSRFTOKEN", csrfToken)
+		return &fastglue.Request{RequestCtx: ctx, Context: f.app}
+	}
+	if err := validateCSRF(csrfRequest(sessionCookie)); err != nil {
+		t.Fatalf("csrf token rejected for the new OIDC session: %v", err)
+	}
+	if err := validateCSRF(csrfRequest("")); err == nil {
+		t.Fatal("session-scoped OIDC csrf token accepted without a session cookie")
 	}
 }
 
@@ -249,7 +288,7 @@ func TestAgentOIDCRequiresTOTP(t *testing.T) {
 	setup := request("https://app.example.com/")
 	setup.RequestCtx.Init2(nil, nil, false)
 	setup.Context = f.app
-	if err := setSessionValues(f.app, setup, map[string]any{
+	if _, err := setSessionValues(f.app, setup, map[string]any{
 		oidcStateSessKey:    state,
 		oidcNonceSessKey:    "test-nonce",
 		oidcVerifierSessKey: "test-verifier",
@@ -495,7 +534,7 @@ func TestSSOAccessAPIRequiresUsersManageAndContactsWrite(t *testing.T) {
 	agentID := f.newUser(t, "agent", "agent@example.com", true, "")
 	f.db.MustExec(`INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE name = 'Agent'`, agentID)
 	sessionRequest := f.request("GET", testAppBaseURL+"/", "", nil, "")
-	if err := f.app.auth.SaveSession(amodels.User{ID: agentID, Email: "agent@example.com", Type: "agent"}, sessionRequest); err != nil {
+	if _, err := f.app.auth.SaveSession(amodels.User{ID: agentID, Email: "agent@example.com", Type: "agent"}, sessionRequest); err != nil {
 		t.Fatal(err)
 	}
 	sessionCookie := responseCookie(t, sessionRequest, "libredesk_session")

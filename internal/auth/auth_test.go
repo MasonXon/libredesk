@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -28,6 +29,8 @@ import (
 type testOIDCKeys struct {
 	payload []byte
 }
+
+const testCSRFSigningKey = "test-csrf-signing-key"
 
 type sessionRedisHook struct {
 	process  func(redis.Cmder) error
@@ -147,7 +150,7 @@ func TestOIDCEmailVerification(t *testing.T) {
 			}
 			token = base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`)) + "." + base64.RawURLEncoding.EncodeToString(payload) + ".c2ln"
 			lo := logf.New(logf.Opts{})
-			cfg := Config{Providers: []Provider{{ID: 1, ProviderURL: server.URL, ClientID: "desk", VerifyEmail: tt.verifyEmail, RedirectURL: func() (string, error) { return "https://app.example.com/finish", nil }}}}
+			cfg := Config{Providers: []Provider{{ID: 1, ProviderURL: server.URL, ClientID: "desk", VerifyEmail: tt.verifyEmail, RedirectURL: func() (string, error) { return "https://app.example.com/finish", nil }}}, SigningKey: testCSRFSigningKey}
 			if tt.reload {
 				cfg.Providers[0].VerifyEmail = !tt.verifyEmail
 			}
@@ -222,7 +225,7 @@ func TestReloadPreservesTightenedEmailVerification(t *testing.T) {
 	redirectURL := func() (string, error) { return "https://app.example.com/finish", nil }
 	verified := Provider{ID: 1, ProviderURL: server.URL, ClientID: "desk", VerifyEmail: true, RedirectURL: redirectURL}
 	plain := Provider{ID: 2, ProviderURL: server.URL, ClientID: "desk", RedirectURL: redirectURL}
-	a, err := New(Config{Providers: []Provider{verified, plain}}, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
+	a, err := New(Config{Providers: []Provider{verified, plain}, SigningKey: testCSRFSigningKey}, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +255,7 @@ func TestFailedReloadPreservesTightenedEmailVerification(t *testing.T) {
 
 	lo := logf.New(logf.Opts{})
 	provider := Provider{ID: 1, ProviderURL: server.URL, ClientID: "desk", RedirectURL: func() (string, error) { return "https://app.example.com/finish", nil }}
-	a, err := New(Config{Providers: []Provider{provider}}, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
+	a, err := New(Config{Providers: []Provider{provider}, SigningKey: testCSRFSigningKey}, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +293,7 @@ func newOIDCDiscoveryServer(t *testing.T) *httptest.Server {
 func TestSessionValidationPreservesUserType(t *testing.T) {
 	a, _, _ := sessionAuthForTest(t, time.Hour)
 	r := sessionRequest("" /** cookie **/)
-	if err := a.SaveSession(amodels.User{ID: 42, Type: "contact"}, r); err != nil {
+	if _, err := a.SaveSession(amodels.User{ID: 42, Type: "contact"}, r); err != nil {
 		t.Fatal(err)
 	}
 	var cookie fasthttp.Cookie
@@ -348,7 +351,7 @@ func TestProviderUnavailableAtStartupInitializesOnFirstUse(t *testing.T) {
 	replaced.ID, changedClient.ID, rotatedSecret.ID = 5, 6, 7
 	rotatedSecret.ClientSecret = "old"
 	rotatedSecret.VerifyEmail = true
-	cfg := Config{Providers: []Provider{provider, tightened, removed, replaced, changedClient, rotatedSecret}}
+	cfg := Config{Providers: []Provider{provider, tightened, removed, replaced, changedClient, rotatedSecret}, SigningKey: testCSRFSigningKey}
 	a, err := New(cfg, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
@@ -555,7 +558,7 @@ func TestSessionIndexPreservesLongerSessionLifetime(t *testing.T) {
 	a, rd, mr := sessionAuthForTest(t, time.Hour)
 	first := saveTestSession(t, a, 1)
 	mr.FastForward(10 * time.Minute)
-	shorter, err := New(Config{SessionLifetime: time.Minute}, a.i18n, rd, a.logger, nil /** dialControl **/)
+	shorter, err := New(Config{SessionLifetime: time.Minute, SigningKey: testCSRFSigningKey}, a.i18n, rd, a.logger, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +579,7 @@ func TestSessionIndexFailureDoesNotAuthenticate(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := sessionRequest("" /** cookie **/)
-	if err := a.SaveSession(amodels.User{ID: 1}, r); err == nil {
+	if _, err := a.SaveSession(amodels.User{ID: 1}, r); err == nil {
 		t.Fatal("login succeeded without indexing the session")
 	}
 	var cookie fasthttp.Cookie
@@ -624,7 +627,10 @@ func TestSessionRevocationWaitsForRegistration(t *testing.T) {
 	}})
 	r := sessionRequest("" /** cookie **/)
 	loginDone := make(chan error, 1)
-	go func() { loginDone <- a.SaveSession(amodels.User{ID: 1}, r) }()
+	go func() {
+		_, err := a.SaveSession(amodels.User{ID: 1}, r)
+		loginDone <- err
+	}()
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -675,7 +681,7 @@ func TestSessionValuesPreserveLoginAndReplaceInvalidCookies(t *testing.T) {
 				}
 			}
 			r := sessionRequest(cookie)
-			if err := a.SetSessionValues(r, map[string]any{"oidc_state": "state"}); err != nil {
+			if _, err := a.SetSessionValues(r, map[string]any{"oidc_state": "state"}); err != nil {
 				t.Fatal(err)
 			}
 			var responseCookie fasthttp.Cookie
@@ -713,13 +719,96 @@ func TestSessionValidationDoesNotCreateAnonymousSessions(t *testing.T) {
 	}
 }
 
+func TestDestroySessionRotatesCSRFCookie(t *testing.T) {
+	a, _, _ := sessionAuthForTest(t, time.Hour)
+
+	save := sessionRequest("")
+	sessionID, err := a.SaveSession(amodels.User{ID: 1}, save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := responseCookieValue(t, save, "libredesk_session")
+
+	rotate := sessionRequest(cookie)
+	if err := a.RotateCSRFCookieForSession(rotate, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	token := responseCookieValue(t, rotate, "csrf_token")
+
+	destroy := sessionRequest(cookie)
+	destroy.RequestCtx.Request.Header.SetCookie("csrf_token", token)
+	if err := a.DestroySession(destroy); err != nil {
+		t.Fatal(err)
+	}
+
+	anonymousToken := responseCookieValue(t, destroy, "csrf_token")
+	if anonymousToken == token {
+		t.Fatal("DestroySession did not rotate the csrf token")
+	}
+
+	anonymous := sessionRequest("")
+	anonymous.RequestCtx.Request.Header.SetCookie("csrf_token", anonymousToken)
+	anonymous.RequestCtx.Request.Header.Set("X-CSRFTOKEN", anonymousToken)
+	if err := a.ValidateCSRFToken(anonymous); err != nil {
+		t.Fatalf("rotated csrf token rejected anonymously: %v", err)
+	}
+
+	if _, err := a.ValidateSession(sessionRequest(cookie)); !errors.Is(err, simplesessions.ErrInvalidSession) {
+		t.Fatalf("ValidateSession error = %v, want invalid session", err)
+	}
+}
+
+func TestDestroySessionSameRequestSetCSRFCookieUsesAnonymousScope(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		addOldToken bool
+	}{
+		{name: "without csrf token"},
+		{name: "with old csrf token", addOldToken: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, _ := sessionAuthForTest(t, time.Hour)
+
+			save := sessionRequest("")
+			sessionID, err := a.SaveSession(amodels.User{ID: 1}, save)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cookie := responseCookieValue(t, save, "libredesk_session")
+
+			destroy := sessionRequest(cookie)
+			if tc.addOldToken {
+				rotate := sessionRequest(cookie)
+				if err := a.RotateCSRFCookieForSession(rotate, sessionID); err != nil {
+					t.Fatal(err)
+				}
+				destroy.RequestCtx.Request.Header.SetCookie("csrf_token", responseCookieValue(t, rotate, "csrf_token"))
+			}
+			if err := a.DestroySession(destroy); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.SetCSRFCookie(destroy); err != nil {
+				t.Fatal(err)
+			}
+
+			token := responseCookieValue(t, destroy, "csrf_token")
+			anonymous := sessionRequest("")
+			anonymous.RequestCtx.Request.Header.SetCookie("csrf_token", token)
+			anonymous.RequestCtx.Request.Header.Set("X-CSRFTOKEN", token)
+			if err := a.ValidateCSRFToken(anonymous); err != nil {
+				t.Fatalf("final csrf token rejected for anonymous scope: %v", err)
+			}
+		})
+	}
+}
+
 func sessionAuthForTest(t *testing.T, lifetime time.Duration) (*Auth, *redis.Client, *miniredis.Miniredis) {
 	t.Helper()
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1})
 	t.Cleanup(func() { rd.Close() })
 	lo := logf.New(logf.Opts{})
-	a, err := New(Config{SessionLifetime: lifetime}, testutil.NewI18n(t), rd, &lo, nil /** dialControl **/)
+	a, err := New(Config{SessionLifetime: lifetime, SigningKey: testCSRFSigningKey}, testutil.NewI18n(t), rd, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,7 +816,7 @@ func sessionAuthForTest(t *testing.T, lifetime time.Duration) (*Auth, *redis.Cli
 }
 
 func TestCSRFCookieSetAndRotation(t *testing.T) {
-	a := &Auth{}
+	a := &Auth{cfg: Config{SigningKey: testCSRFSigningKey}}
 
 	r := sessionRequest("" /** cookie **/)
 	if err := a.SetCSRFCookie(r); err != nil {
@@ -749,6 +838,37 @@ func TestCSRFCookieSetAndRotation(t *testing.T) {
 		t.Fatal("SetCSRFCookie replaced an existing token")
 	}
 
+	invalid := sessionRequest("" /** cookie **/)
+	invalid.RequestCtx.Request.Header.SetCookie("csrf_token", "legacy-token")
+	if err := a.SetCSRFCookie(invalid); err != nil {
+		t.Fatal(err)
+	}
+	if token := responseCookieValue(t, invalid, "csrf_token"); token == "legacy-token" {
+		t.Fatal("SetCSRFCookie kept an unsigned token")
+	}
+
+	session := sessionRequest("session-a")
+	session.RequestCtx.Request.Header.SetCookie("csrf_token", first)
+	if err := a.SetCSRFCookie(session); err != nil {
+		t.Fatal(err)
+	}
+	scoped := responseCookieValue(t, session, "csrf_token")
+	if scoped == first {
+		t.Fatal("SetCSRFCookie kept an anonymous token for a session cookie")
+	}
+	if err := a.ValidateCSRFToken(withCSRFHeader(session, scoped)); err != nil {
+		t.Fatalf("reissued token rejected for its session: %v", err)
+	}
+
+	validSession := sessionRequest("session-a")
+	validSession.RequestCtx.Request.Header.SetCookie("csrf_token", scoped)
+	if err := a.SetCSRFCookie(validSession); err != nil {
+		t.Fatal(err)
+	}
+	if validSession.RequestCtx.Response.Header.Cookie(&cookie) {
+		t.Fatal("SetCSRFCookie replaced a valid session-scoped token")
+	}
+
 	rotate := sessionRequest("" /** cookie **/)
 	rotate.RequestCtx.Request.Header.SetCookie("csrf_token", first)
 	if err := a.RotateCSRFCookie(rotate); err != nil {
@@ -767,6 +887,150 @@ func TestCSRFCookieSetAndRotation(t *testing.T) {
 	if again := responseCookieValue(t, rotateAgain, "csrf_token"); again == rotated {
 		t.Fatal("repeated rotation reused the previous token")
 	}
+}
+
+func TestCSRFTokenValidation(t *testing.T) {
+	a := &Auth{cfg: Config{SigningKey: "test-signing-key"}}
+
+	anonymous := sessionRequest("")
+	if err := a.RotateCSRFCookieForSession(anonymous, ""); err != nil {
+		t.Fatal(err)
+	}
+	anonymousToken := responseCookieValue(t, anonymous, "csrf_token")
+	if strings.Count(anonymousToken, ".") != 1 {
+		t.Fatalf("token = %q, want random.mac", anonymousToken)
+	}
+	if strings.Contains(anonymousToken, "anonymous") {
+		t.Fatal("scope leaked into the csrf token")
+	}
+
+	withToken := func(session, token string) *fastglue.Request {
+		r := sessionRequest(session)
+		r.RequestCtx.Request.Header.SetCookie("csrf_token", token)
+		r.RequestCtx.Request.Header.Set("X-CSRFTOKEN", token)
+		return r
+	}
+	r := withToken("", anonymousToken)
+	if got := string(r.RequestCtx.Request.Header.Cookie("csrf_token")); got != anonymousToken {
+		t.Fatalf("request cookie = %q, want %q", got, anonymousToken)
+	}
+	parts := strings.SplitN(anonymousToken, ".", 2)
+	if _, err := base64.RawURLEncoding.DecodeString(parts[0]); err != nil {
+		t.Fatalf("random segment decode: %v", err)
+	}
+	providedMAC, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatalf("mac segment decode: %v", err)
+	}
+	if !bytes.Equal(providedMAC, a.csrfMAC(parts[0], "anonymous")) {
+		t.Fatalf("mac mismatch: got %x, want %x", providedMAC, a.csrfMAC(parts[0], "anonymous"))
+	}
+	if err := a.ValidateCSRFToken(r); err != nil {
+		t.Fatalf("anonymous token rejected: %v", err)
+	}
+	if err := a.ValidateCSRFToken(withToken("session-a", anonymousToken)); err == nil {
+		t.Fatal("anonymous token accepted with a session cookie")
+	}
+
+	legacyToken, err := generateCSRFToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ValidateCSRFToken(withToken("", legacyToken)); err == nil {
+		t.Fatal("legacy token accepted")
+	}
+
+	scopedToken, err := a.generateSignedCSRFToken("session-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(scopedToken, "session-a") {
+		t.Fatal("session ID leaked into the csrf token")
+	}
+	if err := a.ValidateCSRFToken(withToken("session-a", scopedToken)); err != nil {
+		t.Fatalf("session-scoped token rejected for its session: %v", err)
+	}
+	if err := a.ValidateCSRFToken(withToken("", scopedToken)); err == nil {
+		t.Fatal("token for another session accepted without that session")
+	}
+	if err := a.ValidateCSRFToken(withToken("session-b", scopedToken)); err == nil {
+		t.Fatal("token for another session accepted")
+	}
+
+	parts = strings.Split(anonymousToken, ".")
+	first := byte('A')
+	if parts[1][0] == first {
+		first = 'B'
+	}
+	tampered := parts[0] + "." + string(first) + parts[1][1:]
+	if err := a.ValidateCSRFToken(withToken("", tampered)); err == nil {
+		t.Fatal("token with a tampered signature accepted")
+	}
+
+	for _, token := range []string{"legacy", ".", ".mac", "random.", "random.mac.extra", "!!!.mac", "random.!!!"} {
+		if err := a.ValidateCSRFToken(withToken("", token)); err == nil {
+			t.Fatalf("malformed token %q accepted", token)
+		}
+	}
+}
+
+func TestCSRFTokenRemainsValidAfterSessionEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(*Auth, *miniredis.Miniredis, string) error
+	}{
+		{
+			name: "expired",
+			end: func(_ *Auth, mr *miniredis.Miniredis, _ string) error {
+				mr.FastForward(2 * time.Hour)
+				return nil
+			},
+		},
+		{
+			name: "destroyed",
+			end: func(a *Auth, _ *miniredis.Miniredis, cookie string) error {
+				return a.DestroySession(sessionRequest(cookie))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, mr := sessionAuthForTest(t, time.Hour)
+			cookie := saveTestSession(t, a, 1)
+			rotate := sessionRequest(cookie)
+			if err := a.RotateCSRFCookie(rotate); err != nil {
+				t.Fatal(err)
+			}
+			token := responseCookieValue(t, rotate, "csrf_token")
+
+			if err := tc.end(a, mr, cookie); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := a.ValidateSession(sessionRequest(cookie)); !errors.Is(err, simplesessions.ErrInvalidSession) {
+				t.Fatalf("ValidateSession error = %v, want invalid session", err)
+			}
+			if err := a.ValidateCSRFToken(withCSRFHeader(sessionRequest(cookie), token)); err != nil {
+				t.Fatalf("bound csrf token rejected after session ended: %v", err)
+			}
+
+			keep := sessionRequest(cookie)
+			keep.RequestCtx.Request.Header.SetCookie("csrf_token", token)
+			if err := a.SetCSRFCookie(keep); err != nil {
+				t.Fatal(err)
+			}
+			var cookieValue fasthttp.Cookie
+			cookieValue.SetKey("csrf_token")
+			if keep.RequestCtx.Response.Header.Cookie(&cookieValue) {
+				t.Fatal("SetCSRFCookie replaced a token still bound to the raw session cookie")
+			}
+		})
+	}
+}
+
+func withCSRFHeader(r *fastglue.Request, token string) *fastglue.Request {
+	r.RequestCtx.Request.Header.SetCookie("csrf_token", token)
+	r.RequestCtx.Request.Header.Set("X-CSRFTOKEN", token)
+	return r
 }
 
 func responseCookieValue(t *testing.T, r *fastglue.Request, key string) string {
@@ -793,7 +1057,7 @@ func sessionRequest(cookie string) *fastglue.Request {
 func saveTestSession(t *testing.T, a *Auth, id int) string {
 	t.Helper()
 	r := sessionRequest("" /** cookie **/)
-	if err := a.SaveSession(amodels.User{ID: id}, r); err != nil {
+	if _, err := a.SaveSession(amodels.User{ID: id}, r); err != nil {
 		t.Fatal(err)
 	}
 	var cookie fasthttp.Cookie

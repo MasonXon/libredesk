@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/inbox"
@@ -32,7 +33,22 @@ var loginFooterPolicy = func() *bluemonday.Policy {
 	return policy
 }()
 
-// handleGetGeneralSettings fetches general settings, this endpoint is not behind auth as it has no sensitive data and is required for the app to function.
+var publicGeneralSettingKeys = []string{
+	"app.lang",
+	"app.favicon_url",
+	"app.logo_url",
+	"app.site_name",
+	"app.brand_name",
+	"app.root_url",
+	"app.update",
+	"app.version",
+	"app.restart_required",
+	"app.show_conversation_subject",
+	"app.block_assign_away_reassigning",
+	"app.check_updates",
+}
+
+// handleGetGeneralSettings returns the full general settings only to agents allowed to manage them; everyone else receives the public subset.
 func handleGetGeneralSettings(r *fastglue.Request) error {
 	var (
 		app = r.Context.(*App)
@@ -57,7 +73,29 @@ func handleGetGeneralSettings(r *fastglue.Request) error {
 	settings["app.version"] = versionString
 	// Set restart required flag.
 	settings["app.restart_required"] = restartRequired
-	return r.SendEnvelope(settings)
+
+	auser, _ := r.RequestCtx.UserValue("user").(amodels.User)
+	if auser.ID > 0 && auser.Type == umodels.UserTypeAgent {
+		full, err := app.user.GetAgentCachedOrLoad(auser.ID)
+		if err != nil {
+			app.lo.Error("error loading agent for general settings", "user_id", auser.ID, "error", err)
+		} else {
+			allowed, err := app.authz.Enforce(full, "general_settings", "manage")
+			if err != nil {
+				app.lo.Error("error checking general settings permission", "user_id", auser.ID, "error", err)
+			} else if allowed {
+				return r.SendEnvelope(settings)
+			}
+		}
+	}
+
+	public := make(map[string]interface{}, len(publicGeneralSettingKeys))
+	for _, key := range publicGeneralSettingKeys {
+		if value, ok := settings[key]; ok {
+			public[key] = value
+		}
+	}
+	return r.SendEnvelope(public)
 }
 
 // handleUpdateGeneralSettings updates general settings.

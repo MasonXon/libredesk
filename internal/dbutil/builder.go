@@ -14,6 +14,14 @@ import (
 // ErrTooManyGroups is returned when a filter exceeds MaxFilterGroups. Callers map it to a user-facing error.
 var ErrTooManyGroups = errors.New("too many filter groups")
 
+// ErrInvalidInput marks client-supplied query validation errors.
+var ErrInvalidInput = errors.New("invalid input")
+
+// IsInputError reports whether err is a client-supplied query validation error.
+func IsInputError(err error) bool {
+	return errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrTooManyGroups)
+}
+
 var dateOnlyRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 var likePatternEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
@@ -102,10 +110,10 @@ func (r FieldRenderers) get(model, field string) (FieldRenderer, bool) {
 // BuildPaginatedQuery builds a paginated query from the given base query, existing arguments, pagination options, filters JSON, allowed fields, and optional custom field renderers.
 func BuildPaginatedQuery(baseQuery string, existingArgs []any, opts PaginationOptions, filtersJSON string, allowedFields AllowedFields, renderers FieldRenderers) (string, []any, error) {
 	if opts.Page <= 0 {
-		return "", nil, fmt.Errorf("invalid page number: %d", opts.Page)
+		return "", nil, fmt.Errorf("%w: invalid page number: %d", ErrInvalidInput, opts.Page)
 	}
 	if opts.PageSize <= 0 {
-		return "", nil, fmt.Errorf("invalid page size: %d", opts.PageSize)
+		return "", nil, fmt.Errorf("%w: invalid page size: %d", ErrInvalidInput, opts.PageSize)
 	}
 
 	query, args, err := BuildFilterQuery(baseQuery, existingArgs, filtersJSON, allowedFields, renderers, opts.Location)
@@ -116,18 +124,18 @@ func BuildPaginatedQuery(baseQuery string, existingArgs []any, opts PaginationOp
 	if opts.OrderBy != "" {
 		parts := strings.Split(opts.OrderBy, ".")
 		if len(parts) != 2 {
-			return "", nil, fmt.Errorf("invalid OrderBy format: %s", opts.OrderBy)
+			return "", nil, fmt.Errorf("%w: invalid OrderBy format: %s", ErrInvalidInput, opts.OrderBy)
 		}
 		model, field := parts[0], parts[1]
 
 		modelFields, ok := allowedFields[model]
 		if !ok || !slices.Contains(modelFields, field) {
-			return "", nil, fmt.Errorf("invalid OrderBy field: %s", opts.OrderBy)
+			return "", nil, fmt.Errorf("%w: invalid OrderBy field: %s", ErrInvalidInput, opts.OrderBy)
 		}
 
 		order := strings.ToUpper(opts.Order)
 		if order != "" && order != ASC && order != DESC {
-			return "", nil, fmt.Errorf("invalid order direction: %s", opts.Order)
+			return "", nil, fmt.Errorf("%w: invalid order direction: %s", ErrInvalidInput, opts.Order)
 		}
 		if order == "" {
 			order = ASC
@@ -222,18 +230,18 @@ func parseFilters(filtersJSON string) (FilterNode, error) {
 	case '[':
 		var leaves []FilterNode
 		if err := json.Unmarshal([]byte(trimmed), &leaves); err != nil {
-			return FilterNode{}, fmt.Errorf("invalid filters JSON: %w", err)
+			return FilterNode{}, fmt.Errorf("%w: invalid filters JSON: %v", ErrInvalidInput, err)
 		}
 		return FilterNode{Logic: "AND", Rules: leaves}, nil
 	// NEW: logic + nested rules, e.g. {"logic":"AND","rules":[{"logic":"OR","rules":[<leaves>]},{"logic":"AND","rules":[<leaves>]}]}
 	case '{':
 		var node FilterNode
 		if err := json.Unmarshal([]byte(trimmed), &node); err != nil {
-			return FilterNode{}, fmt.Errorf("invalid filters JSON: %w", err)
+			return FilterNode{}, fmt.Errorf("%w: invalid filters JSON: %v", ErrInvalidInput, err)
 		}
 		return node, nil
 	default:
-		return FilterNode{}, fmt.Errorf("invalid filters JSON: expected array or object")
+		return FilterNode{}, fmt.Errorf("%w: invalid filters JSON: expected array or object", ErrInvalidInput)
 	}
 }
 
@@ -274,7 +282,7 @@ func countConditions(node FilterNode) int {
 
 func buildNode(node FilterNode, args *[]any, next *int, allowedFields AllowedFields, renderers FieldRenderers, depth int, loc string) (string, error) {
 	if depth > maxFilterDepth {
-		return "", fmt.Errorf("filter nesting too deep")
+		return "", fmt.Errorf("%w: filter nesting too deep", ErrInvalidInput)
 	}
 
 	if depth == 0 {
@@ -286,7 +294,7 @@ func buildNode(node FilterNode, args *[]any, next *int, allowedFields AllowedFie
 			return "", ErrTooManyGroups
 		}
 		if countConditions(node) > maxFilterConditions {
-			return "", fmt.Errorf("filter has too many conditions (max %d)", maxFilterConditions)
+			return "", fmt.Errorf("%w: filter has too many conditions (max %d)", ErrInvalidInput, maxFilterConditions)
 		}
 	}
 
@@ -303,7 +311,7 @@ func buildNode(node FilterNode, args *[]any, next *int, allowedFields AllowedFie
 		logic = "AND"
 	}
 	if logic != "AND" && logic != "OR" {
-		return "", fmt.Errorf("invalid filter logic: %s", node.Logic)
+		return "", fmt.Errorf("%w: invalid filter logic: %s", ErrInvalidInput, node.Logic)
 	}
 
 	parts := []string{}
@@ -330,7 +338,7 @@ func buildLeaf(f FilterNode, args *[]any, next *int, allowedFields AllowedFields
 	if render, ok := renderers.get(f.Model, f.Field); ok {
 		sql, rArgs, err := render(f.Operator, f.Value, *next)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("%w: %w", ErrInvalidInput, err)
 		}
 		*args = append(*args, rArgs...)
 		*next += len(rArgs)
@@ -339,14 +347,14 @@ func buildLeaf(f FilterNode, args *[]any, next *int, allowedFields AllowedFields
 
 	modelFields, ok := allowedFields[f.Model]
 	if !ok {
-		return "", fmt.Errorf("invalid model: %s", f.Model)
+		return "", fmt.Errorf("%w: invalid model: %s", ErrInvalidInput, f.Model)
 	}
 	if !slices.Contains(modelFields, f.Field) {
-		return "", fmt.Errorf("invalid field: %s for model: %s", f.Field, f.Model)
+		return "", fmt.Errorf("%w: invalid field: %s for model: %s", ErrInvalidInput, f.Field, f.Model)
 	}
 
 	if valueRequiredOperators[f.Operator] && strings.TrimSpace(f.Value) == "" {
-		return "", fmt.Errorf("operator %q requires a value", f.Operator)
+		return "", fmt.Errorf("%w: operator %q requires a value", ErrInvalidInput, f.Operator)
 	}
 
 	field := fmt.Sprintf("%s.%s", f.Model, f.Field)
@@ -403,13 +411,13 @@ func buildLeaf(f FilterNode, args *[]any, next *int, allowedFields AllowedFields
 	case "in":
 		var arr []string
 		if err := json.Unmarshal([]byte(f.Value), &arr); err != nil {
-			return "", fmt.Errorf("invalid array format for 'in' operator: %v", err)
+			return "", fmt.Errorf("%w: invalid array format for 'in' operator: %v", ErrInvalidInput, err)
 		}
 		if len(arr) == 0 {
-			return "", fmt.Errorf("operator \"in\" requires at least one value")
+			return "", fmt.Errorf("%w: operator \"in\" requires at least one value", ErrInvalidInput)
 		}
 		if len(arr) > maxInValues {
-			return "", fmt.Errorf("operator \"in\" allows at most %d values", maxInValues)
+			return "", fmt.Errorf("%w: operator \"in\" allows at most %d values", ErrInvalidInput, maxInValues)
 		}
 		placeholders := make([]string, len(arr))
 		for i, v := range arr {
@@ -421,7 +429,7 @@ func buildLeaf(f FilterNode, args *[]any, next *int, allowedFields AllowedFields
 	case "between":
 		values := strings.Split(f.Value, ",")
 		if len(values) != 2 {
-			return "", fmt.Errorf("between requires 2 values")
+			return "", fmt.Errorf("%w: between requires 2 values", ErrInvalidInput)
 		}
 		start := strings.TrimSpace(values[0])
 		end := strings.TrimSpace(values[1])
@@ -446,6 +454,6 @@ func buildLeaf(f FilterNode, args *[]any, next *int, allowedFields AllowedFields
 		*next++
 		return cond, nil
 	default:
-		return "", fmt.Errorf("invalid operator: %s", f.Operator)
+		return "", fmt.Errorf("%w: invalid operator: %s", ErrInvalidInput, f.Operator)
 	}
 }

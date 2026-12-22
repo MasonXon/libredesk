@@ -889,11 +889,12 @@ func startPortalSession(r *fastglue.Request, email, via, returnTo string) error 
 	}
 
 	dropLegacyPortalSession(r)
-	if err := app.auth.SaveSession(portalSessionUser(u), r); err != nil {
+	sid, err := app.auth.SaveSession(portalSessionUser(u), r)
+	if err != nil {
 		app.lo.Error("error saving portal session", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
-	if err := app.auth.RotateCSRFCookie(r); err != nil {
+	if err := app.auth.RotateCSRFCookieForSession(r, sid); err != nil {
 		app.lo.Error("error rotating csrf cookie", "error", err)
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}

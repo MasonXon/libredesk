@@ -37,6 +37,7 @@ type portalAPIFixture struct {
 	app *App
 	db  *sqlx.DB
 	mr  *miniredis.Miniredis
+	t   *testing.T
 }
 
 func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
@@ -51,7 +52,7 @@ func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour}, lcl, rd, &lo, nil /** dialControl **/)
+	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, lcl, rd, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
 	if err := ko.Set("app.lang", "en-US"); err != nil {
 		t.Fatal(err)
 	}
-	return portalAPIFixture{app: app, db: db, mr: mr}
+	return portalAPIFixture{app: app, db: db, mr: mr, t: t}
 }
 
 func (f portalAPIFixture) newUser(t *testing.T, typ, email string, enabled bool, password string) int {
@@ -119,6 +120,9 @@ func (f portalAPIFixture) request(method, uri, body string, cookies map[string]s
 	}
 	for name, value := range cookies {
 		ctx.Request.Header.SetCookie(name, value)
+	}
+	if csrf == "csrf" {
+		csrf = signedCSRFToken(f.t, f.app, cookies["libredesk_session"])
 	}
 	if csrf != "" {
 		ctx.Request.Header.SetCookie("csrf_token", csrf)
@@ -565,7 +569,7 @@ func TestPortalAPISessionReportsRole(t *testing.T) {
 	save := func(id int, typ string) string {
 		t.Helper()
 		r := f.request("GET", testAppBaseURL+"/", "", nil, "")
-		if err := f.app.auth.SaveSession(amodels.User{ID: id, Type: typ}, r); err != nil {
+		if _, err := f.app.auth.SaveSession(amodels.User{ID: id, Type: typ}, r); err != nil {
 			t.Fatal(err)
 		}
 		return responseCookie(t, r, "libredesk_session")
@@ -599,7 +603,7 @@ func TestPortalAPISessionReportsRole(t *testing.T) {
 func (f portalAPIFixture) session(t *testing.T, id int, typ string) string {
 	t.Helper()
 	r := f.request("GET", testAppBaseURL+"/", "", nil, "")
-	if err := f.app.auth.SaveSession(amodels.User{ID: id, Type: typ}, r); err != nil {
+	if _, err := f.app.auth.SaveSession(amodels.User{ID: id, Type: typ}, r); err != nil {
 		t.Fatal(err)
 	}
 	return responseCookie(t, r, "libredesk_session")
@@ -853,7 +857,7 @@ func TestPortalDataAPIAccountUpdatesOwnProfile(t *testing.T) {
 	f := newPortalAPIFixture(t, "portal_data_account")
 	contactID := f.newUser(t, "contact", "jane@example.com", true, "")
 	cookie := f.session(t, contactID, "contact")
-	csrf := "csrf-token"
+	csrf := signedCSRFToken(t, f.app, cookie)
 
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)

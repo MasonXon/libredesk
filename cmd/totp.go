@@ -187,31 +187,43 @@ func allow2FAEnrollmentPath(method, path string) bool {
 }
 
 func write2FAEnrollmentDeadline(app *App, r *fastglue.Request, deadline int64) error {
-	return setSessionValues(app, r, map[string]any{session2FAEnrollmentDeadline: deadline})
+	_, err := setSessionValues(app, r, map[string]any{session2FAEnrollmentDeadline: deadline})
+	return err
 }
 
 func write2FAEnrollmentPending(app *App, r *fastglue.Request, deadline int64) error {
-	return setSessionValues(app, r, map[string]any{
+	_, err := setSessionValues(app, r, map[string]any{
 		session2FAEnrollmentPending:  true,
 		session2FAEnrollmentDeadline: deadline,
 	})
+	return err
 }
 
 func clear2FAEnrollmentPending(app *App, r *fastglue.Request) error {
-	return setSessionValues(app, r, map[string]any{
+	_, err := setSessionValues(app, r, map[string]any{
 		session2FAEnrollmentPending:  false,
 		session2FAEnrollmentDeadline: int64(0),
 	})
+	return err
 }
 
-func setSessionValues(app *App, r *fastglue.Request, values map[string]any) error {
+func setSessionValues(app *App, r *fastglue.Request, values map[string]any) (string, error) {
 	var sessionCookie fasthttp.Cookie
 	sessionCookie.SetKey("libredesk_session")
 	// SaveSession writes a new cookie, but SetSessionValues reads the request cookie.
 	if r.RequestCtx.Response.Header.Cookie(&sessionCookie) {
 		r.RequestCtx.Request.Header.SetCookie("libredesk_session", string(sessionCookie.Value()))
 	}
-	return app.auth.SetSessionValues(r, values)
+	sid, err := app.auth.SetSessionValues(r, values)
+	if err != nil {
+		return "", err
+	}
+	if sid != "" {
+		if err := app.auth.RotateCSRFCookieForSession(r, sid); err != nil {
+			return "", err
+		}
+	}
+	return sid, nil
 }
 
 func totpIssuer(app *App) string {

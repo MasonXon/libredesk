@@ -591,7 +591,7 @@ func TestAgentOIDCRespectsForcedTwoFactorWindow(t *testing.T) {
 		r.RequestCtx.Init2(nil, nil, false)
 		r.Context = f.app
 		r.RequestCtx.SetUserValue("id", "1")
-		if err := setSessionValues(f.app, r, map[string]any{
+		if _, err := setSessionValues(f.app, r, map[string]any{
 			oidcStateSessKey:    "agent-state",
 			oidcNonceSessKey:    "test-nonce",
 			oidcVerifierSessKey: "test-verifier",
@@ -785,7 +785,7 @@ func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
 	provider := authpkg.Provider{ID: 1, ProviderURL: issuer, ClientID: "portal-test", RedirectURL: func() (string, error) { return "https://app.example.com/api/v1/oidc/1/finish", nil }}
-	auth, err := authpkg.New(authpkg.Config{Providers: []authpkg.Provider{provider}}, lcl, rd, &lo, nil)
+	auth, err := authpkg.New(authpkg.Config{Providers: []authpkg.Provider{provider}, SigningKey: testCSRFSigningKey}, lcl, rd, &lo, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

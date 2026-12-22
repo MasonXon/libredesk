@@ -78,9 +78,16 @@ func handleOIDCLogin(r *fastglue.Request) error {
 		app.lo.Error("error getting oidc login url", "provider_id", providerID, "error", err)
 		return redirectLoginError(r, oidcErrLoginFailed, next)
 	}
-	if err = app.auth.SetSessionValues(r, sessionValues); err != nil {
+	sid, err := app.auth.SetSessionValues(r, sessionValues)
+	if err != nil {
 		app.lo.Error("error saving state in session", "error", err)
 		return redirectLoginError(r, oidcErrLoginFailed, next)
+	}
+	if sid != "" {
+		if err := app.auth.RotateCSRFCookieForSession(r, sid); err != nil {
+			app.lo.Error("error rotating csrf cookie", "error", err)
+			return redirectLoginError(r, oidcErrLoginFailed, next)
+		}
 	}
 	app.lo.Debug("redirecting to oidc provider for login", "provider_id", providerID)
 	return r.Redirect(authURL, fasthttp.StatusFound, nil, "")
@@ -235,16 +242,17 @@ func handleOIDCCallback(r *fastglue.Request) error {
 		return r.RedirectURI("/", fasthttp.StatusFound, args, "")
 	}
 
-	if err := app.auth.SaveSession(amodels.User{
+	sid, err := app.auth.SaveSession(amodels.User{
 		ID:        user.ID,
 		Email:     user.Email.String,
 		FirstName: user.FirstName,
 		LastName:  user.LastName,
 		Type:      user.Type,
-	}, r); err != nil {
+	}, r)
+	if err != nil {
 		return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 	}
-	if err := app.auth.RotateCSRFCookie(r); err != nil {
+	if err := app.auth.RotateCSRFCookieForSession(r, sid); err != nil {
 		app.lo.Error("error rotating csrf cookie", "error", err)
 		return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 	}

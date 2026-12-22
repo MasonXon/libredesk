@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/url"
 	"strings"
@@ -19,8 +20,11 @@ import (
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
 	"github.com/zerodha/logf"
+	"github.com/zerodha/simplesessions/v3"
 	"golang.org/x/crypto/bcrypt"
 )
+
+const testCSRFSigningKey = "test-csrf-signing-key"
 
 func TestAuthenticateUserRejectsContactSession(t *testing.T) {
 	app := newValidatorTestApp(t)
@@ -28,7 +32,7 @@ func TestAuthenticateUserRejectsContactSession(t *testing.T) {
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
 	var err error
-	app.auth, err = auth_.New(auth_.Config{SessionLifetime: time.Hour}, app.i18n, rd, app.lo, nil /** dialControl **/)
+	app.auth, err = auth_.New(auth_.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, app.i18n, rd, app.lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +43,7 @@ func TestAuthenticateUserRejectsContactSession(t *testing.T) {
 		return &fastglue.Request{RequestCtx: ctx, Context: app}
 	}
 	login := initializedRequest(testAppBaseURL + "/")
-	if err := app.auth.SaveSession(amodels.User{ID: 9, Type: "contact"}, login); err != nil {
+	if _, err := app.auth.SaveSession(amodels.User{ID: 9, Type: "contact"}, login); err != nil {
 		t.Fatal(err)
 	}
 	var cookie fasthttp.Cookie
@@ -63,7 +67,7 @@ func TestValidatePageSessionKeepsContactSession(t *testing.T) {
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
 	var err error
-	app.auth, err = auth_.New(auth_.Config{SessionLifetime: time.Hour}, app.i18n, rd, app.lo, nil /** dialControl **/)
+	app.auth, err = auth_.New(auth_.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, app.i18n, rd, app.lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +78,7 @@ func TestValidatePageSessionKeepsContactSession(t *testing.T) {
 		return &fastglue.Request{RequestCtx: ctx, Context: app}
 	}
 	login := initializedRequest(testAppBaseURL + "/")
-	if err := app.auth.SaveSession(amodels.User{ID: 9, Type: "contact"}, login); err != nil {
+	if _, err := app.auth.SaveSession(amodels.User{ID: 9, Type: "contact"}, login); err != nil {
 		t.Fatal(err)
 	}
 	var cookie fasthttp.Cookie
@@ -115,7 +119,7 @@ func TestForcedTwoFactorMiddlewareBlocksPendingSessions(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	auth, err := auth_.New(auth_.Config{SessionLifetime: time.Hour}, lcl, rd, &lo, nil /** dialControl **/)
+	auth, err := auth_.New(auth_.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, lcl, rd, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +147,7 @@ func TestForcedTwoFactorMiddlewareBlocksPendingSessions(t *testing.T) {
 		return &fastglue.Request{RequestCtx: ctx, Context: app}
 	}
 	login := request(testAppBaseURL + "/")
-	if err := auth.SaveSession(amodels.User{ID: agentID, Email: "agent@example.com", Type: "agent"}, login); err != nil {
+	if _, err := auth.SaveSession(amodels.User{ID: agentID, Email: "agent@example.com", Type: "agent"}, login); err != nil {
 		t.Fatal(err)
 	}
 	future := time.Now().Add(time.Hour).Unix()
@@ -212,7 +216,7 @@ func TestForcedTwoFactorMiddlewareBlocksPendingSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	contactLogin := request(testAppBaseURL + "/")
-	if err := auth.SaveSession(amodels.User{ID: contactID, Email: "contact@example.com", Type: "contact"}, contactLogin); err != nil {
+	if _, err := auth.SaveSession(amodels.User{ID: contactID, Email: "contact@example.com", Type: "contact"}, contactLogin); err != nil {
 		t.Fatal(err)
 	}
 	if err := write2FAEnrollmentPending(app, contactLogin, future); err != nil {
@@ -271,7 +275,7 @@ func TestAgentAccessRefusedOnHelpCenterDomain(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	app.auth, err = auth_.New(auth_.Config{SessionLifetime: time.Hour}, app.i18n, rd, app.lo, nil /** dialControl **/)
+	app.auth, err = auth_.New(auth_.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, app.i18n, rd, app.lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +286,7 @@ func TestAgentAccessRefusedOnHelpCenterDomain(t *testing.T) {
 		return &fastglue.Request{RequestCtx: ctx, Context: app}
 	}
 	login := initializedRequest(testAppBaseURL + "/")
-	if err := app.auth.SaveSession(amodels.User{ID: agentID, Email: "agent@example.com"}, login); err != nil {
+	if _, err := app.auth.SaveSession(amodels.User{ID: agentID, Email: "agent@example.com"}, login); err != nil {
 		t.Fatal(err)
 	}
 	var cookie fasthttp.Cookie
@@ -351,7 +355,8 @@ func TestAgentAccessRefusedOnHelpCenterDomain(t *testing.T) {
 }
 
 func TestCheckCSRFOriginAndReferer(t *testing.T) {
-	app := newValidatorTestApp(t)
+	app := newAuthTestApp(t)
+	csrfToken := signedCSRFToken(t, app, "")
 	tests := []struct {
 		name       string
 		method     string
@@ -362,15 +367,15 @@ func TestCheckCSRFOriginAndReferer(t *testing.T) {
 		wantStatus int
 		wantCalled bool
 	}{
-		{"same origin", fasthttp.MethodPost, testAppBaseURL, "", "csrf", "csrf", fasthttp.StatusOK, true},
-		{"same-site referer", fasthttp.MethodPost, "", testAppBaseURL + "/inboxes/assigned", "csrf", "csrf", fasthttp.StatusOK, true},
-		{"no browser source", fasthttp.MethodPost, "", "", "csrf", "csrf", fasthttp.StatusOK, true},
-		{"cross-site origin", fasthttp.MethodPost, "https://evil.example.com", "", "csrf", "csrf", fasthttp.StatusForbidden, false},
-		{"cross-site referer", fasthttp.MethodPost, "", "https://evil.example.com/inboxes", "csrf", "csrf", fasthttp.StatusForbidden, false},
-		{"origin null", fasthttp.MethodPost, "null", "", "csrf", "csrf", fasthttp.StatusForbidden, false},
+		{"same origin", fasthttp.MethodPost, testAppBaseURL, "", csrfToken, csrfToken, fasthttp.StatusOK, true},
+		{"same-site referer", fasthttp.MethodPost, "", testAppBaseURL + "/inboxes/assigned", csrfToken, csrfToken, fasthttp.StatusOK, true},
+		{"no browser source", fasthttp.MethodPost, "", "", csrfToken, csrfToken, fasthttp.StatusOK, true},
+		{"cross-site origin", fasthttp.MethodPost, "https://evil.example.com", "", csrfToken, csrfToken, fasthttp.StatusForbidden, false},
+		{"cross-site referer", fasthttp.MethodPost, "", "https://evil.example.com/inboxes", csrfToken, csrfToken, fasthttp.StatusForbidden, false},
+		{"origin null", fasthttp.MethodPost, "null", "", csrfToken, csrfToken, fasthttp.StatusForbidden, false},
 		{"missing token", fasthttp.MethodPost, testAppBaseURL, "", "", "", fasthttp.StatusForbidden, false},
 		{"mismatched token", fasthttp.MethodPost, testAppBaseURL, "", "cookie", "header", fasthttp.StatusForbidden, false},
-		{"cross-site patch", fasthttp.MethodPatch, "https://evil.example.com", "", "csrf", "csrf", fasthttp.StatusForbidden, false},
+		{"cross-site patch", fasthttp.MethodPatch, "https://evil.example.com", "", csrfToken, csrfToken, fasthttp.StatusForbidden, false},
 	}
 
 	for _, tc := range tests {
@@ -407,6 +412,158 @@ func TestCheckCSRFOriginAndReferer(t *testing.T) {
 				t.Fatalf("handler called = %v, want %v", called, tc.wantCalled)
 			}
 		})
+	}
+}
+
+func TestValidateCSRFRequiresScopeBoundSignedToken(t *testing.T) {
+	app := newAuthTestApp(t)
+	makeRequest := func(session, token string) *fastglue.Request {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+		ctx.Request.Header.SetMethod(fasthttp.MethodPost)
+		ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/settings/general")
+		ctx.Request.Header.Set("Origin", testAppBaseURL)
+		if session != "" {
+			ctx.Request.Header.SetCookie("libredesk_session", session)
+		}
+		if token != "" {
+			ctx.Request.Header.SetCookie("csrf_token", token)
+			ctx.Request.Header.Set("X-CSRFTOKEN", token)
+		}
+		return &fastglue.Request{RequestCtx: ctx, Context: app}
+	}
+
+	anonymous := signedCSRFToken(t, app, "")
+	scoped := signedCSRFToken(t, app, "session-a")
+	parts := strings.SplitN(scoped, ".", 2)
+	firstMAC := byte('A')
+	if parts[1][0] == firstMAC {
+		firstMAC = 'B'
+	}
+	tampered := parts[0] + "." + string(firstMAC) + parts[1][1:]
+	for _, tc := range []struct {
+		name    string
+		session string
+		token   string
+		wantOK  bool
+	}{
+		{"anonymous without session", "", anonymous, true},
+		{"session token for its session", "session-a", scoped, true},
+		{"anonymous token with session", "session-a", anonymous, false},
+		{"session token without session", "", scoped, false},
+		{"session token for another session", "session-b", scoped, false},
+		{"tampered signature", "session-a", tampered, false},
+		{"legacy token", "", "csrf", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateCSRF(makeRequest(tc.session, tc.token))
+			if (err == nil) != tc.wantOK {
+				t.Fatalf("validateCSRF error = %v, want ok %v", err, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestExpiredSessionCSRFSurvivesAndLoginRotates(t *testing.T) {
+	f := newPortalAPIFixture(t, "csrf_expired_relogin")
+	agentID := f.newUser(t, "agent", "expired-session@example.com", true, "")
+	hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE users SET "password" = $1, "password_set" = true WHERE id = $2`, string(hash), agentID); err != nil {
+		t.Fatal(err)
+	}
+
+	login := f.request("GET", testAppBaseURL+"/", "", nil, "")
+	if _, err := f.app.auth.SaveSession(amodels.User{ID: agentID, Email: "expired-session@example.com", Type: "agent"}, login); err != nil {
+		t.Fatal(err)
+	}
+	oldSession := responseCookie(t, login, "libredesk_session")
+	oldCSRF := signedCSRFToken(t, f.app, oldSession)
+	f.mr.FastForward(2 * time.Hour)
+
+	check := f.request("GET", testAppBaseURL+"/", "", map[string]string{"libredesk_session": oldSession}, "")
+	if _, err := f.app.auth.ValidateSession(check); !errors.Is(err, simplesessions.ErrInvalidSession) {
+		t.Fatalf("ValidateSession error = %v, want invalid session", err)
+	}
+
+	post := f.request("POST", testAppBaseURL+"/api/v1/auth/login",
+		`{"email":"expired-session@example.com","password":"secret"}`,
+		map[string]string{"libredesk_session": oldSession}, oldCSRF)
+	post.RequestCtx.Request.Header.Set("Origin", testAppBaseURL)
+	if err := checkCSRF(sessionLogin(handleLogin))(post); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, post, fasthttp.StatusOK)
+
+	newSession := responseCookie(t, post, "libredesk_session")
+	newCSRF := responseCookie(t, post, "csrf_token")
+	if newSession == oldSession {
+		t.Fatal("login reused the expired session")
+	}
+	if newCSRF == oldCSRF {
+		t.Fatal("login did not rotate the csrf token")
+	}
+
+	valid := f.request("POST", testAppBaseURL+"/api/v1/settings/general", "", map[string]string{
+		"libredesk_session": newSession,
+		"csrf_token":        newCSRF,
+	}, "")
+	valid.RequestCtx.Request.Header.Set("X-CSRFTOKEN", newCSRF)
+	valid.RequestCtx.Request.Header.Set("Origin", testAppBaseURL)
+	if err := validateCSRF(valid); err != nil {
+		t.Fatalf("rotated csrf token rejected for the new session: %v", err)
+	}
+
+	anonymous := f.request("POST", testAppBaseURL+"/api/v1/settings/general", "", map[string]string{"csrf_token": newCSRF}, "")
+	anonymous.RequestCtx.Request.Header.Set("X-CSRFTOKEN", newCSRF)
+	anonymous.RequestCtx.Request.Header.Set("Origin", testAppBaseURL)
+	if err := validateCSRF(anonymous); err == nil {
+		t.Fatal("session-scoped csrf token accepted without a session cookie")
+	}
+}
+
+func TestPortalLogoutAuthValidatesSignedCSRFFromForm(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_logout_csrf")
+	contactID := f.newUser(t, "contact", "logout@example.com", true, "")
+	sessionCookie := f.session(t, contactID, "contact")
+	token := signedCSRFToken(t, f.app, sessionCookie)
+
+	called := false
+	handler := portalLogoutAuth(func(*fastglue.Request) error {
+		called = true
+		return nil
+	})
+
+	r := f.request("POST", testAppBaseURL+"/portal/logout", "", map[string]string{
+		"libredesk_session": sessionCookie,
+		"csrf_token":        token,
+	}, "")
+	r.RequestCtx.Request.Header.SetContentType("application/x-www-form-urlencoded")
+	r.RequestCtx.Request.PostArgs().Set("csrf", token)
+	if err := handler(r); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("signed form csrf token rejected")
+	}
+
+	called = false
+	r = f.request("POST", testAppBaseURL+"/portal/logout", "", map[string]string{
+		"libredesk_session": sessionCookie,
+		"csrf_token":        "csrf",
+	}, "")
+	r.RequestCtx.Request.Header.SetContentType("application/x-www-form-urlencoded")
+	r.RequestCtx.Request.PostArgs().Set("csrf", "csrf")
+	if err := handler(r); err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("legacy form csrf token accepted")
+	}
+	if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login") {
+		t.Fatalf("rejected logout redirect = %q", got)
 	}
 }
 
@@ -481,4 +638,29 @@ func TestTryAuthRejectsSessionWithBadCSRF(t *testing.T) {
 	if called {
 		t.Fatal("handler ran after CSRF rejection")
 	}
+}
+
+func newAuthTestApp(t *testing.T) *App {
+	t.Helper()
+	app := newValidatorTestApp(t)
+	mr := miniredis.RunT(t)
+	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rd.Close() })
+	auth, err := auth_.New(auth_.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, app.i18n, rd, app.lo, nil /** dialControl **/)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.auth = auth
+	return app
+}
+
+func signedCSRFToken(t *testing.T, app *App, sessionID string) string {
+	t.Helper()
+	ctx := &fasthttp.RequestCtx{}
+	ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+	r := &fastglue.Request{RequestCtx: ctx, Context: app}
+	if err := app.auth.RotateCSRFCookieForSession(r, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	return responseCookie(t, r, "csrf_token")
 }

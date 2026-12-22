@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ func TestLoginIssuesRoleAwareSharedSession(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour}, lcl, rd, &lo, nil /** dialControl **/)
+	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, lcl, rd, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +104,40 @@ func TestLoginIssuesRoleAwareSharedSession(t *testing.T) {
 			if err != nil || sessUser.Type != typ {
 				t.Fatalf("session user=%+v err=%v, want type %q", sessUser, err, typ)
 			}
+
+			csrfToken := responseCookie(t, r, "csrf_token")
+			if strings.Count(csrfToken, ".") != 1 {
+				t.Fatalf("csrf token = %q, want signed random.mac", csrfToken)
+			}
+			csrfRequest := func(session, token string) *fastglue.Request {
+				csrfCtx := &fasthttp.RequestCtx{}
+				csrfCtx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+				csrfCtx.Request.Header.SetMethod("POST")
+				csrfCtx.Request.SetRequestURI(testAppBaseURL + "/api/v1/settings/general")
+				csrfCtx.Request.Header.SetCookie("libredesk_session", session)
+				csrfCtx.Request.Header.SetCookie("csrf_token", token)
+				csrfCtx.Request.Header.Set("X-CSRFTOKEN", token)
+				csrfCtx.Request.Header.Set("Origin", testAppBaseURL)
+				return &fastglue.Request{RequestCtx: csrfCtx, Context: app}
+			}
+			if err := validateCSRF(csrfRequest(string(cookie.Value()), csrfToken)); err != nil {
+				t.Fatalf("csrf token rejected for its session: %v", err)
+			}
+
+			otherLogin := &fasthttp.RequestCtx{}
+			otherLogin.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+			otherLogin.Request.SetRequestURI(testAppBaseURL + "/")
+			if _, err := auth.SaveSession(amodels.User{ID: 99, Type: typ}, &fastglue.Request{RequestCtx: otherLogin, Context: app}); err != nil {
+				t.Fatal(err)
+			}
+			var otherCookie fasthttp.Cookie
+			otherCookie.SetKey("libredesk_session")
+			if !otherLogin.Response.Header.Cookie(&otherCookie) {
+				t.Fatal("missing second session cookie")
+			}
+			if err := validateCSRF(csrfRequest(string(otherCookie.Value()), csrfToken)); err == nil {
+				t.Fatal("csrf token from one session accepted for another session")
+			}
 		})
 	}
 }
@@ -113,7 +148,7 @@ func TestSharedLogoutClearsContactSession(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour}, lcl, rd, &lo, nil /** dialControl **/)
+	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, lcl, rd, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +157,7 @@ func TestSharedLogoutClearsContactSession(t *testing.T) {
 	login := &fasthttp.RequestCtx{}
 	login.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
 	login.Request.SetRequestURI(testAppBaseURL + "/")
-	if err := auth.SaveSession(amodels.User{ID: 5, Type: "contact"}, &fastglue.Request{RequestCtx: login, Context: app}); err != nil {
+	if _, err := auth.SaveSession(amodels.User{ID: 5, Type: "contact"}, &fastglue.Request{RequestCtx: login, Context: app}); err != nil {
 		t.Fatal(err)
 	}
 	var sessionCookie fasthttp.Cookie
@@ -136,14 +171,27 @@ func TestSharedLogoutClearsContactSession(t *testing.T) {
 	ctx.Request.Header.SetMethod("POST")
 	ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/auth/logout")
 	ctx.Request.Header.SetCookie("libredesk_session", string(sessionCookie.Value()))
-	ctx.Request.Header.SetCookie("csrf_token", "csrf")
-	ctx.Request.Header.Set("X-CSRFTOKEN", "csrf")
+	csrfToken := signedCSRFToken(t, app, string(sessionCookie.Value()))
+	ctx.Request.Header.SetCookie("csrf_token", csrfToken)
+	ctx.Request.Header.Set("X-CSRFTOKEN", csrfToken)
 	r := &fastglue.Request{RequestCtx: ctx, Context: app}
 	if err := sharedSessionAuth(handleLogout)(r); err != nil {
 		t.Fatal(err)
 	}
 	if got := ctx.Response.StatusCode(); got != fasthttp.StatusOK {
 		t.Fatalf("logout status = %d, body=%s", got, ctx.Response.Body())
+	}
+	logoutToken := responseCookie(t, r, "csrf_token")
+	if strings.Count(logoutToken, ".") != 1 {
+		t.Fatalf("logout csrf token = %q, want signed token", logoutToken)
+	}
+	anonymous := &fasthttp.RequestCtx{}
+	anonymous.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+	anonymous.Request.SetRequestURI(testAppBaseURL + "/")
+	anonymous.Request.Header.SetCookie("csrf_token", logoutToken)
+	anonymous.Request.Header.Set("X-CSRFTOKEN", logoutToken)
+	if err := auth.ValidateCSRFToken(&fastglue.Request{RequestCtx: anonymous, Context: app}); err != nil {
+		t.Fatalf("logout csrf token does not validate anonymously: %v", err)
 	}
 
 	check := &fasthttp.RequestCtx{}
@@ -162,7 +210,7 @@ func TestLoginRejectsWrongPassword(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour}, lcl, rd, &lo, nil /** dialControl **/)
+	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, lcl, rd, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +348,7 @@ func TestContactPasswordLoginAfterPortalPasswordSetup(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour}, lcl, rd, &lo, nil /** dialControl **/)
+	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, lcl, rd, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,8 +415,9 @@ func TestContactPasswordLoginAfterPortalPasswordSetup(t *testing.T) {
 }
 
 func TestLoginEndpointsRequireJSONAndCSRF(t *testing.T) {
-	app := newValidatorTestApp(t)
+	app := newAuthTestApp(t)
 	app.consts.Store(&constants{AppBaseURL: testAppBaseURL, PortalEnabled: true})
+	csrfToken := signedCSRFToken(t, app, "")
 	request := func(path, body, csrf string) *fastglue.Request {
 		ctx := &fasthttp.RequestCtx{}
 		ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
@@ -397,7 +446,7 @@ func TestLoginEndpointsRequireJSONAndCSRF(t *testing.T) {
 	for _, endpoint := range endpoints {
 		t.Run(endpoint.name, func(t *testing.T) {
 			t.Run("form-urlencoded", func(t *testing.T) {
-				r := request(endpoint.path, `{"email":"x@example.com","code":"123456"}`, "csrf")
+				r := request(endpoint.path, `{"email":"x@example.com","code":"123456"}`, csrfToken)
 				r.RequestCtx.Request.Header.SetContentType("application/x-www-form-urlencoded")
 				r.RequestCtx.Request.Header.Set("Origin", testAppBaseURL)
 				if err := endpoint.handler(r); err != nil {
@@ -415,7 +464,7 @@ func TestLoginEndpointsRequireJSONAndCSRF(t *testing.T) {
 			})
 
 			t.Run("mismatched token", func(t *testing.T) {
-				r := request(endpoint.path, `{"email":"x@example.com","code":"123456"}`, "csrf")
+				r := request(endpoint.path, `{"email":"x@example.com","code":"123456"}`, csrfToken)
 				r.RequestCtx.Request.Header.Set("X-CSRFTOKEN", "other")
 				if err := endpoint.handler(r); err != nil {
 					t.Fatal(err)

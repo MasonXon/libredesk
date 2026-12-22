@@ -114,6 +114,7 @@ func tryAuth(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
 			Email:     user.Email.String,
 			FirstName: user.FirstName,
 			LastName:  user.LastName,
+			Type:      user.Type,
 		})
 
 		return handler(r)
@@ -143,6 +144,10 @@ func validateCSRF(r *fastglue.Request) error {
 	hdrToken := string(r.RequestCtx.Request.Header.Peek("X-CSRFTOKEN"))
 	if cookieToken == "" || hdrToken == "" || cookieToken != hdrToken {
 		app.lo.Warn("csrf token mismatch", "method", method, "cookie_present", cookieToken != "", "header_present", hdrToken != "")
+		return envelope.NewError(envelope.PermissionError, app.i18n.T("auth.csrfTokenMismatch"), nil)
+	}
+	if err := app.auth.ValidateCSRFToken(r); err != nil {
+		app.lo.Warn("csrf token rejected", "method", method)
 		return envelope.NewError(envelope.PermissionError, app.i18n.T("auth.csrfTokenMismatch"), nil)
 	}
 
@@ -215,6 +220,7 @@ func auth(handler fastglue.FastRequestHandler) fastglue.FastRequestHandler {
 			Email:     user.Email.String,
 			FirstName: user.FirstName,
 			LastName:  user.LastName,
+			Type:      user.Type,
 		})
 
 		return handler(r)
@@ -260,6 +266,7 @@ func perm(handler fastglue.FastRequestHandler, perm string) fastglue.FastRequest
 			Email:     user.Email.String,
 			FirstName: user.FirstName,
 			LastName:  user.LastName,
+			Type:      user.Type,
 		})
 
 		return handler(r)
@@ -381,6 +388,7 @@ func authOrSignedURL(handler fastglue.FastRequestHandler) fastglue.FastRequestHa
 				Email:     user.Email.String,
 				FirstName: user.FirstName,
 				LastName:  user.LastName,
+				Type:      user.Type,
 			})
 			r.RequestCtx.SetUserValue("auth_method", authMethodSession)
 			return handler(r)

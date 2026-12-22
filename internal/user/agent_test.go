@@ -2,9 +2,12 @@ package user
 
 import (
 	"fmt"
+	"io"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/envelope"
+	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/zerodha/logf"
 )
 
 func TestGetAgentsCompactPagination(t *testing.T) {
@@ -345,6 +348,25 @@ func TestGetAllUsersRejectsInvalidOrderBy(t *testing.T) {
 	mgr, _ := newTestManager(t)
 
 	_, err := mgr.GetAllUsers(1, 30, []string{"agent"}, "ASC", "users.not_a_column", "", "")
+	envErr, ok := err.(envelope.Error)
+	if !ok || envErr.ErrorType != envelope.InputError || envErr.Message != mgr.i18n.T("globals.messages.badRequest") {
+		t.Fatalf("error = %#v, want InputError badRequest", err)
+	}
+}
+
+func TestGetAllUsersRejectsInvalidFullNameFilter(t *testing.T) {
+	lo := logf.New(logf.Opts{Writer: io.Discard})
+	mgr := &Manager{
+		lo:   &lo,
+		i18n: testutil.NewI18n(t),
+		q: queries{
+			GetUsersCompact:  "SELECT * FROM users WHERE 1=1",
+			GetUsersPageBase: "SELECT * FROM users WHERE 1=1 %s %s",
+		},
+	}
+
+	filters := `[{"model":"users","field":"full_name","operator":"equals","value":"Ada"}]`
+	_, err := mgr.GetAllUsers(1, 30, []string{"agent"}, "ASC", "users.email", filters, "")
 	envErr, ok := err.(envelope.Error)
 	if !ok || envErr.ErrorType != envelope.InputError || envErr.Message != mgr.i18n.T("globals.messages.badRequest") {
 		t.Fatalf("error = %#v, want InputError badRequest", err)

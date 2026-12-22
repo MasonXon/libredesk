@@ -3,6 +3,10 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -35,11 +39,15 @@ const (
 	defaultSessionLifetime = 9 * time.Hour
 	sessionKeyPrefix       = "session:"
 	userSessionKeyPrefix   = "user_sessions:"
+	csrfCookieName         = "csrf_token"
+	csrfHeaderName         = "X-CSRFTOKEN"
+	anonymousCSRFScope     = "anonymous"
 )
 
 var (
 	ErrOIDCInvalidClient    = errors.New("oidc provider rejected client credentials")
 	ErrOIDCEmailNotVerified = errors.New("oidc email is not verified")
+	errInvalidCSRFToken     = errors.New("invalid csrf token")
 )
 
 // OIDCclaim holds OIDC token claims data
@@ -69,6 +77,7 @@ type Config struct {
 	Providers       []Provider
 	SecureCookies   bool
 	SessionLifetime time.Duration
+	SigningKey      string
 }
 
 type oidcProvider struct {
@@ -94,6 +103,9 @@ type Auth struct {
 
 // New creates an Auth service with configured OIDC providers.
 func New(cfg Config, i18n *i18n.I18n, rd *redis.Client, logger *logf.Logger, dialControl ssrf.Control) (*Auth, error) {
+	if strings.TrimSpace(cfg.SigningKey) == "" {
+		return nil, errors.New("auth: CSRF signing key is required")
+	}
 	oauthCfgs := make(map[int]oauth2.Config)
 	providers := make(map[int]oidcProvider)
 	redirectURLs := make(map[int]func() (string, error))
@@ -408,7 +420,7 @@ func (a *Auth) exchangeOIDCToken(ctx context.Context, providerID int, code, code
 }
 
 // SaveSession creates and sets a session (post successful login/auth).
-func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) error {
+func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) (string, error) {
 	a.sessionMu.RLock()
 	defer a.sessionMu.RUnlock()
 
@@ -420,7 +432,7 @@ func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) error {
 	sess, err := a.sess.NewSession(r, r)
 	if err != nil {
 		a.logger.Error("error creating login session", "user_id", user.ID, "error", err)
-		return err
+		return "", err
 	}
 
 	indexKey := userSessionKeyPrefix + strconv.Itoa(user.ID)
@@ -430,7 +442,7 @@ func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) error {
 	p.ExpireGT(r.RequestCtx, indexKey, a.cfg.SessionLifetime)
 	if _, err := p.Exec(r.RequestCtx); err != nil {
 		a.logger.Error("error indexing login session", "user_id", user.ID, "error", err)
-		return err
+		return "", err
 	}
 
 	if err := sess.SetMulti(map[string]any{
@@ -442,33 +454,37 @@ func (a *Auth) SaveSession(user amodels.User, r *fastglue.Request) error {
 		"type":       user.Type,
 	}); err != nil {
 		a.logger.Error("error setting login session", "user_id", user.ID, "error", err)
-		return err
+		return "", err
 	}
-	return nil
+	return sess.ID(), nil
 }
 
 // SetSessionValues preserves an existing session and creates one only when the browser has no valid session.
-func (a *Auth) SetSessionValues(r *fastglue.Request, values map[string]any) error {
+func (a *Auth) SetSessionValues(r *fastglue.Request, values map[string]any) (string, error) {
 	a.sessionMu.RLock()
 	defer a.sessionMu.RUnlock()
 
+	var newSessionID string
 	sess, err := a.sess.Acquire(r.RequestCtx, r, r)
 	if err == nil {
 		_, err = sess.GetMulti("id")
 	}
 	if errors.Is(err, simplesessions.ErrInvalidSession) {
 		sess, err = a.sess.NewSession(r, r)
+		if err == nil {
+			newSessionID = sess.ID()
+		}
 	}
 	if err != nil {
 		a.logger.Error("error creating session", "error", err)
-		return err
+		return "", err
 	}
 
 	if err := sess.SetMulti(values); err != nil {
 		a.logger.Error("error setting session values", "error", err)
-		return err
+		return "", err
 	}
-	return nil
+	return newSessionID, nil
 }
 
 // GetSessionValue returns the value for the given key from the session.
@@ -490,31 +506,80 @@ func (a *Auth) GetSessionValue(r *fastglue.Request, key string) (any, error) {
 	return val, nil
 }
 
-// SetCSRFCookie sets the CSRF token in the response cookie if not already set.
+// SetCSRFCookie keeps a valid CSRF token or issues one bound to the request's raw session cookie.
 func (a *Auth) SetCSRFCookie(r *fastglue.Request) error {
-	if r.RequestCtx.Request.Header.Cookie("csrf_token") != nil {
-		return nil
+	if token := r.RequestCtx.Request.Header.Cookie(csrfCookieName); len(token) > 0 {
+		if a.validateCSRFTokenForScope(string(token), a.csrfScope(r)) == nil {
+			return nil
+		}
 	}
 	return a.RotateCSRFCookie(r)
 }
 
-// RotateCSRFCookie always issues a fresh CSRF token.
+// RotateCSRFCookie issues a fresh CSRF token bound to the request's raw session cookie.
 func (a *Auth) RotateCSRFCookie(r *fastglue.Request) error {
-	a.sessionMu.RLock()
-	defer a.sessionMu.RUnlock()
+	return a.RotateCSRFCookieForSession(r, a.csrfScope(r))
+}
 
-	token, err := generateCSRFToken()
+// RotateCSRFCookieForSession issues a fresh CSRF token bound to the given session ID.
+func (a *Auth) RotateCSRFCookieForSession(r *fastglue.Request, sessionID string) error {
+	scope := sessionID
+	if scope == "" {
+		scope = anonymousCSRFScope
+	}
+	token, err := a.generateSignedCSRFToken(scope)
 	if err != nil {
 		return err
 	}
 	var csrfCookie fasthttp.Cookie
-	csrfCookie.SetKey("csrf_token")
+	csrfCookie.SetKey(csrfCookieName)
 	csrfCookie.SetValue(token)
 	csrfCookie.SetPath("/")
 	csrfCookie.SetSecure(a.cfg.SecureCookies)
 	csrfCookie.SetHTTPOnly(false)
 	csrfCookie.SetSameSite(fasthttp.CookieSameSiteLaxMode)
 	r.RequestCtx.Response.Header.SetCookie(&csrfCookie)
+	return nil
+}
+
+// ValidateCSRFToken verifies the CSRF token pair and its session binding.
+func (a *Auth) ValidateCSRFToken(r *fastglue.Request) error {
+	cookieToken := string(r.RequestCtx.Request.Header.Cookie(csrfCookieName))
+	headerToken := string(r.RequestCtx.Request.Header.Peek(csrfHeaderName))
+	if cookieToken == "" || headerToken == "" || cookieToken != headerToken {
+		return errInvalidCSRFToken
+	}
+	return a.validateCSRFTokenForScope(cookieToken, a.csrfScope(r))
+}
+
+// csrfScope binds CSRF tokens to the raw session cookie the browser sent, regardless of session validity.
+func (a *Auth) csrfScope(r *fastglue.Request) string {
+	if sessionID := r.RequestCtx.Request.Header.Cookie("libredesk_session"); len(sessionID) > 0 {
+		return string(sessionID)
+	}
+	return anonymousCSRFScope
+}
+
+func (a *Auth) validateCSRFTokenForScope(token, scope string) error {
+	if strings.Count(token, ".") != 1 {
+		return errInvalidCSRFToken
+	}
+	rawRandom, rawMAC, _ := strings.Cut(token, ".")
+	if rawRandom == "" || rawMAC == "" {
+		return errInvalidCSRFToken
+	}
+	randomBytes, err := base64.RawURLEncoding.DecodeString(rawRandom)
+	if err != nil || len(randomBytes) == 0 {
+		return errInvalidCSRFToken
+	}
+	providedMAC, err := base64.RawURLEncoding.DecodeString(rawMAC)
+	if err != nil || len(providedMAC) == 0 {
+		return errInvalidCSRFToken
+	}
+
+	if subtle.ConstantTimeCompare(providedMAC, a.csrfMAC(rawRandom, scope)) != 1 {
+		return errInvalidCSRFToken
+	}
 	return nil
 }
 
@@ -590,8 +655,12 @@ func (a *Auth) DestroySession(r *fastglue.Request) error {
 	if userID > 0 {
 		if err := a.rd.SRem(r.RequestCtx, userSessionKeyPrefix+strconv.Itoa(userID), sess.ID()).Err(); err != nil {
 			a.logger.Error("error removing session index entry", "user_id", userID, "error", err)
-			return err
 		}
+	}
+	r.RequestCtx.Request.Header.DelCookie("libredesk_session")
+	if err := a.RotateCSRFCookieForSession(r, ""); err != nil {
+		a.logger.Error("error rotating csrf token after session destroy", "error", err)
+		return err
 	}
 	return nil
 }
@@ -650,6 +719,25 @@ func generateCSRFToken() (string, error) {
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString([]byte(b)), nil
+}
+
+func (a *Auth) generateSignedCSRFToken(scope string) (string, error) {
+	randomBytes := make([]byte, 32)
+	if _, err := rand.Read(randomBytes); err != nil {
+		return "", err
+	}
+	random := base64.RawURLEncoding.EncodeToString(randomBytes)
+	return random + "." + base64.RawURLEncoding.EncodeToString(a.csrfMAC(random, scope)), nil
+}
+
+func (a *Auth) csrfMAC(random, scope string) []byte {
+	mac := hmac.New(sha256.New, a.csrfSigningKey())
+	mac.Write([]byte(random + "|" + scope))
+	return mac.Sum(nil)
+}
+
+func (a *Auth) csrfSigningKey() []byte {
+	return []byte(a.cfg.SigningKey)
 }
 
 // getRequestCookie returns fashttp.Cookie for the given name.

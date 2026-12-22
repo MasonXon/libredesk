@@ -133,16 +133,17 @@ func completeRestrictedSessionLogin(app *App, r *fastglue.Request, user umodels.
 }
 
 func saveSessionLogin(app *App, r *fastglue.Request, user umodels.User) error {
-	if err := app.auth.SaveSession(amodels.User{
+	sid, err := app.auth.SaveSession(amodels.User{
 		ID:        user.ID,
 		Email:     user.Email.String,
 		FirstName: user.FirstName,
 		LastName:  user.LastName,
 		Type:      user.Type,
-	}, r); err != nil {
+	}, r)
+	if err != nil {
 		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	if err := app.auth.RotateCSRFCookie(r); err != nil {
+	if err := app.auth.RotateCSRFCookieForSession(r, sid); err != nil {
 		app.lo.Error("error rotating csrf cookie", "error", err)
 		return envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}

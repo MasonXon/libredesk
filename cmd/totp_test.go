@@ -28,7 +28,7 @@ func TestEnrollmentSessionValuesUseSavedSession(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rd := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rd.Close() })
-	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour}, testutil.NewI18n(t), rd, &lo, nil)
+	auth, err := authpkg.New(authpkg.Config{SessionLifetime: time.Hour, SigningKey: testCSRFSigningKey}, testutil.NewI18n(t), rd, &lo, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestEnrollmentSessionValuesUseSavedSession(t *testing.T) {
 	ctx := &fasthttp.RequestCtx{}
 	ctx.Init(&fasthttp.Request{}, nil, nil)
 	r := &fastglue.Request{RequestCtx: ctx, Context: app}
-	if err := auth.SaveSession(amodels.User{ID: 7, Email: "agent@example.com", Type: "agent"}, r); err != nil {
+	if _, err := auth.SaveSession(amodels.User{ID: 7, Email: "agent@example.com", Type: "agent"}, r); err != nil {
 		t.Fatal(err)
 	}
 	if err := write2FAEnrollmentPending(app, r, 123); err != nil {

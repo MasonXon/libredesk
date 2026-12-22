@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/ws"
 	"github.com/valyala/fasthttp"
@@ -815,6 +816,11 @@ func sendErrorEnvelope(r *fastglue.Request, err error) error {
 	e, ok := err.(envelope.Error)
 	if !ok {
 		app := r.Context.(*App)
+		if dbutil.IsInputError(err) {
+			app.lo.Warn("invalid client input", "path", string(r.RequestCtx.Path()), "error", err)
+			inputErr := envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.badRequest"), nil).(envelope.Error)
+			return r.SendErrorEnvelope(inputErr.Code, inputErr.Error(), inputErr.Data, fastglue.ErrorType(inputErr.ErrorType))
+		}
 		app.lo.Error("non-envelope error reached sendErrorEnvelope", "path", string(r.RequestCtx.Path()), "error", err)
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError,
 			app.i18n.T("globals.messages.somethingWentWrong"), nil, fastglue.ErrorType(envelope.GeneralError))

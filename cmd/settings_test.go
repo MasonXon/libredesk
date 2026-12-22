@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	"github.com/abhinavxd/libredesk/internal/authz"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	tmpl "github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/knadh/stuffbin"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -117,6 +120,115 @@ func force2FAEnforcedAt(t *testing.T, f generalSettingsFixture) int64 {
 		t.Fatal(err)
 	}
 	return enforcedAt
+}
+
+func TestHandleGetGeneralSettingsScopesFieldsByPermission(t *testing.T) {
+	f := newGeneralSettingsFixture(t, "settings_general_scope")
+	enforcer, err := authz.NewEnforcer(f.app.lo, f.app.i18n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.authz = enforcer
+
+	agentID := f.newUser(t, umodels.UserTypeAgent, "agent-settings@example.com", true, "")
+	if _, err := f.db.Exec(`INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE name = 'Agent'`, agentID); err != nil {
+		t.Fatal(err)
+	}
+	adminID := f.newUser(t, umodels.UserTypeAgent, "admin-settings@example.com", true, "")
+	if _, err := f.db.Exec(`INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE name = 'Admin'`, adminID); err != nil {
+		t.Fatal(err)
+	}
+	contactID := f.newUser(t, umodels.UserTypeContact, "contact-settings@example.com", true, "")
+	if _, err := f.db.Exec(`INSERT INTO settings ("key", value) VALUES ('app.token', '"public-token-secret"'::jsonb) ON CONFLICT ("key") DO UPDATE SET value = EXCLUDED.value`); err != nil {
+		t.Fatal(err)
+	}
+
+	saveSession := func(userID int, userType string) string {
+		t.Helper()
+		login := f.request("GET", testAppBaseURL+"/", "", nil, "")
+		if _, err := f.app.auth.SaveSession(amodels.User{ID: userID, Type: userType}, login); err != nil {
+			t.Fatal(err)
+		}
+		return responseCookie(t, login, "libredesk_session")
+	}
+
+	get := func(sessionCookie string) map[string]any {
+		t.Helper()
+		r := f.request("GET", testAppBaseURL+"/api/v1/settings/general", "", map[string]string{"libredesk_session": sessionCookie}, "")
+		if err := auth(handleGetGeneralSettings)(r); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, fasthttp.StatusOK)
+		var body struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Data
+	}
+
+	anonymous := f.request("GET", testAppBaseURL+"/api/v1/settings/general", "", nil, "")
+	if err := auth(handleGetGeneralSettings)(anonymous); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, anonymous, fasthttp.StatusUnauthorized)
+
+	contact := f.request("GET", testAppBaseURL+"/api/v1/settings/general", "", map[string]string{
+		"libredesk_session": saveSession(contactID, umodels.UserTypeContact),
+	}, "")
+	if err := auth(handleGetGeneralSettings)(contact); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, contact, fasthttp.StatusForbidden)
+
+	publicKeys := []string{
+		"app.lang",
+		"app.favicon_url",
+		"app.logo_url",
+		"app.site_name",
+		"app.brand_name",
+		"app.root_url",
+		"app.update",
+		"app.version",
+		"app.restart_required",
+		"app.show_conversation_subject",
+		"app.block_assign_away_reassigning",
+		"app.check_updates",
+	}
+	publicSet := make(map[string]bool, len(publicKeys))
+	for _, key := range publicKeys {
+		publicSet[key] = true
+	}
+	for _, tc := range []struct {
+		name     string
+		userType string
+	}{
+		{"agent", umodels.UserTypeAgent},
+		{"legacy session without type", ""},
+	} {
+		settings := get(saveSession(agentID, tc.userType))
+		for _, key := range publicKeys {
+			if _, ok := settings[key]; !ok {
+				t.Fatalf("%s response missing %q: %v", tc.name, key, settings)
+			}
+		}
+		for key := range settings {
+			if !publicSet[key] {
+				t.Fatalf("%s response leaked non-public setting %q", tc.name, key)
+			}
+		}
+		if _, ok := settings["app.token"]; ok {
+			t.Fatalf("%s response leaked app.token", tc.name)
+		}
+	}
+
+	admin := get(saveSession(adminID, umodels.UserTypeAgent))
+	for _, key := range []string{"app.token", "app.login_footer", "app.email_footer", "app.timezone", "app.force_2fa_agents"} {
+		if _, ok := admin[key]; !ok {
+			t.Fatalf("admin response missing %q: %v", key, admin)
+		}
+	}
 }
 
 func TestUpdateGeneralSettingsSanitizesLoginFooter(t *testing.T) {

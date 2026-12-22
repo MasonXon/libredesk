@@ -2,9 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/abhinavxd/libredesk/internal/dbutil"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	smodels "github.com/abhinavxd/libredesk/internal/sla/models"
@@ -119,6 +122,42 @@ func TestValidateSearchQuery(t *testing.T) {
 			envErr, ok := err.(envelope.Error)
 			if !ok || envErr.ErrorType != envelope.InputError || envErr.Code != fasthttp.StatusBadRequest {
 				t.Fatalf("error = %#v, want 400 InputError", err)
+			}
+		})
+	}
+}
+
+func TestSendErrorEnvelopeMapsInputErrors(t *testing.T) {
+	app := newValidatorTestApp(t)
+	cases := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantType   string
+	}{
+		{"invalid input", fmt.Errorf("%w: bad filter", dbutil.ErrInvalidInput), fasthttp.StatusBadRequest, envelope.InputError},
+		{"too many groups", dbutil.ErrTooManyGroups, fasthttp.StatusBadRequest, envelope.InputError},
+		{"server error", errors.New("database unavailable"), fasthttp.StatusInternalServerError, envelope.GeneralError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := &fasthttp.RequestCtx{}
+			ctx.Init(&fasthttp.Request{}, nil, nil)
+			ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/conversations")
+			if err := sendErrorEnvelope(&fastglue.Request{RequestCtx: ctx, Context: app}, tc.err); err != nil {
+				t.Fatal(err)
+			}
+			if got := ctx.Response.StatusCode(); got != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", got, tc.wantStatus)
+			}
+			var body struct {
+				ErrorType string `json:"error_type"`
+			}
+			if err := json.Unmarshal(ctx.Response.Body(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.ErrorType != tc.wantType {
+				t.Fatalf("error_type = %q, want %q", body.ErrorType, tc.wantType)
 			}
 		})
 	}

@@ -8,6 +8,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -646,6 +647,18 @@ func reference(conv cmodels.Conversation) string {
 		return string(runes[:16])
 	}
 	return ref
+}
+
+func issueBrand(brand string) string {
+	brand = strings.TrimSpace(brand)
+	if brand != "" {
+		return brand
+	}
+	return "LibreDesk"
+}
+
+func issueTitle(brand string, conv cmodels.Conversation, subject string) string {
+	return fmt.Sprintf("[%s #%s] %s", issueBrand(brand), reference(conv), subject)
 }
 
 // systemUser returns the user recorded as the sender of automated messages.

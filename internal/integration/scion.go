@@ -3,7 +3,10 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"sort"
@@ -20,7 +23,9 @@ const (
 	scionMaxIssuePages = 50
 	// scionMaxSearchPages bounds the recovery searches that run after an
 	// interrupted issue creation.
-	scionMaxSearchPages = 10
+	scionMaxSearchPages     = 10
+	scionAttachmentPrefix   = "/hub/v1/attachments/"
+	scionMaxAttachmentBytes = 10 << 20
 )
 
 // scionIssue is the subset of the Scion issue payload the sync uses. Scion
@@ -250,6 +255,12 @@ func hasScionConversationMarker(body, conversationUUID string) bool {
 	return strings.Contains(body, scionConversationMarker(conversationUUID))
 }
 
+type scionAttachment struct {
+	fileName    string
+	contentType string
+	data        []byte
+}
+
 // scionClient talks to the Scion REST API v1.
 type scionClient struct {
 	c *jsonClient
@@ -281,6 +292,88 @@ func newScionClient(cfg Config, repo string) (*scionClient, error) {
 		baseURL: baseURL,
 		repo:    repo,
 	}, nil
+}
+
+func scionAttachmentPath(rawURL string) (string, bool) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return "", false
+	}
+	id, ok := strings.CutPrefix(parsed.EscapedPath(), scionAttachmentPrefix)
+	if !ok || id == "" || id == "." || id == ".." {
+		return "", false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '.' || c == '_' || c == '~' || c == '-' {
+			continue
+		}
+		return "", false
+	}
+	path := scionAttachmentPrefix + id
+	if parsed.RawQuery != "" {
+		path += "?" + parsed.RawQuery
+	}
+	return path, true
+}
+
+func (s *scionClient) downloadAttachment(ctx context.Context, path string) (scionAttachment, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+path, nil)
+	if err != nil {
+		return scionAttachment{}, err
+	}
+	for key, value := range s.c.headers {
+		req.Header.Set(key, value)
+	}
+	req.Header.Set("Accept", "image/*")
+
+	resp, err := s.c.client.Do(req)
+	if err != nil {
+		return scionAttachment{}, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodySnippet+1))
+		return scionAttachment{}, &httpError{
+			Method:     http.MethodGet,
+			Path:       path,
+			StatusCode: resp.StatusCode,
+			Body:       truncate(string(raw), errorBodySnippet),
+		}
+	}
+
+	data, err := io.ReadAll(io.LimitReader(resp.Body, scionMaxAttachmentBytes+1))
+	if err != nil {
+		return scionAttachment{}, err
+	}
+	if len(data) > scionMaxAttachmentBytes {
+		return scionAttachment{}, errors.New("Scion attachment exceeds 10 MiB")
+	}
+
+	contentType := http.DetectContentType(data)
+	var extension string
+	switch contentType {
+	case "image/png":
+		extension = ".png"
+	case "image/jpeg":
+		extension = ".jpg"
+	case "image/gif":
+		extension = ".gif"
+	case "image/webp":
+		extension = ".webp"
+	default:
+		return scionAttachment{}, fmt.Errorf("Scion attachment is not a supported image: %q", contentType)
+	}
+
+	fileName := "attachment" + extension
+	if _, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition")); err == nil {
+		if name := strings.TrimSpace(params["filename"]); name != "" {
+			fileName = name
+		}
+	}
+	return scionAttachment{fileName: fileName, contentType: contentType, data: data}, nil
 }
 
 // scionOrgPath reports the organization path of an issue scope. Admins enter

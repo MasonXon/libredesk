@@ -486,3 +486,149 @@ func TestScionFindIssueByConversationVerifiesMarker(t *testing.T) {
 		t.Fatalf("issue = %+v, want #2", issue)
 	}
 }
+
+func TestScionAttachmentPath(t *testing.T) {
+	cases := []struct {
+		name   string
+		rawURL string
+		want   string
+		wantOK bool
+	}{
+		{
+			name:   "relative attachment keeps query and drops fragment",
+			rawURL: "/hub/v1/attachments/image_1.png?download=1#preview",
+			want:   "/hub/v1/attachments/image_1.png?download=1",
+			wantOK: true,
+		},
+		{
+			name:   "absolute URL ignores its host",
+			rawURL: "https://other.example/hub/v1/attachments/image-1.webp",
+			want:   "/hub/v1/attachments/image-1.webp",
+			wantOK: true,
+		},
+		{name: "empty id", rawURL: "/hub/v1/attachments/"},
+		{name: "multiple path segments", rawURL: "/hub/v1/attachments/a/b"},
+		{name: "parent segment", rawURL: "/hub/v1/attachments/.."},
+		{name: "escaped slash", rawURL: "/hub/v1/attachments/a%2Fb"},
+		{name: "unsupported character", rawURL: "/hub/v1/attachments/a+b"},
+		{name: "different prefix", rawURL: "/api/v1/attachments/a"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := scionAttachmentPath(tc.rawURL)
+			if got != tc.want || ok != tc.wantOK {
+				t.Fatalf("scionAttachmentPath(%q) = %q, %v; want %q, %v", tc.rawURL, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestScionDownloadAttachmentUsesConfiguredBaseAndBearer(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\nattachment")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	requests := 0
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if got, want := r.Host, "scion.test"; got != want {
+			t.Errorf("Host = %q, want configured base host %q", got, want)
+		}
+		if got, want := r.URL.EscapedPath(), "/hub/v1/attachments/image-1.png"; got != want {
+			t.Errorf("path = %q, want %q", got, want)
+		}
+		if got, want := r.URL.RawQuery, "download=1"; got != want {
+			t.Errorf("query = %q, want %q", got, want)
+		}
+		if got, want := r.Header.Get("Authorization"), "Bearer token"; got != want {
+			t.Errorf("Authorization = %q, want %q", got, want)
+		}
+		if got, want := r.Header.Get("Accept"), "image/*"; got != want {
+			t.Errorf("Accept = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Disposition", `inline; filename="shot.png"`)
+		w.Write(png)
+	}))
+
+	path, ok := scionAttachmentPath("https://other.example/hub/v1/attachments/image-1.png?download=1#preview")
+	if !ok {
+		t.Fatal("absolute Scion attachment URL was rejected")
+	}
+	attachment, err := client.downloadAttachment(context.Background(), path)
+	if err != nil {
+		t.Fatalf("downloadAttachment: %v", err)
+	}
+	if requests != 1 || attachment.fileName != "shot.png" || attachment.contentType != "image/png" ||
+		string(attachment.data) != string(png) {
+		t.Fatalf("requests = %d, attachment = %+v", requests, attachment)
+	}
+}
+
+func TestScionDownloadAttachmentDefaultsFileName(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("\x89PNG\r\n\x1a\nattachment"))
+	}))
+
+	attachment, err := client.downloadAttachment(context.Background(), "/hub/v1/attachments/image")
+	if err != nil {
+		t.Fatalf("downloadAttachment: %v", err)
+	}
+	if attachment.fileName != "attachment.png" {
+		t.Fatalf("fileName = %q, want attachment.png", attachment.fileName)
+	}
+}
+
+func TestScionDownloadAttachmentReportsHTTPStatus(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+			if err != nil {
+				t.Fatalf("newScionClient: %v", err)
+			}
+			client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "attachment unavailable", status)
+			}))
+
+			_, err = client.downloadAttachment(context.Background(), "/hub/v1/attachments/image")
+			if got := httpStatus(err); got != status {
+				t.Fatalf("httpStatus(%v) = %d, want %d", err, got, status)
+			}
+		})
+	}
+}
+
+func TestScionDownloadAttachmentEnforcesLimitAndImageTypes(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+
+	data := make([]byte, scionMaxAttachmentBytes+1)
+	copy(data, []byte("\x89PNG\r\n\x1a\n"))
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(data)
+	}))
+	if _, err := client.downloadAttachment(context.Background(), "/hub/v1/attachments/too-large"); err == nil {
+		t.Fatal("attachment over 10 MiB was accepted")
+	}
+
+	for name, body := range map[string]string{
+		"svg":  `<svg xmlns="http://www.w3.org/2000/svg"></svg>`,
+		"text": "not an image",
+	} {
+		t.Run(name, func(t *testing.T) {
+			client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "image/png")
+				w.Write([]byte(body))
+			}))
+			if _, err := client.downloadAttachment(context.Background(), "/hub/v1/attachments/file"); err == nil {
+				t.Fatalf("%s attachment was accepted", name)
+			}
+		})
+	}
+}

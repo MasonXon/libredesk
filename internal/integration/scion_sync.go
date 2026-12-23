@@ -282,7 +282,7 @@ func (m *Manager) importScionIssue(ctx context.Context, cfg Config, sc *scionCli
 		return false, fmt.Errorf("creating the conversation: %w", err)
 	}
 
-	findings, err := m.writeScionIssueBody(ctx, cfg, actor, contact.ID, conversationUUID, repo, issue, url, true)
+	findings, err := m.writeScionIssueBody(ctx, cfg, sc, actor, contact.ID, conversationUUID, repo, issue, url, true)
 	if err != nil {
 		m.lo.Error("error writing Scion issue body into conversation", "conversation_uuid", conversationUUID, "error", err)
 		return false, fmt.Errorf("writing the issue body: %w", err)
@@ -368,7 +368,7 @@ func (m *Manager) adoptScionConversation(ctx context.Context, cfg Config, sc *sc
 		return false, fmt.Errorf("reading the conversation: %w", err)
 	}
 	url := sc.issueURL(issue.Number)
-	findings, err := m.writeScionIssueBody(ctx, cfg, actor, conv.ContactID, conversationUUID, repo, issue, url, false)
+	findings, err := m.writeScionIssueBody(ctx, cfg, sc, actor, conv.ContactID, conversationUUID, repo, issue, url, false)
 	if err != nil {
 		m.lo.Error("error writing Scion issue body into adopted conversation", "conversation_uuid", conversationUUID, "issue_number", issue.Number, "error", err)
 		return false, fmt.Errorf("writing the issue body: %w", err)
@@ -402,7 +402,7 @@ func (m *Manager) adoptScionConversation(ctx context.Context, cfg Config, sc *sc
 // writeScionIssueBody stores the issue description as the opening contact
 // message, unless the conversation already has a public incoming message from
 // an earlier import attempt that crashed before linking its mapping.
-func (m *Manager) writeScionIssueBody(ctx context.Context, cfg Config, actor umodels.User, contactID int, conversationUUID, repo string, issue scionIssue, url string, isNew bool) ([]string, error) {
+func (m *Manager) writeScionIssueBody(ctx context.Context, cfg Config, sc *scionClient, actor umodels.User, contactID int, conversationUUID, repo string, issue scionIssue, url string, isNew bool) ([]string, error) {
 	body, findings := m.redactText(ctx, cfg, strings.TrimSpace(issue.Body))
 	if body == "" {
 		body = "（issue 正文为空）"
@@ -416,14 +416,15 @@ func (m *Manager) writeScionIssueBody(ctx context.Context, cfg Config, actor umo
 		return findings, nil
 	}
 
+	staged, media := m.stageScionImages(ctx, sc, body, actor.ID)
 	content := fmt.Sprintf(
 		"%s<br/><br/>---<br/>来源：Scion %s#%d<br/>链接：%s",
-		strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(body)), "\n", "<br/>"),
+		strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(staged)), "\n", "<br/>"),
 		html.EscapeString(repo),
 		issue.Number,
 		html.EscapeString(url),
 	)
-	if _, err := m.convo.CreateContactMessage(nil, contactID, conversationUUID, content, cmodels.ContentTypeHTML, isNew, "", actor.ID); err != nil {
+	if _, err := m.convo.CreateContactMessage(media, contactID, conversationUUID, content, cmodels.ContentTypeHTML, isNew, "", actor.ID); err != nil {
 		return findings, err
 	}
 	return findings, nil
@@ -464,7 +465,7 @@ func (m *Manager) syncScionIssue(ctx context.Context, cfg Config, sc *scionClien
 				lastCommentID = comment.ID
 				continue
 			}
-			if err := m.importScionComment(ctx, cfg, mapping, comment, sc.issueURL(mapping.IssueNumber)); err != nil {
+			if err := m.importScionComment(ctx, cfg, sc, mapping, comment, sc.issueURL(mapping.IssueNumber)); err != nil {
 				m.lo.Error("error writing Scion comment into conversation", "conversation_uuid", conv.UUID, "comment_id", comment.ID, "error", err)
 				recordErr(fmt.Errorf("writing comment %d: %w", comment.ID, err))
 				break
@@ -520,7 +521,7 @@ func (m *Manager) syncScionIssue(ctx context.Context, cfg Config, sc *scionClien
 
 // importScionComment writes a Scion comment into the conversation, as a customer
 // reply when mailing the customer is enabled, otherwise as a private note.
-func (m *Manager) importScionComment(ctx context.Context, cfg Config, mapping models.ScionIssue, comment scionComment, issueURL string) error {
+func (m *Manager) importScionComment(ctx context.Context, cfg Config, sc *scionClient, mapping models.ScionIssue, comment scionComment, issueURL string) error {
 	conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, "")
 	if err != nil {
 		return err
@@ -539,7 +540,8 @@ func (m *Manager) importScionComment(ctx context.Context, cfg Config, mapping mo
 		author = "unknown"
 	}
 
-	body := strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(safe)), "\n", "<br/>")
+	staged, media := m.stageScionImages(ctx, sc, safe, actor.ID)
+	body := strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(staged)), "\n", "<br/>")
 	meta := redactionMeta(cfg)
 	if meta == nil {
 		meta = map[string]any{}
@@ -553,9 +555,9 @@ func (m *Manager) importScionComment(ctx context.Context, cfg Config, mapping mo
 		to = []string{conv.Contact.Email.String}
 	}
 	if len(to) > 0 {
-		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, body, to, nil, nil, "", meta)
+		_, err = m.convo.QueueReply(media, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, body, to, nil, nil, "", meta)
 	} else {
-		_, err = m.convo.SendPrivateNoteWithMeta(nil, actor.ID, conv.UUID, body, nil, meta)
+		_, err = m.convo.SendPrivateNoteWithMeta(media, actor.ID, conv.UUID, body, nil, meta)
 	}
 	if err != nil {
 		return err
@@ -729,7 +731,7 @@ func (m *Manager) createScionIssueForTicket(ctx context.Context, cfg Config, sc 
 	if subject == "" {
 		subject = "(无标题)"
 	}
-	title := fmt.Sprintf("[LibreDesk #%s] %s", reference(conv), subject)
+	title := issueTitle(cfg.BrandName, conv, subject)
 
 	if recovered {
 		issue, lookedUp, err := m.findRecoveredScionIssue(ctx, sc, conv, title)
@@ -760,7 +762,7 @@ func (m *Manager) createScionIssueForTicket(ctx context.Context, cfg Config, sc 
 		body = "（客户正文为空）"
 	}
 
-	issue, err := sc.createIssue(ctx, title, scionIssueDescription(conv, cfg.RootURL, subject, body, redactionOn(cfg)), cfg.ScionLabels)
+	issue, err := sc.createIssue(ctx, title, scionIssueDescription(conv, cfg.RootURL, subject, body, cfg.BrandName, redactionOn(cfg)), cfg.ScionLabels)
 	if err != nil {
 		m.lo.Error("error creating Scion issue", "conversation_uuid", conv.UUID, "error", err)
 		if createRejected(err) {
@@ -861,13 +863,13 @@ func (m *Manager) adoptScionIssue(ctx context.Context, cfg Config, sc *scionClie
 
 // scionIssueDescription builds the issue body. The conversation marker comes
 // first so an interrupted import can always find the issue it already created.
-func scionIssueDescription(conv cmodels.Conversation, rootURL, subject, body string, redacted bool) string {
+func scionIssueDescription(conv cmodels.Conversation, rootURL, subject, body, brand string, redacted bool) string {
 	note := "说明：请通过工单系统回复客户。"
 	if redacted {
 		note = "说明：客户联系方式与敏感信息已脱敏，请通过工单系统回复客户。"
 	}
 	meta := strings.Join([]string{
-		fmt.Sprintf("LibreDesk 工单：%s（%s）", reference(conv), html.EscapeString(subject)),
+		fmt.Sprintf("%s 工单：%s（%s）", issueBrand(brand), reference(conv), html.EscapeString(subject)),
 		fmt.Sprintf("工单链接：%s/inboxes/all/conversation/%s", rootURL, conv.UUID),
 		note,
 	}, "\n")

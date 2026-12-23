@@ -235,6 +235,29 @@ func (m *Manager) GetAppTimezone() string {
 	return tz
 }
 
+func (m *Manager) GetAppBrandName() string {
+	b, err := m.Get("app.brand_name")
+	if err != nil {
+		return ""
+	}
+	var name string
+	if json.Unmarshal(b, &name) != nil {
+		return ""
+	}
+	if name = strings.TrimSpace(name); name != "" {
+		return name
+	}
+
+	b, err = m.Get("app.site_name")
+	if err != nil {
+		return ""
+	}
+	if json.Unmarshal(b, &name) != nil {
+		return ""
+	}
+	return strings.TrimSpace(name)
+}
+
 // encryptSettings encrypts sensitive fields in the settings JSON.
 func (m *Manager) encryptSettings(data []byte) ([]byte, error) {
 	var settings map[string]interface{}

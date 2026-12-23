@@ -31,9 +31,10 @@ const (
 
 // Config is the runtime configuration of one integration instance.
 type Config struct {
-	ID       int
-	Provider string
-	Name     string
+	ID        int
+	Provider  string
+	Name      string
+	BrandName string
 
 	RootURL       string
 	SyncInterval  time.Duration
@@ -245,6 +246,7 @@ func (m *Manager) loadIntegrations() ([]Config, error) {
 			return nil, err
 		}
 		cfg.RootURL = trimRightSlash(rootURL)
+		cfg.BrandName = m.settings.GetAppBrandName()
 		cfgs = append(cfgs, cfg)
 	}
 	return cfgs, nil
@@ -265,6 +267,7 @@ func (m *Manager) GetIntegrationConfig(id int) (Config, error) {
 		return Config{}, err
 	}
 	cfg.RootURL = trimRightSlash(rootURL)
+	cfg.BrandName = m.settings.GetAppBrandName()
 	return cfg, nil
 }
 

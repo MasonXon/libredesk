@@ -110,6 +110,7 @@ type ScionIssue struct {
 	MappedStatus          string    `db:"mapped_status" json:"mapped_status"`
 	LastCommentID         int64     `db:"last_comment_id" json:"last_comment_id"`
 	LastOutgoingMessageID int64     `db:"last_outgoing_message_id" json:"last_outgoing_message_id"`
+	LastIncomingMessageID int64     `db:"last_incoming_message_id" json:"last_incoming_message_id"`
 	ClaimToken            string    `db:"claim_token" json:"-"`
 	ClaimedAt             null.Time `db:"claimed_at" json:"-"`
 }

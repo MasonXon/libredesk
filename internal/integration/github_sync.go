@@ -530,15 +530,27 @@ func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *github
 }
 
 // outgoingMessagesSince returns the public outgoing messages newer than cursor
-// in chronological order. It pages backwards until it reaches the cursor, so a
-// backlog larger than one page is not silently skipped.
+// in chronological order.
 func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) ([]cmodels.Message, error) {
+	return m.messagesSince(conversationUUID, cursor, cmodels.MessageOutgoing)
+}
+
+// incomingMessagesSince returns the public incoming messages newer than cursor
+// in chronological order.
+func (m *Manager) incomingMessagesSince(conversationUUID string, cursor int64) ([]cmodels.Message, error) {
+	return m.messagesSince(conversationUUID, cursor, cmodels.MessageIncoming)
+}
+
+// messagesSince pages backwards until it reaches the cursor, so a backlog
+// larger than one page is not silently skipped.
+func (m *Manager) messagesSince(conversationUUID string, cursor int64, msgType string) ([]cmodels.Message, error) {
 	const maxPages = 20
 
 	messages := []cmodels.Message{}
+	seen := map[int]bool{}
 	truncated := true
 	for page := 1; page <= maxPages; page++ {
-		batch, _, err := m.convo.GetConversationMessages(conversationUUID, page, pageSize, boolPtr(false), []string{cmodels.MessageOutgoing})
+		batch, _, err := m.convo.GetConversationMessages(conversationUUID, page, pageSize, boolPtr(false), []string{msgType})
 		if err != nil {
 			return nil, err
 		}
@@ -549,6 +561,10 @@ func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) (
 				reached = true
 				break
 			}
+			if seen[message.ID] {
+				continue
+			}
+			seen[message.ID] = true
 			messages = append(messages, message)
 		}
 		if reached || len(batch) < pageSize {
@@ -557,7 +573,7 @@ func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) (
 		}
 	}
 	if truncated {
-		m.lo.Warn("outbound sync hit the page limit, older replies may be skipped",
+		m.lo.Warn("outbound sync hit the page limit, older messages may be skipped",
 			"conversation_uuid", conversationUUID,
 			"messages", len(messages))
 	}

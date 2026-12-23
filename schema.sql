@@ -1269,6 +1269,7 @@ CREATE TABLE integration_scion_issues (
 	mapped_status TEXT NOT NULL DEFAULT '',
 	last_comment_id BIGINT NOT NULL DEFAULT 0,
 	last_outgoing_message_id BIGINT NOT NULL DEFAULT 0,
+	last_incoming_message_id BIGINT NOT NULL DEFAULT 0,
 	claim_token TEXT,
 	claimed_at TIMESTAMPTZ
 );

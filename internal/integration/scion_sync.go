@@ -289,7 +289,7 @@ func (m *Manager) importScionIssue(ctx context.Context, cfg Config, sc *scionCli
 		return false, fmt.Errorf("writing the issue body: %w", err)
 	}
 
-	linked, err := m.insertScionIssue(cfg.ID, conversationUUID, cfg.RuleID, repo, issue.Number, url, issue.State, 0, 0, "")
+	linked, err := m.insertScionIssue(cfg.ID, conversationUUID, cfg.RuleID, repo, issue.Number, url, issue.State, 0, 0, 0, "")
 	if err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			m.lo.Warn("Scion issue is already mapped to another conversation, removing the new conversation",
@@ -381,13 +381,13 @@ func (m *Manager) adoptScionConversation(ctx context.Context, cfg Config, sc *sc
 			lastCommentID = max(lastCommentID, comment.ID)
 		}
 	}
-	lastOutgoingID, err := m.maxOutgoingMessageID(conversationUUID)
+	lastOutgoingID, lastIncomingID, err := m.maxPublicMessageIDs(conversationUUID)
 	if err != nil {
-		m.lo.Error("error reading outgoing message cursor for adopted Scion issue", "conversation_uuid", conversationUUID, "error", err)
-		return false, fmt.Errorf("reading outgoing message cursor: %w", err)
+		m.lo.Error("error reading message cursors for adopted Scion issue", "conversation_uuid", conversationUUID, "error", err)
+		return false, fmt.Errorf("reading message cursors: %w", err)
 	}
 
-	linked, err := m.insertScionIssue(cfg.ID, conversationUUID, cfg.RuleID, repo, issue.Number, url, issue.State, lastCommentID, lastOutgoingID, "")
+	linked, err := m.insertScionIssue(cfg.ID, conversationUUID, cfg.RuleID, repo, issue.Number, url, issue.State, lastCommentID, lastOutgoingID, lastIncomingID, "")
 	if err != nil {
 		m.lo.Error("error storing adopted Scion issue mapping", "conversation_uuid", conversationUUID, "issue_number", issue.Number, "error", err)
 		return false, fmt.Errorf("storing the issue mapping: %w", err)
@@ -519,14 +519,14 @@ func (m *Manager) syncScionIssue(ctx context.Context, cfg Config, sc *scionClien
 		}
 	}
 	m.syncScionOutbound(ctx, cfg.ruleConfigForMapping(mapping.RuleID), sc, mapping)
-	if err := m.updateScionCursor(mapping.ID, lastCommentID, mapping.LastOutgoingMessageID, cursorState); err != nil {
+	if err := m.updateScionCursor(mapping.ID, lastCommentID, mapping.LastOutgoingMessageID, mapping.LastIncomingMessageID, cursorState); err != nil {
 		m.lo.Error("error updating Scion issue cursor", "issue_number", mapping.IssueNumber, "error", err)
 		recordErr(fmt.Errorf("updating the issue cursor: %w", err))
 	}
 	return true, firstErr
 }
 
-// Replies imported from a tracker carry source metadata and must never be
+// Messages imported from a tracker carry source metadata and must never be
 // posted back as new comments.
 func (m *Manager) syncScionOutbound(ctx context.Context, cfg Config, sc *scionClient, mapping models.ScionIssue) {
 	if !cfg.ScionSyncReplies || mapping.IssueNumber == 0 {
@@ -542,63 +542,139 @@ func (m *Manager) syncScionOutbound(ctx context.Context, cfg Config, sc *scionCl
 	}
 	mapping = *latest
 
-	messages, err := m.outgoingMessagesSince(mapping.ConversationUUID, mapping.LastOutgoingMessageID)
+	outgoing, err := m.outgoingMessagesSince(mapping.ConversationUUID, mapping.LastOutgoingMessageID)
 	if err != nil {
-		m.lo.Error("error loading conversation replies for Scion", "conversation_uuid", mapping.ConversationUUID, "error", err)
+		m.lo.Error("error loading agent replies for Scion", "conversation_uuid", mapping.ConversationUUID, "error", err)
 		return
 	}
-	if len(messages) == 0 {
+	incoming, err := m.incomingMessagesSince(mapping.ConversationUUID, mapping.LastIncomingMessageID)
+	if err != nil {
+		m.lo.Error("error loading customer messages for Scion", "conversation_uuid", mapping.ConversationUUID, "error", err)
+		return
+	}
+	if len(outgoing) == 0 && len(incoming) == 0 {
 		return
 	}
 
-	cursor := mapping.LastOutgoingMessageID
-	for _, message := range messages {
-		if int64(message.ID) <= cursor {
+	conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, "")
+	if err != nil {
+		m.lo.Error("error reading conversation for Scion reply sync", "conversation_uuid", mapping.ConversationUUID, "error", err)
+		return
+	}
+	customerLabel := scionCustomerLabel(conv)
+
+	outCursor := mapping.LastOutgoingMessageID
+	inCursor := mapping.LastIncomingMessageID
+	oi, ii := 0, 0
+loop:
+	for oi < len(outgoing) || ii < len(incoming) {
+		useOutgoing := ii >= len(incoming) || (oi < len(outgoing) && outgoing[oi].ID < incoming[ii].ID)
+		if useOutgoing {
+			message := outgoing[oi]
+			oi++
+			if int64(message.ID) <= outCursor {
+				continue
+			}
+			if message.Status == cmodels.MessageStatusPending {
+				continue
+			}
+			if message.Status != cmodels.MessageStatusSent {
+				outCursor = int64(message.ID)
+				continue
+			}
+			if message.SenderType != cmodels.SenderTypeAgent || message.HasCSAT() || hasTrackerSourceMeta(message.Meta) {
+				outCursor = int64(message.ID)
+				continue
+			}
+			text := strings.TrimSpace(messageText(&message))
+			if text == "" || strings.Contains(text, autoMarker) {
+				outCursor = int64(message.ID)
+				continue
+			}
+			safe, findings := m.redactComment(ctx, cfg, text)
+			if safe == "" {
+				outCursor = int64(message.ID)
+				continue
+			}
+			if err := sc.createComment(ctx, mapping.IssueNumber, autoMarker+"\n"+safe); err != nil {
+				m.lo.Error("error pushing reply to Scion", "repo", mapping.Repo, "issue_number", mapping.IssueNumber, "error", err)
+				break loop
+			}
+			m.auditScionRedaction(mapping, findings, "工单回复")
+			outCursor = int64(message.ID)
 			continue
 		}
 
-		if message.Status == cmodels.MessageStatusPending {
+		message := incoming[ii]
+		ii++
+		if int64(message.ID) <= inCursor {
 			continue
 		}
-		if message.Status != cmodels.MessageStatusSent {
-			cursor = int64(message.ID)
+		if message.Status != cmodels.MessageStatusReceived {
+			inCursor = int64(message.ID)
 			continue
 		}
-		if message.SenderType != cmodels.SenderTypeAgent || message.HasCSAT() || hasTrackerSourceMeta(message.Meta) {
-			cursor = int64(message.ID)
+		if message.SenderType != cmodels.SenderTypeContact || hasTrackerSourceMeta(message.Meta) {
+			inCursor = int64(message.ID)
 			continue
 		}
 		text := strings.TrimSpace(messageText(&message))
 		if text == "" || strings.Contains(text, autoMarker) {
-			cursor = int64(message.ID)
+			inCursor = int64(message.ID)
 			continue
 		}
-
 		safe, findings := m.redactComment(ctx, cfg, text)
 		if safe == "" {
-			cursor = int64(message.ID)
+			inCursor = int64(message.ID)
 			continue
 		}
-		if err := sc.createComment(ctx, mapping.IssueNumber, autoMarker+"\n"+safe); err != nil {
-			m.lo.Error("error pushing reply to Scion", "repo", mapping.Repo, "issue_number", mapping.IssueNumber, "error", err)
-			break
+		body := fmt.Sprintf("%s\n客户回复（%s）：\n\n%s", autoMarker, customerLabel, safe)
+		if err := sc.createComment(ctx, mapping.IssueNumber, body); err != nil {
+			m.lo.Error("error pushing customer message to Scion", "repo", mapping.Repo, "issue_number", mapping.IssueNumber, "error", err)
+			break loop
 		}
-		if len(findings) > 0 {
-			actor, err := m.systemUser()
-			if err != nil {
-				m.lo.Error("error fetching system user for Scion reply audit", "error", err)
-			} else {
-				m.auditRedaction(actor, mapping.ConversationUUID, findings, fmt.Sprintf("工单回复 -> Scion %s#%d", mapping.Repo, mapping.IssueNumber))
-			}
-		}
-		cursor = int64(message.ID)
+		m.auditScionRedaction(mapping, findings, "客户消息")
+		inCursor = int64(message.ID)
 	}
 
-	if cursor != mapping.LastOutgoingMessageID {
-		if err := m.updateScionCursor(mapping.ID, mapping.LastCommentID, cursor, mapping.IssueState); err != nil {
+	if outCursor != mapping.LastOutgoingMessageID || inCursor != mapping.LastIncomingMessageID {
+		if err := m.updateScionCursor(mapping.ID, mapping.LastCommentID, outCursor, inCursor, mapping.IssueState); err != nil {
 			m.lo.Error("error updating Scion reply cursor", "repo", mapping.Repo, "issue_number", mapping.IssueNumber, "error", err)
 		}
 	}
+}
+
+// scionCustomerLabel names the contact in a synced customer message. Scion
+// comments are authored by the integration token, so the body carries the
+// customer identity.
+func scionCustomerLabel(conv cmodels.Conversation) string {
+	name := strings.TrimSpace(conv.Contact.FirstName + " " + conv.Contact.LastName)
+	email := ""
+	if conv.Contact.Email.Valid {
+		email = strings.TrimSpace(conv.Contact.Email.String)
+	}
+	switch {
+	case name != "" && email != "":
+		return fmt.Sprintf("%s <%s>", name, email)
+	case name != "":
+		return name
+	case email != "":
+		return email
+	default:
+		return "客户"
+	}
+}
+
+func (m *Manager) auditScionRedaction(mapping models.ScionIssue, findings []string, source string) {
+	if len(findings) == 0 {
+		return
+	}
+	actor, err := m.systemUser()
+	if err != nil {
+		m.lo.Error("error fetching system user for Scion reply audit", "error", err)
+		return
+	}
+	m.auditRedaction(actor, mapping.ConversationUUID, findings, fmt.Sprintf("%s -> Scion %s#%d", source, mapping.Repo, mapping.IssueNumber))
 }
 
 func hasTrackerSourceMeta(meta json.RawMessage) bool {
@@ -868,13 +944,13 @@ func (m *Manager) createScionIssueForTicket(ctx context.Context, cfg Config, sc 
 		m.lo.Error("Scion issue response has no number, keeping the claim", "conversation_uuid", conv.UUID)
 		return 0, fmt.Errorf("Scion issue response has no number")
 	}
-	lastOutgoingID, err := m.maxOutgoingMessageID(conv.UUID)
+	lastOutgoingID, lastIncomingID, err := m.maxPublicMessageIDs(conv.UUID)
 	if err != nil {
-		m.lo.Error("error reading outgoing message cursor for new Scion issue", "conversation_uuid", conv.UUID, "error", err)
-		return issue.Number, fmt.Errorf("reading outgoing message cursor: %w", err)
+		m.lo.Error("error reading message cursors for new Scion issue", "conversation_uuid", conv.UUID, "error", err)
+		return issue.Number, fmt.Errorf("reading message cursors: %w", err)
 	}
 
-	linked, err := m.insertScionIssue(cfg.ID, conv.UUID, cfg.RuleID, repo, issue.Number, sc.issueURL(issue.Number), issue.State, 0, lastOutgoingID, claim.ClaimToken)
+	linked, err := m.insertScionIssue(cfg.ID, conv.UUID, cfg.RuleID, repo, issue.Number, sc.issueURL(issue.Number), issue.State, 0, lastOutgoingID, lastIncomingID, claim.ClaimToken)
 	if err != nil {
 		m.lo.Error("error storing Scion issue mapping", "conversation_uuid", conv.UUID, "error", err)
 		return issue.Number, fmt.Errorf("storing the issue mapping: %w", err)
@@ -940,13 +1016,13 @@ func (m *Manager) adoptScionIssue(ctx context.Context, cfg Config, sc *scionClie
 	for _, comment := range comments {
 		lastCommentID = max(lastCommentID, comment.ID)
 	}
-	lastOutgoingID, err := m.maxOutgoingMessageID(conv.UUID)
+	lastOutgoingID, lastIncomingID, err := m.maxPublicMessageIDs(conv.UUID)
 	if err != nil {
-		m.lo.Error("error reading outgoing message cursor for recovered Scion issue", "conversation_uuid", conv.UUID, "error", err)
-		return fmt.Errorf("reading outgoing message cursor: %w", err)
+		m.lo.Error("error reading message cursors for recovered Scion issue", "conversation_uuid", conv.UUID, "error", err)
+		return fmt.Errorf("reading message cursors: %w", err)
 	}
 
-	linked, err := m.insertScionIssue(cfg.ID, conv.UUID, cfg.RuleID, sc.repo, issue.Number, sc.issueURL(issue.Number), issue.State, lastCommentID, lastOutgoingID, claimToken)
+	linked, err := m.insertScionIssue(cfg.ID, conv.UUID, cfg.RuleID, sc.repo, issue.Number, sc.issueURL(issue.Number), issue.State, lastCommentID, lastOutgoingID, lastIncomingID, claimToken)
 	if err != nil {
 		m.lo.Error("error storing recovered Scion issue mapping", "conversation_uuid", conv.UUID, "issue_number", issue.Number, "error", err)
 		return fmt.Errorf("storing the recovered issue mapping: %w", err)

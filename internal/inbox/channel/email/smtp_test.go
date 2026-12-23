@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abhinavxd/libredesk/internal/attachment"
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
@@ -402,6 +403,45 @@ func TestSMTPTransportAndLongReferences(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestSMTPInlineAttachmentsStayRelated(t *testing.T) {
+	inline := func() attachment.Attachment {
+		return attachment.Attachment{
+			Name: "pasted.png", ContentID: "ldsk-abc", ContentType: "image/png",
+			Content: []byte("\x89PNG\r\n\x1a\n"), Disposition: attachment.DispositionInline,
+			Header: attachment.MakeHeader("image/png", "ldsk-abc", "pasted.png", "base64", attachment.DispositionInline),
+		}
+	}
+
+	t.Run("inline image referenced by the body is related content", func(t *testing.T) {
+		message := captureSMTPMessage(t, func(e *Email) error {
+			return e.Send(models.OutboundMessage{
+				From: "support@example.com", To: []string{"customer@example.net"},
+				Subject: "Reply", ContentType: "html",
+				Content:     `<p>hi</p><img src="cid:ldsk-abc">`,
+				Attachments: attachment.Attachments{inline()},
+			})
+		})
+		require.Contains(t, message.GetHeader("Content-Type"), "multipart/related")
+		require.Empty(t, message.Attachments)
+		require.Len(t, message.Inlines, 1)
+		require.Contains(t, message.Inlines[0].ContentID, "ldsk-abc")
+	})
+
+	t.Run("inline upload missing from the body stays a regular attachment", func(t *testing.T) {
+		message := captureSMTPMessage(t, func(e *Email) error {
+			return e.Send(models.OutboundMessage{
+				From: "support@example.com", To: []string{"customer@example.net"},
+				Subject: "Reply", ContentType: "html",
+				Content:     `<p>hi</p>`,
+				Attachments: attachment.Attachments{inline()},
+			})
+		})
+		require.Contains(t, message.GetHeader("Content-Type"), "multipart/mixed")
+		require.Len(t, message.Inlines, 1)
+		require.Equal(t, "pasted.png", message.Inlines[0].FileName)
+	})
 }
 
 func TestLoginAuthNext(t *testing.T) {

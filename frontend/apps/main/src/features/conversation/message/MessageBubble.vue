@@ -265,6 +265,7 @@ import BubbleAttachmentPreview from '@main/features/conversation/message/attachm
 import CSATResponseDisplay from './CSATResponseDisplay.vue'
 import MessageLinkPreview from './MessageLinkPreview.vue'
 import MessageTextBody from './MessageTextBody.vue'
+import { BLANK_TEXT, trimHtmlEdges } from './trimHtml.js'
 import api from '@main/api'
 import { containsQuoteMarkers, isQuoteOnly } from '@shared-ui/utils/quotedContent.js'
 import {
@@ -372,43 +373,6 @@ const safeSourceURL = computed(() => {
 // instead of meta.source_label, so lift it out before rendering the text.
 const SOURCE_LABEL_CLASS = 'mb-0.5 text-[11px] italic leading-snug text-muted-foreground'
 const INLINE_SOURCE_LABEL = /^(.{1,120}?(?:\u5728\s*GitLab|\u5728\s*GitHub)\s*\u8bc4\u8bba\s*[:\uff1a])[ \t]*\r?\n+/
-
-const BLANK_TEXT = /^[\s\u00a0]*$/
-
-const isBlankNode = (node) => {
-  if (node.nodeType === Node.TEXT_NODE) return BLANK_TEXT.test(node.textContent)
-  if (node.nodeType !== Node.ELEMENT_NODE) return false
-  if (node.tagName === 'BR') return true
-  const embedded = node.querySelector('img, video, audio, iframe, table, hr')
-  return !embedded && BLANK_TEXT.test(node.textContent)
-}
-
-// Mail clients wrap bodies in empty line breaks; dropping them keeps bubbles tight to their text.
-const trimBlankEdges = (parent) => {
-  while (parent.firstChild && isBlankNode(parent.firstChild)) parent.firstChild.remove()
-  while (parent.lastChild && isBlankNode(parent.lastChild)) parent.lastChild.remove()
-  if (parent.firstElementChild) trimBlankEdges(parent.firstElementChild)
-  if (parent.lastElementChild && parent.lastElementChild !== parent.firstElementChild) {
-    trimBlankEdges(parent.lastElementChild)
-  }
-}
-
-const trimTextEdges = (body) => {
-  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT)
-  const nodes = []
-  while (walker.nextNode()) nodes.push(walker.currentNode)
-  const first = nodes[0]
-  const last = nodes[nodes.length - 1]
-  if (first) first.textContent = first.textContent.replace(/^[\s\u00a0]+/, '')
-  if (last) last.textContent = last.textContent.replace(/[\s\u00a0]+$/, '')
-}
-
-const trimHtmlEdges = (html) => {
-  const doc = new DOMParser().parseFromString(String(html), 'text/html')
-  trimBlankEdges(doc.body)
-  trimTextEdges(doc.body)
-  return doc.body.innerHTML
-}
 
 const INLINE_SOURCE_TEXT = /^(.{1,120}?(?:\u5728\s*GitLab|\u5728\s*GitHub)\s*\u8bc4\u8bba\s*[:\uff1a])\s*$/
 

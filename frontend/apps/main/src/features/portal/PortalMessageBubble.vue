@@ -42,9 +42,9 @@
           </div>
 
           <BubbleAttachmentPreview
-            v-if="message.attachments?.length"
+            v-if="nonInlineAttachments.length"
             class="mt-2"
-            :attachments="message.attachments"
+            :attachments="nonInlineAttachments"
           />
         </div>
       </div>
@@ -120,6 +120,10 @@ const linkPreviews = computed(() =>
 )
 
 const rewritePortalLink = (href) => rewriteSafeLink(href, allowedSchemas)
+
+const nonInlineAttachments = computed(() =>
+  (props.message.attachments || []).filter((attachment) => attachment.disposition !== 'inline')
+)
 
 const messageContentEl = ref(null)
 const preparedImages = new WeakSet()

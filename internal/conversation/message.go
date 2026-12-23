@@ -1778,6 +1778,7 @@ func (m *Manager) fetchMessageAttachments(messageID int) (attachment.Attachments
 			ContentID:   contentID,
 			Content:     blob,
 			Size:        media.Size,
+			Disposition: media.Disposition.String,
 			Header:      attachment.MakeHeader(media.ContentType, contentID, media.Filename, "base64", media.Disposition.String),
 			URL:         m.mediaStore.GetURL(media.UUID, media.ContentType, media.Filename),
 		}

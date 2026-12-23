@@ -299,23 +299,33 @@ func scionAttachmentPath(rawURL string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	id, ok := strings.CutPrefix(parsed.EscapedPath(), scionAttachmentPrefix)
-	if !ok || id == "" || id == "." || id == ".." {
+	path := parsed.Path
+	id, ok := strings.CutPrefix(path, scionAttachmentPrefix)
+	if !ok || id == "" || strings.ContainsRune(path, '\\') {
 		return "", false
 	}
-	for i := 0; i < len(id); i++ {
-		c := id[i]
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-			c == '.' || c == '_' || c == '~' || c == '-' {
-			continue
+	for _, segment := range strings.Split(id, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return "", false
 		}
+		for _, r := range segment {
+			if r < 0x20 || r == 0x7f {
+				return "", false
+			}
+		}
+	}
+	escapedPath := parsed.EscapedPath()
+	if !strings.HasPrefix(escapedPath, scionAttachmentPrefix) {
 		return "", false
 	}
-	path := scionAttachmentPrefix + id
-	if parsed.RawQuery != "" {
-		path += "?" + parsed.RawQuery
+	lowerEscapedPath := strings.ToLower(escapedPath)
+	if strings.Contains(lowerEscapedPath, "%2f") || strings.Contains(lowerEscapedPath, "%25") {
+		return "", false
 	}
-	return path, true
+	if parsed.RawQuery != "" {
+		escapedPath += "?" + parsed.RawQuery
+	}
+	return escapedPath, true
 }
 
 func (s *scionClient) downloadAttachment(ctx context.Context, path string) (scionAttachment, error) {

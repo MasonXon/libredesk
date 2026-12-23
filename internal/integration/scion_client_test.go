@@ -506,11 +506,34 @@ func TestScionAttachmentPath(t *testing.T) {
 			want:   "/hub/v1/attachments/image-1.webp",
 			wantOK: true,
 		},
+		{
+			name:   "repository scoped attachment",
+			rawURL: "/hub/v1/attachments/OpenCSG/csghub/csghub-portal/b0a711bd3a9441cd0418809827b11cd7/paste-20261223-095412.png",
+			want:   "/hub/v1/attachments/OpenCSG/csghub/csghub-portal/b0a711bd3a9441cd0418809827b11cd7/paste-20261223-095412.png",
+			wantOK: true,
+		},
+		{
+			name:   "escaped file name keeps encoding",
+			rawURL: "/hub/v1/attachments/team/repo/hash/Screen%20Shot.png",
+			want:   "/hub/v1/attachments/team/repo/hash/Screen%20Shot.png",
+			wantOK: true,
+		},
+		{
+			name:   "plus in file name",
+			rawURL: "/hub/v1/attachments/team/repo/hash/a+b.png",
+			want:   "/hub/v1/attachments/team/repo/hash/a+b.png",
+			wantOK: true,
+		},
 		{name: "empty id", rawURL: "/hub/v1/attachments/"},
-		{name: "multiple path segments", rawURL: "/hub/v1/attachments/a/b"},
+		{name: "empty segment", rawURL: "/hub/v1/attachments/team//file.png"},
 		{name: "parent segment", rawURL: "/hub/v1/attachments/.."},
+		{name: "nested parent segment", rawURL: "/hub/v1/attachments/team/../file.png"},
+		{name: "encoded parent segment", rawURL: "/hub/v1/attachments/team/%2e%2e/file.png"},
+		{name: "double encoded parent segment", rawURL: "/hub/v1/attachments/team/%252e%252e/file.png"},
 		{name: "escaped slash", rawURL: "/hub/v1/attachments/a%2Fb"},
-		{name: "unsupported character", rawURL: "/hub/v1/attachments/a+b"},
+		{name: "escaped backslash", rawURL: "/hub/v1/attachments/a%5Cb"},
+		{name: "control character", rawURL: "/hub/v1/attachments/a%00b"},
+		{name: "encoded prefix", rawURL: "/hub/v1/att%61chments/a"},
 		{name: "different prefix", rawURL: "/api/v1/attachments/a"},
 	}
 	for _, tc := range cases {
@@ -535,7 +558,7 @@ func TestScionDownloadAttachmentUsesConfiguredBaseAndBearer(t *testing.T) {
 		if got, want := r.Host, "scion.test"; got != want {
 			t.Errorf("Host = %q, want configured base host %q", got, want)
 		}
-		if got, want := r.URL.EscapedPath(), "/hub/v1/attachments/image-1.png"; got != want {
+		if got, want := r.URL.EscapedPath(), "/hub/v1/attachments/OpenCSG/csghub/csghub-portal/b0a711bd3a9441cd0418809827b11cd7/paste-20261223-095412.png"; got != want {
 			t.Errorf("path = %q, want %q", got, want)
 		}
 		if got, want := r.URL.RawQuery, "download=1"; got != want {
@@ -551,7 +574,7 @@ func TestScionDownloadAttachmentUsesConfiguredBaseAndBearer(t *testing.T) {
 		w.Write(png)
 	}))
 
-	path, ok := scionAttachmentPath("https://other.example/hub/v1/attachments/image-1.png?download=1#preview")
+	path, ok := scionAttachmentPath("https://scion.opencsg.com/hub/v1/attachments/OpenCSG/csghub/csghub-portal/b0a711bd3a9441cd0418809827b11cd7/paste-20261223-095412.png?download=1#preview")
 	if !ok {
 		t.Fatal("absolute Scion attachment URL was rejected")
 	}

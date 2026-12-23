@@ -538,6 +538,9 @@ func (a *Auth) RotateCSRFCookieForSession(r *fastglue.Request, sessionID string)
 	csrfCookie.SetSecure(a.cfg.SecureCookies)
 	csrfCookie.SetHTTPOnly(false)
 	csrfCookie.SetSameSite(fasthttp.CookieSameSiteLaxMode)
+	if seconds := int(a.cfg.SessionLifetime.Seconds()); seconds > 0 {
+		csrfCookie.SetMaxAge(seconds)
+	}
 	r.RequestCtx.Response.Header.SetCookie(&csrfCookie)
 	return nil
 }

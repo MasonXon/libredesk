@@ -9,6 +9,12 @@ import api from '../api'
 import { useStorage } from '@vueuse/core'
 import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
 
+const IDLE_RETRY_BASE_MS = 60 * 1000
+const IDLE_RETRY_MAX_MS = 5 * 60 * 1000
+let idleAvailabilityRequest = null
+let idleAvailabilityRetryAt = 0
+let idleAvailabilityFailures = 0
+
 export const useUserStore = defineStore('user', () => {
   const user = ref({
     id: null,
@@ -90,15 +96,41 @@ export const useUserStore = defineStore('user', () => {
   })
 
   const updateUserAvailability = async (status, source = 'user') => {
-    try {
-      const apiStatus = status === 'away' && source === 'user' ? 'away_manual' : status
-      const response = await api.updateCurrentUserAvailability({ status: apiStatus, source })
-      const returnedStatus = response?.data?.data?.availability_status ?? apiStatus
-      user.value.availability_status = returnedStatus
-      availabilityStatusStorage.value = returnedStatus
-    } catch (error) {
-      if (error?.response?.status === 401) window.location.href = '/'
+    const isIdle = source === 'idle'
+    if (isIdle) {
+      if (idleAvailabilityRequest) return idleAvailabilityRequest
+      if (Date.now() < idleAvailabilityRetryAt) return false
     }
+    const request = (async () => {
+      try {
+        const apiStatus = status === 'away' && source === 'user' ? 'away_manual' : status
+        const response = await api.updateCurrentUserAvailability({ status: apiStatus, source })
+        const returnedStatus = response?.data?.data?.availability_status ?? apiStatus
+        user.value.availability_status = returnedStatus
+        availabilityStatusStorage.value = returnedStatus
+        idleAvailabilityFailures = 0
+        idleAvailabilityRetryAt = 0
+        return true
+      } catch {
+        // 401 由 api 拦截器统一跳登录；其他失败（含刷新后仍 403）按退避重试。
+        if (isIdle) {
+          idleAvailabilityFailures += 1
+          const delay = Math.min(
+            IDLE_RETRY_BASE_MS * 2 ** (idleAvailabilityFailures - 1),
+            IDLE_RETRY_MAX_MS
+          )
+          idleAvailabilityRetryAt = Date.now() + delay
+        }
+        return false
+      }
+    })()
+    if (isIdle) {
+      idleAvailabilityRequest = request
+      request.finally(() => {
+        if (idleAvailabilityRequest === request) idleAvailabilityRequest = null
+      })
+    }
+    return request
   }
 
   const hasAdminRole = computed(() => {

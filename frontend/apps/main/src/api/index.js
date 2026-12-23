@@ -44,6 +44,8 @@ http.interceptors.request.use((request) => {
   const token = getCSRFToken()
   if (token) {
     request.headers['X-CSRFTOKEN'] = token
+  } else {
+    delete request.headers['X-CSRFTOKEN']
   }
 
   if (
@@ -54,7 +56,13 @@ http.interceptors.request.use((request) => {
     request.headers['Content-Type'] = 'application/json'
   }
 
-  if (request.headers['Content-Type'] === 'application/x-www-form-urlencoded') {
+  if (
+    request.headers['Content-Type'] === 'application/x-www-form-urlencoded' &&
+    request.data !== null &&
+    typeof request.data === 'object' &&
+    !(request.data instanceof FormData) &&
+    !(request.data instanceof URLSearchParams)
+  ) {
     request.data = qs.stringify(request.data)
   }
 
@@ -65,6 +73,29 @@ http.interceptors.request.use((request) => {
   return request
 })
 
+const isMutation = (method = '') =>
+  ['post', 'put', 'patch', 'delete'].includes(String(method).toLowerCase())
+
+const isCSRFRejection = (error) =>
+  error.response?.status === 403 &&
+  error.response?.data?.data?.code === 'csrf_token_mismatch'
+
+let csrfRefreshPromise = null
+function refreshCSRFToken() {
+  if (!csrfRefreshPromise) {
+    csrfRefreshPromise = http
+      .get('/api/v1/auth/csrf', {
+        skipAuthRedirect: true,
+        skipTwoFactorRedirect: true,
+        skipCsrfRetry: true
+      })
+      .finally(() => {
+        csrfRefreshPromise = null
+      })
+  }
+  return csrfRefreshPromise
+}
+
 let handlingTwoFactorSetup = false
 http.interceptors.response.use(
   (response) => response,
@@ -73,6 +104,22 @@ http.interceptors.response.use(
       if (!error.config?.skipAuthRedirect && !isLoginRequest(error.config?.url)) {
         unauthorizedHandler?.()
       }
+    }
+
+    const config = error.config || {}
+    if (
+      isCSRFRejection(error) &&
+      isMutation(config.method) &&
+      !config._csrfRetry &&
+      !config.skipCsrfRetry
+    ) {
+      config._csrfRetry = true
+      try {
+        await refreshCSRFToken()
+      } catch {
+        return Promise.reject(error)
+      }
+      return http.request(config)
     }
 
     const isSetupRequired =

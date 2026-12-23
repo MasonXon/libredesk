@@ -31,6 +31,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.POST("/api/v1/auth/login", rateLimit(checkCSRF(sessionLogin(handleLogin)), "auth"))
 	g.POST("/api/v1/auth/login/2fa", rateLimit(checkCSRF(sessionLogin(handleLogin2FA)), "auth"))
 	g.POST("/api/v1/auth/logout", sharedSessionAuth(handleLogout))
+	g.GET("/api/v1/auth/csrf", rateLimit(handleCSRFCookie, "auth"))
 	g.GET("/api/v1/oidc/{id}/login", rateLimit(handleOIDCLogin, "auth"))
 	g.GET("/api/v1/oidc/{id}/finish", rateLimit(sessionLogin(handleOIDCCallback), "auth"))
 

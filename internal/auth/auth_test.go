@@ -889,6 +889,57 @@ func TestCSRFCookieSetAndRotation(t *testing.T) {
 	}
 }
 
+func TestCSRFCookieSetsSessionMaxAge(t *testing.T) {
+	a, _, _ := sessionAuthForTest(t, 9*time.Hour)
+	r := sessionRequest("session-a")
+	if err := a.RotateCSRFCookieForSession(r, "session-a"); err != nil {
+		t.Fatal(err)
+	}
+	var cookie fasthttp.Cookie
+	cookie.SetKey("csrf_token")
+	if !r.RequestCtx.Response.Header.Cookie(&cookie) {
+		t.Fatal("missing csrf_token cookie")
+	}
+	if got := cookie.MaxAge(); got != 32400 {
+		t.Fatalf("csrf max age = %d, want 32400", got)
+	}
+
+	withoutLifetime := &Auth{cfg: Config{SigningKey: testCSRFSigningKey}}
+	r = sessionRequest("")
+	if err := withoutLifetime.RotateCSRFCookieForSession(r, ""); err != nil {
+		t.Fatal(err)
+	}
+	r.RequestCtx.Response.Header.VisitAllCookie(func(key, value []byte) {
+		if string(key) == "csrf_token" && strings.Contains(strings.ToLower(string(value)), "max-age") {
+			t.Fatalf("csrf cookie unexpectedly set Max-Age: %s", value)
+		}
+	})
+}
+
+func TestRotateCSRFCookieReplacesLegacyTokenForSessionScope(t *testing.T) {
+	a := &Auth{cfg: Config{SigningKey: testCSRFSigningKey}}
+	r := sessionRequest("session-a")
+	legacy := "legacy"
+	r.RequestCtx.Request.Header.SetCookie("csrf_token", legacy)
+	r.RequestCtx.Request.Header.Set("X-CSRFTOKEN", legacy)
+	if err := a.ValidateCSRFToken(r); err == nil {
+		t.Fatal("legacy token accepted for a valid session cookie")
+	}
+	if err := a.RotateCSRFCookieForSession(r, "session-a"); err != nil {
+		t.Fatal(err)
+	}
+	token := responseCookieValue(t, r, "csrf_token")
+	if err := a.ValidateCSRFToken(withCSRFHeader(sessionRequest("session-a"), token)); err != nil {
+		t.Fatalf("rotated token rejected for its session: %v", err)
+	}
+	if err := a.ValidateCSRFToken(withCSRFHeader(sessionRequest(""), token)); err == nil {
+		t.Fatal("rotated session token accepted for anonymous scope")
+	}
+	if err := a.ValidateCSRFToken(withCSRFHeader(sessionRequest("session-b"), token)); err == nil {
+		t.Fatal("rotated session token accepted for another session")
+	}
+}
+
 func TestCSRFTokenValidation(t *testing.T) {
 	a := &Auth{cfg: Config{SigningKey: "test-signing-key"}}
 

@@ -9,6 +9,7 @@ import (
 
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/httputil"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
@@ -41,6 +42,17 @@ var (
 	oidcNextSessKey     = "oidc_next"
 	oidcVerifierSessKey = "oidc_code_verifier"
 )
+
+// handleCSRFCookie issues or refreshes the signed CSRF cookie for the request's session scope.
+func handleCSRFCookie(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	r.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
+	if err := app.auth.SetCSRFCookie(r); err != nil {
+		app.lo.Error("error setting csrf cookie", "error", err)
+		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+	}
+	return r.SendEnvelope(true)
+}
 
 // handleOIDCLogin redirects to the OIDC provider for login.
 func handleOIDCLogin(r *fastglue.Request) error {

@@ -25,6 +25,8 @@ const (
 
 	// rateLimitPaidKey holds the rule name a request was already charged for upstream of the router.
 	rateLimitPaidKey = "rate_limit_paid"
+
+	csrfTokenMismatchCode = "csrf_token_mismatch"
 )
 
 // authenticateUser handles both API key and session-based authentication.
@@ -50,6 +52,9 @@ func authenticateUser(r *fastglue.Request, app *App) (models.User, error) {
 	}
 
 	if err := validateCSRF(r); err != nil {
+		if len(r.RequestCtx.Request.Header.Cookie("libredesk_session")) == 0 {
+			return user, envelope.NewError(envelope.GeneralError, app.i18n.T("auth.invalidOrExpiredSession"), nil)
+		}
 		return user, err
 	}
 
@@ -144,11 +149,11 @@ func validateCSRF(r *fastglue.Request) error {
 	hdrToken := string(r.RequestCtx.Request.Header.Peek("X-CSRFTOKEN"))
 	if cookieToken == "" || hdrToken == "" || cookieToken != hdrToken {
 		app.lo.Warn("csrf token mismatch", "method", method, "cookie_present", cookieToken != "", "header_present", hdrToken != "")
-		return envelope.NewError(envelope.PermissionError, app.i18n.T("auth.csrfTokenMismatch"), nil)
+		return csrfTokenError(app)
 	}
 	if err := app.auth.ValidateCSRFToken(r); err != nil {
 		app.lo.Warn("csrf token rejected", "method", method)
-		return envelope.NewError(envelope.PermissionError, app.i18n.T("auth.csrfTokenMismatch"), nil)
+		return csrfTokenError(app)
 	}
 
 	source := string(r.RequestCtx.Request.Header.Peek("Origin"))
@@ -160,6 +165,12 @@ func validateCSRF(r *fastglue.Request) error {
 		return envelope.NewError(envelope.PermissionError, app.i18n.T("auth.csrfTokenMismatch"), nil)
 	}
 	return nil
+}
+
+func csrfTokenError(app *App) error {
+	return envelope.NewError(envelope.PermissionError, app.i18n.T("auth.csrfTokenMismatch"), map[string]string{
+		"code": csrfTokenMismatchCode,
+	})
 }
 
 func sameOriginHost(app *App, source string, requestHost []byte) bool {

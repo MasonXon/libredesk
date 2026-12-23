@@ -392,6 +392,12 @@ func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config,
 			"mapped_to", existing.ConversationUUID)
 		return
 	}
+	if existing != nil {
+		if err := m.mirrorLinkedIssueAttr(conv, issueURL); err != nil {
+			m.lo.Error("error repairing linked GitLab issue mirror", "conversation_uuid", conv.UUID, "error", err)
+		}
+		return
+	}
 
 	lastNoteID, err := latestGitLabNoteID(ctx, gl, iid)
 	if err != nil {
@@ -407,6 +413,9 @@ func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config,
 	if linked == nil {
 		m.lo.Debug("GitLab issue mapping changed while adopting it", "conversation_uuid", conv.UUID, "issue_iid", iid)
 		return
+	}
+	if err := m.mirrorLinkedIssueAttr(conv, issueURL); err != nil {
+		m.lo.Error("error mirroring adopted GitLab issue URL", "conversation_uuid", conv.UUID, "error", err)
 	}
 	m.lo.Info("adopted existing GitLab issue", "conversation_uuid", conv.UUID, "issue_iid", iid)
 }
@@ -438,7 +447,20 @@ func (m *Manager) discoverGitLabRuleMappings(ctx context.Context, cfg Config, gl
 			if isGitHubSourced(attrs) {
 				continue
 			}
-			if existing, err := m.getGitLabIssue(cfg.ID, row.UUID, cfg.RuleID); err != nil || existing != nil {
+			existing, err := m.getGitLabIssue(cfg.ID, row.UUID, cfg.RuleID)
+			if err != nil {
+				continue
+			}
+			if existing != nil {
+				if existing.ConversationUUID == row.UUID {
+					issueURL := existing.IssueURL
+					if issueURL == "" {
+						issueURL, _ = attrs["gitlab_issue"].(string)
+					}
+					if err := m.mirrorLinkedIssueAttr(conv, issueURL); err != nil {
+						m.lo.Error("error repairing linked GitLab issue mirror", "conversation_uuid", row.UUID, "error", err)
+					}
+				}
 				continue
 			}
 			issueURL, _ := attrs["gitlab_issue"].(string)
@@ -590,10 +612,17 @@ func (m *Manager) removeStaleGitLabMapping(ctx context.Context, gl *gitlabClient
 		return
 	}
 	attrs := conversationCustomAttributes(conv)
-	if attrs["gitlab_issue"] == nil {
+	removedURL := mapping.IssueURL
+	if removedURL == "" {
+		removedURL, _ = attrs["gitlab_issue"].(string)
+	}
+	changed := removeIssueURLFromAttrs(attrs, removedURL)
+	if refreshLinkedIssueAttr(attrs, m.linkedIssueAttrKey(), removedURL) {
+		changed = true
+	}
+	if !changed {
 		return
 	}
-	delete(attrs, "gitlab_issue")
 	if err := m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs); err != nil {
 		m.lo.Error("error clearing stale GitLab issue URL", "conversation_uuid", conv.UUID, "error", err)
 	}

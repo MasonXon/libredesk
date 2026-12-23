@@ -249,7 +249,7 @@ func (m *Manager) clearGitHubOutboundPending(conv cmodels.Conversation, pendingK
 // writeGitHubOutboundAttrs stores the issue identity and clears the pending
 // marker in one update.
 func (m *Manager) writeGitHubOutboundAttrs(conv cmodels.Conversation, attrs map[string]any, repo, ruleID string, issue githubIssue) error {
-	writeRuleGitHubIssueAttr(attrs, repo, ruleID, issue.HTMLURL, issue.Number)
+	writeRuleGitHubIssueAttr(attrs, repo, ruleID, issue.HTMLURL, issue.Number, m.linkedIssueAttrKey())
 	pendingKey := githubOutboundAttrKey(repo, ruleID)
 	clearGitHubPendingAttr(attrs, pendingKey)
 	return m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs)

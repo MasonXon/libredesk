@@ -1,3 +1,11 @@
+-- name: get-linked-issue-attribute-key
+SELECT key
+FROM custom_attribute_definitions
+WHERE applies_to = 'conversation'
+  AND (key = $1 OR lower(btrim(name)) = lower($2))
+ORDER BY (key = $1) DESC, updated_at DESC
+LIMIT 1;
+
 -- name: get-gitlab-issue-by-conversation
 SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, project, issue_iid, issue_url, issue_state, mapped_status, last_note_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at

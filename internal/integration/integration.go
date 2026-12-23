@@ -131,6 +131,12 @@ type Manager struct {
 	cfgs  []Config
 	cfgAt time.Time
 
+	// Resolving the linked issue definition is repeated for every adoption event.
+	linkedIssueMu     sync.Mutex
+	linkedIssueKey    string
+	linkedIssueAt     time.Time
+	linkedIssueLoaded bool
+
 	// locks serialises work per issue or per conversation. A slow reconcile
 	// pass therefore never blocks an inbound webhook for an unrelated issue.
 	locks         keyedMutex
@@ -587,13 +593,18 @@ func conversationCustomAttributes(conv cmodels.Conversation) map[string]any {
 	return attrs
 }
 
-// mergeCustomAttributes updates only the given keys, keeping the rest.
+// mergeCustomAttributes updates only the given keys, rereading the
+// conversation so a long-running sync cannot overwrite concurrent edits.
 func (m *Manager) mergeCustomAttributes(conv cmodels.Conversation, values map[string]any) error {
-	attrs := conversationCustomAttributes(conv)
+	latest, err := m.convo.GetConversation(0, conv.UUID, "")
+	if err != nil {
+		return err
+	}
+	attrs := conversationCustomAttributes(latest)
 	for k, v := range values {
 		attrs[k] = v
 	}
-	return m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs)
+	return m.convo.UpdateConversationCustomAttributes(latest.UUID, attrs)
 }
 
 // isGitHubSourced reports whether a conversation was imported from GitHub and
@@ -667,6 +678,7 @@ func (m *Manager) addGitLabIssueToAttrs(conv cmodels.Conversation, project, url 
 		attrs["gitlab_project"] = project
 		attrs["gitlab_issue"] = url
 	}
+	setLinkedIssueAttr(attrs, m.linkedIssueAttrKey(), url)
 	if err := m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs); err != nil {
 		m.lo.Error("error storing GitLab issue on conversation", "conversation_uuid", conv.UUID, "error", err)
 	}

@@ -4,10 +4,10 @@ import "testing"
 
 func TestGitHubOutboundAttrsKeepEachRepository(t *testing.T) {
 	attrs := map[string]any{}
-	writeGitHubIssueAttr(attrs, "acme/a", "https://github.com/acme/a/issues/1", 1)
+	writeGitHubIssueAttr(attrs, "acme/a", "https://github.com/acme/a/issues/1", 1, "")
 	setGitHubPendingAttr(attrs, "acme/b")
 
-	writeGitHubIssueAttr(attrs, "acme/b", "https://github.com/acme/b/issues/2", 2)
+	writeGitHubIssueAttr(attrs, "acme/b", "https://github.com/acme/b/issues/2", 2, "")
 	clearGitHubPendingAttr(attrs, "acme/b")
 
 	issues := githubIssueAttrs(attrs)
@@ -39,11 +39,11 @@ func TestGitHubOutboundAttrsReadLegacyValues(t *testing.T) {
 
 func TestGitHubOutboundAttrsClearOnlyOneRepository(t *testing.T) {
 	attrs := map[string]any{}
-	writeGitHubIssueAttr(attrs, "acme/a", "https://github.com/acme/a/issues/1", 1)
-	writeGitHubIssueAttr(attrs, "acme/b", "https://github.com/acme/b/issues/2", 2)
+	writeGitHubIssueAttr(attrs, "acme/a", "https://github.com/acme/a/issues/1", 1, "")
+	writeGitHubIssueAttr(attrs, "acme/b", "https://github.com/acme/b/issues/2", 2, "")
 	setGitHubPendingAttr(attrs, "acme/a")
 
-	clearGitHubIssueAttr(attrs, "acme/a")
+	clearGitHubIssueAttr(attrs, "acme/a", "")
 	clearGitHubPendingAttr(attrs, "acme/a")
 
 	issues := githubIssueAttrs(attrs)
@@ -68,9 +68,9 @@ func TestGitHubRuleOutboundAttrsKeepRuleIssuesSeparate(t *testing.T) {
 		t.Fatalf("pending markers = %v, want both rules", githubPendingAttrs(attrs))
 	}
 
-	writeRuleGitHubIssueAttr(attrs, "acme/a", "rule-a", "https://github.com/acme/a/issues/1", 1)
+	writeRuleGitHubIssueAttr(attrs, "acme/a", "rule-a", "https://github.com/acme/a/issues/1", 1, "")
 	clearGitHubPendingAttr(attrs, firstKey)
-	writeRuleGitHubIssueAttr(attrs, "acme/a", "rule-b", "https://github.com/acme/a/issues/2", 2)
+	writeRuleGitHubIssueAttr(attrs, "acme/a", "rule-b", "https://github.com/acme/a/issues/2", 2, "")
 	clearGitHubPendingAttr(attrs, secondKey)
 
 	if got := githubRuleIssueAttrs(attrs); got[firstKey] != "https://github.com/acme/a/issues/1" || got[secondKey] != "https://github.com/acme/a/issues/2" {
@@ -93,5 +93,38 @@ func TestGitHubRuleOutboundAttrsKeepRuleIssuesSeparate(t *testing.T) {
 	}
 	if len(githubPendingAttrs(attrs)) != 0 {
 		t.Fatalf("pending markers = %v, want none", githubPendingAttrs(attrs))
+	}
+}
+
+func TestClearGitHubIssueAttrRefreshesLinkedIssue(t *testing.T) {
+	attrs := map[string]any{"linked_issue": ""}
+	writeGitHubIssueAttr(attrs, "acme/a", "https://github.com/acme/a/issues/1", 1, "linked_issue")
+	writeGitHubIssueAttr(attrs, "acme/b", "https://github.com/acme/b/issues/2", 2, "")
+
+	clearGitHubIssueAttr(attrs, "acme/a", "linked_issue")
+
+	if got := attrs["linked_issue"]; got != "https://github.com/acme/b/issues/2" {
+		t.Fatalf("linked issue = %v, want the remaining repository issue", got)
+	}
+	if got := attrs["github_repo"]; got != "acme/b" {
+		t.Fatalf("legacy repo = %v, want acme/b", got)
+	}
+}
+
+func TestClearGitHubIssueAttrUsesLegacyURLForLinkedIssue(t *testing.T) {
+	attrs := map[string]any{
+		"github_repo":         "acme/a",
+		"github_issue":        "https://github.com/acme/a/issues/1",
+		"github_issue_number": 1,
+		"linked_issue":        "https://github.com/acme/a/issues/1",
+	}
+
+	clearGitHubIssueAttr(attrs, "acme/a", "linked_issue")
+
+	if _, exists := attrs["linked_issue"]; exists {
+		t.Fatalf("linked issue was not cleared: %v", attrs)
+	}
+	if _, exists := attrs["github_issue"]; exists {
+		t.Fatalf("legacy issue was not cleared: %v", attrs)
 	}
 }

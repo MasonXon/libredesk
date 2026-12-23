@@ -13,6 +13,8 @@ import (
 
 // queries contains prepared SQL queries.
 type queries struct {
+	GetLinkedIssueAttrKey *sqlx.Stmt `query:"get-linked-issue-attribute-key"`
+
 	GetGitLabIssueByConversation   *sqlx.Stmt `query:"get-gitlab-issue-by-conversation"`
 	ListGitLabIssuesByConversation *sqlx.Stmt `query:"list-gitlab-issues-by-conversation"`
 	GetGitLabIssueByProjectIID     *sqlx.Stmt `query:"get-gitlab-issue-by-project-iid"`

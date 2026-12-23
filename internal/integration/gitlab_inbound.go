@@ -134,6 +134,13 @@ func (m *Manager) importGitLabIssue(ctx context.Context, cfg Config, gl *gitlabC
 		return
 	}
 	if existing != nil {
+		if existing.ConversationUUID != "" {
+			if conv, err := m.convo.GetConversation(0, existing.ConversationUUID, ""); err != nil {
+				m.lo.Error("error reading conversation for linked GitLab issue", "conversation_uuid", existing.ConversationUUID, "error", err)
+			} else if err := m.mirrorLinkedIssueAttr(conv, issue.WebURL); err != nil {
+				m.lo.Error("error repairing linked GitLab issue mirror", "conversation_uuid", existing.ConversationUUID, "error", err)
+			}
+		}
 		return
 	}
 
@@ -169,6 +176,9 @@ func (m *Manager) importGitLabIssue(ctx context.Context, cfg Config, gl *gitlabC
 		if linked == nil {
 			m.lo.Warn("GitLab issue mapping was linked by another attempt", "conversation_uuid", conversationUUID, "issue_iid", issue.IID)
 			return
+		}
+		if err := m.mirrorLinkedIssueAttr(conv, issue.WebURL); err != nil {
+			m.lo.Error("error mirroring adopted GitLab issue URL", "conversation_uuid", conversationUUID, "error", err)
 		}
 		m.addTags(conv, actor, cfg.GitLabTags)
 		m.auditRedaction(actor, conversationUUID, findings, fmt.Sprintf("GitLab %s#%d", project, issue.IID))
@@ -211,12 +221,14 @@ func (m *Manager) importGitLabIssue(ctx context.Context, cfg Config, gl *gitlabC
 		title = "(无标题)"
 	}
 	subject := fmt.Sprintf("[GitLab %s#%d] %s", project, issue.IID, title)
+	linkedKey := m.linkedIssueAttrKey()
 	attributes := map[string]any{
 		"gitlab_issue":     issue.WebURL,
 		"gitlab_project":   project,
 		"gitlab_issue_iid": issue.IID,
 		"source":           "gitlab",
 	}
+	setLinkedIssueAttr(attributes, linkedKey, issue.WebURL)
 	_, conversationUUID, err := m.convo.CreateConversation(
 		contact.ID,
 		cfg.InboxID,

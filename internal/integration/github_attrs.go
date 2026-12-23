@@ -138,7 +138,7 @@ func githubIssueNumberAttrs(attrs map[string]any) map[string]int {
 	return numbers
 }
 
-func writeGitHubIssueAttr(attrs map[string]any, repo, issueURL string, number int) {
+func writeGitHubIssueAttr(attrs map[string]any, repo, issueURL string, number int, linkedKey string) {
 	issues := githubIssueAttrs(attrs)
 	issues[repo] = issueURL
 	attrs["github_issues"] = issues
@@ -147,30 +147,44 @@ func writeGitHubIssueAttr(attrs map[string]any, repo, issueURL string, number in
 	numbers[repo] = number
 	attrs["github_issue_numbers"] = numbers
 	writeLegacyGitHubIssue(attrs, repo, issueURL, number)
+	setLinkedIssueAttr(attrs, linkedKey, issueURL)
 }
 
-func clearGitHubIssueAttr(attrs map[string]any, repo string) {
+func clearGitHubIssueAttr(attrs map[string]any, repo, linkedKey string) {
+	removedURL := githubIssueAttrs(attrs)[repo]
+	if removedURL == "" {
+		if current, _ := attrs["github_repo"].(string); current == repo {
+			removedURL, _ = attrs["github_issue"].(string)
+		}
+	}
 	issues := githubIssueAttrs(attrs)
 	delete(issues, repo)
+	delete(issues, "")
 	attrs["github_issues"] = issues
 
 	numbers := githubIssueNumberAttrs(attrs)
 	delete(numbers, repo)
+	delete(numbers, "")
 	attrs["github_issue_numbers"] = numbers
 
 	if current, _ := attrs["github_repo"].(string); current == repo {
+		replaced := false
 		for nextRepo, url := range issues {
 			if url != "" && nextRepo != "" {
 				attrs["github_repo"] = nextRepo
 				attrs["github_issue"] = url
 				attrs["github_issue_number"] = numbers[nextRepo]
-				return
+				replaced = true
+				break
 			}
 		}
-		delete(attrs, "github_repo")
-		delete(attrs, "github_issue")
-		delete(attrs, "github_issue_number")
+		if !replaced {
+			delete(attrs, "github_repo")
+			delete(attrs, "github_issue")
+			delete(attrs, "github_issue_number")
+		}
 	}
+	refreshLinkedIssueAttr(attrs, linkedKey, removedURL)
 }
 
 func setGitHubPendingAttr(attrs map[string]any, repo string) {
@@ -212,15 +226,16 @@ func githubIssueNumberFromURL(issueURL string) int {
 	return number
 }
 
-func writeRuleGitHubIssueAttr(attrs map[string]any, repo, ruleID, issueURL string, number int) {
+func writeRuleGitHubIssueAttr(attrs map[string]any, repo, ruleID, issueURL string, number int, linkedKey string) {
 	if ruleID == "" {
-		writeGitHubIssueAttr(attrs, repo, issueURL, number)
+		writeGitHubIssueAttr(attrs, repo, issueURL, number, linkedKey)
 		return
 	}
 	issues := githubRuleIssueAttrs(attrs)
 	issues[ruleID] = issueURL
 	attrs["github_rule_issues"] = issues
 	writeLegacyGitHubIssue(attrs, repo, issueURL, number)
+	setLinkedIssueAttr(attrs, linkedKey, issueURL)
 }
 
 func firstRuleGitHubIssueAttr(attrs map[string]any, ruleID string) (string, int) {

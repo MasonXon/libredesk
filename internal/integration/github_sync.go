@@ -325,7 +325,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 		attributes := map[string]any{
 			"source": "github",
 		}
-		writeGitHubIssueAttr(attributes, repo, issue.HTMLURL, issue.Number)
+		writeGitHubIssueAttr(attributes, repo, issue.HTMLURL, issue.Number, m.linkedIssueAttrKey())
 		subject := fmt.Sprintf("[GitHub %s#%d] %s", repo, issue.Number, title)
 
 		_, uuid, err = m.convo.CreateConversation(
@@ -623,12 +623,26 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 			if !slices.Contains(cfg.GitHubRepositories, repo) {
 				continue
 			}
+			issueURL := githubIssueAttrs(attrs)[repo]
+			if issueURL == "" {
+				issueURL, _ = attrs["github_issue"].(string)
+			}
 			existing, err := m.getGitHubIssue(repo, number)
 			if err != nil {
 				continue
 			}
-			// Already linked to a conversation, nothing to adopt.
+			// Already linked to a conversation; only repair a failed mirror write.
 			if existing != nil && existing.ConversationUUID != "" {
+				if existing.ConversationUUID != conv.UUID {
+					continue
+				}
+				targetURL := existing.IssueURL
+				if targetURL == "" {
+					targetURL = issueURL
+				}
+				if err := m.mirrorLinkedIssueAttr(conv, targetURL); err != nil {
+					m.lo.Error("error repairing linked GitHub issue mirror", "conversation_uuid", existing.ConversationUUID, "error", err)
+				}
 				continue
 			}
 
@@ -644,7 +658,6 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 				}
 			}
 
-			issueURL := githubIssueAttrs(attrs)[repo]
 			if existing == nil {
 				if err := m.insertGitHubIssue(repo, "", number, row.UUID, issueURL, "open", lastComment, lastOutgoing); err != nil {
 					m.lo.Error("error adopting GitHub issue mapping", "repo", repo, "number", number, "error", err)
@@ -667,6 +680,10 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 					m.lo.Error("error initialising GitHub cursors", "repo", repo, "number", number, "error", err)
 					continue
 				}
+			}
+			if err := m.mirrorLinkedIssueAttr(conv, issueURL); err != nil {
+				m.lo.Error("error mirroring adopted GitHub issue URL", "conversation_uuid", row.UUID, "error", err)
+				continue
 			}
 			m.lo.Info("adopted existing GitHub issue", "repo", repo, "number", number, "conversation_uuid", row.UUID)
 		}

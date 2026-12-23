@@ -202,6 +202,13 @@ func (m *Manager) importScionIssue(ctx context.Context, cfg Config, sc *scionCli
 		return
 	}
 	if existing != nil {
+		if existing.ConversationUUID != "" {
+			if conv, err := m.convo.GetConversation(0, existing.ConversationUUID, ""); err != nil {
+				m.lo.Error("error reading conversation for linked Scion issue", "conversation_uuid", existing.ConversationUUID, "error", err)
+			} else if err := m.mirrorLinkedIssueAttr(conv, sc.issueURL(issue.Number)); err != nil {
+				m.lo.Error("error repairing linked Scion issue mirror", "conversation_uuid", existing.ConversationUUID, "error", err)
+			}
+		}
 		return
 	}
 
@@ -248,12 +255,14 @@ func (m *Manager) importScionIssue(ctx context.Context, cfg Config, sc *scionCli
 	}
 	url := sc.issueURL(issue.Number)
 	subject := fmt.Sprintf("[Scion %s#%d] %s", repo, issue.Number, title)
+	linkedKey := m.linkedIssueAttrKey()
 	attributes := map[string]any{
 		"scion_issue":        url,
 		"scion_repo":         repo,
 		"scion_issue_number": issue.Number,
 		"source":             "scion",
 	}
+	setLinkedIssueAttr(attributes, linkedKey, url)
 	_, conversationUUID, err := m.convo.CreateConversation(
 		contact.ID,
 		cfg.InboxID,
@@ -374,6 +383,9 @@ func (m *Manager) adoptScionConversation(ctx context.Context, cfg Config, sc *sc
 	if linked == nil {
 		m.lo.Warn("adopted Scion issue mapping was linked by another attempt", "conversation_uuid", conversationUUID, "issue_number", issue.Number)
 		return
+	}
+	if err := m.mirrorLinkedIssueAttr(conv, url); err != nil {
+		m.lo.Error("error mirroring adopted Scion issue URL", "conversation_uuid", conversationUUID, "error", err)
 	}
 	m.addTags(conv, actor, cfg.ScionTags)
 	m.auditRedaction(actor, conversationUUID, findings, fmt.Sprintf("Scion %s#%d", repo, issue.Number))
@@ -583,10 +595,17 @@ func (m *Manager) clearScionAttrs(mapping models.ScionIssue) error {
 		return err
 	}
 	attrs := conversationCustomAttributes(conv)
-	if attrs["scion_issue"] == nil {
+	removedURL := mapping.IssueURL
+	if removedURL == "" {
+		removedURL, _ = attrs["scion_issue"].(string)
+	}
+	changed := removeIssueURLFromAttrs(attrs, removedURL)
+	if refreshLinkedIssueAttr(attrs, m.linkedIssueAttrKey(), removedURL) {
+		changed = true
+	}
+	if !changed {
 		return nil
 	}
-	delete(attrs, "scion_issue")
 	return m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs)
 }
 
@@ -735,6 +754,7 @@ func (m *Manager) setScionAttrs(conv cmodels.Conversation, repo string, number i
 	attrs["scion_issue"] = url
 	attrs["scion_repo"] = repo
 	attrs["scion_issue_number"] = number
+	setLinkedIssueAttr(attrs, m.linkedIssueAttrKey(), url)
 	if err := m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs); err != nil {
 		m.lo.Error("error storing Scion issue attributes", "conversation_uuid", conv.UUID, "error", err)
 	}

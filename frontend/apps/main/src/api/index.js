@@ -927,6 +927,8 @@ const testWebhook = (id) => http.post(`/api/v1/webhooks/${id}/test`)
 
 const getIntegrations = (provider) => http.get('/api/v1/integrations', { params: { provider } })
 const getIntegration = (id) => http.get(`/api/v1/integrations/${id}`)
+const getIntegrationHistory = (id, params) =>
+  http.get(`/api/v1/integrations/${id}/history`, { params })
 const getDefaultRedactionRules = () =>
   http.get('/api/v1/integrations/redaction-rules/defaults')
 const createIntegration = (data) =>
@@ -1289,6 +1291,7 @@ export default {
   testWebhook,
   getIntegrations,
   getIntegration,
+  getIntegrationHistory,
   getDefaultRedactionRules,
   createIntegration,
   updateIntegration,

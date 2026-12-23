@@ -53,6 +53,10 @@ type queries struct {
 	UpdateScionIssueCursor        *sqlx.Stmt `query:"update-scion-issue-cursor"`
 	UpdateScionMappedStatus       *sqlx.Stmt `query:"update-scion-mapped-status"`
 
+	InsertTriggerLog *sqlx.Stmt `query:"insert-trigger-log"`
+	ListTriggerLogs  *sqlx.Stmt `query:"list-trigger-logs"`
+	CountTriggerLogs *sqlx.Stmt `query:"count-trigger-logs"`
+
 	InsertSLANotice *sqlx.Stmt `query:"insert-sla-notice"`
 	DeleteSLANotice *sqlx.Stmt `query:"delete-sla-notice"`
 
@@ -64,6 +68,7 @@ type queries struct {
 	ListIntegrations                     *sqlx.Stmt `query:"list-integrations"`
 	ListIntegrationSummaries             *sqlx.Stmt `query:"list-integrations-summary"`
 	GetIntegration                       *sqlx.Stmt `query:"get-integration"`
+	GetIntegrationProvider               *sqlx.Stmt `query:"get-integration-provider"`
 	GetConversationRedactionIntegrations *sqlx.Stmt `query:"get-conversation-redaction-integrations"`
 	InsertIntegration                    *sqlx.Stmt `query:"insert-integration"`
 	UpdateIntegration                    *sqlx.Stmt `query:"update-integration"`

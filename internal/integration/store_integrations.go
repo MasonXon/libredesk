@@ -63,6 +63,20 @@ func (m *Manager) GetIntegration(id int) (models.Integration, error) {
 	return row, nil
 }
 
+// GetIntegrationProvider returns only the provider, so callers that do not need
+// secrets are immune to a damaged or rotated encryption key.
+func (m *Manager) GetIntegrationProvider(id int) (string, error) {
+	var provider string
+	if err := m.q.GetIntegrationProvider.Get(&provider, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", envelope.NewError(envelope.NotFoundError, m.i18n.T("globals.messages.notFound"), nil)
+		}
+		m.lo.Error("error fetching integration provider", "id", id, "error", err)
+		return "", envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return provider, nil
+}
+
 // CreateIntegration stores a new GitLab, GitHub or Scion connection.
 func (m *Manager) CreateIntegration(row models.Integration) (models.Integration, error) {
 	if err := m.normalizeIntegration(&row); err != nil {

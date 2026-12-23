@@ -1804,6 +1804,7 @@
   "validation.invalidAvailabilityStatus": "Ungültiger Verfügungsstatus",
   "validation.invalidColor": "Ungültige Farbe",
   "validation.invalidCredential": "Ungültige Anmeldedaten",
+  "validation.invalidContentType": "Ungültiger Inhaltstyp",
   "validation.invalidCsvFile": "Ungültige CSV-Datei",
   "validation.invalidDomain": "Ungültige Domain: {domain}. Geben Sie nur Domainnamen ein (z. B. example.com), ohne Protokoll oder Pfade.",
   "validation.invalidDuration": "Ungültiges Zeitformat. Verwenden Sie ein gültiges Format (z. B. 30m, 1h, 48h).",

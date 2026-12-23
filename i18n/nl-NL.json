@@ -1804,6 +1804,7 @@
   "validation.invalidAvailabilityStatus": "Ongeldige beschikbaarheidsstatus",
   "validation.invalidColor": "Ongeldige kleur",
   "validation.invalidCredential": "Ongeldige inloggegevens",
+  "validation.invalidContentType": "Ongeldig inhoudstype",
   "validation.invalidCsvFile": "Ongeldig CSV-bestand",
   "validation.invalidDomain": "Ongeldig domein: {domain}. Voer alleen domeinnamen in (bijv. example.com), zonder protocol of paden.",
   "validation.invalidDuration": "Ongeldig duurformaat. Gebruik een geldig formaat (bijv. 30m, 1h, 48h).",

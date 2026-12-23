@@ -1804,6 +1804,7 @@
   "validation.invalidAvailabilityStatus": "अवैध उपलब्धता स्थिती",
   "validation.invalidColor": "अवैध रंग",
   "validation.invalidCredential": "अवैध क्रेडेन्शियल",
+  "validation.invalidContentType": "अवैध सामग्री प्रकार",
   "validation.invalidCsvFile": "अवैध CSV फाइल",
   "validation.invalidDomain": "अवैध डोमेन: {domain}. फक्त डोमेन नावे प्रविष्ट करा (उदा. example.com), प्रोटोकॉल किंवा पथ नको.",
   "validation.invalidDuration": "अवैध कालावधी फॉरमॅट. कृपया वैध फॉरमॅट वापरा (उदा. 30m, 1h, 48h).",

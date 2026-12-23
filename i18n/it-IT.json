@@ -1804,6 +1804,7 @@
   "validation.invalidAvailabilityStatus": "Stato di disponibilità non valido",
   "validation.invalidColor": "Colore non valido",
   "validation.invalidCredential": "Credenziale non valida",
+  "validation.invalidContentType": "Tipo di contenuto non valido",
   "validation.invalidCsvFile": "File CSV non valido",
   "validation.invalidDomain": "Dominio non valido: {domain}. Inserisci solo nomi di dominio (es. example.com), senza protocollo o percorsi.",
   "validation.invalidDuration": "Formato durata non valido. Utilizza un formato valido (es. 30m, 1h, 48h).",

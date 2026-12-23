@@ -40,7 +40,7 @@ const (
 	autoMarker = "<!-- libredesk:auto -->"
 
 	// redactionTag marks conversations whose external content was redacted.
-	redactionTag = "敏感信息已脱敏"
+	redactionTag = "脱敏"
 
 	pageSize = 100
 	// eventDedupeWindow coalesces bursts of events for the same conversation.

@@ -10,6 +10,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/attachment"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/integration/models"
+	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 )
 
 func TestGitLabIssueLinked(t *testing.T) {
@@ -270,6 +271,10 @@ type fakeMediaStore map[string][]byte
 
 func (f fakeMediaStore) GetBlob(name string) ([]byte, error) {
 	return f[name], nil
+}
+
+func (f fakeMediaStore) UploadInlineImage(fileName, contentType string, _ []byte, _ int) (mmodels.Media, error) {
+	return mmodels.Media{Filename: fileName, ContentType: contentType}, nil
 }
 
 func TestUploadGitLabIssueImages(t *testing.T) {

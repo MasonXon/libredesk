@@ -110,9 +110,9 @@ const CHIP_IDLE_CLASS =
   'border-transparent text-muted-foreground can-hover:hover:bg-surface-2 can-hover:hover:text-ink'
 
 const statusTabs = computed(() => [
-  { value: '', label: t('globals.messages.all') },
   { value: 'open', label: t('globals.terms.inProgress') },
-  { value: 'resolved', label: t('globals.terms.resolved') }
+  { value: 'resolved', label: t('globals.terms.resolved') },
+  { value: '', label: t('globals.messages.all') }
 ])
 
 const selectStatus = (tab) => {

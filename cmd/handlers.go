@@ -45,6 +45,8 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/portal/config", rateLimit(portalEnabled(handlePortalDataConfig), "portal"))
 	g.GET("/api/v1/portal/forms/{id}", rateLimit(portalEnabled(portalContactAuth(handlePortalDataForm)), "portal"))
 	g.GET("/api/v1/portal/tickets", rateLimit(portalEnabled(portalContactAuth(handlePortalDataTickets)), "portal"))
+	g.GET("/api/v1/portal/link-previews", rateLimit(portalEnabled(portalContactAuth(handlePortalGetLinkPreviews)), "portal_link_preview"))
+	g.GET("/api/v1/portal/link-previews/image", rateLimit(portalEnabled(portalContactAuth(handlePortalProxyPreviewImage)), "portal_link_preview_image"))
 	g.GET("/api/v1/portal/search", rateLimit(portalEnabled(portalContactAuth(handlePortalDataSearch)), "portal"))
 	g.GET("/api/v1/portal/me", rateLimit(portalEnabled(portalContactAuth(handlePortalDataAccount)), "portal"))
 	g.PUT("/api/v1/portal/me", rateLimit(portalEnabled(portalCSRF(portalContactAuth(handlePortalDataUpdateAccount))), "portal"))
@@ -127,6 +129,8 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/conversations/{uuid}/page-visits", perm(handleGetContactPageVisits, "conversations:read"))
 	g.GET("/api/v1/conversations/{cuuid}/messages/{uuid}", perm(handleGetMessage, "messages:read"))
 	g.GET("/api/v1/conversations/{uuid}/messages", perm(handleGetMessages, "messages:read"))
+	g.GET("/api/v1/link-previews", rateLimit(perm(handleGetLinkPreviews, "messages:read"), "link_preview"))
+	g.GET("/api/v1/link-previews/image", rateLimit(perm(handleProxyPreviewImage, "messages:read"), "link_preview_image"))
 	g.GET("/api/v1/conversations/{uuid}/transcript", perm(handleDownloadConversationTranscript, "messages:read"))
 	g.POST("/api/v1/conversations/{cuuid}/messages", auth(handleSendMessage))
 	g.PUT("/api/v1/conversations/{cuuid}/messages/{uuid}/retry", perm(handleRetryMessage, "messages:write"))
@@ -217,6 +221,9 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 
 	// SSO access requests.
 	g.GET("/api/v1/sso-access-requests", perm(handleGetSSOAccessRequests, "users:manage"))
+	g.GET("/api/v1/sso-access-allowed-domains", perm(handleListSSOAccessAllowedDomains, "users:manage"))
+	g.POST("/api/v1/sso-access-allowed-domains", perm(handleCreateSSOAccessAllowedDomain, "users:manage"))
+	g.DELETE("/api/v1/sso-access-allowed-domains/{id}", perm(handleDeleteSSOAccessAllowedDomain, "users:manage"))
 	g.POST("/api/v1/sso-access-requests/{id}/approve-agent", perm(handleApproveSSOAccessAgent, "users:manage"))
 	g.POST("/api/v1/sso-access-requests/{id}/approve-contact", perm(handleApproveSSOAccessContact, "users:manage"))
 	g.POST("/api/v1/sso-access-requests/{id}/reject", perm(handleRejectSSOAccessRequest, "users:manage"))

@@ -2,6 +2,8 @@ package media
 
 import (
 	"errors"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/dbutil"
@@ -11,6 +13,55 @@ import (
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
+
+type inlineMediaURLTestStore struct {
+	Store
+	uuids map[string]string
+}
+
+func (s inlineMediaURLTestStore) MediaUUIDFromURL(u *url.URL) string {
+	return s.uuids[u.String()]
+}
+
+func TestManagerInlineMediaUUID(t *testing.T) {
+	const mediaUUID = "d0355103-455f-4c7d-b9c7-86e9254fe119"
+	const delegatedURL = "https://cdn.example.com/media/" + mediaUUID + ".png"
+	m := &Manager{
+		store: inlineMediaURLTestStore{uuids: map[string]string{
+			delegatedURL: mediaUUID,
+		}},
+		rootURL: func() string { return "https://support.example.com" },
+	}
+
+	tests := []struct {
+		name   string
+		rawURL string
+		want   string
+	}{
+		{name: "relative", rawURL: "/uploads/" + mediaUUID, want: mediaUUID},
+		{name: "uppercase_uuid", rawURL: "/uploads/" + strings.ToUpper(mediaUUID), want: mediaUUID},
+		{name: "query", rawURL: "/uploads/" + mediaUUID + "?sig=abc&exp=123", want: mediaUUID},
+		{name: "root_absolute", rawURL: "https://support.example.com/uploads/" + mediaUUID, want: mediaUUID},
+		{name: "root_absolute_http", rawURL: "http://SUPPORT.EXAMPLE.COM/uploads/" + mediaUUID, want: mediaUUID},
+		{name: "protocol_relative_root", rawURL: "//support.example.com/uploads/" + mediaUUID, want: mediaUUID},
+		{name: "cid", rawURL: "cid:ldsk-" + mediaUUID, want: ""},
+		{name: "cid_uppercase", rawURL: "CID:ldsk-" + mediaUUID, want: ""},
+		{name: "opencsg_external_image_with_uuid_filename", rawURL: "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/" + mediaUUID + ".png", want: ""},
+		{name: "uuid_in_query", rawURL: "https://example.com/render?id=" + mediaUUID, want: ""},
+		{name: "wrong_host_same_path", rawURL: "https://evil.example.com/uploads/" + mediaUUID, want: ""},
+		{name: "protocol_relative_wrong_host", rawURL: "//evil.example.com/uploads/" + mediaUUID, want: ""},
+		{name: "extra_path_segment", rawURL: "/uploads/" + mediaUUID + "/extra", want: ""},
+		{name: "data_url", rawURL: "data:image/png;base64," + mediaUUID, want: ""},
+		{name: "delegated_absolute_external", rawURL: delegatedURL, want: mediaUUID},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := m.InlineMediaUUID(tt.rawURL); got != tt.want {
+				t.Errorf("InlineMediaUUID(%q) = %q, want %q", tt.rawURL, got, tt.want)
+			}
+		})
+	}
+}
 
 func TestDeletedMessageMediaUnavailable(t *testing.T) {
 	db := testutil.NewDB(t, "deleted_message_media")

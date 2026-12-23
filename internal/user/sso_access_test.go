@@ -3,6 +3,8 @@ package user
 import (
 	"database/sql"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -346,4 +348,414 @@ func TestApproveSSOAccessRequestLeavesEmailConflictPending(t *testing.T) {
 	if userCount != 1 {
 		t.Fatalf("email conflict left %d users, want the original %d", userCount, existingID)
 	}
+}
+
+func TestNormalizeSSOAllowedDomain(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  string
+		ok    bool
+	}{
+		{"Example.com", "example.com", true},
+		{"@Example.com", "example.com", true},
+		{"  sub.example.com  ", "sub.example.com", true},
+		{"xn--bcher-kva.example", "xn--bcher-kva.example", true},
+		{"a-b.example.co.uk", "a-b.example.co.uk", true},
+		{"", "", false},
+		{"@", "", false},
+		{"@@example.com", "", false},
+		{"user@example.com", "", false},
+		{"example", "", false},
+		{".example.com", "", false},
+		{"example.com.", "", false},
+		{"example..com", "", false},
+		{"exa mple.com", "", false},
+		{"https://example.com", "", false},
+		{"example.com/path", "", false},
+		{"example.com:443", "", false},
+		{"a.com,b.com", "", false},
+		{"*.example.com", "", false},
+		{"-example.com", "", false},
+		{"example-.com", "", false},
+		{"exämple.com", "", false},
+		{"İ.example.com", "", false},
+		{strings.Repeat("a", 64) + ".com", "", false},
+		{strings.Repeat("a.", 127) + "com", "", false},
+	} {
+		got, ok := NormalizeSSOAllowedDomain(tc.input)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("NormalizeSSOAllowedDomain(%q) = %q, %v; want %q, %v", tc.input, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestSSOAllowedDomainsCRUDAndLookup(t *testing.T) {
+	db := testutil.NewDB(t, "sso_allowed_domains_crud")
+	lo := logf.New(logf.Opts{})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actorID := insertForce2FAUser(t, db, models.UserTypeAgent, "admin@example.com", true, false, false, "Admin")
+
+	first, err := manager.CreateSSOAllowedDomain(" @Example.com ", actorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Domain != "example.com" || first.CreatedBy.Int != actorID || !first.CreatedBy.Valid {
+		t.Fatalf("created domain = %+v", first)
+	}
+	if _, err := manager.CreateSSOAllowedDomain("sub.example.com", actorID); err != nil {
+		t.Fatal(err)
+	}
+	domains, err := manager.ListSSOAllowedDomains()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(domains) != 2 || domains[0].Domain != "example.com" || domains[1].Domain != "sub.example.com" {
+		t.Fatalf("allowed domains = %+v", domains)
+	}
+
+	_, existsErr := manager.CreateSSOAllowedDomain("EXAMPLE.COM", actorID)
+	var envErr envelope.Error
+	if !errors.As(existsErr, &envErr) || envErr.ErrorType != envelope.ConflictError {
+		t.Fatalf("duplicate domain error = %v, want conflict", existsErr)
+	}
+	_, invalidErr := manager.CreateSSOAllowedDomain("user@example.com", actorID)
+	if !errors.As(invalidErr, &envErr) || envErr.ErrorType != envelope.InputError {
+		t.Fatalf("invalid domain error = %v, want input", invalidErr)
+	}
+
+	for _, tc := range []struct {
+		domain string
+		want   bool
+	}{
+		{"example.com", true},
+		{"EXAMPLE.COM", true},
+		{"sub.example.com", true},
+		{"notexample.com", false},
+		{"other.example.com", false},
+	} {
+		allowed, err := manager.IsSSODomainAllowed(tc.domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if allowed != tc.want {
+			t.Errorf("IsSSODomainAllowed(%q) = %v, want %v", tc.domain, allowed, tc.want)
+		}
+	}
+
+	if err := manager.DeleteSSOAllowedDomain(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.DeleteSSOAllowedDomain(first.ID); !errors.As(err, &envErr) || envErr.ErrorType != envelope.NotFoundError {
+		t.Fatalf("deleting missing domain error = %v, want not found", err)
+	}
+	domains, err = manager.ListSSOAllowedDomains()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(domains) != 1 || domains[0].Domain != "sub.example.com" {
+		t.Fatalf("allowed domains after delete = %+v", domains)
+	}
+}
+
+func TestProvisionSSOAccountFromAllowlistAgent(t *testing.T) {
+	db := testutil.NewDB(t, "sso_allowlist_provision_agent")
+	lo := logf.New(logf.Opts{})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actorID := insertForce2FAUser(t, db, models.UserTypeAgent, "admin@example.com", true, false, false, "Admin")
+	pending, _, err := manager.CreateSSOAccessRequest(
+		"agent-auto@example.com", "Old", "Name", models.SSOAccessSourceAgent, 0, "Provider", false,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	provisioned, err := manager.ProvisionSSOAccountFromAllowlist(
+		"agent-auto@example.com", "New", "Name", models.SSOAccessSourceAgent, 0, "OtherProvider",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provisioned.ID != pending.ID || provisioned.Status != models.SSOAccessStatusApproved ||
+		provisioned.Decision.String != models.SSOAccessDecisionAgent || provisioned.DecidedBy.Valid ||
+		!provisioned.EmailVerified || !provisioned.DecidedAt.Valid || !provisioned.CreatedUserID.Valid ||
+		provisioned.FirstName != "New" || provisioned.LastName != "Name" ||
+		provisioned.Source != models.SSOAccessSourceAgent || provisioned.ProviderName != "Provider" {
+		t.Fatalf("provisioned request = %+v", provisioned)
+	}
+	agent, err := manager.Get(provisioned.CreatedUserID.Int, "", []string{models.UserTypeAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent.Type != models.UserTypeAgent || agent.Email.String != "agent-auto@example.com" ||
+		agent.FirstName != "New" || agent.LastName != "Name" || !agent.Enabled {
+		t.Fatalf("provisioned agent = %+v", agent)
+	}
+	if len(agent.Roles) != 1 || agent.Roles[0] != "Agent" {
+		t.Fatalf("provisioned agent roles = %v", agent.Roles)
+	}
+	var passwordSet bool
+	if err := db.Get(&passwordSet, `SELECT "password_set" FROM users WHERE id = $1`, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if passwordSet {
+		t.Fatal("provisioned agent should require a password reset")
+	}
+
+	rejected, _, err := manager.CreateSSOAccessRequest(
+		"rejected-auto@example.com", "Old", "", models.SSOAccessSourceAgent, 0, "", true,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.RejectSSOAccessRequest(rejected.ID, actorID); err != nil {
+		t.Fatal(err)
+	}
+	overwritten, err := manager.ProvisionSSOAccountFromAllowlist(
+		"rejected-auto@example.com", "Rejected", "", models.SSOAccessSourceAgent, 0, "",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overwritten.Status != models.SSOAccessStatusApproved || overwritten.DecidedBy.Valid {
+		t.Fatalf("rejected request was not overwritten by allowlist provisioning: %+v", overwritten)
+	}
+
+	approved, _, err := manager.CreateSSOAccessRequest(
+		"deleted-auto@example.com", "Deleted", "", models.SSOAccessSourceAgent, 0, "", true,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err = manager.ApproveSSOAccessRequestAgent(approved.ID, actorID, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE users SET deleted_at = now() WHERE id = $1`, approved.CreatedUserID.Int); err != nil {
+		t.Fatal(err)
+	}
+	reprovisioned, err := manager.ProvisionSSOAccountFromAllowlist(
+		"deleted-auto@example.com", "Deleted", "", models.SSOAccessSourceAgent, 0, "",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reprovisioned.CreatedUserID.Int == approved.CreatedUserID.Int {
+		t.Fatalf("deleted account was reused: %+v", reprovisioned)
+	}
+}
+
+func TestProvisionSSOAccountFromAllowlistContactAndConflict(t *testing.T) {
+	db := testutil.NewDB(t, "sso_allowlist_provision_contact")
+	lo := logf.New(logf.Opts{})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provisioned, err := manager.ProvisionSSOAccountFromAllowlist(
+		"contact-auto@example.com", "Contact", "Person", models.SSOAccessSourcePortal, 0, "Provider",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provisioned.Status != models.SSOAccessStatusApproved ||
+		provisioned.Decision.String != models.SSOAccessDecisionContact || provisioned.DecidedBy.Valid {
+		t.Fatalf("provisioned contact request = %+v", provisioned)
+	}
+	contact, err := manager.Get(provisioned.CreatedUserID.Int, "", []string{models.UserTypeContact})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contact.Type != models.UserTypeContact || contact.Email.String != "contact-auto@example.com" || !contact.Enabled {
+		t.Fatalf("provisioned contact = %+v", contact)
+	}
+	var externalUserID sql.NullString
+	if err := db.Get(&externalUserID, `SELECT external_user_id FROM users WHERE id = $1`, contact.ID); err != nil {
+		t.Fatal(err)
+	}
+	if externalUserID.Valid {
+		t.Fatalf("provisioned contact external_user_id = %q, want NULL", externalUserID.String)
+	}
+
+	existingID := insertForce2FAUser(t, db, models.UserTypeContact, "taken@example.com", true, false, false)
+	_, err = manager.ProvisionSSOAccountFromAllowlist(
+		" TAKEN@Example.com ", "Taken", "", models.SSOAccessSourceAgent, 0, "",
+	)
+	var envErr envelope.Error
+	if !errors.As(err, &envErr) || envErr.ErrorType != envelope.ConflictError {
+		t.Fatalf("provisioning occupied email error = %v, want conflict", err)
+	}
+	var userCount, requestCount int
+	if err := db.Get(&userCount, `SELECT COUNT(*) FROM users WHERE email = 'taken@example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&requestCount, `SELECT COUNT(*) FROM sso_access_requests WHERE email = 'taken@example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	if userCount != 1 || requestCount != 0 {
+		t.Fatalf("occupied email left %d users and %d requests (existing id %d)", userCount, requestCount, existingID)
+	}
+}
+
+func TestProvisionSSOAccountFromAllowlistNormalizesEmail(t *testing.T) {
+	db := testutil.NewDB(t, "sso_allowlist_provision_normalize")
+	lo := logf.New(logf.Opts{})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provisioned, err := manager.ProvisionSSOAccountFromAllowlist(
+		"  Mixed@Example.com ", "Mixed", "", models.SSOAccessSourceAgent, 0, "",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provisioned.Email != "mixed@example.com" {
+		t.Fatalf("provisioned request email = %q", provisioned.Email)
+	}
+	agent, err := manager.Get(provisioned.CreatedUserID.Int, "", []string{models.UserTypeAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent.Email.String != "mixed@example.com" {
+		t.Fatalf("provisioned agent email = %q", agent.Email.String)
+	}
+
+	_, err = manager.ProvisionSSOAccountFromAllowlist(" ", "Empty", "", models.SSOAccessSourceAgent, 0, "")
+	var envErr envelope.Error
+	if !errors.As(err, &envErr) || envErr.ErrorType != envelope.InputError {
+		t.Fatalf("empty email error = %v, want input", err)
+	}
+}
+
+func TestProvisionSSOAccountFromAllowlistSerializesConcurrentSources(t *testing.T) {
+	db := testutil.NewDB(t, "sso_allowlist_provision_concurrent")
+	lo := logf.New(logf.Opts{})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		source  string
+		request models.SSOAccessRequest
+		err     error
+	}
+	const email = "race@example.com"
+	start := make(chan struct{})
+	results := make(chan result, 2)
+	var wg sync.WaitGroup
+	for _, source := range []string{models.SSOAccessSourceAgent, models.SSOAccessSourcePortal} {
+		wg.Add(1)
+		go func(source string) {
+			defer wg.Done()
+			<-start
+			request, err := manager.ProvisionSSOAccountFromAllowlist(email, "Race", "User", source, 0, "Provider")
+			results <- result{source: source, request: request, err: err}
+		}(source)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	var (
+		winner     result
+		succeeded  int
+		conflicted int
+	)
+	for result := range results {
+		if result.err == nil {
+			winner = result
+			succeeded++
+			continue
+		}
+		var envErr envelope.Error
+		if !errors.As(result.err, &envErr) || envErr.ErrorType != envelope.ConflictError {
+			t.Fatalf("losing provisioning error = %v, want conflict", result.err)
+		}
+		conflicted++
+	}
+	if succeeded != 1 || conflicted != 1 {
+		t.Fatalf("concurrent provisioning succeeded=%d conflicted=%d, want 1/1", succeeded, conflicted)
+	}
+
+	var users []struct {
+		ID   int    `db:"id"`
+		Type string `db:"type"`
+	}
+	if err := db.Select(&users, `SELECT id, type FROM users WHERE email = $1`, email); err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 1 {
+		t.Fatalf("concurrent provisioning created %d users: %+v", len(users), users)
+	}
+	wantType := models.UserTypeAgent
+	wantDecision := models.SSOAccessDecisionAgent
+	if winner.source == models.SSOAccessSourcePortal {
+		wantType = models.UserTypeContact
+		wantDecision = models.SSOAccessDecisionContact
+	}
+	if users[0].Type != wantType || winner.request.CreatedUserID.Int != users[0].ID {
+		t.Fatalf("winner = %+v, users = %+v", winner, users)
+	}
+	var stored struct {
+		Status        string `db:"status"`
+		Decision      string `db:"decision"`
+		CreatedUserID int    `db:"created_user_id"`
+	}
+	if err := db.Get(&stored, `
+		SELECT status, decision, created_user_id FROM sso_access_requests WHERE email = $1
+	`, email); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != models.SSOAccessStatusApproved || stored.Decision != wantDecision ||
+		stored.CreatedUserID != users[0].ID {
+		t.Fatalf("stored request = %+v, want decision %s and user %d", stored, wantDecision, users[0].ID)
+	}
+}
+
+func TestListApprovedSSOAccessRequestsOrdersByDecisionTime(t *testing.T) {
+	db := testutil.NewDB(t, "sso_access_list_approved")
+	lo := logf.New(logf.Opts{})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, row := range []struct {
+		email     string
+		status    string
+		decidedAt *time.Time
+	}{
+		{"old@example.com", models.SSOAccessStatusApproved, ptrTime(base)},
+		{"new@example.com", models.SSOAccessStatusApproved, ptrTime(base.Add(time.Hour))},
+		{"auto@example.com", models.SSOAccessStatusApproved, nil},
+		{"pending@example.com", models.SSOAccessStatusPending, ptrTime(base.Add(2 * time.Hour))},
+	} {
+		if _, err := db.Exec(`
+			INSERT INTO sso_access_requests (email, source, status, decided_at)
+			VALUES ($1, 'agent', $2, $3)
+		`, row.email, row.status, row.decidedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	requests, err := manager.ListApprovedSSOAccessRequests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) != 3 ||
+		requests[0].Email != "new@example.com" ||
+		requests[1].Email != "old@example.com" ||
+		requests[2].Email != "auto@example.com" {
+		t.Fatalf("approved requests = %+v", requests)
+	}
+}
+
+func ptrTime(t time.Time) *time.Time {
+	return &t
 }

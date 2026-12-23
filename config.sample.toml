@@ -172,6 +172,14 @@ enabled = false
 # Examples: ["10.0.0.0/8", "192.168.1.10/32", "172.16.0.0/12", "fd00::/8"]
 allowed_cidrs = []
 
+[link_preview]
+# Link previews and proxied images enforce SSRF protection by default,
+# independently of ssrf.enabled. Enable this only for a trusted deployment.
+allow_private = false
+# CIDR ranges explicitly allowed for preview/proxy requests. Keep empty unless
+# messages must preview a known internal host; do not reuse [ssrf] allowed_cidrs.
+allowed_cidrs = []
+
 [conversation]
 # How often to check for conversations to unsnooze
 unsnooze_interval = "5m"
@@ -204,6 +212,22 @@ requests_per_minute = 100
 
 # Public media downloads (uploaded files, avatars).
 [rate_limit.media]
+enabled = true
+requests_per_minute = 300
+
+[rate_limit.link_preview]
+enabled = true
+requests_per_minute = 120
+
+[rate_limit.link_preview_image]
+enabled = true
+requests_per_minute = 300
+
+[rate_limit.portal_link_preview]
+enabled = true
+requests_per_minute = 120
+
+[rate_limit.portal_link_preview_image]
 enabled = true
 requests_per_minute = 300
 

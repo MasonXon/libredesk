@@ -9,10 +9,15 @@ import (
 	"strings"
 
 	"github.com/abhinavxd/libredesk/internal/integration/models"
+	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 )
 
 // markdownImageRE matches a Markdown image: ![alt](url).
 var markdownImageRE = regexp.MustCompile(`!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)`)
+
+var gitlabMarkdownImageRE = regexp.MustCompile(`!\[([^\]]*)\]\(\s*(/uploads/[^)\s]+)\s*\)`)
+
+var appInlineImageURLRE = regexp.MustCompile(`^/uploads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // markdownImagesToHTML rewrites Markdown images as HTML img tags so the
 // message bubble renders them. The input is expected to be HTML-escaped
@@ -22,11 +27,47 @@ func markdownImagesToHTML(text string) string {
 		parts := markdownImageRE.FindStringSubmatch(match)
 		rawURL := parts[2]
 		parsed, err := url.Parse(rawURL)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		if err != nil || (!appInlineImageURLRE.MatchString(rawURL) &&
+			((parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "")) {
 			return match
 		}
 		return fmt.Sprintf(`<img src="%s" alt="%s">`, rawURL, parts[1])
 	})
+}
+
+// stageGitLabImages downloads project-relative uploads into private inline
+// media and replaces them with stable app-relative image URLs.
+func (m *Manager) stageGitLabImages(ctx context.Context, gl *gitlabClient, project, text string, actorUserID int) (string, []mmodels.Media) {
+	var media []mmodels.Media
+	seen := make(map[string]bool)
+	stagedURL := make(map[string]string)
+
+	rewritten := gitlabMarkdownImageRE.ReplaceAllStringFunc(text, func(match string) string {
+		parts := gitlabMarkdownImageRE.FindStringSubmatch(match)
+		rawURL := parts[2]
+		if seen[rawURL] {
+			if replacement := stagedURL[rawURL]; replacement != "" {
+				return strings.Replace(match, rawURL, replacement, 1)
+			}
+			return match
+		}
+		seen[rawURL] = true
+
+		download, err := gl.downloadUpload(ctx, project, rawURL)
+		if err != nil {
+			m.lo.Warn("skipping GitLab upload image download", "project", project, "path", rawURL, "error", err)
+			return match
+		}
+		uploaded, err := m.media.UploadInlineImage(download.fileName, download.contentType, download.data, actorUserID)
+		if err != nil {
+			m.lo.Warn("skipping GitLab upload image storage", "project", project, "path", rawURL, "error", err)
+			return match
+		}
+		media = append(media, uploaded)
+		stagedURL[rawURL] = "/uploads/" + uploaded.UUID
+		return strings.Replace(match, rawURL, stagedURL[rawURL], 1)
+	})
+	return rewritten, media
 }
 
 // importGitLabNote writes a GitLab note into the conversation, as a customer
@@ -49,7 +90,9 @@ func (m *Manager) importGitLabNote(ctx context.Context, cfg Config, mapping mode
 		author = "unknown"
 	}
 
-	body := strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(safe)), "\n", "<br/>")
+	gl := newGitLabClient(cfg, mapping.Project)
+	staged, media := m.stageGitLabImages(ctx, gl, mapping.Project, safe, actor.ID)
+	body := strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(staged)), "\n", "<br/>")
 	meta := redactionMeta(cfg)
 	if meta == nil {
 		meta = map[string]any{}
@@ -62,9 +105,9 @@ func (m *Manager) importGitLabNote(ctx context.Context, cfg Config, mapping mode
 		to = []string{conv.Contact.Email.String}
 	}
 	if len(to) > 0 {
-		_, err = m.convo.QueueReply(nil, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, body, to, nil, nil, "", meta)
+		_, err = m.convo.QueueReply(media, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, body, to, nil, nil, "", meta)
 	} else {
-		_, err = m.convo.SendPrivateNoteWithMeta(nil, actor.ID, conv.UUID, body, nil, meta)
+		_, err = m.convo.SendPrivateNoteWithMeta(media, actor.ID, conv.UUID, body, nil, meta)
 	}
 	if err != nil {
 		return err

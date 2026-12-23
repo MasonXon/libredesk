@@ -61,6 +61,67 @@ func (u *Manager) ListPendingSSOAccessRequests() ([]models.SSOAccessRequest, err
 	return requests, nil
 }
 
+// ListApprovedSSOAccessRequests returns approved requests newest decision first.
+func (u *Manager) ListApprovedSSOAccessRequests() ([]models.SSOAccessRequest, error) {
+	requests := make([]models.SSOAccessRequest, 0)
+	if err := u.q.ListApprovedSSOAccessRequests.Select(&requests); err != nil {
+		u.lo.Error("error listing approved SSO access requests", "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return requests, nil
+}
+
+// ListSSOAllowedDomains returns allowlisted email domains ordered by domain.
+func (u *Manager) ListSSOAllowedDomains() ([]models.SSOAccessAllowedDomain, error) {
+	domains := make([]models.SSOAccessAllowedDomain, 0)
+	if err := u.q.ListSSOAllowedDomains.Select(&domains); err != nil {
+		u.lo.Error("error listing SSO allowed domains", "error", err)
+		return nil, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return domains, nil
+}
+
+// CreateSSOAllowedDomain adds a normalized domain to the allowlist.
+func (u *Manager) CreateSSOAllowedDomain(domain string, actorID int) (models.SSOAccessAllowedDomain, error) {
+	domain, ok := NormalizeSSOAllowedDomain(domain)
+	if !ok {
+		return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.InputError, u.i18n.T("ssoAccess.invalidDomain"), nil)
+	}
+	var created models.SSOAccessAllowedDomain
+	if err := u.q.CreateSSOAllowedDomain.Get(&created, domain, actorID); err != nil {
+		if dbutil.IsUniqueViolationError(err) {
+			return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.ConflictError, u.i18n.T("ssoAccess.domainExists"), nil)
+		}
+		u.lo.Error("error creating SSO allowed domain", "domain", domain, "error", err)
+		return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return created, nil
+}
+
+// DeleteSSOAllowedDomain removes a domain from the allowlist.
+func (u *Manager) DeleteSSOAllowedDomain(id int) error {
+	var deletedID int
+	if err := u.q.DeleteSSOAllowedDomain.Get(&deletedID, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return envelope.NewError(envelope.NotFoundError, u.i18n.T("ssoAccess.domainNotFound"), nil)
+		}
+		u.lo.Error("error deleting SSO allowed domain", "domain_id", id, "error", err)
+		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return nil
+}
+
+// IsSSODomainAllowed reports whether a normalized email domain is allowlisted.
+func (u *Manager) IsSSODomainAllowed(domain string) (bool, error) {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	var allowed bool
+	if err := u.q.IsSSODomainAllowed.Get(&allowed, domain); err != nil {
+		u.lo.Error("error checking SSO allowed domain", "domain", domain, "error", err)
+		return false, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return allowed, nil
+}
+
 // GetSSOAccessRecipients returns enabled agents holding the given permission.
 func (u *Manager) GetSSOAccessRecipients(permission string) ([]models.SSOAccessRecipient, error) {
 	var recipients []models.SSOAccessRecipient
@@ -147,6 +208,96 @@ func (u *Manager) approveSSOAccessRequest(id, actorID int, decision, firstName, 
 	return updated, nil
 }
 
+// ProvisionSSOAccountFromAllowlist creates the source-specific account and records an automatic approval.
+func (u *Manager) ProvisionSSOAccountFromAllowlist(email, firstName, lastName, source string, providerID int, providerName string) (models.SSOAccessRequest, error) {
+	email = normalizeSSOAccessEmail(email)
+	if email == "" || len(email) > 320 {
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidEmail"), nil)
+	}
+	tx, err := u.db.Beginx()
+	if err != nil {
+		u.lo.Error("error starting SSO allowlist provisioning", "email", email, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	defer tx.Rollback()
+
+	// Serialize same-email provisioning before checking or creating an account;
+	// then lock any existing request row in the same order as manual approval.
+	if _, err := tx.Stmtx(u.q.LockSSOAccessEmail).Exec(email); err != nil {
+		u.lo.Error("error locking SSO access email for provisioning", "email", email, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	var lockedRequestID int
+	if err := tx.Stmtx(u.q.LockSSOAccessRequestByEmail).Get(&lockedRequestID, email); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		u.lo.Error("error locking SSO access request for provisioning", "email", email, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+
+	var emailInUse bool
+	if err := tx.Stmtx(u.q.SSOAccessEmailInUse).Get(&emailInUse, email); err != nil {
+		u.lo.Error("error checking SSO access email", "email", email, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if emailInUse {
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.ConflictError, u.i18n.T("ssoAccess.emailInUse"), nil)
+	}
+
+	firstName = truncateSSOAccessName(strings.TrimSpace(firstName))
+	lastName = truncateSSOAccessName(strings.TrimSpace(lastName))
+	if firstName == "" {
+		firstName = ssoAccessEmailLocalPart(email)
+	}
+	hashedPassword, err := u.generatePassword()
+	if err != nil {
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+
+	var decision string
+	switch source {
+	case models.SSOAccessSourceAgent:
+		decision = models.SSOAccessDecisionAgent
+	case models.SSOAccessSourcePortal:
+		decision = models.SSOAccessDecisionContact
+	default:
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidRole"), nil)
+	}
+
+	var userID int
+	switch decision {
+	case models.SSOAccessDecisionAgent:
+		err = tx.Stmtx(u.q.InsertAgent).QueryRow(
+			email, firstName, lastName, hashedPassword, null.String{}, pq.Array([]string{rmodels.RoleAgent}), false,
+		).Scan(&userID)
+	case models.SSOAccessDecisionContact:
+		err = tx.Stmtx(u.q.InsertContact).QueryRow(
+			email, firstName, lastName, hashedPassword, null.String{}, null.String{}, null.String{}, null.String{}, false,
+		).Scan(&userID)
+	}
+	if err != nil {
+		if dbutil.IsUniqueViolationError(err) {
+			return models.SSOAccessRequest{}, envelope.NewError(envelope.ConflictError, u.i18n.T("ssoAccess.emailInUse"), nil)
+		}
+		u.lo.Error("error creating SSO allowlist account", "email", email, "source", source, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+
+	var request models.SSOAccessRequest
+	if err := tx.Stmtx(u.q.UpsertProvisionedSSOAccessRequest).Get(
+		&request, email, firstName, lastName, source, null.NewInt(providerID, providerID > 0), providerName, decision, userID,
+	); err != nil {
+		if dbutil.IsUniqueViolationError(err) {
+			return models.SSOAccessRequest{}, envelope.NewError(envelope.ConflictError, u.i18n.T("ssoAccess.emailInUse"), nil)
+		}
+		u.lo.Error("error recording SSO allowlist provisioning", "email", email, "source", source, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if err := tx.Commit(); err != nil {
+		u.lo.Error("error committing SSO allowlist provisioning", "email", email, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return request, nil
+}
+
 // RejectSSOAccessRequest marks a pending request as rejected.
 func (u *Manager) RejectSSOAccessRequest(id, actorID int) (models.SSOAccessRequest, error) {
 	tx, err := u.db.Beginx()
@@ -206,6 +357,39 @@ func (u *Manager) ssoAccessApprovalNames(request models.SSOAccessRequest, firstN
 
 func normalizeSSOAccessEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
+}
+
+// NormalizeSSOAllowedDomain validates and canonicalizes an administrator-supplied email domain.
+func NormalizeSSOAllowedDomain(input string) (string, bool) {
+	domain := strings.TrimSpace(input)
+	if strings.HasPrefix(domain, "@") {
+		domain = domain[1:]
+	}
+	for i := 0; i < len(domain); i++ {
+		if domain[i] > 127 {
+			return "", false
+		}
+	}
+	domain = strings.ToLower(domain)
+	if domain == "" || len(domain) > 253 || strings.Contains(domain, "@") {
+		return "", false
+	}
+	labels := strings.Split(domain, ".")
+	if len(labels) < 2 {
+		return "", false
+	}
+	for _, label := range labels {
+		if len(label) < 1 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return "", false
+			}
+		}
+	}
+	return domain, true
 }
 
 func ssoAccessEmailLocalPart(email string) string {

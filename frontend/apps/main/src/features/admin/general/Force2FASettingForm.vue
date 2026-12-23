@@ -1,5 +1,5 @@
 <template>
-  <form @submit="onSubmit" novalidate class="settings-form w-full">
+  <form @submit="onFormSubmit" novalidate class="settings-form w-full">
     <fieldset class="settings-card min-w-0">
       <legend class="sr-only">{{ t('admin.general.force2FA.title') }}</legend>
       <h2>{{ t('admin.general.force2FA.title') }}</h2>
@@ -72,7 +72,7 @@
       </div>
     </fieldset>
 
-    <div class="settings-actions">
+    <div v-if="!hideActions" class="settings-actions">
       <Button type="button" variant="outline" :disabled="formLoading" @click="resetForm">
         {{ t('globals.messages.cancel') }}
       </Button>
@@ -117,9 +117,18 @@ const props = defineProps({
   submitForm: {
     type: Function,
     required: true
+  },
+  hideActions: {
+    type: Boolean,
+    default: false
+  },
+  showToast: {
+    type: Boolean,
+    default: true
   }
 })
 
+const emit = defineEmits(['submit-request'])
 const emitter = useEmitter()
 const { t } = useI18n()
 const formLoading = ref(false)
@@ -163,18 +172,34 @@ const onSubmit = form.handleSubmit(async (values) => {
     formLoading.value = true
     await props.submitForm(normalizedValues)
     form.resetForm({ values: normalizedValues }, { force: true })
-    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-      description: t('globals.messages.savedSuccessfully')
-    })
+    if (props.showToast) {
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        description: t('globals.messages.savedSuccessfully')
+      })
+    }
+    return true
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
       description: handleHTTPError(error).message
     })
+    return false
   } finally {
     formLoading.value = false
   }
 })
+
+const onFormSubmit = (event) => {
+  if (!props.hideActions) {
+    onSubmit(event)
+    return
+  }
+  event.preventDefault()
+  emit('submit-request')
+}
+
+const validate = () => form.validate()
+defineExpose({ submit: onSubmit, reset: resetForm, validate })
 
 watch(
   () => props.initialValues,

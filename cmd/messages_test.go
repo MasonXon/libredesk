@@ -266,7 +266,7 @@ func TestResolveAttachmentCIDs(t *testing.T) {
 			want:    `<img src="https://s3.ap-south-1.amazonaws.com/bucket/uuid?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=300&X-Amz-Signature=abc123">`,
 		},
 		{
-			name: "cid is case sensitive",
+			name: "cid prefix is case insensitive",
 			msg: cmodels.Message{
 				Content: `<img src="CID:img1"><img src="cid:img1"><img src="Cid:img1">`,
 				Attachments: attachment.Attachments{
@@ -274,7 +274,19 @@ func TestResolveAttachmentCIDs(t *testing.T) {
 				},
 			},
 			rootURL: "",
-			want:    `<img src="CID:img1"><img src="https://s3.example.com/img1.png"><img src="Cid:img1">`,
+			want:    `<img src="https://s3.example.com/img1.png"><img src="https://s3.example.com/img1.png"><img src="https://s3.example.com/img1.png">`,
+		},
+		{
+			name: "content id case is preserved",
+			msg: cmodels.Message{
+				Content: `<img src="cid:img1"><img src="cid:IMG1">`,
+				Attachments: attachment.Attachments{
+					{ContentID: "img1", URL: "https://s3.example.com/lower.png"},
+					{ContentID: "IMG1", URL: "https://s3.example.com/upper.png"},
+				},
+			},
+			rootURL: "",
+			want:    `<img src="https://s3.example.com/lower.png"><img src="https://s3.example.com/upper.png">`,
 		},
 		{
 			name: "content with html entities around cid",

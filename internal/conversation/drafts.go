@@ -12,7 +12,7 @@ import (
 
 func (m *Manager) UpsertConversationDraft(conversationID, userID int, draftType, content string, meta json.RawMessage) (models.ConversationDraft, error) {
 	var draft models.ConversationDraft
-	content = rewriteInlineImagesToCID(content)
+	content = rewriteInlineImagesToCID(content, m.inlineMediaUUIDMatcher())
 
 	if err := m.q.UpsertConversationDraft.Get(&draft, conversationID, userID, draftType, content, meta); err != nil {
 		m.lo.Error("error upserting conversation draft", "conversation_id", conversationID, "user_id", userID, "error", err)
@@ -78,7 +78,7 @@ func (m *Manager) resolveDraftInlineCIDs(conversationID, userID int, content str
 		if err != nil {
 			continue
 		}
-		content = strings.ReplaceAll(content, "cid:"+cid, m.mediaStore.GetURL(media.UUID, media.ContentType, media.Filename))
+		content = replaceInlineCIDReference(content, cid, m.mediaStore.GetURL(media.UUID, media.ContentType, media.Filename))
 	}
 	return content
 }

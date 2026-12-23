@@ -38,6 +38,8 @@ func (whatsAppReplyMedia) LinkMessageMediaTx(*sqlx.Tx, int, []mmodels.Media, []s
 	return nil
 }
 
+func (whatsAppReplyMedia) InlineMediaUUID(string) string { return "" }
+
 func (whatsAppReplyWebhook) TriggerEvent(wmodels.WebhookEvent, any) {}
 
 func (s whatsAppReplyTemplates) GetByID(int) (wtmodels.Template, error) {

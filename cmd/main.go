@@ -47,6 +47,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/importer"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/integration"
+	"github.com/abhinavxd/libredesk/internal/linkpreview"
 	"github.com/abhinavxd/libredesk/internal/media"
 	"github.com/abhinavxd/libredesk/internal/oidc"
 	"github.com/abhinavxd/libredesk/internal/portalform"
@@ -148,6 +149,7 @@ type App struct {
 	classifier         *classifier.Manager
 	contextLink        *contextlink.Manager
 	rateLimit          *ratelimit.Limiter
+	linkPreview        *linkpreview.Manager
 	clientIPHeader     string
 	redis              *redis.Client
 	db                 *sqlx.DB
@@ -289,6 +291,7 @@ func main() {
 		integrationManager          = initIntegration(db, settings, conversation, user, status, sla, ai, media, webhook, i18n, ssrfControl)
 		classifierManager           = initClassifier(db, ai, conversation, aiAgent, user, integrationManager, media)
 		rateLimiter                 = initRateLimit(rdb, ko.String("app.server.client_ip_header"))
+		linkPreview                 = initLinkPreview(rdb, lo)
 	)
 
 	wsHub.SetConversationStore(conversation)
@@ -372,6 +375,7 @@ func main() {
 		contextLink:      initContextLink(db, i18n),
 		proactive:        initProactive(db, i18n),
 		rateLimit:        rateLimiter,
+		linkPreview:      linkPreview,
 		redis:            rdb,
 		db:               db,
 		userNotification: userNotification,

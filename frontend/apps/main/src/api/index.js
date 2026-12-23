@@ -279,6 +279,12 @@ const updateOIDC = (id, data) =>
   })
 const deleteOIDC = (id) => http.delete(`/api/v1/oidc/${id}`)
 const getSSOAccessRequests = () => http.get('/api/v1/sso-access-requests')
+const getApprovedSSOAccessRequests = () =>
+  http.get('/api/v1/sso-access-requests', { params: { status: 'approved' } })
+const getSSOAccessAllowedDomains = () => http.get('/api/v1/sso-access-allowed-domains')
+const createSSOAccessAllowedDomain = (domain) =>
+  http.post('/api/v1/sso-access-allowed-domains', { domain })
+const deleteSSOAccessAllowedDomain = (id) => http.delete(`/api/v1/sso-access-allowed-domains/${id}`)
 const approveSSOAccessRequestAgent = (id, data) =>
   http.post(`/api/v1/sso-access-requests/${id}/approve-agent`, data, {
     headers: {
@@ -374,6 +380,13 @@ const searchPortalTickets = (params) => http.get('/api/v1/portal/search', { para
 const getPortalTickets = (params) => http.get(`/api/v1/portal/tickets`, { params })
 const getPortalTicket = (number, params) =>
   http.get(`/api/v1/portal/tickets/${number}`, { params })
+const getLinkPreviews = (urls, { portal = false } = {}) =>
+  http.get(`/api/v1/${portal ? 'portal/' : ''}link-previews`, {
+    params: { url: urls },
+    paramsSerializer: (params) => qs.stringify(params, { arrayFormat: 'repeat' })
+  })
+export const linkPreviewImageUrl = (url, { portal = false } = {}) =>
+  `${window.location.origin}/api/v1/${portal ? 'portal/' : ''}link-previews/image?url=${encodeURIComponent(url)}`
 const createPortalTicket = (data) => http.post(`/api/v1/portal/tickets`, data)
 const replyPortalTicket = (number, data) =>
   http.post(`/api/v1/portal/tickets/${number}/reply`, data)
@@ -1002,6 +1015,8 @@ export default {
   searchPortalTickets,
   getPortalTickets,
   getPortalTicket,
+  getLinkPreviews,
+  linkPreviewImageUrl,
   createPortalTicket,
   replyPortalTicket,
   markPortalTicketRead,
@@ -1122,6 +1137,10 @@ export default {
   updateOIDC,
   deleteOIDC,
   getSSOAccessRequests,
+  getApprovedSSOAccessRequests,
+  getSSOAccessAllowedDomains,
+  createSSOAccessAllowedDomain,
+  deleteSSOAccessAllowedDomain,
   approveSSOAccessRequestAgent,
   approveSSOAccessRequestContact,
   rejectSSOAccessRequest,

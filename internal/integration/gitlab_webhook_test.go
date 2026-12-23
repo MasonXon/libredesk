@@ -31,11 +31,13 @@ type webhookReply struct {
 	content string
 	to      []string
 	meta    map[string]interface{}
+	media   []mmodels.Media
 }
 
 type webhookNote struct {
 	content string
 	meta    map[string]interface{}
+	media   []mmodels.Media
 }
 
 // fakeWebhookConversationStore records what an import creates, without the
@@ -48,6 +50,7 @@ type fakeWebhookConversationStore struct {
 	notes        []string
 	noteRecords  []webhookNote
 	messages     []string
+	messageMedia [][]mmodels.Media
 	replies      []webhookReply
 	statusErr    error
 }
@@ -76,8 +79,8 @@ func (f *fakeWebhookConversationStore) SendPrivateNote(_ []mmodels.Media, _ int,
 	return cmodels.Message{}, nil
 }
 
-func (f *fakeWebhookConversationStore) SendPrivateNoteWithMeta(_ []mmodels.Media, _ int, _ string, content string, _ []cmodels.MentionInput, meta map[string]any) (cmodels.Message, error) {
-	f.noteRecords = append(f.noteRecords, webhookNote{content: content, meta: meta})
+func (f *fakeWebhookConversationStore) SendPrivateNoteWithMeta(media []mmodels.Media, _ int, _ string, content string, _ []cmodels.MentionInput, meta map[string]any) (cmodels.Message, error) {
+	f.noteRecords = append(f.noteRecords, webhookNote{content: content, meta: meta, media: media})
 	return cmodels.Message{}, nil
 }
 
@@ -86,8 +89,8 @@ func (f *fakeWebhookConversationStore) SendRedactionAuditNote(_ int, _ string, c
 	return cmodels.Message{}, nil
 }
 
-func (f *fakeWebhookConversationStore) QueueReply(_ []mmodels.Media, _, _, _ int, _, content string, to, _, _ []string, _ string, meta map[string]interface{}) (cmodels.Message, error) {
-	f.replies = append(f.replies, webhookReply{content: content, to: to, meta: meta})
+func (f *fakeWebhookConversationStore) QueueReply(media []mmodels.Media, _, _, _ int, _, content string, to, _, _ []string, _ string, meta map[string]interface{}) (cmodels.Message, error) {
+	f.replies = append(f.replies, webhookReply{content: content, to: to, meta: meta, media: media})
 	return cmodels.Message{}, nil
 }
 
@@ -96,8 +99,9 @@ func (f *fakeWebhookConversationStore) CreateConversation(_, inboxID int, _ stri
 	return 1, f.uuid, nil
 }
 
-func (f *fakeWebhookConversationStore) CreateContactMessage(_ []mmodels.Media, _ int, _ string, content, _ string, _ bool, _ string, _ int) (cmodels.Message, error) {
+func (f *fakeWebhookConversationStore) CreateContactMessage(media []mmodels.Media, _ int, _ string, content, _ string, _ bool, _ string, _ int) (cmodels.Message, error) {
 	f.messages = append(f.messages, content)
+	f.messageMedia = append(f.messageMedia, media)
 	return cmodels.Message{}, nil
 }
 

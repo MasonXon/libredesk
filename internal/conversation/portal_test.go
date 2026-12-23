@@ -40,6 +40,8 @@ func (m *portalPoolProbeMedia) UploadAndInsert(string, string, string, null.Stri
 	return mmodels.Media{}, fmt.Errorf("forced upload failure after obtaining a connection")
 }
 
+func (portalPoolProbeMedia) InlineMediaUUID(string) string { return "" }
+
 func TestPortalReplyCCPreservesRecipientChanges(t *testing.T) {
 	m := newPortalTestManager(t)
 	var inboxID, contactID, conversationID, otherID int

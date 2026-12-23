@@ -195,20 +195,68 @@ func handleOIDCCallback(r *fastglue.Request) error {
 
 	user, err := app.user.GetAgent(0, email)
 	if err != nil {
-		if userNotFound(err) {
-			account, accountErr := app.user.GetContactOrVisitor(0, email)
-			if accountErr == nil {
-				app.lo.Warn("oidc email belongs to a non-agent account", "provider_id", providerID, "account_type", account.Type)
-				return redirectLoginError(r, oidcErrRoleMismatch, nextStr)
-			}
-			if !userNotFound(accountErr) {
+		if !userNotFound(err) {
+			return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+		}
+		account, accountErr := app.user.GetContactOrVisitor(0, email)
+		if accountErr == nil {
+			app.lo.Warn("oidc email belongs to a non-agent account", "provider_id", providerID, "account_type", account.Type)
+			return redirectLoginError(r, oidcErrRoleMismatch, nextStr)
+		}
+		if !userNotFound(accountErr) {
+			return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+		}
+
+		firstName, lastName := ssoAccessNames(claims, email)
+		verified := claims.EmailVerified != nil && *claims.EmailVerified
+		provisioned := false
+		if verified {
+			allowed, allowErr := app.user.IsSSODomainAllowed(ssoAccessEmailDomain(email))
+			if allowErr != nil {
+				app.lo.Error("error checking SSO allowlist during agent login", "provider_id", providerID, "error", allowErr)
 				return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 			}
-
-			firstName, lastName := ssoAccessNames(claims, email)
+			if allowed {
+				request, provisionErr := app.user.ProvisionSSOAccountFromAllowlist(
+					email, firstName, lastName, models.SSOAccessSourceAgent, providerID, ssoAccessProviderName(app, providerID),
+				)
+				switch {
+				case provisionErr == nil:
+					app.lo.Info("SSO agent provisioned from allowlist", "provider_id", providerID, "user_id", request.CreatedUserID.Int)
+					user, err = app.user.GetAgent(0, email)
+					if err != nil {
+						app.lo.Error("error loading allowlisted agent after provisioning", "provider_id", providerID, "email", email, "error", err)
+						return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+					}
+					provisioned = true
+				case isSSOAccessConflict(provisionErr):
+					user, err = app.user.GetAgent(0, email)
+					if err != nil {
+						if userNotFound(err) {
+							account, accountErr := app.user.GetContactOrVisitor(0, email)
+							if accountErr == nil {
+								app.lo.Warn("oidc email belongs to a non-agent account", "provider_id", providerID, "account_type", account.Type)
+								return redirectLoginError(r, oidcErrRoleMismatch, nextStr)
+							}
+							if !userNotFound(accountErr) {
+								app.lo.Error("error resolving allowlisted account after conflict", "provider_id", providerID, "email", email, "error", accountErr)
+								return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+							}
+						}
+						app.lo.Error("error resolving allowlisted agent after conflict", "provider_id", providerID, "email", email, "error", err)
+						return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+					}
+					provisioned = true
+				default:
+					app.lo.Error("error provisioning SSO agent from allowlist", "provider_id", providerID, "email", email, "error", provisionErr)
+					return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+				}
+			}
+		}
+		if !provisioned {
 			request, created, err := app.user.CreateSSOAccessRequest(
 				email, firstName, lastName, models.SSOAccessSourceAgent, providerID,
-				ssoAccessProviderName(app, providerID), claims.EmailVerified != nil && *claims.EmailVerified,
+				ssoAccessProviderName(app, providerID), verified,
 			)
 			if err != nil {
 				return redirectLoginError(r, oidcErrLoginFailed, nextStr)
@@ -229,7 +277,6 @@ func handleOIDCCallback(r *fastglue.Request) error {
 				return redirectLoginError(r, oidcErrNoAccount, nextStr)
 			}
 		}
-		return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 	}
 
 	if !user.Enabled {

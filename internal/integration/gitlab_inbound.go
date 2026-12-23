@@ -292,14 +292,16 @@ func (m *Manager) writeGitLabIssueBody(ctx context.Context, cfg Config, actor um
 		return findings, nil
 	}
 
+	gl := newGitLabClient(cfg, project)
+	staged, media := m.stageGitLabImages(ctx, gl, project, body, actor.ID)
 	content := fmt.Sprintf(
 		"%s<br/><br/>---<br/>来源：GitLab %s#%d<br/>链接：%s",
-		strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(body)), "\n", "<br/>"),
+		strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(staged)), "\n", "<br/>"),
 		html.EscapeString(project),
 		issue.IID,
 		html.EscapeString(issue.WebURL),
 	)
-	if _, err := m.convo.CreateContactMessage(nil, contactID, conversationUUID, content, cmodels.ContentTypeHTML, isNew, "", actor.ID); err != nil {
+	if _, err := m.convo.CreateContactMessage(media, contactID, conversationUUID, content, cmodels.ContentTypeHTML, isNew, "", actor.ID); err != nil {
 		return findings, err
 	}
 	return findings, nil

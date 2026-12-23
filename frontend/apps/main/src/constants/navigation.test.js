@@ -47,7 +47,7 @@ describe('admin navigation', () => {
     expect(hrefs).not.toContain('/admin/integrations')
   })
 
-  it('offers pending SSO approvals to users managers', () => {
+  it('offers SSO approvals after roles to users managers', () => {
     const item = teammateGroup.children.find((child) => child.href === '/admin/sso/requests')
     expect(item).toEqual({
       titleKey: 'ssoAccess.title',
@@ -61,6 +61,14 @@ describe('admin navigation', () => {
       .flatMap((group) => group.children ?? [])
       .map((child) => child.href)
     expect(hrefs).toContain('/admin/sso/requests')
+
+    const teammateHrefs = teammateGroup.children.map((child) => child.href)
+    expect(teammateHrefs.indexOf('/admin/sso/requests')).toBe(
+      teammateHrefs.indexOf('/admin/teams/roles') + 1
+    )
+    expect(teammateHrefs.indexOf('/admin/teams/activity-log')).toBe(
+      teammateHrefs.indexOf('/admin/sso/requests') + 1
+    )
   })
 
   it('hides pending SSO approvals from SSO-only managers', () => {

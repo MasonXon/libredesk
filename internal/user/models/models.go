@@ -167,6 +167,13 @@ type SSOAccessRequest struct {
 	CreatedUserID null.Int    `db:"created_user_id" json:"created_user_id"`
 }
 
+type SSOAccessAllowedDomain struct {
+	ID        int       `db:"id" json:"id"`
+	Domain    string    `db:"domain" json:"domain"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+	CreatedBy null.Int  `db:"created_by" json:"created_by"`
+}
+
 // ChannelIdentity is a per-channel identifier (e.g. a WhatsApp phone) linked to a contact.
 type ChannelIdentity struct {
 	Channel    string `db:"channel" json:"channel"`

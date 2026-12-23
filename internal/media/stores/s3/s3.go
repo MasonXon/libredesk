@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/url"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -160,10 +161,37 @@ func (c *Client) makeBucketPath(name string) string {
 // makeFileURL constructs the public URL for the file based on the provided settings.
 func (c *Client) makeFileURL(name string) string {
 	if c.opts.PublicURL != "" {
-		return c.opts.PublicURL + "/" + c.makeBucketPath(name)
+		return strings.TrimRight(c.opts.PublicURL, "/") + "/" + c.makeBucketPath(name)
 	}
 
 	return c.opts.URL + "/" + c.opts.Bucket + "/" + c.makeBucketPath(name)
+}
+
+// MediaUUIDFromURL returns the file UUID for URLs produced by GetURL or makeFileURL.
+func (c *Client) MediaUUIDFromURL(u *url.URL) string {
+	if c.opts.PublicURL != "" {
+		if publicURL, err := url.Parse(c.opts.PublicURL); err == nil && strings.EqualFold(u.Host, publicURL.Host) {
+			if mediaUUID := media.UUIDFromPathSegment(u.Path, path.Join("/", publicURL.Path, c.opts.BucketPath)); mediaUUID != "" {
+				return mediaUUID
+			}
+		}
+	}
+
+	endpoint, err := url.Parse(c.opts.URL)
+	if err != nil {
+		return ""
+	}
+	if strings.EqualFold(u.Host, endpoint.Host) {
+		if mediaUUID := media.UUIDFromPathSegment(u.Path, path.Join("/", endpoint.Path, c.opts.Bucket, c.opts.BucketPath)); mediaUUID != "" {
+			return mediaUUID
+		}
+	}
+	if strings.EqualFold(u.Host, c.opts.Bucket+"."+endpoint.Host) {
+		if mediaUUID := media.UUIDFromPathSegment(u.Path, path.Join("/", endpoint.Path, c.opts.BucketPath)); mediaUUID != "" {
+			return mediaUUID
+		}
+	}
+	return ""
 }
 
 // Name returns the name of the storage implementation, which is "s3" in this case.

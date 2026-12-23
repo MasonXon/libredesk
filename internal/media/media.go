@@ -8,6 +8,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -57,6 +58,10 @@ type Store interface {
 type SignedURLStore interface {
 	Store
 	GetSignedURL(name string) string
+}
+
+type mediaURLMatcher interface {
+	MediaUUIDFromURL(*url.URL) string
 }
 
 type Manager struct {
@@ -226,6 +231,73 @@ func (m *Manager) Get(id int, uuid string) (models.Media, error) {
 // PublicURL returns the stable unsigned app URL for a public media file.
 func (m *Manager) PublicURL(uuid string) string {
 	return strings.TrimRight(m.rootURL(), "/") + PublicURI + "/" + uuid
+}
+
+// InlineMediaUUID returns the canonical lowercase media UUID when rawURL is a URL
+// issued by this server's media store, otherwise "".
+func (m *Manager) InlineMediaUUID(rawURL string) string {
+	return m.InlineMediaUUIDMatcher()(rawURL)
+}
+
+// InlineMediaUUIDMatcher returns a matcher that reads the root URL at most once.
+func (m *Manager) InlineMediaUUIDMatcher() func(string) string {
+	var rootURL *url.URL
+	var rootURLLoaded bool
+	return func(rawURL string) string {
+		rawURL = html.UnescapeString(strings.TrimSpace(rawURL))
+		if rawURL == "" || strings.HasPrefix(strings.ToLower(rawURL), "cid:") {
+			return ""
+		}
+
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return ""
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "":
+		case "http", "https":
+			if u.Host == "" {
+				return ""
+			}
+		default:
+			return ""
+		}
+
+		if u.Host == "" {
+			return UUIDFromPathSegment(u.Path, PublicURI)
+		}
+
+		if !rootURLLoaded {
+			rootURLLoaded = true
+			rootURL, _ = url.Parse(m.rootURL())
+		}
+		if rootURL != nil && rootURL.Host != "" && strings.EqualFold(u.Host, rootURL.Host) {
+			prefix := strings.TrimRight(rootURL.Path, "/") + PublicURI
+			if mediaUUID := UUIDFromPathSegment(u.Path, prefix); mediaUUID != "" {
+				return mediaUUID
+			}
+		}
+		if matcher, ok := m.store.(mediaURLMatcher); ok {
+			return matcher.MediaUUIDFromURL(u)
+		}
+		return ""
+	}
+}
+
+// UUIDFromPathSegment returns the lowercase UUID when path is exactly prefix/<uuid>.
+func UUIDFromPathSegment(path, prefix string) string {
+	uuidPathPrefix := strings.TrimRight(prefix, "/") + "/"
+	if !strings.HasPrefix(path, uuidPathPrefix) {
+		return ""
+	}
+	segment := strings.TrimPrefix(path, uuidPathPrefix)
+	if len(segment) != 36 {
+		return ""
+	}
+	if _, err := uuid.Parse(segment); err != nil {
+		return ""
+	}
+	return strings.ToLower(segment)
 }
 
 // LinkHelpArticleMedia links media referenced in the article content and unlinks the rest.

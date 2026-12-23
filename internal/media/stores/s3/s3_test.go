@@ -90,6 +90,8 @@ func TestGetURLPreservesPublicURLs(t *testing.T) {
 		{"private inline", "private", "", models.DispositionInline, "storage.example.com", "/test-bucket/uploads/existing-file", true},
 		{"private custom download", "private", "https://cdn.example.com", models.DispositionAttachment, "cdn.example.com", "/uploads/existing-file", false},
 		{"private custom inline", "private", "https://cdn.example.com", models.DispositionInline, "cdn.example.com", "/uploads/existing-file", false},
+		{"private custom trailing slash", "private", "https://cdn.example.com/", models.DispositionInline, "cdn.example.com", "/uploads/existing-file", false},
+		{"private custom path prefix trailing slash", "private", "https://cdn.example.com/assets/", models.DispositionInline, "cdn.example.com", "/assets/uploads/existing-file", false},
 		{"public download", "public", "", models.DispositionAttachment, "storage.example.com", "/test-bucket/uploads/existing-file", false},
 		{"public inline", "public", "", models.DispositionInline, "storage.example.com", "/test-bucket/uploads/existing-file", false},
 		{"public custom download", "public", "https://cdn.example.com", models.DispositionAttachment, "cdn.example.com", "/uploads/existing-file", false},
@@ -130,6 +132,152 @@ func TestGetURLPreservesPublicURLs(t *testing.T) {
 				}
 			} else if u.RawQuery != "" {
 				t.Error("public URL has unexpected query parameters")
+			}
+		})
+	}
+}
+
+func TestClientMediaUUIDFromURL(t *testing.T) {
+	const mediaUUID = "d0355103-455f-4c7d-b9c7-86e9254fe119"
+	newClient := func(t *testing.T, opts Opt) *Client {
+		t.Helper()
+		opts.AccessKey = uuid.NewString()
+		opts.SecretKey = uuid.NewString()
+		opts.Region = "test-region"
+		store, err := New(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.(*Client)
+	}
+
+	generated := []struct {
+		name       string
+		opts       Opt
+		objectName string
+		want       string
+	}{
+		{
+			name:       "path_style_presigned",
+			opts:       Opt{URL: "https://storage.example.com", Bucket: "test-bucket", BucketPath: "uploads", BucketType: "private"},
+			objectName: mediaUUID,
+			want:       mediaUUID,
+		},
+		{
+			name:       "public_bucket_default_path",
+			opts:       Opt{URL: "https://storage.example.com", Bucket: "test-bucket", BucketPath: "uploads", BucketType: "public"},
+			objectName: mediaUUID,
+			want:       mediaUUID,
+		},
+		{
+			name:       "custom_public_url_with_path_prefix_and_trailing_slash",
+			opts:       Opt{URL: "https://storage.example.com", PublicURL: "https://cdn.example.com/assets/", Bucket: "test-bucket", BucketPath: "tenant/uploads"},
+			objectName: mediaUUID,
+			want:       mediaUUID,
+		},
+		{
+			name:       "custom_public_url_trailing_slash",
+			opts:       Opt{URL: "https://storage.example.com", PublicURL: "https://cdn.example.com/", Bucket: "test-bucket", BucketPath: "uploads"},
+			objectName: mediaUUID,
+			want:       mediaUUID,
+		},
+		{
+			name:       "custom_public_url_without_bucket_path",
+			opts:       Opt{URL: "https://storage.example.com", PublicURL: "https://cdn.example.com", Bucket: "test-bucket"},
+			objectName: mediaUUID,
+			want:       mediaUUID,
+		},
+		{
+			name:       "endpoint_with_path_prefix",
+			opts:       Opt{URL: "https://storage.example.com/s3", Bucket: "test-bucket", BucketPath: "uploads", BucketType: "public"},
+			objectName: mediaUUID,
+			want:       mediaUUID,
+		},
+		{
+			name:       "uppercase_uuid",
+			opts:       Opt{URL: "https://storage.example.com", Bucket: "test-bucket", BucketPath: "uploads", BucketType: "public"},
+			objectName: strings.ToUpper(mediaUUID),
+			want:       mediaUUID,
+		},
+	}
+	for _, tt := range generated {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newClient(t, tt.opts)
+			rawURL := client.GetURL(tt.objectName, models.DispositionInline, "shot.png")
+			u, err := url.Parse(rawURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := client.MediaUUIDFromURL(u); got != tt.want {
+				t.Errorf("MediaUUIDFromURL(%q) = %q, want %q", rawURL, got, tt.want)
+			}
+		})
+	}
+
+	t.Run("presigned_query_with_html_entities", func(t *testing.T) {
+		client := newClient(t, Opt{URL: "https://storage.example.com", Bucket: "test-bucket", BucketPath: "uploads", BucketType: "private"})
+		rawURL := strings.ReplaceAll(client.GetURL(mediaUUID, models.DispositionInline, "shot.png"), "&", "&amp;")
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := client.MediaUUIDFromURL(u); got != mediaUUID {
+			t.Errorf("MediaUUIDFromURL(%q) = %q, want %q", rawURL, got, mediaUUID)
+		}
+	})
+
+	t.Run("virtual_hosted", func(t *testing.T) {
+		client := &Client{opts: Opt{URL: "https://s3.ap-south-1.amazonaws.com", Bucket: "my-bucket", BucketPath: "uploads"}}
+		rawURL := "https://my-bucket.s3.ap-south-1.amazonaws.com/uploads/" + mediaUUID
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := client.MediaUUIDFromURL(u); got != mediaUUID {
+			t.Errorf("MediaUUIDFromURL(%q) = %q, want %q", rawURL, got, mediaUUID)
+		}
+	})
+
+	negative := []struct {
+		name   string
+		opts   Opt
+		rawURL string
+	}{
+		{
+			name:   "extension_suffix_ignored",
+			opts:   Opt{URL: "https://storage.example.com", Bucket: "test-bucket", BucketPath: "uploads"},
+			rawURL: "https://storage.example.com/test-bucket/uploads/" + mediaUUID + ".png",
+		},
+		{
+			name:   "uuid_only_in_query_ignored",
+			opts:   Opt{URL: "https://storage.example.com", Bucket: "test-bucket", BucketPath: "uploads"},
+			rawURL: "https://storage.example.com/test-bucket/uploads?id=" + mediaUUID,
+		},
+		{
+			name:   "extra_path_segment_ignored",
+			opts:   Opt{URL: "https://storage.example.com", Bucket: "test-bucket", BucketPath: "uploads"},
+			rawURL: "https://storage.example.com/test-bucket/uploads/" + mediaUUID + "/extra",
+		},
+		{
+			name:   "wrong_host_ignored",
+			opts:   Opt{URL: "https://storage.example.com", Bucket: "test-bucket", BucketPath: "uploads"},
+			rawURL: "https://evil.example.com/test-bucket/uploads/" + mediaUUID,
+		},
+		{
+			name:   "wrong_bucket_ignored",
+			opts:   Opt{URL: "https://storage.example.com", Bucket: "test-bucket", BucketPath: "uploads"},
+			rawURL: "https://storage.example.com/other-bucket/uploads/" + mediaUUID,
+		},
+	}
+	for _, tt := range negative {
+		t.Run(tt.name, func(t *testing.T) {
+			u, err := url.Parse(tt.rawURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &Client{opts: tt.opts}
+			if got := client.MediaUUIDFromURL(u); got != "" {
+				t.Errorf("MediaUUIDFromURL(%q) = %q, want empty", tt.rawURL, got)
 			}
 		})
 	}

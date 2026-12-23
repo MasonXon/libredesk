@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,6 +17,8 @@ import (
 	"github.com/abhinavxd/libredesk/internal/dbutil"
 	hcmodels "github.com/abhinavxd/libredesk/internal/helpcenter/models"
 	"github.com/abhinavxd/libredesk/internal/inbox"
+	"github.com/abhinavxd/libredesk/internal/media"
+	localfs "github.com/abhinavxd/libredesk/internal/media/stores/localfs"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/template"
 	tmodels "github.com/abhinavxd/libredesk/internal/template/models"
@@ -30,6 +34,52 @@ import (
 
 const testUUID = "d0355103-455f-4c7d-b9c7-86e9254fe119"
 const testUUID2 = "edb7be78-ef7d-4fe9-888b-22494f0ce076"
+
+func inlineMediaTestUUID(rawURL string) string {
+	rawURL = html.UnescapeString(strings.TrimSpace(rawURL))
+	if rawURL == "" || strings.HasPrefix(strings.ToLower(rawURL), "cid:") {
+		return ""
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "":
+	case "http", "https":
+		if u.Host == "" {
+			return ""
+		}
+	default:
+		return ""
+	}
+
+	switch {
+	case u.Host == "",
+		strings.EqualFold(u.Host, "libredesk.example.com"),
+		strings.EqualFold(u.Host, "support.example.com"),
+		strings.EqualFold(u.Host, "host.example.com"),
+		strings.EqualFold(u.Host, "localhost:9000"):
+		return media.UUIDFromPathSegment(u.Path, media.PublicURI)
+	case strings.EqualFold(u.Host, "bucket-name.s3.ap-south-1.amazonaws.com"):
+		return media.UUIDFromPathSegment(u.Path, "/")
+	case strings.EqualFold(u.Host, "s3.ap-south-1.amazonaws.com"):
+		for _, bucket := range []string{"bucket", "bucket-name", "example-bucket"} {
+			if id := media.UUIDFromPathSegment(u.Path, "/"+bucket); id != "" {
+				return id
+			}
+		}
+	case strings.EqualFold(u.Host, "s3.amazonaws.com"):
+		for _, bucket := range []string{"b", "bucket", "example-bucket"} {
+			if id := media.UUIDFromPathSegment(u.Path, "/"+bucket); id != "" {
+				return id
+			}
+		}
+	case strings.EqualFold(u.Host, "minio.example.com:9000"):
+		return media.UUIDFromPathSegment(u.Path, "/bucket")
+	}
+	return ""
+}
 
 type fromTestInbox struct {
 	inbox.EmailInbox
@@ -471,10 +521,9 @@ func TestImgSrcUploadsPattern(t *testing.T) {
 		},
 
 		{
-			name:      "trailing_path_segment_still_matches",
+			name:      "trailing_path_segment_ignored",
 			body:      `<img src="/uploads/` + testUUID + `/extra">`,
-			wantCount: 1,
-			wantUUIDs: []string{testUUID},
+			wantCount: 0,
 		},
 		{
 			name:      "s3_path_style_public_url",
@@ -501,16 +550,14 @@ func TestImgSrcUploadsPattern(t *testing.T) {
 			wantUUIDs: []string{testUUID},
 		},
 		{
-			name:      "s3_nested_bucket_path",
+			name:      "s3_nested_bucket_path_ignored",
 			body:      `<img src="https://s3.ap-south-1.amazonaws.com/bucket/childpath1/childpath2/` + testUUID + `">`,
-			wantCount: 1,
-			wantUUIDs: []string{testUUID},
+			wantCount: 0,
 		},
 		{
-			name:      "s3_nested_bucket_path_presigned",
+			name:      "s3_nested_bucket_path_presigned_ignored",
 			body:      `<img src="https://s3.ap-south-1.amazonaws.com/bucket/2026/05/14/` + testUUID + `?X-Amz-Signature=abc">`,
-			wantCount: 1,
-			wantUUIDs: []string{testUUID},
+			wantCount: 0,
 		},
 		{
 			name:      "s3_compatible_endpoint",
@@ -526,20 +573,23 @@ func TestImgSrcUploadsPattern(t *testing.T) {
 			wantUUIDs: []string{testUUID, testUUID2},
 		},
 		{
-			name:      "cdn_proxied_url",
+			name:      "cdn_proxied_url_ignored",
 			body:      `<img src="https://cdn.example.com/media/` + testUUID + `/photo.png">`,
-			wantCount: 1,
-			wantUUIDs: []string{testUUID},
+			wantCount: 0,
 		},
 		{
-			name:      "uuid_in_query_param",
+			name:      "uuid_in_query_param_ignored",
 			body:      `<img src="https://example.com/render?id=` + testUUID + `">`,
-			wantCount: 1,
-			wantUUIDs: []string{testUUID},
+			wantCount: 0,
 		},
 		{
 			name:      "cid_form_skipped",
 			body:      `<img src="cid:ldsk-` + testUUID + `">`,
+			wantCount: 0,
+		},
+		{
+			name:      "uppercase_cid_form_skipped",
+			body:      `<img src="CID:ldsk-` + testUUID + `">`,
 			wantCount: 0,
 		},
 		{
@@ -575,7 +625,7 @@ func TestImgSrcUploadsPattern(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractInlineImageUUIDs(tt.body)
+			got := extractInlineImageUUIDs(tt.body, inlineMediaTestUUID)
 			if len(got) != tt.wantCount {
 				t.Fatalf("got %d uuids, want %d (got=%v)", len(got), tt.wantCount, got)
 			}
@@ -628,7 +678,7 @@ func TestImgSrcUploadsPattern_Adversarial(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractInlineImageUUIDs(tt.body)
+			got := extractInlineImageUUIDs(tt.body, inlineMediaTestUUID)
 			if len(got) != tt.wantCount {
 				t.Errorf("got %d uuids, want %d\nbody: %s\nuuids: %v",
 					len(got), tt.wantCount, tt.body, got)
@@ -674,6 +724,11 @@ func TestExtractInlineImageUUIDs(t *testing.T) {
 			want: []string{},
 		},
 		{
+			name: "ignores_uppercase_cid_form",
+			body: `<img src="CID:ldsk-` + testUUID + `">`,
+			want: []string{},
+		},
+		{
 			name: "mixed_cid_and_s3_extracts_only_s3",
 			body: `<img src="cid:ldsk-` + testUUID + `">` +
 				`<img src="https://s3.amazonaws.com/b/` + testUUID2 + `?X-Amz-Signature=x">`,
@@ -685,9 +740,24 @@ func TestExtractInlineImageUUIDs(t *testing.T) {
 			want: []string{testUUID},
 		},
 		{
-			name: "nested_bucket_path_extracts_uuid",
+			name: "nested_bucket_path_ignored",
 			body: `<img src="https://s3.amazonaws.com/bucket/2026/05/14/` + testUUID + `">`,
-			want: []string{testUUID},
+			want: []string{},
+		},
+		{
+			name: "opencsg_external_image_with_uuid_filename_ignored",
+			body: `<img src="https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/` + testUUID + `.png">`,
+			want: []string{},
+		},
+		{
+			name: "external_bare_uuid_url_not_rewritten",
+			body: `<img src="https://example.com/` + testUUID + `">`,
+			want: []string{},
+		},
+		{
+			name: "uuid_in_query_not_rewritten",
+			body: `<img src="https://example.com/render?id=` + testUUID + `">`,
+			want: []string{},
 		},
 		{
 			name: "dedupes_across_s3_and_relative",
@@ -711,7 +781,7 @@ func TestExtractInlineImageUUIDs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractInlineImageUUIDs(tt.body)
+			got := extractInlineImageUUIDs(tt.body, inlineMediaTestUUID)
 			if len(got) != len(tt.want) {
 				t.Fatalf("got %v, want %v", got, tt.want)
 			}
@@ -771,9 +841,9 @@ func TestExtractInlineContentIDs(t *testing.T) {
 			want: []string{"ldsk-" + testUUID},
 		},
 		{
-			name: "uppercase_cid_prefix_not_matched",
+			name: "uppercase_cid_prefix_matched",
 			body: `<img src="CID:ldsk-` + testUUID + `">`,
-			want: []string{},
+			want: []string{"ldsk-" + testUUID},
 		},
 	}
 
@@ -829,9 +899,24 @@ func TestRewriteInlineImagesToCID(t *testing.T) {
 			want: `<img src="cid:ldsk-` + testUUID + `">`,
 		},
 		{
-			name: "s3_nested_path_rewritten",
+			name: "s3_nested_path_not_rewritten",
 			body: `<img src="https://s3.amazonaws.com/bucket/childpath1/childpath2/` + testUUID + `?X-Amz-Signature=abc">`,
-			want: `<img src="cid:ldsk-` + testUUID + `">`,
+			want: `<img src="https://s3.amazonaws.com/bucket/childpath1/childpath2/` + testUUID + `?X-Amz-Signature=abc">`,
+		},
+		{
+			name: "opencsg_external_image_with_uuid_filename_ignored",
+			body: `<img src="https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/` + testUUID + `.png">`,
+			want: `<img src="https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/` + testUUID + `.png">`,
+		},
+		{
+			name: "external_bare_uuid_url_not_rewritten",
+			body: `<img src="https://example.com/` + testUUID + `">`,
+			want: `<img src="https://example.com/` + testUUID + `">`,
+		},
+		{
+			name: "uuid_in_query_not_rewritten",
+			body: `<img src="https://example.com/render?id=` + testUUID + `">`,
+			want: `<img src="https://example.com/render?id=` + testUUID + `">`,
 		},
 		{
 			name: "s3_virtual_hosted_rewritten",
@@ -873,6 +958,11 @@ func TestRewriteInlineImagesToCID(t *testing.T) {
 			want: `<img src="cid:ldsk-` + testUUID + `">`,
 		},
 		{
+			name: "leaves_uppercase_cid_form_alone",
+			body: `<img src="CID:ldsk-` + testUUID + `">`,
+			want: `<img src="CID:ldsk-` + testUUID + `">`,
+		},
+		{
 			name: "leaves_non_uploads_alone",
 			body: `<a href="/uploads/` + testUUID + `">link</a>`,
 			want: `<a href="/uploads/` + testUUID + `">link</a>`,
@@ -886,7 +976,7 @@ func TestRewriteInlineImagesToCID(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := rewriteInlineImagesToCID(tt.body)
+			got := rewriteInlineImagesToCID(tt.body, inlineMediaTestUUID)
 			if got != tt.want {
 				t.Errorf("\n got: %s\nwant: %s", got, tt.want)
 			}
@@ -897,11 +987,11 @@ func TestRewriteInlineImagesToCID(t *testing.T) {
 	// produce zero URL-form matches (only cid-form references remain).
 	t.Run("round_trip_url_to_cid", func(t *testing.T) {
 		body := `<img src="/uploads/` + testUUID + `">`
-		rewritten := rewriteInlineImagesToCID(body)
+		rewritten := rewriteInlineImagesToCID(body, inlineMediaTestUUID)
 		if strings.Contains(rewritten, "/uploads/") {
 			t.Errorf("rewritten body still contains /uploads/: %s", rewritten)
 		}
-		leftover := extractInlineImageUUIDs(rewritten)
+		leftover := extractInlineImageUUIDs(rewritten, inlineMediaTestUUID)
 		if len(leftover) != 0 {
 			t.Errorf("expected 0 URL-form UUIDs after rewrite, got %v", leftover)
 		}
@@ -909,18 +999,216 @@ func TestRewriteInlineImagesToCID(t *testing.T) {
 
 	t.Run("round_trip_s3_presigned_to_cid", func(t *testing.T) {
 		body := `<img class="inline-image" src="https://s3.ap-south-1.amazonaws.com/bucket/` + testUUID + `?X-Amz-Algorithm=AWS4-HMAC-SHA256&amp;X-Amz-Signature=abc&amp;X-Amz-Expires=300">`
-		rewritten := rewriteInlineImagesToCID(body)
+		rewritten := rewriteInlineImagesToCID(body, inlineMediaTestUUID)
 		if strings.Contains(rewritten, "amazonaws.com") {
 			t.Errorf("rewritten body still contains presigned URL: %s", rewritten)
 		}
 		if strings.Contains(rewritten, "X-Amz-Signature") {
 			t.Errorf("rewritten body still contains X-Amz-Signature: %s", rewritten)
 		}
-		leftover := extractInlineImageUUIDs(rewritten)
+		leftover := extractInlineImageUUIDs(rewritten, inlineMediaTestUUID)
 		if len(leftover) != 0 {
 			t.Errorf("expected 0 URL-form UUIDs after rewrite, got %v", leftover)
 		}
 	})
+}
+
+func TestReplaceInlineCIDReferencePreservesContentIDCase(t *testing.T) {
+	content := `<img src="cid:img1"><img src="cid:IMG1">`
+	got := replaceInlineCIDReference(content, "img1", "https://s3.example.com/lower.png")
+	want := `<img src="https://s3.example.com/lower.png"><img src="cid:IMG1">`
+	if got != want {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
+}
+
+func TestInsertMessageTxRewritesOnlyOwnMediaURLs(t *testing.T) {
+	db := testutil.NewDB(t, "insert_message_inline_media")
+	lo := logf.New(logf.Opts{})
+	lang := testutil.NewI18n(t)
+	rootURLLookups := 0
+	rootURL := func() string {
+		rootURLLookups++
+		return "https://support.example.com"
+	}
+	store, err := localfs.New(localfs.Opts{
+		UploadPath: t.TempDir(),
+		UploadURI:  media.PublicURI,
+		RootURL:    rootURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediaManager, err := media.New(media.Opts{
+		Store:   store,
+		Lo:      &lo,
+		DB:      db,
+		I18n:    lang,
+		RootURL: rootURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{db: db, lo: &lo, i18n: lang, mediaStore: mediaManager}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+
+	var contactID, senderID, inboxID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&senderID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'agent@example.com', 'Agent', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Support', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var conversationID int
+	var conversationUUID string
+	if err := db.QueryRow(`INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses LIMIT 1)) RETURNING id, uuid`,
+		contactID, inboxID).Scan(&conversationID, &conversationUUID); err != nil {
+		t.Fatal(err)
+	}
+
+	var mediaID int
+	var mediaUUID string
+	if err := db.QueryRow(`INSERT INTO media (store, filename, content_type, content_id, size, model_type, model_id, private, uploaded_by)
+		VALUES ('fs', 'shot.png', 'image/png', '', 1, 'messages', NULL, true, $1)
+		RETURNING id, uuid`, senderID).Scan(&mediaID, &mediaUUID); err != nil {
+		t.Fatal(err)
+	}
+
+	externalURL := "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/" + testUUID + ".png"
+	ownURL := "/uploads/" + mediaUUID
+	message := models.Message{
+		ConversationID:   conversationID,
+		ConversationUUID: conversationUUID,
+		Type:             models.MessageOutgoing,
+		Status:           models.MessageStatusSent,
+		SenderID:         senderID,
+		SenderType:       models.SenderTypeAgent,
+		UploadUserID:     senderID,
+		ContentType:      models.ContentTypeText,
+		Content:          `<img src="` + externalURL + `"><img src="` + ownURL + `">`,
+	}
+
+	tx, err := db.Beginx()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	inlineUUIDs, err := m.InsertMessageTx(tx, &message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	wantContent := `<img src="` + externalURL + `"><img src="cid:ldsk-` + strings.ToLower(mediaUUID) + `">`
+	var storedContent string
+	if err := db.Get(&storedContent, `SELECT content FROM conversation_messages WHERE id = $1`, message.ID); err != nil {
+		t.Fatal(err)
+	}
+	if storedContent != wantContent {
+		t.Fatalf("content = %q, want %q", storedContent, wantContent)
+	}
+	if !reflect.DeepEqual(inlineUUIDs, []string{strings.ToLower(mediaUUID)}) {
+		t.Fatalf("inline UUIDs = %v, want only %s", inlineUUIDs, mediaUUID)
+	}
+	if rootURLLookups != 1 {
+		t.Fatalf("root URL lookups = %d, want 1", rootURLLookups)
+	}
+
+	var linkedModelID null.Int
+	var contentID string
+	if err := db.QueryRow(`SELECT model_id, content_id FROM media WHERE id = $1`, mediaID).Scan(&linkedModelID, &contentID); err != nil {
+		t.Fatal(err)
+	}
+	if !linkedModelID.Valid || linkedModelID.Int != message.ID {
+		t.Fatalf("media model_id = %v, want %d", linkedModelID, message.ID)
+	}
+	if wantContentID := "ldsk-" + strings.ToLower(mediaUUID); contentID != wantContentID {
+		t.Fatalf("media content_id = %q, want %q", contentID, wantContentID)
+	}
+}
+
+func TestUpsertConversationDraftRewritesOnlyOwnMediaURLs(t *testing.T) {
+	db := testutil.NewDB(t, "conversation_draft_inline_media")
+	lo := logf.New(logf.Opts{})
+	lang := testutil.NewI18n(t)
+	rootURL := func() string { return "https://support.example.com" }
+	store, err := localfs.New(localfs.Opts{
+		UploadPath: t.TempDir(),
+		UploadURI:  media.PublicURI,
+		RootURL:    rootURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediaManager, err := media.New(media.Opts{
+		Store:   store,
+		Lo:      &lo,
+		DB:      db,
+		I18n:    lang,
+		RootURL: rootURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{db: db, lo: &lo, i18n: lang, mediaStore: mediaManager}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+
+	var contactID, userID, inboxID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&userID, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'agent@example.com', 'Agent', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Support', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var conversationID int
+	if err := db.Get(&conversationID, `INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses LIMIT 1)) RETURNING id`,
+		contactID, inboxID); err != nil {
+		t.Fatal(err)
+	}
+
+	var mediaUUID string
+	if err := db.Get(&mediaUUID, `INSERT INTO media (store, filename, content_type, content_id, size, model_type, model_id, private, uploaded_by)
+		VALUES ('fs', 'shot.png', 'image/png', '', 1, 'messages', NULL, true, $1)
+		RETURNING uuid`, userID); err != nil {
+		t.Fatal(err)
+	}
+
+	externalURL := "https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/" + testUUID + ".png"
+	ownURL := "/uploads/" + mediaUUID
+	content := `<img src="` + externalURL + `"><img src="` + ownURL + `"><img src="CID:ldsk-` + mediaUUID + `">`
+	draft, err := m.UpsertConversationDraft(conversationID, userID, "reply", content, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantStored := `<img src="` + externalURL + `"><img src="cid:ldsk-` + strings.ToLower(mediaUUID) + `"><img src="CID:ldsk-` + strings.ToLower(mediaUUID) + `">`
+	var storedContent string
+	if err := db.Get(&storedContent, `SELECT content FROM conversation_drafts WHERE id = $1`, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	if storedContent != wantStored {
+		t.Fatalf("stored draft = %q, want %q", storedContent, wantStored)
+	}
+
+	resolvedURL := "https://support.example.com/uploads/" + strings.ToLower(mediaUUID)
+	wantResolved := `<img src="` + externalURL + `"><img src="` + resolvedURL + `"><img src="` + resolvedURL + `">`
+	if draft.Content != wantResolved {
+		t.Fatalf("resolved draft = %q, want %q", draft.Content, wantResolved)
+	}
 }
 
 func TestEmailFromAddress(t *testing.T) {

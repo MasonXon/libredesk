@@ -23,6 +23,8 @@ func (nilMetaMediaStore) LinkMessageMediaTx(*sqlx.Tx, int, []mmodels.Media, []st
 	return nil
 }
 
+func (nilMetaMediaStore) InlineMediaUUID(string) string { return "" }
+
 type nilMetaWebhookStore struct{ webhookStore }
 
 func (nilMetaWebhookStore) TriggerEvent(wmodels.WebhookEvent, any) {}

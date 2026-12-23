@@ -1,7 +1,7 @@
 <template>
-  <div class="min-w-0">
+  <div class="general-settings min-w-0">
     <LoadingOverlay :loading="isLoading">
-      <div class="grid min-w-0 gap-3">
+      <div class="grid min-w-0 gap-6">
         <GeneralSettingForm
           ref="generalFormRef"
           :submitForm="submitForm"
@@ -146,3 +146,21 @@ const saveForms = async () => {
   }
 }
 </script>
+
+<style scoped>
+.general-settings :deep(.settings-form) {
+  gap: 20px;
+}
+
+.general-settings :deep(.settings-card) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.general-settings :deep(.settings-form) > .settings-card + .settings-card {
+  border-top: 1px solid hsl(var(--border));
+  padding-top: 20px;
+}
+</style>

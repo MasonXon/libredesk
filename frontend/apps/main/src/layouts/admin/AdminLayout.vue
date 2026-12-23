@@ -18,11 +18,7 @@
 
       <div
         class="admin-scroll min-h-0 min-w-0 flex-1 overscroll-contain"
-        :class="
-          !isGeneralSettingsRoute && $route.name !== 'admin'
-            ? 'overflow-hidden'
-            : 'overflow-y-auto'
-        "
+        :class="$route.name === 'admin' ? 'overflow-y-auto' : 'overflow-hidden'"
       >
         <div class="admin-content h-full min-h-full">
           <div class="flex h-full min-h-0 flex-col">
@@ -31,9 +27,6 @@
               class="flex min-h-32 flex-grow items-center justify-center px-6"
             >
               <p class="text-sm text-muted-foreground">{{ $t('admin.empty') }}</p>
-            </div>
-            <div v-else-if="isGeneralSettingsRoute" class="flex flex-grow flex-col">
-              <router-view />
             </div>
             <div
               v-else
@@ -61,8 +54,6 @@ import SidebarSectionNav from '@main/components/sidebar/SidebarSectionNav.vue'
 
 const route = useRoute()
 const { t } = useI18n()
-
-const isGeneralSettingsRoute = computed(() => route.name === 'general')
 
 const title = computed(() => {
   const key = route.meta?.titleKey

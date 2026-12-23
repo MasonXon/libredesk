@@ -1,17 +1,31 @@
 package migrations
 
 import (
+	"database/sql"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/testutil"
-	"github.com/jmoiron/sqlx"
 )
 
-func seedLinkedIssueConversation(t *testing.T, db *sqlx.DB, attrs string) string {
-	t.Helper()
+func TestV2_11_0_RC21CreatesIntegrationTriggerLogs(t *testing.T) {
+	db := testutil.NewDB(t, "migration_v2_11_0_rc21")
+	if _, err := db.Exec(`DROP TABLE IF EXISTS integration_trigger_logs`); err != nil {
+		t.Fatal(err)
+	}
+
+	for run := 1; run <= 2; run++ {
+		if err := V2_11_0_RC21(db, nil, nil); err != nil {
+			t.Fatalf("migration run %d: %v", run, err)
+		}
+	}
+
+	var integrationID int
+	if err := db.Get(&integrationID, `INSERT INTO integrations (provider, name) VALUES ('scion', 'Scion') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
 	var userID int
 	if err := db.Get(&userID, `INSERT INTO users (type, email, first_name, last_name)
-		VALUES ('contact', 'contact-' || gen_random_uuid() || '@example.com', 'Contact', '') RETURNING id`); err != nil {
+		VALUES ('contact', 'contact@example.com', 'Contact', '') RETURNING id`); err != nil {
 		t.Fatal(err)
 	}
 	var inboxID int
@@ -19,235 +33,79 @@ func seedLinkedIssueConversation(t *testing.T, db *sqlx.DB, attrs string) string
 		t.Fatal(err)
 	}
 	var conversationUUID string
-	if err := db.Get(&conversationUUID, `INSERT INTO conversations (contact_id, inbox_id, status_id, custom_attributes)
-		VALUES ($1, $2, (SELECT id FROM conversation_statuses LIMIT 1), $3::jsonb) RETURNING uuid`, userID, inboxID, attrs); err != nil {
-		t.Fatal(err)
-	}
-	return conversationUUID
-}
-
-func linkedIssueValue(t *testing.T, db *sqlx.DB, conversationUUID, key string) string {
-	t.Helper()
-	var value string
-	if err := db.Get(&value, `SELECT COALESCE(custom_attributes->>$2, '') FROM conversations WHERE uuid = $1`, conversationUUID, key); err != nil {
-		t.Fatal(err)
-	}
-	return value
-}
-
-func TestV2_11_0_RC21NoDefinitionIsNoop(t *testing.T) {
-	db := testutil.NewDB(t, "migration_v2_11_0_rc21_no_definition")
-	const legacyURL = "https://gitlab.example.com/team/project/-/issues/1"
-	conversationUUID := seedLinkedIssueConversation(t, db, `{"gitlab_issue":"`+legacyURL+`"}`)
-
-	if err := V2_11_0_RC21(db, nil, nil); err != nil {
+	if err := db.Get(&conversationUUID, `INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses LIMIT 1)) RETURNING uuid`, userID, inboxID); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := linkedIssueValue(t, db, conversationUUID, "linked_issue"); got != "" {
-		t.Fatalf("linked issue = %q, want no backfill without a definition", got)
+	var logID int64
+	if err := db.Get(&logID, `
+		INSERT INTO integration_trigger_logs (integration_id, source, status, conversation_uuid)
+		VALUES ($1, 'webhook', 'failed', $2)
+		RETURNING id
+	`, integrationID, conversationUUID); err != nil {
+		t.Fatal(err)
 	}
-	if got := linkedIssueValue(t, db, conversationUUID, "gitlab_issue"); got != legacyURL {
-		t.Fatalf("legacy issue = %q, want %s", got, legacyURL)
-	}
-}
-
-func TestV2_11_0_RC21IgnoresInternalTargetKey(t *testing.T) {
-	db := testutil.NewDB(t, "migration_v2_11_0_rc21_internal_target")
-	db.MustExec(`INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type)
-		VALUES ('关联议题', '', 'conversation', 'github_issue', 'text')`)
-	const issueURL = "https://github.com/acme/project/issues/1"
-	conversationUUID := seedLinkedIssueConversation(t, db, `{"github_issue_numbers":{"acme/project":1}}`)
-	db.MustExec(`INSERT INTO integration_github_issues
-		(repo, issue_number, conversation_uuid, issue_url)
-		VALUES ('acme/project', 1, $1, $2)`, conversationUUID, issueURL)
-
-	if err := V2_11_0_RC21(db, nil, nil); err != nil {
+	if _, err := db.Exec(`
+		INSERT INTO integration_trigger_logs (integration_id, source, status)
+		VALUES ($1, 'outbound', 'ignored')
+	`, integrationID); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := linkedIssueValue(t, db, conversationUUID, "github_issue"); got != "" {
-		t.Fatalf("internal github_issue was written as a mirror: %q", got)
+	var defaultScope string
+	if err := db.Get(&defaultScope, `SELECT http_status_scope FROM integration_trigger_logs WHERE id = $1`, logID); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestV2_11_0_RC21PrefersNewestMappingAndIsIdempotent(t *testing.T) {
-	db := testutil.NewDB(t, "migration_v2_11_0_rc21_mapping")
-	db.MustExec(`INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type)
-		VALUES ('关联议题', '', 'conversation', 'custom_link', 'text')`)
-	const (
-		legacyURL = "https://legacy.example.com/issues/1"
-		olderURL  = "https://gitlab.example.com/team/project/-/issues/2"
-		newestURL = "https://github.com/acme/project/issues/3"
-	)
-	conversationUUID := seedLinkedIssueConversation(t, db, `{"gitlab_issue":"`+legacyURL+`"}`)
-	db.MustExec(`INSERT INTO integration_gitlab_issues
-		(conversation_uuid, project, issue_iid, issue_url, updated_at)
-		VALUES ($1, 'team/project', 2, $2, '2025-01-01T00:00:00Z')`, conversationUUID, olderURL)
-	db.MustExec(`INSERT INTO integration_github_issues
-		(repo, issue_number, conversation_uuid, issue_url, updated_at)
-		VALUES ('acme/project', 3, $1, $2, '2025-01-02T00:00:00Z')`, conversationUUID, newestURL)
-
-	for run := 1; run <= 2; run++ {
-		if err := V2_11_0_RC21(db, nil, nil); err != nil {
-			t.Fatalf("run %d: %v", run, err)
+	if defaultScope != "" {
+		t.Fatalf("default http_status_scope = %q, want empty", defaultScope)
+	}
+	for _, scope := range []string{"upstream", "response"} {
+		var gotScope string
+		if err := db.Get(&gotScope, `
+			INSERT INTO integration_trigger_logs (integration_id, source, status, http_status, http_status_scope)
+			VALUES ($1, 'webhook', 'failed', 500, $2)
+			RETURNING http_status_scope
+		`, integrationID, scope); err != nil {
+			t.Fatalf("inserting scope %q: %v", scope, err)
 		}
-		if got := linkedIssueValue(t, db, conversationUUID, "custom_link"); got != newestURL {
-			t.Fatalf("run %d linked issue = %q, want %s", run, got, newestURL)
+		if gotScope != scope {
+			t.Fatalf("http_status_scope = %q, want %q", gotScope, scope)
 		}
 	}
-}
 
-func TestV2_11_0_RC21FallsBackToLegacyAttributes(t *testing.T) {
-	db := testutil.NewDB(t, "migration_v2_11_0_rc21_legacy")
-	db.MustExec(`INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type)
-		VALUES ('关联议题', '', 'conversation', 'linked_issue', 'text')`)
-	const (
-		scalarURL          = "https://github.com/acme/project/issues/4"
-		mapFirstURL        = "https://gitlab.example.com/a/project/-/issues/5"
-		ruleURL            = "https://github.com/acme/rules/issues/8"
-		stringMapURL       = "https://gitlab.example.com/string/project/-/issues/10"
-		githubStringMapURL = "https://github.com/string/project/issues/11"
-		ruleStringMapURL   = "https://github.com/string/rules/issues/12"
-	)
-	scalarUUID := seedLinkedIssueConversation(t, db,
-		`{"gitlab_issues":{"team/project":"https://gitlab.example.com/team/project/-/issues/9"},"github_issue":"`+scalarURL+`"}`)
-	mapUUID := seedLinkedIssueConversation(t, db,
-		`{"gitlab_issues":{"z/project":"https://gitlab.example.com/z/project/-/issues/6","a/project":"`+mapFirstURL+`"}}`)
-	ruleUUID := seedLinkedIssueConversation(t, db,
-		`{"github_rule_issues":{"rule-a":"`+ruleURL+`"}}`)
-	stringMapUUID := seedLinkedIssueConversation(t, db,
-		`{"gitlab_issues":"{\"a/project\":\"`+stringMapURL+`\"}"}`)
-	githubStringMapUUID := seedLinkedIssueConversation(t, db,
-		`{"github_issues":"{\"string/project\":\"`+githubStringMapURL+`\"}"}`)
-	ruleStringMapUUID := seedLinkedIssueConversation(t, db,
-		`{"github_rule_issues":"{\"rule-string\":\"`+ruleStringMapURL+`\"}"}`)
-
-	if err := V2_11_0_RC21(db, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := linkedIssueValue(t, db, scalarUUID, "linked_issue"); got != scalarURL {
-		t.Fatalf("scalar linked issue = %q, want %s", got, scalarURL)
-	}
-	if got := linkedIssueValue(t, db, mapUUID, "linked_issue"); got != mapFirstURL {
-		t.Fatalf("map linked issue = %q, want first sorted issue %s", got, mapFirstURL)
-	}
-	if got := linkedIssueValue(t, db, ruleUUID, "linked_issue"); got != ruleURL {
-		t.Fatalf("rule linked issue = %q, want %s", got, ruleURL)
-	}
-	if got := linkedIssueValue(t, db, stringMapUUID, "linked_issue"); got != stringMapURL {
-		t.Fatalf("string map linked issue = %q, want %s", got, stringMapURL)
-	}
-	if got := linkedIssueValue(t, db, githubStringMapUUID, "linked_issue"); got != githubStringMapURL {
-		t.Fatalf("GitHub string map linked issue = %q, want %s", got, githubStringMapURL)
-	}
-	if got := linkedIssueValue(t, db, ruleStringMapUUID, "linked_issue"); got != ruleStringMapURL {
-		t.Fatalf("GitHub rule string map linked issue = %q, want %s", got, ruleStringMapURL)
-	}
-}
-
-func TestV2_11_0_RC21PreservesExistingValue(t *testing.T) {
-	db := testutil.NewDB(t, "migration_v2_11_0_rc21_existing")
-	db.MustExec(`INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type)
-		VALUES ('关联议题', '', 'conversation', 'linked_issue', 'text')`)
-	const (
-		manualURL  = "https://issues.example.com/manual"
-		mappingURL = "https://github.com/acme/project/issues/7"
-	)
-	conversationUUID := seedLinkedIssueConversation(t, db, `{"linked_issue":"`+manualURL+`"}`)
-	db.MustExec(`INSERT INTO integration_github_issues
-		(repo, issue_number, conversation_uuid, issue_url)
-		VALUES ('acme/project', 7, $1, $2)`, conversationUUID, mappingURL)
-
-	if err := V2_11_0_RC21(db, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := linkedIssueValue(t, db, conversationUUID, "linked_issue"); got != manualURL {
-		t.Fatalf("linked issue = %q, want existing value %s", got, manualURL)
-	}
-}
-
-func TestV2_11_0_RC21IgnoresInvalidAndNonStringLegacyMaps(t *testing.T) {
-	db := testutil.NewDB(t, "migration_v2_11_0_rc21_invalid_legacy_maps")
-	db.MustExec(`INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type)
-		VALUES ('关联议题', '', 'conversation', 'linked_issue', 'text')`)
-	emptyStringUUID := seedLinkedIssueConversation(t, db, `{"gitlab_issues":""}`)
-	invalidJSONUUID := seedLinkedIssueConversation(t, db, `{"github_issues":"{not json"}`)
-	nonStringUUID := seedLinkedIssueConversation(t, db,
-		`{"gitlab_issues":{"a":123},"github_issues":{"b":null},"github_rule_issues":{"c":true}}`)
-
-	if err := V2_11_0_RC21(db, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, conversationUUID := range []string{emptyStringUUID, invalidJSONUUID, nonStringUUID} {
-		if got := linkedIssueValue(t, db, conversationUUID, "linked_issue"); got != "" {
-			t.Fatalf("linked issue = %q, want no backfill from an invalid legacy map", got)
+	for _, query := range []string{
+		`INSERT INTO integration_trigger_logs (integration_id, source, status) VALUES ($1, 'other', 'success')`,
+		`INSERT INTO integration_trigger_logs (integration_id, source, status) VALUES ($1, 'webhook', 'other')`,
+		`INSERT INTO integration_trigger_logs (integration_id, source, status, http_status_scope) VALUES ($1, 'webhook', 'failed', 'other')`,
+	} {
+		if _, err := db.Exec(query, integrationID); err == nil {
+			t.Fatalf("invalid row was accepted: %s", query)
 		}
 	}
-}
+	if _, err := db.Exec(`INSERT INTO integration_trigger_logs (integration_id, source, status) VALUES (999999, 'webhook', 'success')`); err == nil {
+		t.Fatal("trigger log with a missing integration was accepted")
+	}
 
-func TestV2_11_0_RC21BackfillsScionMapping(t *testing.T) {
-	db := testutil.NewDB(t, "migration_v2_11_0_rc21_scion_mapping")
-	db.MustExec(`INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type)
-		VALUES ('关联议题', '', 'conversation', 'linked_issue', 'text')`)
-	const issueURL = "https://scion.example.com/team/project/issues/12"
-	conversationUUID := seedLinkedIssueConversation(t, db, `{}`)
-	db.MustExec(`INSERT INTO integration_scion_issues
-		(conversation_uuid, repo, issue_number, issue_url)
-		VALUES ($1, 'team/project', 12, $2)`, conversationUUID, issueURL)
-
-	if err := V2_11_0_RC21(db, nil, nil); err != nil {
+	if _, err := db.Exec(`DELETE FROM conversations WHERE uuid = $1`, conversationUUID); err != nil {
 		t.Fatal(err)
 	}
-
-	if got := linkedIssueValue(t, db, conversationUUID, "linked_issue"); got != issueURL {
-		t.Fatalf("linked issue = %q, want %s", got, issueURL)
-	}
-}
-
-func TestV2_11_0_RC21IgnoresUnlinkedGitHubBaseline(t *testing.T) {
-	db := testutil.NewDB(t, "migration_v2_11_0_rc21_github_baseline")
-	db.MustExec(`INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type)
-		VALUES ('关联议题', '', 'conversation', 'linked_issue', 'text')`)
-	conversationUUID := seedLinkedIssueConversation(t, db, `{}`)
-	db.MustExec(`INSERT INTO integration_github_issues
-		(repo, issue_number, conversation_uuid, issue_url)
-		VALUES ('acme/project', 13, NULL, 'https://github.com/acme/project/issues/13')`)
-
-	if err := V2_11_0_RC21(db, nil, nil); err != nil {
+	var nullConversation sql.NullString
+	if err := db.Get(&nullConversation, `SELECT conversation_uuid FROM integration_trigger_logs WHERE id = $1`, logID); err != nil {
 		t.Fatal(err)
 	}
-
-	if got := linkedIssueValue(t, db, conversationUUID, "linked_issue"); got != "" {
-		t.Fatalf("linked issue = %q, want no backfill from an unlinked baseline", got)
+	if nullConversation.Valid {
+		t.Fatalf("conversation_uuid = %q after conversation deletion, want NULL", nullConversation.String)
 	}
-}
 
-func TestV2_11_0_RC21NormalizesNullCustomAttributes(t *testing.T) {
-	db := testutil.NewDB(t, "migration_v2_11_0_rc21_null_attributes")
-	db.MustExec(`INSERT INTO custom_attribute_definitions (name, description, applies_to, key, data_type)
-		VALUES ('关联议题', '', 'conversation', 'linked_issue', 'text')`)
-	const issueURL = "https://github.com/acme/project/issues/14"
-	conversationUUID := seedLinkedIssueConversation(t, db, `null`)
-	db.MustExec(`INSERT INTO integration_github_issues
-		(repo, issue_number, conversation_uuid, issue_url)
-		VALUES ('acme/project', 14, $1, $2)`, conversationUUID, issueURL)
-
-	if err := V2_11_0_RC21(db, nil, nil); err != nil {
+	if _, err := db.Exec(`DELETE FROM integrations WHERE id = $1`, integrationID); err != nil {
 		t.Fatal(err)
 	}
-
-	if got := linkedIssueValue(t, db, conversationUUID, "linked_issue"); got != issueURL {
-		t.Fatalf("linked issue = %q, want %s", got, issueURL)
-	}
-	var valueType string
-	if err := db.Get(&valueType, `SELECT jsonb_typeof(custom_attributes) FROM conversations WHERE uuid = $1`, conversationUUID); err != nil {
+	var remaining int
+	if err := db.Get(&remaining, `SELECT COUNT(*) FROM integration_trigger_logs`); err != nil {
 		t.Fatal(err)
 	}
-	if valueType != "object" {
-		t.Fatalf("custom_attributes type = %q, want object", valueType)
+	if remaining != 0 {
+		t.Fatalf("remaining trigger logs = %d after integration deletion, want 0", remaining)
 	}
 }

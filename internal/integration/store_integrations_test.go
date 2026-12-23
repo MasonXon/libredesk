@@ -358,6 +358,43 @@ func TestIntegrationCreatesWebhookSecretWhenBlank(t *testing.T) {
 	}
 }
 
+func TestGetIntegrationProviderReadsWithoutDecryptingSecrets(t *testing.T) {
+	m, db := newIntegrationFixture(t, "get_integration_provider")
+	created, err := m.CreateIntegration(gitlabRow("GitLab provider", "team/project", "glpat-secret"))
+	if err != nil {
+		t.Fatalf("create integration: %v", err)
+	}
+
+	provider, err := m.GetIntegrationProvider(created.ID)
+	if err != nil {
+		t.Fatalf("get provider: %v", err)
+	}
+	if provider != providerGitLab {
+		t.Fatalf("provider = %q, want %q", provider, providerGitLab)
+	}
+
+	if _, err := m.GetIntegrationProvider(999999); err == nil {
+		t.Fatal("missing integration returned a provider")
+	} else {
+		requireErrorType(t, err, envelope.NotFoundError)
+	}
+
+	damaged := "enc:!!!"
+	if _, err := db.Exec(`UPDATE integrations SET webhook_secret = $1 WHERE id = $2`, damaged, created.ID); err != nil {
+		t.Fatalf("damaging webhook secret: %v", err)
+	}
+	if !crypto.IsEncrypted(damaged) {
+		t.Fatalf("%q is not recognized as encrypted", damaged)
+	}
+	if _, err := m.GetIntegration(created.ID); err == nil {
+		t.Fatal("GetIntegration unexpectedly decrypted the damaged secret")
+	}
+	provider, err = m.GetIntegrationProvider(created.ID)
+	if err != nil || provider != providerGitLab {
+		t.Fatalf("provider with damaged secret = %q, err = %v", provider, err)
+	}
+}
+
 func TestIntegrationGitLabProjectConflict(t *testing.T) {
 	m, _ := newIntegrationFixture(t, "integration_gitlab_conflict")
 

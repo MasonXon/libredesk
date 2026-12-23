@@ -855,10 +855,11 @@ func (m *Manager) InsertMessageTx(tx *sqlx.Tx, message *models.Message) ([]strin
 		message.ContentType = models.ContentTypeText
 	}
 
-	inlineUUIDs := extractInlineImageUUIDs(message.Content)
+	uuidForURL := m.inlineMediaUUIDMatcher()
+	inlineUUIDs := extractInlineImageUUIDs(message.Content, uuidForURL)
 
 	// Rewrite inline image URLs to cid:ldsk-<uuid>. The read API resolves them back to signed URLs.
-	message.Content = rewriteInlineImagesToCID(message.Content)
+	message.Content = rewriteInlineImagesToCID(message.Content, uuidForURL)
 
 	// Convert content to plain text for search.
 	if message.ContentType == models.ContentTypeText {
@@ -1512,16 +1513,16 @@ func (c *Manager) generateMessagesQuery(baseQuery string, qArgs []interface{}, p
 }
 
 // extractInlineImageUUIDs returns unique media UUIDs from <img src="..."> URLs in order of first appearance, skipping the cid: form.
-func extractInlineImageUUIDs(content string) []string {
+func extractInlineImageUUIDs(content string, uuidForURL func(string) string) []string {
 	matches := imgSrcPattern.FindAllStringSubmatch(content, -1)
 	seen := make(map[string]bool, len(matches))
 	out := make([]string, 0, len(matches))
 	for _, m := range matches {
 		url := m[1]
-		if strings.HasPrefix(url, "cid:") {
+		if _, ok := trimCIDPrefix(url); ok {
 			continue
 		}
-		u := stringutil.ExtractUUID(url)
+		u := strings.ToLower(uuidForURL(url))
 		if u == "" || seen[u] {
 			continue
 		}
@@ -1538,10 +1539,10 @@ func extractInlineContentIDs(content string) []string {
 	out := make([]string, 0, len(matches))
 	for _, m := range matches {
 		url := m[1]
-		if !strings.HasPrefix(url, "cid:") {
+		cid, ok := trimCIDPrefix(url)
+		if !ok {
 			continue
 		}
-		cid := strings.TrimPrefix(url, "cid:")
 		if cid == "" || seen[cid] {
 			continue
 		}
@@ -1551,19 +1552,47 @@ func extractInlineContentIDs(content string) []string {
 	return out
 }
 
-// rewriteInlineImagesToCID rewrites every <img src="...<uuid>..."> to <img src="cid:ldsk-<uuid>">. Already-cid form is left alone.
-func rewriteInlineImagesToCID(content string) string {
+// rewriteInlineImagesToCID rewrites media-store image URLs to <img src="cid:ldsk-<uuid>">.
+func rewriteInlineImagesToCID(content string, uuidForURL func(string) string) string {
 	return imgSrcPattern.ReplaceAllStringFunc(content, func(match string) string {
 		sub := imgSrcPattern.FindStringSubmatch(match)
 		url := sub[1]
-		if strings.HasPrefix(url, "cid:") {
+		if _, ok := trimCIDPrefix(url); ok {
 			return match
 		}
-		u := stringutil.ExtractUUID(url)
+		u := uuidForURL(url)
 		if u == "" {
 			return match
 		}
 		return strings.Replace(match, url, "cid:"+inlineContentID(u), 1)
+	})
+}
+
+func (m *Manager) inlineMediaUUID(rawURL string) string {
+	if m.mediaStore == nil {
+		return ""
+	}
+	return m.mediaStore.InlineMediaUUID(rawURL)
+}
+
+func (m *Manager) inlineMediaUUIDMatcher() func(string) string {
+	if matcher, ok := m.mediaStore.(inlineMediaUUIDMatcherStore); ok {
+		return matcher.InlineMediaUUIDMatcher()
+	}
+	return m.inlineMediaUUID
+}
+
+func trimCIDPrefix(url string) (string, bool) {
+	if len(url) < len("cid:") || !strings.EqualFold(url[:len("cid:")], "cid:") {
+		return "", false
+	}
+	return url[len("cid:"):], true
+}
+
+func replaceInlineCIDReference(content, contentID, replacement string) string {
+	reference := regexp.MustCompile(`(?i:cid:)` + regexp.QuoteMeta(contentID))
+	return reference.ReplaceAllStringFunc(content, func(string) string {
+		return replacement
 	})
 }
 
@@ -1580,7 +1609,7 @@ func (m *Manager) uploadMessageAttachments(message *models.Message) error {
 
 			// Make body's cid match the stored content_id so the read path can find it.
 			if storedCID != contentID {
-				message.Content = strings.ReplaceAll(message.Content, fmt.Sprintf("cid:%s", contentID), fmt.Sprintf("cid:%s", storedCID))
+				message.Content = replaceInlineCIDReference(message.Content, contentID, fmt.Sprintf("cid:%s", storedCID))
 			}
 
 			if exists {

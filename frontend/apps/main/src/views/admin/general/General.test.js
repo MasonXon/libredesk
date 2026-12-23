@@ -1,8 +1,21 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
+import { createI18n } from 'vue-i18n'
 
-const { getAvailableLanguages, updateSettings, fetchSettings, fetchPublicConfig, store, generalForm, forceForm } =
+const i18n = createI18n({
+  legacy: false,
+  locale: 'en-US',
+  messages: {
+    'en-US': {
+      'globals.messages.cancel': 'Cancel',
+      'globals.messages.save': 'Save',
+      'globals.messages.savedSuccessfully': 'Changes saved'
+    }
+  }
+})
+
+const { getAvailableLanguages, updateSettings, fetchSettings, fetchPublicConfig, store, generalForm, forceForm, emitToast } =
   vi.hoisted(() => {
     const fetchSettings = vi.fn()
     const fetchPublicConfig = vi.fn()
@@ -12,8 +25,9 @@ const { getAvailableLanguages, updateSettings, fetchSettings, fetchPublicConfig,
       fetchSettings,
       fetchPublicConfig,
       store: { settings: {}, fetchSettings, fetchPublicConfig },
-      generalForm: { props: null },
-      forceForm: { props: null }
+      generalForm: { props: null, exposed: null },
+      forceForm: { props: null, exposed: null },
+      emitToast: vi.fn()
     }
   })
 
@@ -26,7 +40,7 @@ vi.mock('@/stores/appSettings', () => ({
 }))
 
 vi.mock('@/composables/useEmitter', () => ({
-  useEmitter: () => ({ emit: vi.fn() })
+  useEmitter: () => ({ emit: emitToast })
 }))
 
 vi.mock('@/components/layout/LoadingOverlay.vue', async () => {
@@ -42,9 +56,21 @@ vi.mock('@/features/admin/general/GeneralSettingForm.vue', async () => {
   const { h } = await import('vue')
   return {
     default: {
-      props: ['initialValues', 'availableLanguages', 'submitForm'],
-      setup: (props) => {
+      props: {
+        initialValues: Object,
+        availableLanguages: Array,
+        submitForm: Function,
+        hideActions: Boolean,
+        showToast: Boolean
+      },
+      setup: (props, { expose }) => {
         generalForm.props = props
+        generalForm.exposed = {
+          submit: vi.fn().mockResolvedValue(true),
+          reset: vi.fn(),
+          validate: vi.fn().mockResolvedValue({ valid: true })
+        }
+        expose(generalForm.exposed)
         return () => h('div')
       }
     }
@@ -55,9 +81,20 @@ vi.mock('@/features/admin/general/Force2FASettingForm.vue', async () => {
   const { h } = await import('vue')
   return {
     default: {
-      props: ['initialValues', 'submitForm'],
-      setup: (props) => {
+      props: {
+        initialValues: Object,
+        submitForm: Function,
+        hideActions: Boolean,
+        showToast: Boolean
+      },
+      setup: (props, { expose }) => {
         forceForm.props = props
+        forceForm.exposed = {
+          submit: vi.fn().mockResolvedValue(true),
+          reset: vi.fn(),
+          validate: vi.fn().mockResolvedValue({ valid: true })
+        }
+        expose(forceForm.exposed)
         return () => h('div')
       }
     }
@@ -124,18 +161,23 @@ const mount = async () => {
   getAvailableLanguages.mockResolvedValue({ data: { data: [] } })
 
   app = createApp(General)
-  app.mount(document.createElement('div'))
+  app.use(i18n)
+  const root = document.createElement('div')
+  app.mount(root)
   await settle()
   await vi.waitFor(() =>
     expect(forceForm.props?.initialValues?.force_2fa_agents).toBe(false)
   )
+  return root
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   store.settings = {}
   generalForm.props = null
+  generalForm.exposed = null
   forceForm.props = null
+  forceForm.exposed = null
 })
 
 afterEach(() => {
@@ -144,6 +186,53 @@ afterEach(() => {
 })
 
 describe('Admin General settings', () => {
+  it('renders one shared cancel/save action bar', async () => {
+    const root = await mount()
+
+    expect([...root.querySelectorAll('button')].map((button) => button.textContent.trim())).toEqual([
+      'Cancel',
+      'Save'
+    ])
+    expect(generalForm.props.hideActions).toBe(true)
+    expect(forceForm.props.hideActions).toBe(true)
+  })
+
+  it('resets both forms from the shared cancel button', async () => {
+    const root = await mount()
+
+    root.querySelector('button').click()
+    await nextTick()
+
+    expect(generalForm.exposed.reset).toHaveBeenCalledOnce()
+    expect(forceForm.exposed.reset).toHaveBeenCalledOnce()
+  })
+
+  it('validates and saves both forms from the shared save button', async () => {
+    const root = await mount()
+
+    root.querySelector('[data-testid="general-save"]').click()
+    await vi.waitFor(() => expect(forceForm.exposed.submit).toHaveBeenCalled())
+
+    expect(generalForm.exposed.validate).toHaveBeenCalledOnce()
+    expect(forceForm.exposed.validate).toHaveBeenCalledOnce()
+    expect(generalForm.exposed.submit).toHaveBeenCalledOnce()
+    expect(emitToast).toHaveBeenCalledWith('show-toast', {
+      description: 'Changes saved'
+    })
+  })
+
+  it('does not save when either form is invalid', async () => {
+    const root = await mount()
+    generalForm.exposed.validate.mockResolvedValue({ valid: false })
+
+    root.querySelector('[data-testid="general-save"]').click()
+    await vi.waitFor(() => expect(generalForm.exposed.validate).toHaveBeenCalled())
+
+    expect(generalForm.exposed.submit).not.toHaveBeenCalled()
+    expect(forceForm.exposed.submit).not.toHaveBeenCalled()
+    expect(emitToast).not.toHaveBeenCalled()
+  })
+
   it('saves only regular General fields without any forced 2FA settings', async () => {
     await mount()
     const values = Object.fromEntries(

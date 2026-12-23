@@ -1278,6 +1278,27 @@ CREATE UNIQUE INDEX index_integration_scion_issues_on_integration_conversation_r
 CREATE UNIQUE INDEX index_integration_scion_issues_on_repo_number
 	ON integration_scion_issues (repo, issue_number) WHERE issue_number > 0;
 
+DROP TABLE IF EXISTS integration_trigger_logs CASCADE;
+CREATE TABLE integration_trigger_logs (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	integration_id BIGINT NOT NULL REFERENCES integrations(id) ON DELETE CASCADE,
+	source TEXT NOT NULL CHECK (source IN ('webhook', 'outbound')),
+	event TEXT NOT NULL DEFAULT '',
+	event_id TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL CHECK (status IN ('success', 'failed', 'ignored')),
+	http_status INT NOT NULL DEFAULT 0,
+	http_status_scope TEXT NOT NULL DEFAULT '' CHECK (http_status_scope IN ('', 'upstream', 'response')),
+	repo TEXT NOT NULL DEFAULT '',
+	issue_number INT NOT NULL DEFAULT 0,
+	conversation_uuid UUID NULL REFERENCES conversations(uuid) ON DELETE SET NULL ON UPDATE CASCADE,
+	rule_id TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL DEFAULT '',
+	duration_ms INT NOT NULL DEFAULT 0
+);
+CREATE INDEX index_integration_trigger_logs_on_integration_created
+	ON integration_trigger_logs (integration_id, created_at DESC, id DESC);
+
 DROP TABLE IF EXISTS integration_github_issues CASCADE;
 CREATE TABLE integration_github_issues (
 	id BIGSERIAL PRIMARY KEY,

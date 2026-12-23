@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -304,7 +305,7 @@ func handleSendMessage(r *fastglue.Request) error {
 func resolveAttachmentCIDs(msg *cmodels.Message, rootURL string) {
 	for _, att := range msg.Attachments {
 		if att.ContentID != "" && att.URL != "" {
-			msg.Content = strings.ReplaceAll(msg.Content, "cid:"+att.ContentID, att.URL)
+			msg.Content = replaceCIDReference(msg.Content, att.ContentID, att.URL)
 		}
 	}
 	if rootURL != "" {
@@ -322,8 +323,15 @@ func resolveQuotedCIDs(app *App, msg *cmodels.Message) {
 	}
 	for _, ref := range refs {
 		url := app.media.GetURL(ref.UUID, ref.ContentType, ref.Filename)
-		msg.Content = strings.ReplaceAll(msg.Content, "cid:"+ref.ContentID, url)
+		msg.Content = replaceCIDReference(msg.Content, ref.ContentID, url)
 	}
+}
+
+func replaceCIDReference(content, contentID, replacement string) string {
+	reference := regexp.MustCompile(`(?i:cid:)` + regexp.QuoteMeta(contentID))
+	return reference.ReplaceAllStringFunc(content, func(string) string {
+		return replacement
+	})
 }
 
 // canCreateConversationMessage returns whether the user may create a message of the requested visibility.

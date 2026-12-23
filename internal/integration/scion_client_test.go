@@ -120,6 +120,11 @@ func TestScionCreateIssueAndComment(t *testing.T) {
 	var createBody, commentBody map[string]any
 	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/team/project":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"repo": map[string]any{"name": "team/project"},
+			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/team/project/-/issues":
 			_ = json.NewDecoder(r.Body).Decode(&createBody)
 			w.Header().Set("Content-Type", "application/json")
@@ -158,6 +163,143 @@ func TestScionCreateIssueAndComment(t *testing.T) {
 	}
 }
 
+func TestScionCreateIssueRejectsMissingRepository(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/missing")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	posted := false
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posted = true
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"code":"NOT_FOUND","message":"repository not found"}}`))
+	}))
+
+	_, err = client.createIssue(context.Background(), "Title", "Body", nil)
+	if err == nil {
+		t.Fatal("createIssue accepted a missing repository")
+	}
+	if !createRejected(err) {
+		t.Fatalf("createRejected(%v) = false, want true", err)
+	}
+	if posted {
+		t.Fatal("createIssue posted an issue after the repository check failed")
+	}
+}
+
+func TestScionCreateIssuePreflightServerError(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	posted := false
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posted = true
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":{"code":"UNAVAILABLE","message":"try again"}}`))
+	}))
+
+	_, err = client.createIssue(context.Background(), "Title", "Body", nil)
+	if err == nil {
+		t.Fatal("createIssue succeeded while the repository check failed")
+	}
+	if posted {
+		t.Fatal("createIssue posted an issue after the repository check failed")
+	}
+	if createRejected(err) {
+		t.Fatalf("createRejected(%v) = true, want false for a 5xx preflight failure", err)
+	}
+}
+
+func TestScionValidateCachesSuccess(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	gets, posts := 0, 0
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/team/project":
+			gets++
+			_ = json.NewEncoder(w).Encode(map[string]any{"repo": map[string]any{"name": "team/project"}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/team/project/-/issues":
+			posts++
+			_ = json.NewEncoder(w).Encode(map[string]any{"issue": map[string]any{"number": 7}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	for i := 0; i < 2; i++ {
+		if _, err := client.createIssue(context.Background(), "Title", "Body", nil); err != nil {
+			t.Fatalf("createIssue %d: %v", i, err)
+		}
+	}
+	if gets != 1 || posts != 2 {
+		t.Fatalf("requests = %d GET, %d POST, want 1 GET and 2 POST", gets, posts)
+	}
+}
+
+func TestScionValidateRetriesAfterFailure(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	gets, posts := 0, 0
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/team/project":
+			gets++
+			if gets == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"repo": map[string]any{"name": "team/project"}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/team/project/-/issues":
+			posts++
+			_ = json.NewEncoder(w).Encode(map[string]any{"issue": map[string]any{"number": 7}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	if _, err := client.createIssue(context.Background(), "Title", "Body", nil); err == nil {
+		t.Fatal("createIssue succeeded while the repository check failed")
+	}
+	if _, err := client.createIssue(context.Background(), "Title", "Body", nil); err != nil {
+		t.Fatalf("createIssue after recovery: %v", err)
+	}
+	if gets != 2 || posts != 1 {
+		t.Fatalf("requests = %d GET, %d POST, want 2 GET and 1 POST", gets, posts)
+	}
+}
+
+func TestScionValidatePersonalRepositoryPath(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "user/alice/app")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	var path string
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.EscapedPath()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"repo":{"name":"user/alice/app"}}`))
+	}))
+
+	if err := client.validate(context.Background()); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if want := "/api/v1/repos/user/alice/app"; path != want {
+		t.Fatalf("path = %q, want %q", path, want)
+	}
+}
+
 // TestScionOrganizationScope covers issues owned directly by an organization:
 // the REST path is /orgs/{org}/-, not /repos/{repo}/-.
 func TestScionOrganizationScope(t *testing.T) {
@@ -170,6 +312,8 @@ func TestScionOrganizationScope(t *testing.T) {
 		paths = append(paths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/orgs/OpenCSG/csghub/-/issues":
+			_ = json.NewEncoder(w).Encode(map[string]any{"issues": []any{}})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/orgs/OpenCSG/csghub/-/issues":
 			_ = json.NewEncoder(w).Encode(map[string]any{"issue": map[string]any{"number": 7}})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/orgs/OpenCSG/csghub/-/issues/7/comments":
@@ -187,10 +331,16 @@ func TestScionOrganizationScope(t *testing.T) {
 	}
 	want := []string{
 		"/api/v1/orgs/OpenCSG/csghub/-/issues",
+		"/api/v1/orgs/OpenCSG/csghub/-/issues",
 		"/api/v1/orgs/OpenCSG/csghub/-/issues/7/comments",
 	}
-	if len(paths) != len(want) || paths[0] != want[0] || paths[1] != want[1] {
+	if len(paths) != len(want) {
 		t.Fatalf("paths = %v, want %v", paths, want)
+	}
+	for i := range want {
+		if paths[i] != want[i] {
+			t.Fatalf("paths = %v, want %v", paths, want)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -255,6 +256,9 @@ type scionClient struct {
 	// baseURL is the instance root without the API prefix.
 	baseURL string
 	repo    string
+
+	mu        sync.Mutex
+	validated bool
 }
 
 // newScionClient returns a client scoped to one repository of the instance.
@@ -420,8 +424,30 @@ func (s *scionClient) getIssue(ctx context.Context, number int) (scionIssue, err
 	return out.Issue, err
 }
 
+// validate checks that the configured repository or organization exists before
+// the client writes to it. Scion accepts issues for a missing repository, which
+// would otherwise create an issue that no web page can show.
+func (s *scionClient) validate(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.validated {
+		return nil
+	}
+	if err := s.ping(ctx); err != nil {
+		return err
+	}
+	s.validated = true
+	return nil
+}
+
 // createIssue opens an issue and returns it.
 func (s *scionClient) createIssue(ctx context.Context, title, body string, labels []string) (scionIssue, error) {
+	// The sync path validates before claiming, but direct callers still need the
+	// check; validate caches success so this adds no extra request.
+	if err := s.validate(ctx); err != nil {
+		return scionIssue{}, err
+	}
+
 	payload := map[string]any{
 		"title": title,
 		"body":  body,

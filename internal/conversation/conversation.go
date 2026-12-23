@@ -234,9 +234,14 @@ type mediaStore interface {
 	GetByContentIDs(contentIDs []string, conversationUUID string) ([]mmodels.Media, error)
 	GetDraftInlineMedia(uuid string, conversationID, userID int) (mmodels.Media, error)
 	ContentIDExists(contentID, conversationUUID string) (bool, string, error)
+	InlineMediaUUID(rawURL string) string
 	Upload(fileName, contentType string, content io.ReadSeeker) (string, string, error)
 	UploadAndInsert(fileName, contentType, contentID string, modelType null.String, modelID null.Int, content io.ReadSeeker, fileSize int, disposition null.String, meta []byte, private bool) (mmodels.Media, error)
 	Delete(name string) error
+}
+
+type inlineMediaUUIDMatcherStore interface {
+	InlineMediaUUIDMatcher() func(string) string
 }
 
 type inboxStore interface {

@@ -1,5 +1,5 @@
 <template>
-  <form @submit="onSubmit" novalidate class="settings-form w-full">
+  <form @submit="onFormSubmit" novalidate class="settings-form w-full">
     <fieldset class="settings-card min-w-0">
       <legend class="sr-only">{{ t('globals.terms.workspace') }}</legend>
       <h2>{{ t('globals.terms.workspace') }}</h2>
@@ -239,7 +239,7 @@
         </FormField>
       </FormGrid>
     </fieldset>
-    <div class="settings-actions">
+    <div v-if="!hideActions" class="settings-actions">
       <Button type="button" variant="outline" :disabled="formLoading" @click="resetForm">
         {{ t('globals.messages.cancel') }}
       </Button>
@@ -314,9 +314,18 @@ const props = defineProps({
   isLoading: {
     type: Boolean,
     default: false
+  },
+  hideActions: {
+    type: Boolean,
+    default: false
+  },
+  showToast: {
+    type: Boolean,
+    default: true
   }
 })
 
+const emit = defineEmits(['submit-request'])
 const submitLabel = props.submitLabel || t('globals.messages.save')
 const form = useForm({
   validationSchema: toTypedSchema(createFormSchema(t))
@@ -367,18 +376,34 @@ const onSubmit = form.handleSubmit(async (values) => {
       ? props.initialValues
       : values
     form.resetForm({ values: toFormValues(savedValues) }, { force: true })
-    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
-      description: t('globals.messages.savedSuccessfully')
-    })
+    if (props.showToast) {
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        description: t('globals.messages.savedSuccessfully')
+      })
+    }
+    return true
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
       description: handleHTTPError(error).message
     })
+    return false
   } finally {
     formLoading.value = false
   }
 })
+
+const onFormSubmit = (event) => {
+  if (!props.hideActions) {
+    onSubmit(event)
+    return
+  }
+  event.preventDefault()
+  emit('submit-request')
+}
+
+const validate = () => form.validate()
+defineExpose({ submit: onSubmit, reset: resetForm, validate })
 
 // Watch for changes in initialValues and update the form.
 watch(

@@ -205,6 +205,26 @@ SELECT repo, baselined, created_at, updated_at FROM integration_github_repos WHE
 INSERT INTO integration_github_repos (repo, baselined) VALUES ($1, TRUE)
 ON CONFLICT (repo) DO UPDATE SET baselined = TRUE, updated_at = NOW();
 
+-- name: insert-trigger-log
+INSERT INTO integration_trigger_logs
+    (integration_id, source, event, event_id, status, http_status, http_status_scope, repo, issue_number, conversation_uuid, rule_id, message, duration_ms)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, '')::uuid, $11, $12, $13)
+RETURNING id, created_at, integration_id, source, event, event_id, status, http_status, http_status_scope, repo, issue_number,
+          COALESCE(conversation_uuid::text, '') AS conversation_uuid, rule_id, message, duration_ms;
+
+-- name: list-trigger-logs
+SELECT id, created_at, integration_id, source, event, event_id, status, http_status, http_status_scope, repo, issue_number,
+       COALESCE(conversation_uuid::text, '') AS conversation_uuid, rule_id, message, duration_ms
+FROM integration_trigger_logs
+WHERE integration_id = $1
+ORDER BY created_at DESC, id DESC
+LIMIT $2 OFFSET $3;
+
+-- name: count-trigger-logs
+SELECT COUNT(*)
+FROM integration_trigger_logs
+WHERE integration_id = $1;
+
 -- name: insert-sla-notice
 INSERT INTO integration_sla_notices
     (conversation_uuid, metric, deadline_at, notice_type, target)
@@ -294,6 +314,9 @@ SELECT
 FROM integrations
 WHERE ($1::text = '' OR provider = $1::text)
 ORDER BY id;
+
+-- name: get-integration-provider
+SELECT provider FROM integrations WHERE id = $1;
 
 -- name: get-integration
 SELECT

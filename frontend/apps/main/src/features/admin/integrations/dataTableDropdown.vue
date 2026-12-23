@@ -19,6 +19,17 @@
           props.integration.enabled ? $t('globals.messages.disable') : $t('globals.messages.enable')
         }}
       </DropdownMenuItem>
+      <DropdownMenuItem v-if="props.integration.provider === 'scion'" :as-child="true">
+        <RouterLink
+          :to="{
+            name: 'scion-integration-history',
+            params: { id: props.integration.id }
+          }"
+        >
+          <History class="mr-2 h-4 w-4" />
+          {{ $t('admin.integrations.history.view') }}
+        </RouterLink>
+      </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem
         @click="() => (alertOpen = true)"
@@ -51,7 +62,7 @@
 <script setup>
 import DataTableActionTrigger from '@main/components/datatable/DataTableActionTrigger.vue'
 import { ref } from 'vue'
-import { Pencil, Power, PowerOff, Trash } from 'lucide-vue-next'
+import { History, Pencil, Power, PowerOff, Trash } from 'lucide-vue-next'
 import {
   DropdownMenu,
   DropdownMenuContent,

@@ -56,6 +56,9 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatalf("SSO access allowed domains migration missing from pending migrations: %+v", pending)
 	}
 	if byVersion["v2.11.0-rc.21"] == nil {
+		t.Fatalf("integration trigger history migration missing from pending migrations: %+v", pending)
+	}
+	if byVersion["v2.11.0-rc.22"] == nil {
 		t.Fatalf("linked issue backfill migration missing from pending migrations: %+v", pending)
 	}
 	if err := portalMigration.fn(db, nil /** fs **/, nil /** ko **/); err != nil {
@@ -103,7 +106,7 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, pending, err = getPendingMigrations(db)
-	if err != nil || len(pending) != 5 || pending[0].version != "v2.11.0-rc.17" || pending[1].version != "v2.11.0-rc.18" || pending[2].version != "v2.11.0-rc.19" || pending[3].version != "v2.11.0-rc.20" || pending[4].version != "v2.11.0-rc.21" {
+	if err != nil || len(pending) != 6 || pending[0].version != "v2.11.0-rc.17" || pending[1].version != "v2.11.0-rc.18" || pending[2].version != "v2.11.0-rc.19" || pending[3].version != "v2.11.0-rc.20" || pending[4].version != "v2.11.0-rc.21" || pending[5].version != "v2.11.0-rc.22" {
 		t.Fatalf("completed portal upgrade remains pending: %+v, %v", pending, err)
 	}
 	if err := recordMigrationVersion("v2.11.0-rc.17", db); err != nil {
@@ -119,6 +122,9 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := recordMigrationVersion("v2.11.0-rc.21", db); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordMigrationVersion("v2.11.0-rc.22", db); err != nil {
 		t.Fatal(err)
 	}
 	_, pending, err = getPendingMigrations(db)

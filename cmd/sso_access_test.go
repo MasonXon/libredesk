@@ -412,8 +412,8 @@ func TestPortalOIDCCallbackIsHiddenWhenPortalDisabled(t *testing.T) {
 	}
 }
 
-func TestSSOAccessAPIApproveAndReject(t *testing.T) {
-	f := newPortalAPIFixture(t, "sso_access_api")
+func setupSSOAccessAPI(t *testing.T, f portalAPIFixture) int {
+	t.Helper()
 	roleManager, err := role.New(role.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n})
 	if err != nil {
 		t.Fatal(err)
@@ -426,7 +426,12 @@ func TestSSOAccessAPIApproveAndReject(t *testing.T) {
 	f.app.authz = enforcer
 	adminID := f.newUser(t, "agent", "admin@example.com", true, "")
 	f.db.MustExec(`INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE name = 'Admin'`, adminID)
+	return adminID
+}
 
+func TestSSOAccessAPIApproveAndReject(t *testing.T) {
+	f := newPortalAPIFixture(t, "sso_access_api")
+	adminID := setupSSOAccessAPI(t, f)
 	request, _, err := f.app.user.CreateSSOAccessRequest(
 		"agent-approve@example.com", "Agent", "Request", umodels.SSOAccessSourceAgent, 0, "Provider", true,
 	)
@@ -451,6 +456,16 @@ func TestSSOAccessAPIApproveAndReject(t *testing.T) {
 	if agent.FirstName != "Approved" {
 		t.Fatalf("approved agent first name = %q", agent.FirstName)
 	}
+	message := waitForEmail(t, f.emailMessages)
+	if len(message.RecipientEmails) != 1 || message.RecipientEmails[0] != "agent-approve@example.com" {
+		t.Fatalf("approved agent notification recipients = %v", message.RecipientEmails)
+	}
+	if !strings.Contains(message.Subject, "agent access was approved") {
+		t.Fatalf("approved agent notification subject = %q", message.Subject)
+	}
+	if !strings.Contains(message.Content, `href="`+testAppBaseURL+`/"`) {
+		t.Fatalf("approved agent notification missing login link: %s", message.Content)
+	}
 
 	r = f.request("POST", testAppBaseURL+"/api/v1/sso-access-requests/"+strconv.Itoa(request.ID)+"/approve-agent", `{}`, nil, "")
 	r.RequestCtx.SetUserValue("id", strconv.Itoa(request.ID))
@@ -459,6 +474,7 @@ func TestSSOAccessAPIApproveAndReject(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, r, fasthttp.StatusConflict)
+	expectNoEmail(t, f.emailMessages)
 
 	conflictRequest, _, err := f.app.user.CreateSSOAccessRequest(
 		"email-conflict@example.com", "Email", "Conflict", umodels.SSOAccessSourceAgent, 0, "Provider", true,
@@ -481,6 +497,7 @@ func TestSSOAccessAPIApproveAndReject(t *testing.T) {
 	if conflictStatus != umodels.SSOAccessStatusPending {
 		t.Fatalf("email conflict request status = %q, want pending", conflictStatus)
 	}
+	expectNoEmail(t, f.emailMessages)
 
 	contactRequest, _, err := f.app.user.CreateSSOAccessRequest(
 		"contact-approve@example.com", "Contact", "Request", umodels.SSOAccessSourcePortal, 0, "Provider", true,
@@ -495,6 +512,16 @@ func TestSSOAccessAPIApproveAndReject(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, r, fasthttp.StatusOK)
+	message = waitForEmail(t, f.emailMessages)
+	if len(message.RecipientEmails) != 1 || message.RecipientEmails[0] != "contact-approve@example.com" {
+		t.Fatalf("approved contact notification recipients = %v", message.RecipientEmails)
+	}
+	if !strings.Contains(message.Subject, "customer portal access was approved") {
+		t.Fatalf("approved contact notification subject = %q", message.Subject)
+	}
+	if !strings.Contains(message.Content, `href="`+testAppBaseURL+`/portal/login"`) {
+		t.Fatalf("approved contact notification missing portal login link: %s", message.Content)
+	}
 
 	rejectRequest, _, err := f.app.user.CreateSSOAccessRequest(
 		"reject-api@example.com", "Reject", "Request", umodels.SSOAccessSourceAgent, 0, "", false,
@@ -516,6 +543,150 @@ func TestSSOAccessAPIApproveAndReject(t *testing.T) {
 	if status != umodels.SSOAccessStatusRejected {
 		t.Fatalf("rejected request status = %q", status)
 	}
+	message = waitForEmail(t, f.emailMessages)
+	if len(message.RecipientEmails) != 1 || message.RecipientEmails[0] != "reject-api@example.com" {
+		t.Fatalf("rejected notification recipients = %v", message.RecipientEmails)
+	}
+	if !strings.Contains(message.Subject, "was not approved") {
+		t.Fatalf("rejected notification subject = %q", message.Subject)
+	}
+	if strings.Contains(message.Content, testAppBaseURL) || strings.Contains(message.Content, `class="button"`) {
+		t.Fatalf("rejected notification contains login link: %s", message.Content)
+	}
+
+	r = f.request("POST", testAppBaseURL+"/api/v1/sso-access-requests/"+strconv.Itoa(rejectRequest.ID)+"/reject", ``, nil, "")
+	r.RequestCtx.SetUserValue("id", strconv.Itoa(rejectRequest.ID))
+	r.RequestCtx.SetUserValue("user", amodels.User{ID: adminID})
+	if err := handleRejectSSOAccessRequest(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusConflict)
+	expectNoEmail(t, f.emailMessages)
+}
+
+func TestSSOAccessDecisionNotificationSkipsInvalidEmail(t *testing.T) {
+	f := newPortalAPIFixture(t, "sso_access_invalid_email_notify")
+	adminID := setupSSOAccessAPI(t, f)
+	request, _, err := f.app.user.CreateSSOAccessRequest(
+		"invalid@@example.com", "Invalid", "Email", umodels.SSOAccessSourceAgent, 0, "", false,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/sso-access-requests/"+strconv.Itoa(request.ID)+"/approve-agent", `{}`, nil, "")
+	r.RequestCtx.SetUserValue("id", strconv.Itoa(request.ID))
+	r.RequestCtx.SetUserValue("user", amodels.User{ID: adminID})
+	if err := handleApproveSSOAccessAgent(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+	expectNoEmail(t, f.emailMessages)
+
+	var status string
+	if err := f.db.Get(&status, `SELECT status FROM sso_access_requests WHERE id = $1`, request.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status != umodels.SSOAccessStatusApproved {
+		t.Fatalf("request status = %q, want approved", status)
+	}
+}
+
+func TestSSOAccessApprovalSucceedsWhenNotificationFails(t *testing.T) {
+	f := newPortalAPIFixture(t, "sso_access_notify_closed")
+	adminID := setupSSOAccessAPI(t, f)
+	request, _, err := f.app.user.CreateSSOAccessRequest(
+		"closed-notifier@example.com", "Closed", "Notifier", umodels.SSOAccessSourceAgent, 0, "", false,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := notifier.NewService(map[string]notifier.Notifier{
+		notifier.ProviderEmail: &recordingEmailProvider{sent: make(chan notifier.Message, 1)},
+	}, 1, 1, f.app.lo)
+	closed.Close()
+	f.app.notifier = closed
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/sso-access-requests/"+strconv.Itoa(request.ID)+"/approve-agent", `{}`, nil, "")
+	r.RequestCtx.SetUserValue("id", strconv.Itoa(request.ID))
+	r.RequestCtx.SetUserValue("user", amodels.User{ID: adminID})
+	if err := handleApproveSSOAccessAgent(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+	expectNoEmail(t, f.emailMessages)
+
+	var status string
+	if err := f.db.Get(&status, `SELECT status FROM sso_access_requests WHERE id = $1`, request.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status != umodels.SSOAccessStatusApproved {
+		t.Fatalf("request status = %q, want approved", status)
+	}
+}
+
+func TestSSOAccessApproveContactDisabledPortalSendsNoEmail(t *testing.T) {
+	f := newPortalAPIFixture(t, "sso_access_contact_disabled_portal")
+	adminID := setupSSOAccessAPI(t, f)
+	request, _, err := f.app.user.CreateSSOAccessRequest(
+		"disabled-portal@example.com", "Disabled", "Portal", umodels.SSOAccessSourcePortal, 0, "", false,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.consts.Store(&constants{PortalEnabled: false, AppBaseURL: testAppBaseURL})
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/sso-access-requests/"+strconv.Itoa(request.ID)+"/approve-contact", `{}`, nil, "")
+	r.RequestCtx.SetUserValue("id", strconv.Itoa(request.ID))
+	r.RequestCtx.SetUserValue("user", amodels.User{ID: adminID})
+	if err := handleApproveSSOAccessContact(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusConflict)
+	expectNoEmail(t, f.emailMessages)
+
+	var status string
+	if err := f.db.Get(&status, `SELECT status FROM sso_access_requests WHERE id = $1`, request.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status != umodels.SSOAccessStatusPending {
+		t.Fatalf("request status = %q, want pending", status)
+	}
+}
+
+func TestNotifySSOAccessDecisionContactAfterPortalDisabled(t *testing.T) {
+	f := newPortalAPIFixture(t, "sso_access_notify_contact_disabled")
+	adminID := f.newUser(t, "agent", "admin@example.com", true, "")
+	request, _, err := f.app.user.CreateSSOAccessRequest(
+		"contact-disabled@example.com", "Contact", "Person", umodels.SSOAccessSourcePortal, 0, "", true,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := f.app.user.ApproveSSOAccessRequestContact(request.ID, adminID, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.consts.Store(&constants{PortalEnabled: false, AppBaseURL: testAppBaseURL})
+	notifySSOAccessDecision(f.app, approved)
+
+	message := waitForEmail(t, f.emailMessages)
+	if !strings.Contains(message.Content, "customer portal is currently disabled") {
+		t.Fatalf("notification missing disabled portal hint: %s", message.Content)
+	}
+	if strings.Contains(message.Content, testAppBaseURL) {
+		t.Fatalf("notification contains login link while portal disabled: %s", message.Content)
+	}
+}
+
+func TestNotifySSOAccessDecisionIgnoresUnhandledStatus(t *testing.T) {
+	f := newPortalAPIFixture(t, "sso_access_notify_unhandled_status")
+	notifySSOAccessDecision(f.app, umodels.SSOAccessRequest{
+		ID:     1,
+		Email:  "pending@example.com",
+		Status: umodels.SSOAccessStatusPending,
+	})
+	expectNoEmail(t, f.emailMessages)
 }
 
 func TestSSOAccessAPIRequiresUsersManageAndContactsWrite(t *testing.T) {

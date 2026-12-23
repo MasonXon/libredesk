@@ -29,11 +29,13 @@ const (
 	TmplConversationReopened  = "Conversation reopened"
 
 	// Built-in templates fetched from memory stored in `static` directory.
-	TmplResetPassword    = "reset-password"
-	TmplWelcome          = "welcome"
-	TmplPortalLoginCode  = "portal-login-code"
-	TmplForce2FAReminder = "force-2fa"
-	TmplSSOAccessRequest = "sso-access-request"
+	TmplResetPassword     = "reset-password"
+	TmplWelcome           = "welcome"
+	TmplPortalLoginCode   = "portal-login-code"
+	TmplForce2FAReminder  = "force-2fa"
+	TmplSSOAccessRequest  = "sso-access-request"
+	TmplSSOAccessApproved = "sso-access-approved"
+	TmplSSOAccessRejected = "sso-access-rejected"
 
 	// Template names for rendering.
 	TmplBase    = "base"

@@ -68,8 +68,12 @@ func TestCreateSSOAccessRequestIsIdempotent(t *testing.T) {
 	if err := db.Get(&actorID, `INSERT INTO users (type, email, first_name) VALUES ('agent', 'admin@example.com', 'Admin') RETURNING id`); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.RejectSSOAccessRequest(request.ID, actorID); err != nil {
+	rejectedResult, err := manager.RejectSSOAccessRequest(request.ID, actorID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if rejectedResult.Status != models.SSOAccessStatusRejected {
+		t.Fatalf("rejected request = %+v", rejectedResult)
 	}
 	rejected, created, err := manager.CreateSSOAccessRequest(
 		"person@example.com", "Person", "One", models.SSOAccessSourceAgent, providerID, "Provider", true,
@@ -170,7 +174,15 @@ func TestApproveSSOAccessRequestAgent(t *testing.T) {
 		t.Fatalf("creating request: %+v, %v", request, err)
 	}
 
-	agent, err := manager.ApproveSSOAccessRequestAgent(request.ID, actorID, "Edited", "Person")
+	approved, err := manager.ApproveSSOAccessRequestAgent(request.ID, actorID, "Edited", "Person")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.Status != models.SSOAccessStatusApproved || approved.Decision.String != models.SSOAccessDecisionAgent ||
+		approved.FirstName != "Edited" || approved.LastName != "Person" || !approved.CreatedUserID.Valid {
+		t.Fatalf("approved request = %+v", approved)
+	}
+	agent, err := manager.Get(approved.CreatedUserID.Int, "", []string{models.UserTypeAgent})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,10 +218,19 @@ func TestApproveSSOAccessRequestAgent(t *testing.T) {
 		t.Fatal("approved agent should require a password reset")
 	}
 
-	_, err = manager.ApproveSSOAccessRequestAgent(request.ID, actorID, "", "")
+	repeat, err := manager.ApproveSSOAccessRequestAgent(request.ID, actorID, "", "")
 	var envErr envelope.Error
 	if !errors.As(err, &envErr) || envErr.ErrorType != envelope.ConflictError {
 		t.Fatalf("repeat approve error = %v, want conflict", err)
+	}
+	if repeat.ID != 0 {
+		t.Fatalf("repeat approve returned request %+v", repeat)
+	}
+	if err := db.Get(&stored.Status, `SELECT status FROM sso_access_requests WHERE id = $1`, request.ID); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != models.SSOAccessStatusApproved {
+		t.Fatalf("repeat approve changed status to %q", stored.Status)
 	}
 }
 
@@ -228,7 +249,15 @@ func TestApproveSSOAccessRequestContactAndReject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contact, err := manager.ApproveSSOAccessRequestContact(contactRequest.ID, actorID, "", "")
+	approvedContact, err := manager.ApproveSSOAccessRequestContact(contactRequest.ID, actorID, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approvedContact.Status != models.SSOAccessStatusApproved || approvedContact.Decision.String != models.SSOAccessDecisionContact ||
+		approvedContact.FirstName != "Customer" || approvedContact.LastName != "One" || !approvedContact.CreatedUserID.Valid {
+		t.Fatalf("approved contact request = %+v", approvedContact)
+	}
+	contact, err := manager.Get(approvedContact.CreatedUserID.Int, "", []string{models.UserTypeContact})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,8 +279,13 @@ func TestApproveSSOAccessRequestContactAndReject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.RejectSSOAccessRequest(rejectRequest.ID, actorID); err != nil {
+	rejected, err := manager.RejectSSOAccessRequest(rejectRequest.ID, actorID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if rejected.Status != models.SSOAccessStatusRejected || rejected.Decision.Valid ||
+		rejected.FirstName != "Reject" || rejected.LastName != "Me" || rejected.CreatedUserID.Valid {
+		t.Fatalf("rejected request = %+v", rejected)
 	}
 	var stored struct {
 		Status    string         `db:"status"`
@@ -264,10 +298,13 @@ func TestApproveSSOAccessRequestContactAndReject(t *testing.T) {
 	if stored.Status != models.SSOAccessStatusRejected || stored.Decision.Valid || stored.DecidedBy != actorID {
 		t.Fatalf("rejected request = %+v", stored)
 	}
-	err = manager.RejectSSOAccessRequest(rejectRequest.ID, actorID)
+	repeatReject, err := manager.RejectSSOAccessRequest(rejectRequest.ID, actorID)
 	var envErr envelope.Error
 	if !errors.As(err, &envErr) || envErr.ErrorType != envelope.ConflictError {
 		t.Fatalf("repeat reject error = %v, want conflict", err)
+	}
+	if repeatReject.ID != 0 {
+		t.Fatalf("repeat reject returned request %+v", repeatReject)
 	}
 }
 
@@ -287,10 +324,13 @@ func TestApproveSSOAccessRequestLeavesEmailConflictPending(t *testing.T) {
 	}
 	existingID := insertForce2FAUser(t, db, models.UserTypeContact, "occupied@example.com", true, false, false)
 
-	_, err = manager.ApproveSSOAccessRequestAgent(request.ID, actorID, "", "")
+	conflict, err := manager.ApproveSSOAccessRequestAgent(request.ID, actorID, "", "")
 	var envErr envelope.Error
 	if !errors.As(err, &envErr) || envErr.ErrorType != envelope.ConflictError {
 		t.Fatalf("approval error = %v, want conflict", err)
+	}
+	if conflict.ID != 0 {
+		t.Fatalf("email conflict returned request %+v", conflict)
 	}
 	var status string
 	if err := db.Get(&status, `SELECT status FROM sso_access_requests WHERE id = $1`, request.ID); err != nil {

@@ -72,21 +72,13 @@ func (u *Manager) GetSSOAccessRecipients(permission string) ([]models.SSOAccessR
 }
 
 // ApproveSSOAccessRequestAgent creates an agent with the fixed Agent role.
-func (u *Manager) ApproveSSOAccessRequestAgent(id, actorID int, firstName, lastName string) (models.User, error) {
-	request, err := u.approveSSOAccessRequest(id, actorID, models.SSOAccessDecisionAgent, firstName, lastName)
-	if err != nil {
-		return models.User{}, err
-	}
-	return u.Get(request.CreatedUserID.Int, "", []string{models.UserTypeAgent})
+func (u *Manager) ApproveSSOAccessRequestAgent(id, actorID int, firstName, lastName string) (models.SSOAccessRequest, error) {
+	return u.approveSSOAccessRequest(id, actorID, models.SSOAccessDecisionAgent, firstName, lastName)
 }
 
 // ApproveSSOAccessRequestContact creates a customer contact.
-func (u *Manager) ApproveSSOAccessRequestContact(id, actorID int, firstName, lastName string) (models.User, error) {
-	request, err := u.approveSSOAccessRequest(id, actorID, models.SSOAccessDecisionContact, firstName, lastName)
-	if err != nil {
-		return models.User{}, err
-	}
-	return u.Get(request.CreatedUserID.Int, "", []string{models.UserTypeContact})
+func (u *Manager) ApproveSSOAccessRequestContact(id, actorID int, firstName, lastName string) (models.SSOAccessRequest, error) {
+	return u.approveSSOAccessRequest(id, actorID, models.SSOAccessDecisionContact, firstName, lastName)
 }
 
 func (u *Manager) approveSSOAccessRequest(id, actorID int, decision, firstName, lastName string) (models.SSOAccessRequest, error) {
@@ -156,23 +148,27 @@ func (u *Manager) approveSSOAccessRequest(id, actorID int, decision, firstName, 
 }
 
 // RejectSSOAccessRequest marks a pending request as rejected.
-func (u *Manager) RejectSSOAccessRequest(id, actorID int) error {
+func (u *Manager) RejectSSOAccessRequest(id, actorID int) (models.SSOAccessRequest, error) {
 	tx, err := u.db.Beginx()
 	if err != nil {
 		u.lo.Error("error starting SSO access rejection", "request_id", id, "error", err)
-		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	defer tx.Rollback()
 
 	if _, err := u.lockPendingSSOAccessRequest(tx, id); err != nil {
-		return err
+		return models.SSOAccessRequest{}, err
 	}
 	var updated models.SSOAccessRequest
 	if err := tx.Stmtx(u.q.RejectSSOAccessRequest).Get(&updated, id, actorID); err != nil {
 		u.lo.Error("error rejecting SSO access request", "request_id", id, "error", err)
-		return envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		u.lo.Error("error committing SSO access rejection", "request_id", id, "error", err)
+		return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return updated, nil
 }
 
 func (u *Manager) lockPendingSSOAccessRequest(tx *sqlx.Tx, id int) (models.SSOAccessRequest, error) {

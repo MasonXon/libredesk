@@ -643,6 +643,7 @@
   "admin.integrations.hasToken": "已保存",
   "admin.integrations.help": "每个实例只跑一个同步方向：Issue 转为工单，或带触发标签的工单创建 Issue。以 Webhook 为主，轮询作为兜底。保存后下个同步周期生效，无需重启。",
   "admin.integrations.history": "执行历史",
+  "admin.integrations.history.button": "历史",
   "admin.integrations.history.column.time": "时间",
   "admin.integrations.history.column.status": "状态",
   "admin.integrations.history.column.event": "事件",

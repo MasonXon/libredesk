@@ -25,10 +25,11 @@
             v-if="provider === 'scion' && !isNewForm"
             type="button"
             variant="outline"
+            class="gap-1.5 px-3"
             @click="openHistory"
           >
-            <History class="mr-2 size-4" aria-hidden="true" />
-            {{ t('admin.integrations.history.view') }}
+            <History class="size-4" aria-hidden="true" />
+            {{ t('admin.integrations.history.button') }}
           </Button>
         </div>
       </template>

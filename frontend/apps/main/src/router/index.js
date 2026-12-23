@@ -433,7 +433,7 @@ const routes = [
                 props: true,
                 name: 'scion-integration-history',
                 component: () => import('@main/views/admin/integrations/IntegrationHistory.vue'),
-                meta: { titleKey: 'admin.integrations.history' }
+                meta: { titleKey: 'admin.integrations.history', hideHelp: true }
               }
             ]
           },

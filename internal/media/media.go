@@ -2,6 +2,7 @@
 package media
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"embed"
@@ -19,6 +20,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/image"
 	"github.com/abhinavxd/libredesk/internal/media/models"
+	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -122,6 +124,39 @@ func (m *Manager) UploadAndInsert(srcFilename, contentType, contentID string, mo
 	media, err := m.Insert(disposition, srcFilename, contentType, contentID, modelType, uuid.String(), modelID, fileSize, meta, private, null.Int{} /** uploadedBy **/)
 	if err != nil {
 		m.store.Delete(uuid.String())
+		return models.Media{}, err
+	}
+	return media, nil
+}
+
+// UploadInlineImage stores an unbound inline image owned by the importing user
+// so it can be linked when the message transaction is committed.
+func (m *Manager) UploadInlineImage(fileName, contentType string, data []byte, uploadedBy int) (models.Media, error) {
+	contentType = models.NormalizeContentType(contentType)
+	if !strings.HasPrefix(contentType, "image/") || contentType == "image/svg+xml" {
+		return models.Media{}, fmt.Errorf("unsupported inline image content type %q", contentType)
+	}
+
+	imageUUID := uuid.New()
+	storedName, detectedType, err := m.Upload(imageUUID.String(), contentType, bytes.NewReader(data))
+	if err != nil {
+		return models.Media{}, err
+	}
+	media, err := m.Insert(
+		null.StringFrom(models.DispositionInline),
+		stringutil.SanitizeFilename(fileName),
+		detectedType,
+		"",
+		null.StringFrom("messages"),
+		storedName,
+		null.Int{},
+		len(data),
+		[]byte("{}"),
+		true,
+		null.IntFrom(uploadedBy),
+	)
+	if err != nil {
+		m.store.Delete(storedName)
 		return models.Media{}, err
 	}
 	return media, nil

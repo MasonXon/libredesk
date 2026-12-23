@@ -106,6 +106,7 @@ type AIProviderResolver interface {
 // the tracker; signed LibreDesk URLs would expire after the issue is created.
 type MediaStore interface {
 	GetBlob(name string) ([]byte, error)
+	UploadInlineImage(fileName, contentType string, data []byte, uploadedBy int) (mmodels.Media, error)
 }
 
 // Manager runs the external issue tracker sync.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,7 @@ import (
 	whatsappChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/whatsapp"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	"github.com/abhinavxd/libredesk/internal/integration"
+	"github.com/abhinavxd/libredesk/internal/linkpreview"
 	"github.com/abhinavxd/libredesk/internal/macro"
 	"github.com/abhinavxd/libredesk/internal/media"
 	fs "github.com/abhinavxd/libredesk/internal/media/stores/localfs"
@@ -1070,6 +1072,17 @@ func initSSRFControl() ssrf.Control {
 	return ssrf.NewControl(ko.Bool("ssrf.enabled"), ko.Strings("ssrf.allowed_cidrs"), lo)
 }
 
+// initLinkPreview configures the independently guarded outbound client.
+func initLinkPreview(rdb *redis.Client, lo *logf.Logger) *linkpreview.Manager {
+	guardEnabled := !ko.Bool("link_preview.allow_private")
+	control := ssrf.NewControl(guardEnabled, ko.Strings("link_preview.allowed_cidrs"), lo)
+	transport := ssrf.NewTransport(control, 3*time.Second)
+	// Bypass environment proxies so the dial guard sees the actual target.
+	transport.Proxy = nil
+	client := &http.Client{Transport: transport}
+	return linkpreview.New(client, rdb, lo, ko.Bool("link_preview.allow_private"))
+}
+
 // initAuth initializes the authentication manager.
 func initAuth(o *oidc.Manager, rd *redis.Client, i18n *i18n.I18n, dialControl ssrf.Control) *auth_.Auth {
 	lo := initLogger("auth")
@@ -1591,6 +1604,10 @@ func initRateLimit(redisClient *redis.Client, clientIPHeader string) *ratelimit.
 		{"public", 100},
 		{"media", 300},
 		{"integration_webhook", 300},
+		{"link_preview", 120},
+		{"link_preview_image", 300},
+		{"portal_link_preview", 120},
+		{"portal_link_preview_image", 300},
 		{"portal", 120},
 		{"portal_auth", 10},
 	}

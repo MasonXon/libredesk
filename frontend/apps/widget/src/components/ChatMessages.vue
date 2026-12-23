@@ -69,16 +69,16 @@
                 }
               ]"
             >
-              <span v-if="message.content_type === 'text'" class="whitespace-pre-wrap">{{
-                message.content
-              }}</span>
+              <div v-if="message.content_type === 'text'" class="whitespace-pre-wrap">
+                <MessageTextBody :content="message.content" surface="widget" />
+              </div>
               <CitedMessageContent
                 v-else-if="message.meta?.ai_article_ids?.length"
                 :html="message.content"
               />
               <Letter
                 v-else
-                :html="message.content"
+                :html="widgetHTML(message.content)"
                 :allowedSchemas="['cid', 'https', 'http', 'mailto']"
                 :allowed-css-properties="extendedCssProperties"
                 class="native-html [&_pre]:whitespace-pre-wrap [&_code]:whitespace-pre-wrap"
@@ -184,6 +184,8 @@ import { useI18n } from 'vue-i18n'
 import { Letter } from 'vue-letter'
 import { allowedCssProperties } from 'lettersanitizer'
 import ScrollToBottomButton from '@shared-ui/components/ScrollToBottomButton'
+import { proxyHtmlImages } from '@shared-ui/utils/messageBody.js'
+import MessageTextBody from '@main/features/conversation/message/MessageTextBody.vue'
 import ChatIntro from './ChatIntro.vue'
 import ProactiveMessage from './ProactiveMessage.vue'
 import { useProactiveStore } from '@widget/store/proactive.js'
@@ -199,6 +201,7 @@ import { containsQuoteMarkers } from '@shared-ui/utils/quotedContent.js'
 import { useStickyScroll } from '@shared-ui/composables'
 
 const extendedCssProperties = [...allowedCssProperties, 'transform', 'transform-origin']
+const widgetHTML = (html) => proxyHtmlImages(html, '')
 
 const props = defineProps({
   showPreChatForm: {

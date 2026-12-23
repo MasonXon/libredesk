@@ -25,14 +25,14 @@ export const containsQuoteMarkers = (html) => {
 // The raw-HTML counterparts of the .hide-quoted-text rules. Elements in
 // QUOTE_CONTAINERS hide themselves; elements in QUOTE_SPLITTERS also hide
 // every following sibling.
-const QUOTE_CONTAINERS = [
+export const QUOTE_CONTAINERS = [
   'blockquote',
   '[class*="yahoo_quoted"]',
   '[class*="gmail_quote_container"]',
   '[class*="protonmail_quote"]'
 ]
 
-const QUOTE_SPLITTERS = [
+export const QUOTE_SPLITTERS = [
   '[id$="divRplyFwdMsg"]',
   '[id$="appendonsend"]',
   '[id$="OLK_SRC_BODY_SECTION"]',

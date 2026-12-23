@@ -2,18 +2,32 @@ package integration
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
+
+	mmodels "github.com/abhinavxd/libredesk/internal/media/models"
 )
 
 const (
-	gitlabPageSize = 100
+	gitlabPageSize       = 100
+	gitlabUploadMaxBytes = 10 << 20
 	// gitlabMaxIssuePages bounds issue listing; hitting it is logged by the
 	// caller so a very busy project does not truncate silently.
 	gitlabMaxIssuePages = 50
 )
+
+type gitlabUploadDownload struct {
+	fileName    string
+	contentType string
+	data        []byte
+}
 
 // gitlabIssue is the subset of the GitLab issue payload the sync uses.
 type gitlabIssue struct {
@@ -125,6 +139,92 @@ func (g *gitlabClient) uploadFile(ctx context.Context, filename, contentType str
 		"/api/v4/projects/"+url.PathEscape(g.project)+"/uploads",
 		"file", filename, contentType, content, &upload)
 	return upload, err
+}
+
+// downloadUpload reads a project upload through the API, falling back to the
+// project web path for GitLab versions that do not expose the API download.
+func (g *gitlabClient) downloadUpload(ctx context.Context, project, rawPath string) (gitlabUploadDownload, error) {
+	secret, fileName, err := gitLabUploadPath(rawPath)
+	if err != nil {
+		return gitlabUploadDownload{}, err
+	}
+
+	apiPath := "/api/v4/projects/" + url.PathEscape(project) + "/uploads/" +
+		url.PathEscape(secret) + "/" + url.PathEscape(fileName)
+	data, contentType, status, err := g.download(ctx, strings.TrimRight(g.c.baseURL, "/")+apiPath)
+	if err != nil && status != http.StatusNotFound {
+		return gitlabUploadDownload{}, err
+	}
+	if status == http.StatusNotFound {
+		webPath := projectWebPath(project) + "/uploads/" + url.PathEscape(secret) + "/" + url.PathEscape(fileName)
+		data, contentType, _, err = g.download(ctx, strings.TrimRight(g.c.baseURL, "/")+"/"+webPath)
+		if err != nil {
+			return gitlabUploadDownload{}, err
+		}
+	}
+	return gitlabUploadDownload{fileName: fileName, contentType: contentType, data: data}, nil
+}
+
+func gitLabUploadPath(rawPath string) (string, string, error) {
+	parsed, err := url.Parse(rawPath)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", "", fmt.Errorf("invalid GitLab upload path %q", rawPath)
+	}
+	parts := strings.Split(strings.TrimPrefix(parsed.Path, "/"), "/")
+	if len(parts) != 3 || parts[0] != "uploads" || parts[1] == "" || parts[2] == "" ||
+		parts[1] == "." || parts[1] == ".." || parts[2] == "." || parts[2] == ".." ||
+		path.Base(parts[2]) != parts[2] {
+		return "", "", fmt.Errorf("invalid GitLab upload path %q", rawPath)
+	}
+	return parts[1], parts[2], nil
+}
+
+func projectWebPath(project string) string {
+	parts := strings.Split(strings.Trim(project, "/"), "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return strings.Join(parts, "/")
+}
+
+func (g *gitlabClient) download(ctx context.Context, endpoint string) ([]byte, string, int, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	for key, value := range g.c.headers {
+		request.Header.Set(key, value)
+	}
+	response, err := g.c.client.Do(request)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return nil, "", response.StatusCode, &httpError{
+			Method:     http.MethodGet,
+			Path:       request.URL.Path,
+			StatusCode: response.StatusCode,
+		}
+	}
+
+	data, err := io.ReadAll(io.LimitReader(response.Body, gitlabUploadMaxBytes+1))
+	if err != nil {
+		return nil, "", response.StatusCode, err
+	}
+	if len(data) > gitlabUploadMaxBytes {
+		return nil, "", response.StatusCode, errors.New("GitLab upload exceeds 10 MiB")
+	}
+	contentType := mmodels.NormalizeContentType(response.Header.Get("Content-Type"))
+	if !isGitLabUploadImage(contentType) {
+		return nil, "", response.StatusCode, fmt.Errorf("GitLab upload is not a supported image: %q", contentType)
+	}
+	return data, contentType, response.StatusCode, nil
+}
+
+func isGitLabUploadImage(contentType string) bool {
+	contentType = mmodels.NormalizeContentType(contentType)
+	return strings.HasPrefix(contentType, "image/") && contentType != "image/svg+xml"
 }
 
 // createIssue opens an issue and returns its IID, URL and state.

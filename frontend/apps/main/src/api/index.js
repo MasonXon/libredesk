@@ -327,6 +327,13 @@ const searchPortalTickets = (params) => http.get('/api/v1/portal/search', { para
 const getPortalTickets = (params) => http.get(`/api/v1/portal/tickets`, { params })
 const getPortalTicket = (number, params) =>
   http.get(`/api/v1/portal/tickets/${number}`, { params })
+const getLinkPreviews = (urls, { portal = false } = {}) =>
+  http.get(`/api/v1/${portal ? 'portal/' : ''}link-previews`, {
+    params: { url: urls },
+    paramsSerializer: (params) => qs.stringify(params, { arrayFormat: 'repeat' })
+  })
+export const linkPreviewImageUrl = (url, { portal = false } = {}) =>
+  `${window.location.origin}/api/v1/${portal ? 'portal/' : ''}link-previews/image?url=${encodeURIComponent(url)}`
 const createPortalTicket = (data) => http.post(`/api/v1/portal/tickets`, data)
 const replyPortalTicket = (number, data) =>
   http.post(`/api/v1/portal/tickets/${number}/reply`, data)
@@ -953,6 +960,8 @@ export default {
   searchPortalTickets,
   getPortalTickets,
   getPortalTicket,
+  getLinkPreviews,
+  linkPreviewImageUrl,
   createPortalTicket,
   replyPortalTicket,
   markPortalTicketRead,

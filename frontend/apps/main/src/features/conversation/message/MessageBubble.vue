@@ -55,10 +55,12 @@
               >
                 <div
                   v-if="message.content_type === 'text' && sanitizedContent"
+                  ref="messageContentEl"
+                  @click="onMessageContentClick"
                   class="native-html whitespace-pre-wrap"
                   :class="{ 'mb-3': message.attachments.length > 0 }"
                 >
-                  {{ sanitizedContent }}
+                  <MessageTextBody :content="sanitizedContent" surface="agent" />
                 </div>
                 <div
                   v-else-if="message.content_type !== 'text' && sanitizedContent"
@@ -98,6 +100,18 @@
                     {{ t('globals.terms.expand') }}
                   </button>
                 </div>
+              </div>
+
+              <div
+                v-if="linkPreviews.length"
+                class="mb-2 flex max-w-full flex-col gap-1.5"
+              >
+                <MessageLinkPreview
+                  v-for="preview in linkPreviews"
+                  :key="preview.url"
+                  :preview="preview"
+                  surface="agent"
+                />
               </div>
 
               <ImageLightbox
@@ -249,8 +263,18 @@ import { allowedCssProperties } from 'lettersanitizer'
 import ImageLightbox from '@/components/ImageLightbox.vue'
 import BubbleAttachmentPreview from '@main/features/conversation/message/attachment/BubbleAttachmentPreview.vue'
 import CSATResponseDisplay from './CSATResponseDisplay.vue'
+import MessageLinkPreview from './MessageLinkPreview.vue'
+import MessageTextBody from './MessageTextBody.vue'
 import api from '@main/api'
 import { containsQuoteMarkers, isQuoteOnly } from '@shared-ui/utils/quotedContent.js'
+import {
+  collectPreviewUrls,
+  enhanceHtmlBody,
+  prepareRenderedImages,
+  proxyHtmlImages,
+  rewriteMessageLink as rewriteSafeLink
+} from '@shared-ui/utils/messageBody.js'
+import { useLinkPreviews } from '@main/composables/useLinkPreviews.js'
 import { getMessageDeliveryStatus } from './messageDeliveryStatus.js'
 import { delayedLoading } from '@main/utils/delayed-loading'
 
@@ -273,13 +297,8 @@ const measureExpandable = () => {
 
 onMounted(async () => {
   await nextTick()
+  enhanceRenderedImages()
   measureExpandable()
-
-  // Email HTML images change height after initial paint - re-measure on load.
-  const imgs = contentWrapperEl.value?.querySelectorAll?.('img') ?? []
-  imgs.forEach((img) => {
-    if (!img.complete) img.addEventListener('load', measureExpandable, { once: true })
-  })
 })
 
 const props = defineProps({
@@ -337,12 +356,10 @@ const avatarFallback = computed(() => {
 })
 
 const allowedSchemas = ['cid', 'https', 'http', 'mailto']
+const IMAGE_PROXY_PATH = '/api/v1/link-previews/image'
 
 // vue-letter skips its own href schema check once a rewrite hook is set.
-const rewriteMessageLink = (href) => {
-  if (href.startsWith('/') && !href.startsWith('//')) return `${window.location.origin}${href}`
-  return allowedSchemas.includes(href.toLowerCase().split(':')[0]) ? href : ''
-}
+const rewriteMessageLink = (href) => rewriteSafeLink(href, allowedSchemas)
 
 const safeSourceURL = computed(() => {
   const href = props.message.meta?.source_url
@@ -439,8 +456,23 @@ const sanitizedContent = computed(() => {
   const html = content
     .replace(STRIKE_OPEN_TAG, '<span style="text-decoration: line-through">')
     .replace(STRIKE_CLOSE_TAG, '</span>')
-  return trimHtmlEdges(html)
+  return proxyHtmlImages(
+    enhanceHtmlBody(trimHtmlEdges(html)),
+    IMAGE_PROXY_PATH
+  )
 })
+
+const previewUrls = computed(() =>
+  collectPreviewUrls(sanitizedContent.value, { max: 3 })
+)
+const { previews } = useLinkPreviews(previewUrls, 'agent')
+const linkPreviews = computed(() =>
+  previews.value.filter(
+    (preview) =>
+      preview.kind === 'image' ||
+      Boolean(preview.title || preview.description || preview.image_url)
+  )
+)
 
 const nonInlineAttachments = computed(() =>
   props.message.attachments.filter((attachment) => attachment.disposition !== 'inline')
@@ -493,6 +525,27 @@ const messageContentEl = ref(null)
 const inlineLightboxOpen = ref(false)
 const inlineLightboxIndex = ref(0)
 const inlineImages = ref([])
+const preparedImages = new WeakSet()
+
+const enhanceRenderedImages = () => {
+  const root = messageContentEl.value
+  if (!root) return
+  const images = root.querySelectorAll?.('img') ?? []
+  images.forEach((image) => {
+    if (!image.complete) image.addEventListener('load', measureExpandable, { once: true })
+  })
+  if (props.message.content_type === 'text') return
+  prepareRenderedImages(root, IMAGE_PROXY_PATH, preparedImages, measureExpandable)
+}
+
+watch(
+  sanitizedContent,
+  async () => {
+    await nextTick()
+    enhanceRenderedImages()
+    measureExpandable()
+  }
+)
 
 // Re-walk on click instead of caching - cheaper than watching sanitizedContent
 // and always reflects what the user actually sees.

@@ -9,6 +9,7 @@ import (
 // TestMarkdownImagesToHTML covers turning Markdown images into img tags while
 // leaving every other link alone.
 func TestMarkdownImagesToHTML(t *testing.T) {
+	const uploadUUID = "12345678-1234-1234-1234-123456789abc"
 	cases := []struct {
 		name string
 		in   string
@@ -25,9 +26,19 @@ func TestMarkdownImagesToHTML(t *testing.T) {
 			want: `<img src="http://example.com/logo.svg" alt="logo">`,
 		},
 		{
+			name: "app inline upload",
+			in:   `![x](/uploads/` + uploadUUID + `)`,
+			want: `<img src="/uploads/` + uploadUUID + `" alt="x">`,
+		},
+		{
 			name: "relative image stays markdown text",
 			in:   `![x](/uploads/a.png)`,
 			want: `![x](/uploads/a.png)`,
+		},
+		{
+			name: "non-uuid inline upload stays markdown text",
+			in:   `![x](/uploads/` + uploadUUID + `/extra.png)`,
+			want: `![x](/uploads/` + uploadUUID + `/extra.png)`,
 		},
 		{
 			name: "javascript image stays markdown text",

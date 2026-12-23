@@ -637,6 +637,8 @@
   "admin.integrations.scion.help": "Each Scion integration has its own URL, token, and repositories. Issue events can arrive through a repository webhook, with polling as a fallback.",
   "admin.integrations.scion.polling": "Polling still runs on the sync interval as a fallback and keeps working without a webhook.",
   "admin.integrations.scion.inbound.description": "New issues become tickets and their comments are imported, through the webhook or the periodic polling pass.",
+  "admin.integrations.scion.syncReplies": "Sync replies to Scion",
+  "admin.integrations.scion.syncReplies.description": "Append public replies from this ticket as comments on the linked Scion issue. Private notes, SLA notices and comments imported from Scion are never sent back.",
   "admin.integrations.scion.repositories.description": "namespace/repo paths to import issues from. Use orgs/ORG (for example orgs/OpenCSG/csghub) to work with issues owned directly by an organization; organization issues sync through polling.",
   "admin.integrations.gitlab": "GitLab",
   "admin.integrations.gitlab.baseURL": "GitLab base URL",

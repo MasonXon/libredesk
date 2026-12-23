@@ -51,7 +51,14 @@ const DIRECTION_FIELDS = [
 const PROVIDER_FIELDS = {
   gitlab: ['base_url', 'projects', 'outbound_project'],
   github: ['base_url', 'repositories', 'outbound_repository', 'tls_insecure', 'ca_cert'],
-  scion: ['base_url', 'repositories', 'outbound_repository', 'tls_insecure', 'ca_cert']
+  scion: [
+    'base_url',
+    'repositories',
+    'outbound_repository',
+    'tls_insecure',
+    'ca_cert',
+    'sync_replies'
+  ]
 }
 
 const ARRAY_FIELDS = new Set([
@@ -168,6 +175,7 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
       ca_cert: z.string().default(''),
       baseline_on_first_run: z.boolean().default(true),
       sync_comments: z.boolean().default(true),
+      sync_replies: z.boolean().default(false),
       tags: z.array(z.string()).default([])
     })
     .superRefine((values, ctx) => {

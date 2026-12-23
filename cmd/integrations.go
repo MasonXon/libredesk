@@ -372,6 +372,7 @@ type integrationRequest struct {
 	CACert             string                    `json:"ca_cert"`
 	BaselineOnFirstRun *bool                     `json:"baseline_on_first_run"`
 	SyncComments       *bool                     `json:"sync_comments"`
+	SyncReplies        *bool                     `json:"sync_replies"`
 	Tags               []string                  `json:"tags"`
 
 	InboundEnabled  *bool `json:"inbound_enabled"`
@@ -502,6 +503,9 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 	if req.SyncComments != nil {
 		providerConfig["sync_comments"] = *req.SyncComments
 	}
+	if provider == "scion" && req.SyncReplies != nil {
+		providerConfig["sync_replies"] = *req.SyncReplies
+	}
 	if req.InboundLabels != nil {
 		providerConfig["inbound_labels"] = nonNilStrings(req.InboundLabels)
 	}
@@ -628,6 +632,7 @@ type integrationDetail struct {
 	CACert             string                    `json:"ca_cert"`
 	BaselineOnFirstRun bool                      `json:"baseline_on_first_run"`
 	SyncComments       bool                      `json:"sync_comments"`
+	SyncReplies        bool                      `json:"sync_replies"`
 	Tags               []string                  `json:"tags"`
 
 	InboundEnabled  bool      `json:"inbound_enabled"`
@@ -657,6 +662,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		CACert             string                      `json:"ca_cert"`
 		BaselineOnFirstRun *bool                       `json:"baseline_on_first_run"`
 		SyncComments       *bool                       `json:"sync_comments"`
+		SyncReplies        *bool                       `json:"sync_replies"`
 		Tags               []string                    `json:"tags"`
 		InboundEnabled     *bool                       `json:"inbound_enabled"`
 		OutboundEnabled    *bool                       `json:"outbound_enabled"`
@@ -679,6 +685,10 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	syncComments := true
 	if cfg.SyncComments != nil {
 		syncComments = *cfg.SyncComments
+	}
+	syncReplies := false
+	if row.Provider == "scion" && cfg.SyncReplies != nil {
+		syncReplies = *cfg.SyncReplies
 	}
 	direction, ambiguous := syncDirectionFrom(inbound, outbound)
 	if outbound {
@@ -776,6 +786,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		CACert:                cfg.CACert,
 		BaselineOnFirstRun:    baseline,
 		SyncComments:          syncComments,
+		SyncReplies:           syncReplies,
 		Tags:                  nonNilStrings(cfg.Tags),
 		InboundEnabled:        inbound,
 		OutboundEnabled:       outbound,

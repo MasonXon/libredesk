@@ -78,7 +78,23 @@ describe('Integrations Form Schema', () => {
     expect(payload.provider).toBe('scion')
     expect(payload.repositories).toEqual(['team/project'])
     expect(payload.base_url).toBe('https://scion.example.com')
+    expect(parsed.sync_replies).toBe(false)
+    expect(payload.sync_replies).toBe(false)
     expect(payload).not.toHaveProperty('projects')
+  })
+
+  test('keeps sync replies enabled for Scion', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const parsed = schema.parse({
+      ...baseForm,
+      repositories: ['team/project'],
+      api_token: 'token',
+      base_url: 'https://scion.example.com',
+      sync_replies: true
+    })
+
+    expect(parsed.sync_replies).toBe(true)
+    expect(buildIntegrationPayload(parsed, 'scion').sync_replies).toBe(true)
   })
 
   test('validates only the active provider connection fields', () => {

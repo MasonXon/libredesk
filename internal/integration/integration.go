@@ -423,7 +423,8 @@ func (m *Manager) HandleEvent(event wmodels.WebhookEvent, data any) {
 	case wmodels.EventConversationCreated,
 		wmodels.EventConversationTagsChanged,
 		wmodels.EventConversationStatusChanged,
-		wmodels.EventMessageCreated:
+		wmodels.EventMessageCreated,
+		wmodels.EventMessageUpdated:
 	default:
 		return
 	}
@@ -440,13 +441,15 @@ func (m *Manager) HandleEvent(event wmodels.WebhookEvent, data any) {
 		return
 	}
 
-	// Coalesce bursts (a new conversation emits created + message events).
+	// Coalesce bursts of the same event without dropping a later status
+	// update for the same conversation.
+	dedupeKey := string(event) + ":" + uuid
 	m.seenMu.Lock()
-	if last, ok := m.seen[uuid]; ok && time.Since(last) < eventDedupeWindow {
+	if last, ok := m.seen[dedupeKey]; ok && time.Since(last) < eventDedupeWindow {
 		m.seenMu.Unlock()
 		return
 	}
-	m.seen[uuid] = time.Now()
+	m.seen[dedupeKey] = time.Now()
 	if len(m.seen) > 10000 {
 		for key, seenAt := range m.seen {
 			if time.Since(seenAt) > eventDedupeWindow {

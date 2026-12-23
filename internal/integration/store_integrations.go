@@ -156,6 +156,21 @@ func (m *Manager) UpdateIntegration(id int, row models.Integration) (models.Inte
 		return models.Integration{}, err
 	}
 
+	baselineScionReplies := false
+	if row.Provider == providerScion {
+		previousReplies := defaultSyncReplies
+		var previousConfig scionConfig
+		if err := json.Unmarshal(existing.Config, &previousConfig); err == nil {
+			previousReplies = boolValue(previousConfig.SyncReplies, defaultSyncReplies)
+		}
+		nextReplies := defaultSyncReplies
+		var nextConfig scionConfig
+		if err := json.Unmarshal(row.Config, &nextConfig); err == nil {
+			nextReplies = boolValue(nextConfig.SyncReplies, defaultSyncReplies)
+		}
+		baselineScionReplies = !previousReplies && nextReplies
+	}
+
 	tx, err := m.db.Beginx()
 	if err != nil {
 		m.lo.Error("error starting integration transaction", "error", err)
@@ -184,6 +199,25 @@ func (m *Manager) UpdateIntegration(id int, row models.Integration) (models.Inte
 			return models.Integration{}, envelope.NewError(envelope.ConflictError, m.i18n.T("globals.messages.errorAlreadyExists"), nil)
 		}
 		return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	if baselineScionReplies {
+		if _, err := tx.Exec(`
+			UPDATE integration_scion_issues si
+			SET last_outgoing_message_id = GREATEST(
+				si.last_outgoing_message_id,
+				COALESCE((
+					SELECT MAX(m.id)
+					FROM conversation_messages m
+					JOIN conversations c ON c.id = m.conversation_id
+					WHERE c.uuid = si.conversation_uuid
+					  AND m.type = 'outgoing'
+					  AND m.private = FALSE
+				), 0)
+			)
+			WHERE si.integration_id = $1`, id); err != nil {
+			m.lo.Error("error baselining Scion reply cursor", "id", id, "error", err)
+			return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		m.lo.Error("error committing integration update", "error", err)

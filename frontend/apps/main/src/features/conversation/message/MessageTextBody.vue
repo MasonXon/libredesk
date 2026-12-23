@@ -17,7 +17,7 @@
           :href="segment.src"
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-block max-w-full align-top"
+          class="my-2 inline-block max-w-full align-top"
         >
           <img
             :src="renderedImageURL(segment.src)"

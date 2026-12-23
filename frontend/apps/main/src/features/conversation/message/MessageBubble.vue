@@ -104,7 +104,7 @@
 
               <div
                 v-if="linkPreviews.length"
-                class="mb-2 flex max-w-full flex-col gap-1.5"
+                class="mt-4 mb-3 flex max-w-full flex-col gap-2.5"
               >
                 <MessageLinkPreview
                   v-for="preview in linkPreviews"
@@ -615,5 +615,6 @@ const onMessageContentClick = (event) => {
   max-width: 100%;
   height: auto;
   cursor: zoom-in;
+  margin: 0.75rem 0;
 }
 </style>

@@ -32,7 +32,7 @@
             <MessageTextBody :content="message.text" surface="portal" />
           </div>
 
-          <div v-if="linkPreviews.length" class="mb-2 mt-2 flex max-w-full flex-col gap-1.5">
+          <div v-if="linkPreviews.length" class="mb-4 mt-4 flex max-w-full flex-col gap-2.5">
             <MessageLinkPreview
               v-for="preview in linkPreviews"
               :key="preview.url"

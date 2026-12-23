@@ -88,7 +88,7 @@ import { resolveBrandName } from '@shared-ui/utils/brand'
 
 const route = useRoute()
 const isMobile = useIsMobile()
-const sidebarOpen = useStorage('mainSidebarOpen', true)
+const sidebarOpen = useStorage('mainSidebarOpen', false)
 const portalStore = usePortalStore()
 const isPortal = computed(() => portalStore.isContact)
 const appSettingsStore = useAppSettingsStore()

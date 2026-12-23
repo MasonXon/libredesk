@@ -7,7 +7,7 @@
       <slot name="content" />
     </div>
     <aside
-      v-if="$slots.help"
+      v-if="$slots.help && !hideHelp"
       class="min-w-0 space-y-3 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
       :class="
         fixedHelp
@@ -22,7 +22,8 @@
 
 <script setup>
 defineProps({
-  fixedHelp: { type: Boolean, default: false }
+  fixedHelp: { type: Boolean, default: false },
+  hideHelp: { type: Boolean, default: false }
 })
 </script>
 

@@ -7,8 +7,8 @@
           {{ $t('admin.integrations.history.description') }}
         </p>
       </div>
-      <Button type="button" variant="outline" :disabled="isLoading" @click="fetchLogs">
-        <RefreshCw class="mr-2 size-4" :class="{ 'animate-spin': isLoading }" aria-hidden="true" />
+      <Button type="button" variant="outline" class="gap-1.5 px-3" :disabled="isLoading" @click="fetchLogs">
+        <RefreshCw class="size-4" :class="{ 'animate-spin': isLoading }" aria-hidden="true" />
         {{ $t('admin.integrations.history.refresh') }}
       </Button>
     </div>
@@ -111,7 +111,7 @@
           :aria-label="$t('globals.messages.previousPage')"
           @click="goToPage(page - 1)"
         >
-          <ChevronLeft class="h-4 w-4 sm:mr-1" aria-hidden="true" />
+          <ChevronLeft class="h-4 w-4" aria-hidden="true" />
           <span class="hidden sm:inline">{{ $t('globals.messages.previousPage') }}</span>
         </Button>
 
@@ -155,7 +155,7 @@
           @click="goToPage(page + 1)"
         >
           <span class="hidden sm:inline">{{ $t('globals.messages.nextPage') }}</span>
-          <ChevronRight class="h-4 w-4 sm:ml-1" aria-hidden="true" />
+          <ChevronRight class="h-4 w-4" aria-hidden="true" />
         </Button>
       </nav>
     </div>

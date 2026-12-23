@@ -251,14 +251,14 @@ ON CONFLICT (external_user_id) WHERE type = 'contact' AND deleted_at IS NULL AND
 DO UPDATE SET email = COALESCE(NULLIF(EXCLUDED.email, ''), users.email),
               first_name = COALESCE(NULLIF(EXCLUDED.first_name, ''), users.first_name),
               last_name = COALESCE(NULLIF(EXCLUDED.last_name, ''), users.last_name),
-              phone_number = COALESCE(NULLIF(EXCLUDED.phone_number, ''), users.phone_number),
-              phone_number_country_code = COALESCE(NULLIF(EXCLUDED.phone_number_country_code, ''), users.phone_number_country_code),
+              phone_number = CASE WHEN users.phone_number IS NULL OR users.phone_number = '' THEN EXCLUDED.phone_number ELSE users.phone_number END,
+              phone_number_country_code = CASE WHEN users.phone_number IS NULL OR users.phone_number = '' THEN EXCLUDED.phone_number_country_code ELSE users.phone_number_country_code END,
               updated_at = now()
 RETURNING id;
 
 -- name: insert-contact-without-external-id
-INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id)
-VALUES ($1, 'contact', $2, $3, $4, $5, NULL)
+INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id, phone_number, phone_number_country_code)
+VALUES ($1, 'contact', $2, $3, $4, $5, NULL, $6, $7)
 ON CONFLICT (email) WHERE type = 'contact' AND deleted_at IS NULL AND external_user_id IS NULL
 DO UPDATE SET first_name = COALESCE(NULLIF(EXCLUDED.first_name, ''), users.first_name),
               last_name = COALESCE(NULLIF(EXCLUDED.last_name, ''), users.last_name),
@@ -266,8 +266,8 @@ DO UPDATE SET first_name = COALESCE(NULLIF(EXCLUDED.first_name, ''), users.first
 RETURNING id;
 
 -- name: insert-contact-if-absent
-INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id, custom_attributes)
-VALUES ($1, 'contact', $2, $3, $4, $5, $6, $7)
+INSERT INTO users (email, type, first_name, last_name, "password", avatar_url, external_user_id, custom_attributes, phone_number, phone_number_country_code)
+VALUES ($1, 'contact', $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT DO NOTHING
 RETURNING id;
 

@@ -189,7 +189,7 @@ func (u *Manager) reuseContact(user *models.User) error {
 		return err
 	}
 
-	err = u.q.InsertContactIfAbsent.QueryRow(user.Email, user.FirstName, user.LastName, password, user.AvatarURL, user.ExternalUserID, user.CustomAttributes).Scan(&user.ID)
+	err = u.q.InsertContactIfAbsent.QueryRow(user.Email, user.FirstName, user.LastName, password, user.AvatarURL, user.ExternalUserID, user.CustomAttributes, user.PhoneNumber, user.PhoneNumberCountryCode).Scan(&user.ID)
 	if err == nil {
 		return nil
 	}
@@ -286,7 +286,7 @@ func (u *Manager) syncContact(user *models.User) error {
 	}
 
 	// No ext_id contact for this email - insert new, or update the existing no-ext-id contact's name.
-	if err := u.q.InsertContactNoExtID.QueryRow(user.Email, user.FirstName, user.LastName, password, user.AvatarURL).Scan(&user.ID); err != nil {
+	if err := u.q.InsertContactNoExtID.QueryRow(user.Email, user.FirstName, user.LastName, password, user.AvatarURL, user.PhoneNumber, user.PhoneNumberCountryCode).Scan(&user.ID); err != nil {
 		u.lo.Error("error inserting contact", "error", err)
 		return fmt.Errorf("insert contact: %w", err)
 	}

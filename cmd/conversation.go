@@ -950,30 +950,15 @@ func handleCreateConversation(r *fastglue.Request) error {
 			return sendErrorEnvelope(r, err)
 		}
 	default:
-		contact := umodels.User{
-			Email:            null.StringFrom(req.Email),
-			FirstName:        req.FirstName,
-			LastName:         req.LastName,
-			ExternalUserID:   null.NewString(req.ExternalUserID, req.ExternalUserID != ""),
-			CustomAttributes: json.RawMessage(`{}`),
-		}
 		canWriteContacts, err := app.authz.Enforce(user, "contacts", "write")
 		if err != nil {
 			app.lo.Error("error checking permission", "error", err)
 			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 		}
-		policy := umodels.ContactReuse
-		if canWriteContacts && !req.ReuseContact {
-			policy = umodels.ContactSync
-		}
-		if err := app.user.ResolveContact(&contact, policy); err != nil {
+		contactID, to, err = resolveEmailContact(app, req, canWriteContacts)
+		if err != nil {
 			return sendErrorEnvelope(r, err)
 		}
-		// A contact matched by external ID keeps its stored email as the recipient.
-		if policy == umodels.ContactReuse && contact.Email.String != "" {
-			to = []string{contact.Email.String}
-		}
-		contactID = contact.ID
 	}
 
 	subject, appendRefNum := req.Subject, true
@@ -1222,6 +1207,9 @@ func validateCreateConversationRequest(req createConversationRequest, app *App) 
 		if !stringutil.ValidEmail(req.Email) {
 			return "", envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidEmail"), nil)
 		}
+		if _, _, err := resolveContactPhone(app, req); err != nil {
+			return "", err
+		}
 		for _, addr := range append(req.CC, req.BCC...) {
 			if !stringutil.ValidEmail(addr) {
 				return "", envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidEmail"), nil)
@@ -1259,6 +1247,66 @@ func validateCreateConversationRequest(req createConversationRequest, app *App) 
 	}
 
 	return inbox.Channel, nil
+}
+
+// Storing local digits plus ISO-2 keeps email and WhatsApp contacts in the same phone format.
+func resolveContactPhone(app *App, req createConversationRequest) (phone, countryCode string, err error) {
+	if req.PhoneNumber == "" && req.PhoneNumberCountryCode == "" {
+		return "", "", nil
+	}
+	if req.PhoneNumber == "" {
+		return "", "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`phone_number`"), nil)
+	}
+	if req.PhoneNumberCountryCode == "" {
+		return "", "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`phone_number_country_code`"), nil)
+	}
+	countryCode = strings.ToUpper(strings.TrimSpace(req.PhoneNumberCountryCode))
+	dialCode := countries.DialCodeForISO(countryCode)
+	if dialCode == "" {
+		return "", "", envelope.NewError(envelope.InputError, app.i18n.T("globals.messages.pickValidPhoneCountry"), nil)
+	}
+	local, err := localPhoneNumber(app, req.PhoneNumber, dialCode)
+	if err != nil {
+		return "", "", err
+	}
+	if len(local) > 20 {
+		return "", "", envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidPhone"), nil)
+	}
+	return local, countryCode, nil
+}
+
+func resolveEmailContact(app *App, req createConversationRequest, canWriteContacts bool) (contactID int, to []string, err error) {
+	phone, phoneCountryCode, err := resolveContactPhone(app, req)
+	if err != nil {
+		return 0, nil, err
+	}
+	contact := umodels.User{
+		Email:                  null.StringFrom(req.Email),
+		FirstName:              req.FirstName,
+		LastName:               req.LastName,
+		ExternalUserID:         null.NewString(req.ExternalUserID, req.ExternalUserID != ""),
+		CustomAttributes:       json.RawMessage(`{}`),
+		PhoneNumber:            null.NewString(phone, phone != ""),
+		PhoneNumberCountryCode: null.NewString(phoneCountryCode, phoneCountryCode != ""),
+	}
+	policy := umodels.ContactReuse
+	if canWriteContacts && !req.ReuseContact {
+		policy = umodels.ContactSync
+	}
+	if err := app.user.ResolveContact(&contact, policy); err != nil {
+		return 0, nil, err
+	}
+	if policy == umodels.ContactSync && phone != "" {
+		if err := app.user.SetContactPhoneIfMissing(contact.ID, phone, phoneCountryCode); err != nil {
+			app.lo.Error("error setting contact phone", "user_id", contact.ID, "error", err)
+		}
+	}
+	to = []string{req.Email}
+	// A contact matched by external ID keeps its stored email as the recipient.
+	if policy == umodels.ContactReuse && contact.Email.String != "" {
+		to = []string{contact.Email.String}
+	}
+	return contact.ID, to, nil
 }
 
 // resolveWhatsAppContact returns the outbound contact, creating one keyed by the wa_id when none is selected.

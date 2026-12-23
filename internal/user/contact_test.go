@@ -17,11 +17,13 @@ import (
 )
 
 type userRow struct {
-	FirstName string
-	LastName  string
-	Email     string
-	ExtID     string
-	Type      string
+	FirstName              string
+	LastName               string
+	Email                  string
+	ExtID                  string
+	Type                   string
+	PhoneNumber            string
+	PhoneNumberCountryCode string
 }
 
 const testEncryptionKey = "0123456789abcdef0123456789abcdef"
@@ -46,6 +48,12 @@ func newContact(email, extID, firstName, lastName string) *models.User {
 	}
 }
 
+func withPhone(contact *models.User, phone, countryCode string) *models.User {
+	contact.PhoneNumber = null.NewString(phone, phone != "")
+	contact.PhoneNumberCountryCode = null.NewString(countryCode, countryCode != "")
+	return contact
+}
+
 func requireSameEmailError(t *testing.T, u *Manager, err error) {
 	t.Helper()
 	envErr, ok := err.(envelope.Error)
@@ -67,8 +75,8 @@ func resolve(t *testing.T, u *Manager, c *models.User, policy models.ContactPoli
 func fetchRow(t *testing.T, db *sqlx.DB, id int) userRow {
 	t.Helper()
 	var r userRow
-	err := db.QueryRow(`SELECT first_name, COALESCE(last_name, ''), COALESCE(email, ''), COALESCE(external_user_id, ''), type FROM users WHERE id = $1`,
-		id).Scan(&r.FirstName, &r.LastName, &r.Email, &r.ExtID, &r.Type)
+	err := db.QueryRow(`SELECT first_name, COALESCE(last_name, ''), COALESCE(email, ''), COALESCE(external_user_id, ''), type, COALESCE(phone_number, ''), COALESCE(phone_number_country_code, '') FROM users WHERE id = $1`,
+		id).Scan(&r.FirstName, &r.LastName, &r.Email, &r.ExtID, &r.Type, &r.PhoneNumber, &r.PhoneNumberCountryCode)
 	if err != nil {
 		t.Fatalf("fetching user %d: %v", id, err)
 	}
@@ -399,6 +407,191 @@ func TestResolveContactSync(t *testing.T) {
 	if r := fetchRow(t, db, visitorID); r.ExtID != "" {
 		t.Fatalf("sync enriched a visitor row: %+v", r)
 	}
+}
+
+func TestResolveContactReuseStoresPhoneOnCreate(t *testing.T) {
+	u, db := newTestManager(t)
+	contact := withPhone(newContact("reuse-phone-create@example.com", "", "Phone", "Create"), "9876543210", "IN")
+
+	resolve(t, u, contact, models.ContactReuse)
+
+	r := fetchRow(t, db, contact.ID)
+	if r.PhoneNumber != "9876543210" || r.PhoneNumberCountryCode != "IN" {
+		t.Fatalf("phone = (%q, %q), want (9876543210, IN)", r.PhoneNumber, r.PhoneNumberCountryCode)
+	}
+}
+
+func TestResolveContactReuseDoesNotUpdateExistingPhone(t *testing.T) {
+	u, db := newTestManager(t)
+
+	t.Run("existing phone is preserved", func(t *testing.T) {
+		existing := withPhone(newContact("reuse-phone-existing@example.com", "", "Existing", ""), "4155552671", "US")
+		resolve(t, u, existing, models.ContactReuse)
+
+		incoming := withPhone(newContact("reuse-phone-existing@example.com", "", "Incoming", ""), "9876543210", "IN")
+		resolve(t, u, incoming, models.ContactReuse)
+
+		if incoming.ID != existing.ID {
+			t.Fatalf("expected reuse of contact %d, got %d", existing.ID, incoming.ID)
+		}
+		r := fetchRow(t, db, existing.ID)
+		if r.PhoneNumber != "4155552671" || r.PhoneNumberCountryCode != "US" {
+			t.Fatalf("reuse modified phone to (%q, %q)", r.PhoneNumber, r.PhoneNumberCountryCode)
+		}
+	})
+
+	t.Run("empty phone stays empty", func(t *testing.T) {
+		existing := newContact("reuse-phone-empty@example.com", "", "Existing", "")
+		resolve(t, u, existing, models.ContactReuse)
+
+		incoming := withPhone(newContact("reuse-phone-empty@example.com", "", "Incoming", ""), "9876543210", "IN")
+		resolve(t, u, incoming, models.ContactReuse)
+
+		if incoming.ID != existing.ID {
+			t.Fatalf("expected reuse of contact %d, got %d", existing.ID, incoming.ID)
+		}
+		r := fetchRow(t, db, existing.ID)
+		if r.PhoneNumber != "" || r.PhoneNumberCountryCode != "" {
+			t.Fatalf("reuse filled phone with (%q, %q)", r.PhoneNumber, r.PhoneNumberCountryCode)
+		}
+	})
+}
+
+func TestResolveContactSyncStoresPhoneOnCreate(t *testing.T) {
+	u, db := newTestManager(t)
+	tests := []struct {
+		name        string
+		email       string
+		extID       string
+		phone       string
+		countryCode string
+	}{
+		{
+			name:        "without external ID",
+			email:       "sync-phone-no-ext@example.com",
+			phone:       "9876543210",
+			countryCode: "IN",
+		},
+		{
+			name:        "with external ID",
+			email:       "sync-phone-ext@example.com",
+			extID:       "ext-sync-phone",
+			phone:       "4155552671",
+			countryCode: "US",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			contact := withPhone(newContact(tc.email, tc.extID, "Phone", "Create"), tc.phone, tc.countryCode)
+			resolve(t, u, contact, models.ContactSync)
+
+			r := fetchRow(t, db, contact.ID)
+			if r.PhoneNumber != tc.phone || r.PhoneNumberCountryCode != tc.countryCode {
+				t.Fatalf("phone = (%q, %q), want (%q, %q)", r.PhoneNumber, r.PhoneNumberCountryCode, tc.phone, tc.countryCode)
+			}
+		})
+	}
+}
+
+func TestResolveContactSyncOnlyFillsMissingPhone(t *testing.T) {
+	u, db := newTestManager(t)
+
+	t.Run("existing phone is not overwritten", func(t *testing.T) {
+		existing := withPhone(newContact("sync-phone-keep@example.com", "ext-sync-keep", "Existing", ""), "4155552671", "US")
+		resolve(t, u, existing, models.ContactSync)
+
+		incoming := withPhone(newContact("sync-phone-keep-new@example.com", "ext-sync-keep", "Incoming", ""), "9876543210", "IN")
+		resolve(t, u, incoming, models.ContactSync)
+		if err := u.SetContactPhoneIfMissing(incoming.ID, incoming.PhoneNumber.String, incoming.PhoneNumberCountryCode.String); err != nil {
+			t.Fatalf("SetContactPhoneIfMissing: %v", err)
+		}
+
+		r := fetchRow(t, db, existing.ID)
+		if r.PhoneNumber != "4155552671" || r.PhoneNumberCountryCode != "US" {
+			t.Fatalf("sync overwrote phone with (%q, %q)", r.PhoneNumber, r.PhoneNumberCountryCode)
+		}
+	})
+
+	t.Run("external ID conflict fills empty phone", func(t *testing.T) {
+		existing := withPhone(newContact("sync-phone-ext-fill@example.com", "ext-sync-fill", "Existing", ""), "", "")
+		resolve(t, u, existing, models.ContactSync)
+
+		incoming := withPhone(newContact("sync-phone-ext-fill-new@example.com", "ext-sync-fill", "Incoming", ""), "9876543210", "IN")
+		resolve(t, u, incoming, models.ContactSync)
+
+		r := fetchRow(t, db, existing.ID)
+		if r.PhoneNumber != "9876543210" || r.PhoneNumberCountryCode != "IN" {
+			t.Fatalf("phone = (%q, %q), want (9876543210, IN)", r.PhoneNumber, r.PhoneNumberCountryCode)
+		}
+	})
+
+	t.Run("existing phone without country code stays unchanged", func(t *testing.T) {
+		existing := withPhone(newContact("sync-phone-half-number@example.com", "ext-sync-half-number", "Existing", ""), "4155552671", "")
+		resolve(t, u, existing, models.ContactSync)
+
+		incoming := withPhone(newContact("sync-phone-half-number-new@example.com", "ext-sync-half-number", "Incoming", ""), "9876543210", "IN")
+		resolve(t, u, incoming, models.ContactSync)
+
+		r := fetchRow(t, db, existing.ID)
+		if r.PhoneNumber != "4155552671" || r.PhoneNumberCountryCode != "" {
+			t.Fatalf("phone = (%q, %q), want (4155552671, empty)", r.PhoneNumber, r.PhoneNumberCountryCode)
+		}
+	})
+
+	t.Run("existing country code without phone is replaced as a pair", func(t *testing.T) {
+		existing := withPhone(newContact("sync-phone-half-country@example.com", "ext-sync-half-country", "Existing", ""), "", "US")
+		resolve(t, u, existing, models.ContactSync)
+
+		incoming := withPhone(newContact("sync-phone-half-country-new@example.com", "ext-sync-half-country", "Incoming", ""), "9876543210", "IN")
+		resolve(t, u, incoming, models.ContactSync)
+
+		r := fetchRow(t, db, existing.ID)
+		if r.PhoneNumber != "9876543210" || r.PhoneNumberCountryCode != "IN" {
+			t.Fatalf("phone = (%q, %q), want (9876543210, IN)", r.PhoneNumber, r.PhoneNumberCountryCode)
+		}
+	})
+
+	t.Run("external ID enrichment fills empty phone", func(t *testing.T) {
+		existing := newContact("sync-phone-enrich@example.com", "", "Existing", "")
+		resolve(t, u, existing, models.ContactReuse)
+
+		incoming := withPhone(newContact("sync-phone-enrich@example.com", "ext-sync-enrich", "Incoming", ""), "9876543210", "IN")
+		resolve(t, u, incoming, models.ContactSync)
+		if r := fetchRow(t, db, existing.ID); r.PhoneNumber != "" {
+			t.Fatalf("early-return path unexpectedly stored phone %q", r.PhoneNumber)
+		}
+		if err := u.SetContactPhoneIfMissing(incoming.ID, incoming.PhoneNumber.String, incoming.PhoneNumberCountryCode.String); err != nil {
+			t.Fatalf("SetContactPhoneIfMissing: %v", err)
+		}
+
+		r := fetchRow(t, db, existing.ID)
+		if r.PhoneNumber != "9876543210" || r.PhoneNumberCountryCode != "IN" {
+			t.Fatalf("phone = (%q, %q), want (9876543210, IN)", r.PhoneNumber, r.PhoneNumberCountryCode)
+		}
+	})
+
+	t.Run("same email resolves to external ID contact", func(t *testing.T) {
+		existing := newContact("sync-phone-email@example.com", "ext-sync-email", "Existing", "")
+		resolve(t, u, existing, models.ContactSync)
+
+		incoming := withPhone(newContact("sync-phone-email@example.com", "", "Incoming", ""), "9876543210", "IN")
+		resolve(t, u, incoming, models.ContactSync)
+		if incoming.ID != existing.ID {
+			t.Fatalf("expected reuse of contact %d, got %d", existing.ID, incoming.ID)
+		}
+		if r := fetchRow(t, db, existing.ID); r.PhoneNumber != "" {
+			t.Fatalf("early-return path unexpectedly stored phone %q", r.PhoneNumber)
+		}
+		if err := u.SetContactPhoneIfMissing(incoming.ID, incoming.PhoneNumber.String, incoming.PhoneNumberCountryCode.String); err != nil {
+			t.Fatalf("SetContactPhoneIfMissing: %v", err)
+		}
+
+		r := fetchRow(t, db, existing.ID)
+		if r.PhoneNumber != "9876543210" || r.PhoneNumberCountryCode != "IN" {
+			t.Fatalf("phone = (%q, %q), want (9876543210, IN)", r.PhoneNumber, r.PhoneNumberCountryCode)
+		}
+	})
 }
 
 func TestResolveContactConcurrent(t *testing.T) {

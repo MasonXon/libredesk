@@ -358,6 +358,80 @@ func TestIntegrationCreatesWebhookSecretWhenBlank(t *testing.T) {
 	}
 }
 
+func TestUpdateIntegrationBaselinesScionRepliesWhenEnabled(t *testing.T) {
+	m, db := newIntegrationFixture(t, "integration_scion_reply_baseline")
+	cfg := scionConfig{
+		BaseURL:      "https://scion.test",
+		Repositories: []string{"team/project"},
+	}
+	created, err := m.CreateIntegration(integrationRowWithConfig(providerScion, "Scion", "token", cfg))
+	if err != nil {
+		t.Fatalf("create Scion integration: %v", err)
+	}
+
+	var contactID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, email, first_name, last_name)
+		VALUES ('contact', 'contact@example.com', 'Contact', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var inboxID int
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Scion', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var conversationUUID string
+	if err := db.Get(&conversationUUID, `INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses LIMIT 1)) RETURNING uuid`, contactID, inboxID); err != nil {
+		t.Fatal(err)
+	}
+
+	mapping, err := m.insertScionIssue(created.ID, conversationUUID, "", "team/project", 7,
+		"https://scion.test/team/project/issues/7", "open", 0, 0, "")
+	if err != nil || mapping == nil {
+		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
+	}
+	insertMessage := func(messageType, status string, private bool, text string) int64 {
+		t.Helper()
+		var id int64
+		if err := db.Get(&id, `INSERT INTO conversation_messages
+			(type, status, private, conversation_id, content_type, content, text_content, sender_id, sender_type)
+			SELECT $2, $3, $4, c.id, 'text', $5, $5, c.contact_id, 'agent'
+			FROM conversations c WHERE c.uuid = $1
+			RETURNING id`, conversationUUID, messageType, status, private, text); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	insertMessage("outgoing", "sent", false, "existing reply")
+	insertMessage("incoming", "received", false, "customer reply")
+	insertMessage("outgoing", "sent", true, "private note")
+	latestPublicReplyID := insertMessage("outgoing", "sent", false, "latest existing reply")
+
+	cfg.SyncReplies = boolPtr(true)
+	if _, err := m.UpdateIntegration(created.ID, integrationRowWithConfig(providerScion, "Scion", "token", cfg)); err != nil {
+		t.Fatalf("enabling Scion reply sync: %v", err)
+	}
+	mapping, err = m.getScionIssue(created.ID, conversationUUID, "")
+	if err != nil || mapping == nil {
+		t.Fatalf("reading mapping after enabling replies: mapping=%+v err=%v", mapping, err)
+	}
+	if mapping.LastOutgoingMessageID != latestPublicReplyID {
+		t.Fatalf("baseline after enabling replies = %d, want %d", mapping.LastOutgoingMessageID, latestPublicReplyID)
+	}
+
+	insertMessage("outgoing", "sent", false, "reply after enabling")
+	if _, err := m.UpdateIntegration(created.ID, integrationRowWithConfig(providerScion, "Scion", "token", cfg)); err != nil {
+		t.Fatalf("updating an already enabled Scion reply sync: %v", err)
+	}
+	mapping, err = m.getScionIssue(created.ID, conversationUUID, "")
+	if err != nil || mapping == nil {
+		t.Fatalf("reading mapping after repeat update: mapping=%+v err=%v", mapping, err)
+	}
+	if mapping.LastOutgoingMessageID != latestPublicReplyID {
+		t.Fatalf("repeat update moved baseline to %d, want %d", mapping.LastOutgoingMessageID, latestPublicReplyID)
+	}
+}
+
 func TestGetIntegrationProviderReadsWithoutDecryptingSecrets(t *testing.T) {
 	m, db := newIntegrationFixture(t, "get_integration_provider")
 	created, err := m.CreateIntegration(gitlabRow("GitLab provider", "team/project", "glpat-secret"))

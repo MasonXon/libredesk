@@ -37,6 +37,8 @@ vi.mock('@shared-ui/components/SwitchField.vue', () => ({
           {
             type: 'button',
             'data-testid': 'switch-toggle',
+            'aria-label': props.title,
+            'data-checked': String(props.checked),
             onClick: () => emit('update:checked', !props.checked)
           },
           'toggle'
@@ -366,6 +368,37 @@ describe('IntegrationForm directions', () => {
 
     expect(root.textContent).toContain('admin.integrations.github.baseURL')
     expect(root.textContent).toContain('admin.integrations.mailCustomer')
+  })
+
+  it('shows the reply sync switch only for Scion', () => {
+    formFieldCalls.handleChange.mockClear()
+    const scionRoot = mountForm(
+      createForm({ sync_direction: 'inbound', redaction_enabled: false, sync_replies: false }),
+      { provider: 'scion' }
+    )
+    expect(scionRoot.textContent).toContain('admin.integrations.scion.syncReplies')
+    expect(scionRoot.textContent).toContain(
+      'admin.integrations.scion.syncReplies.description'
+    )
+    const syncReplies = scionRoot.querySelector(
+      '[aria-label="admin.integrations.scion.syncReplies"]'
+    )
+    expect(syncReplies.dataset.checked).toBe('false')
+    syncReplies.click()
+    expect(formFieldCalls.handleChange).toHaveBeenCalledWith(true)
+
+    app.unmount()
+    const gitlabRoot = mountForm(createForm({ sync_direction: 'inbound', redaction_enabled: false }), {
+      provider: 'gitlab'
+    })
+    expect(gitlabRoot.textContent).not.toContain('admin.integrations.scion.syncReplies')
+
+    app.unmount()
+    const githubRoot = mountForm(
+      createForm({ sync_direction: 'inbound', redaction_enabled: false }),
+      { provider: 'github' }
+    )
+    expect(githubRoot.textContent).not.toContain('admin.integrations.scion.syncReplies')
   })
 })
 

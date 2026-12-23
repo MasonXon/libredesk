@@ -476,7 +476,8 @@ func TestConfigFromModelScion(t *testing.T) {
 			"labels":["ticket"],
 			"inbound_enabled":true,
 			"outbound_enabled":false,
-			"sync_comments":true
+			"sync_comments":true,
+			"sync_replies":true
 		}`),
 		RedactionTerms: pq.StringArray{},
 	}
@@ -499,6 +500,9 @@ func TestConfigFromModelScion(t *testing.T) {
 		t.Fatalf("direction = inbound=%v outbound=%v comments=%v",
 			cfg.ScionInboundEnabled, cfg.ScionOutboundEnabled, cfg.ScionSyncComments)
 	}
+	if !cfg.ScionSyncReplies {
+		t.Fatal("sync_replies = false, want true")
+	}
 }
 
 func TestScionConfigDefaultsAndRuleTarget(t *testing.T) {
@@ -517,6 +521,9 @@ func TestScionConfigDefaultsAndRuleTarget(t *testing.T) {
 	}
 	if !cfg.ScionBaselineOnFirstRun || !cfg.ScionSyncComments {
 		t.Fatalf("sync defaults = baseline=%v comments=%v", cfg.ScionBaselineOnFirstRun, cfg.ScionSyncComments)
+	}
+	if cfg.ScionSyncReplies {
+		t.Fatal("sync_replies must default to false")
 	}
 	if got := cfg.scionOutboundRepository(); got != "team/project" {
 		t.Fatalf("outbound repository = %q, want team/project", got)

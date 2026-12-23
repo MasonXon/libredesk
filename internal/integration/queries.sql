@@ -531,7 +531,7 @@ RETURNING
     config;
 
 -- name: get-scion-issue-by-conversation
-SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id,
+SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_scion_issues
 WHERE conversation_uuid = $1
@@ -539,44 +539,45 @@ WHERE conversation_uuid = $1
   AND rule_id = $3;
 
 -- name: list-scion-issues-by-conversation
-SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id,
+SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_scion_issues
 WHERE conversation_uuid = $1
 ORDER BY id;
 
 -- name: list-scion-issues
-SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id,
+SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_scion_issues
 ORDER BY id;
 
 -- name: get-scion-issue-by-repo-number
-SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id,
+SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_scion_issues
 WHERE repo = $1 AND issue_number = $2;
 
 -- name: insert-scion-issue
--- Links an issue to its conversation. The comment cursor only moves forward so
--- an adopted issue keeps the baseline computed from its existing comments. The
+-- Links an issue to its conversation. Both cursors only move forward so an
+-- adopted issue keeps the baseline computed from its existing history. The
 -- claim token fences the write: only the attempt that owns the pending claim
--- ($9) may turn it into a mapping.
+-- ($10) may turn it into a mapping.
 INSERT INTO integration_scion_issues
-    (integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, last_comment_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    (integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, last_comment_id, last_outgoing_message_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (integration_id, conversation_uuid, rule_id) DO UPDATE SET
     repo = EXCLUDED.repo,
     issue_number = EXCLUDED.issue_number,
     issue_url = EXCLUDED.issue_url,
     issue_state = EXCLUDED.issue_state,
     last_comment_id = GREATEST(integration_scion_issues.last_comment_id, EXCLUDED.last_comment_id),
+    last_outgoing_message_id = GREATEST(integration_scion_issues.last_outgoing_message_id, EXCLUDED.last_outgoing_message_id),
     claim_token = NULL,
     claimed_at = NULL,
     updated_at = NOW()
 WHERE integration_scion_issues.issue_number = 0
-  AND integration_scion_issues.claim_token IS NOT DISTINCT FROM NULLIF($9, '')
-RETURNING id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id,
+  AND integration_scion_issues.claim_token IS NOT DISTINCT FROM NULLIF($10, '')
+RETURNING id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: claim-scion-issue
@@ -584,14 +585,14 @@ INSERT INTO integration_scion_issues
     (integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, last_comment_id, claim_token, claimed_at)
 VALUES ($1, $2, $3, $4, 0, '', 'open', 0, $5, NOW())
 ON CONFLICT (integration_id, conversation_uuid, rule_id) DO NOTHING
-RETURNING id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id,
+RETURNING id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: take-scion-claim
 UPDATE integration_scion_issues
 SET claim_token = $4, claimed_at = NOW(), updated_at = NOW(), repo = $6
 WHERE integration_id = $1 AND conversation_uuid = $2 AND rule_id = $3 AND issue_number = 0 AND claim_token = $5
-RETURNING id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id,
+RETURNING id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: delete-scion-claim
@@ -604,7 +605,10 @@ WHERE id = $1;
 
 -- name: update-scion-issue-cursor
 UPDATE integration_scion_issues
-SET last_comment_id = GREATEST(last_comment_id, $2), issue_state = $3, updated_at = NOW()
+SET last_comment_id = GREATEST(last_comment_id, $2),
+    last_outgoing_message_id = GREATEST(last_outgoing_message_id, $3),
+    issue_state = $4,
+    updated_at = NOW()
 WHERE id = $1;
 
 -- name: update-scion-mapped-status

@@ -398,6 +398,7 @@ func (m *Manager) insertScionIssue(
 	number int,
 	url, state string,
 	lastCommentID int64,
+	lastOutgoingID int64,
 	claimToken string,
 ) (*models.ScionIssue, error) {
 	var issue models.ScionIssue
@@ -411,6 +412,7 @@ func (m *Manager) insertScionIssue(
 		url,
 		state,
 		lastCommentID,
+		lastOutgoingID,
 		claimToken,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -427,9 +429,10 @@ func (m *Manager) deleteScionIssue(id int64) error {
 	return err
 }
 
-// updateScionCursor persists how far the issue comments were consumed.
-func (m *Manager) updateScionCursor(id, lastCommentID int64, state string) error {
-	_, err := m.q.UpdateScionIssueCursor.Exec(id, lastCommentID, state)
+// Both cursors must advance together without one pass replaying the other
+// direction's history.
+func (m *Manager) updateScionCursor(id, lastCommentID, lastOutgoingID int64, state string) error {
+	_, err := m.q.UpdateScionIssueCursor.Exec(id, lastCommentID, lastOutgoingID, state)
 	return err
 }
 

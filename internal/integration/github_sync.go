@@ -557,7 +557,7 @@ func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) (
 		}
 	}
 	if truncated {
-		m.lo.Warn("GitHub outbound sync hit the page limit, older replies may be skipped",
+		m.lo.Warn("outbound sync hit the page limit, older replies may be skipped",
 			"conversation_uuid", conversationUUID,
 			"messages", len(messages))
 	}

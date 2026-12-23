@@ -128,6 +128,7 @@ const initialValues = {
   ca_cert: '',
   baseline_on_first_run: true,
   sync_comments: true,
+  sync_replies: false,
   tags: provider.value === 'github' ? ['GitHub'] : provider.value === 'scion' ? ['Scion'] : []
 }
 

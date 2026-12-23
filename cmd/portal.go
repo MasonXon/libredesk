@@ -840,9 +840,43 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 	}
 
 	firstName, lastName := ssoAccessNames(claims, email)
+	verified := claims.EmailVerified != nil && *claims.EmailVerified
+	if verified {
+		allowed, allowErr := app.user.IsSSODomainAllowed(ssoAccessEmailDomain(email))
+		if allowErr != nil {
+			app.lo.Error("error checking SSO allowlist during portal login", "provider_id", providerID, "error", allowErr)
+			return renderPortalError(r, fasthttp.StatusInternalServerError)
+		}
+		if allowed {
+			request, provisionErr := app.user.ProvisionSSOAccountFromAllowlist(
+				email, firstName, lastName, umodels.SSOAccessSourcePortal, providerID, ssoAccessProviderName(app, providerID),
+			)
+			switch {
+			case provisionErr == nil:
+				app.lo.Info("portal SSO contact provisioned from allowlist", "provider_id", providerID, "user_id", request.CreatedUserID.Int)
+				return startPortalSession(r, email, portalViaOIDC, returnTo)
+			case isSSOAccessConflict(provisionErr):
+				if _, checkErr := app.user.GetAgent(0, email); checkErr == nil {
+					return redirectPortalLoginError(r, "agent_email")
+				} else if !userNotFound(checkErr) {
+					app.lo.Error("error checking portal allowlist conflict against agents", "email", email, "error", checkErr)
+					return renderPortalError(r, fasthttp.StatusInternalServerError)
+				}
+				if _, checkErr := app.user.GetContactByEmail(email); checkErr == nil {
+					return startPortalSession(r, email, portalViaOIDC, returnTo)
+				} else if !userNotFound(checkErr) {
+					app.lo.Error("error checking portal allowlist conflict against contacts", "email", email, "error", checkErr)
+					return renderPortalError(r, fasthttp.StatusInternalServerError)
+				}
+			default:
+				app.lo.Error("error provisioning portal SSO contact from allowlist", "provider_id", providerID, "email", email, "error", provisionErr)
+				return renderPortalError(r, fasthttp.StatusInternalServerError)
+			}
+		}
+	}
 	request, created, err := app.user.CreateSSOAccessRequest(
 		email, firstName, lastName, umodels.SSOAccessSourcePortal, providerID,
-		ssoAccessProviderName(app, providerID), claims.EmailVerified != nil && *claims.EmailVerified,
+		ssoAccessProviderName(app, providerID), verified,
 	)
 	if err != nil {
 		app.lo.Error("error creating portal SSO access request", "provider_id", providerID, "error", err)

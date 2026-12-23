@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -19,7 +20,9 @@ import (
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/media"
+	notifier "github.com/abhinavxd/libredesk/internal/notification"
 	"github.com/abhinavxd/libredesk/internal/setting"
+	tmpl "github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user"
 	"github.com/abhinavxd/libredesk/internal/ws"
@@ -34,10 +37,11 @@ import (
 )
 
 type portalAPIFixture struct {
-	app *App
-	db  *sqlx.DB
-	mr  *miniredis.Miniredis
-	t   *testing.T
+	app           *App
+	db            *sqlx.DB
+	mr            *miniredis.Miniredis
+	t             *testing.T
+	emailMessages <-chan notifier.Message
 }
 
 func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
@@ -45,7 +49,7 @@ func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
 	db := testutil.NewDB(t, dbName)
 	lo := logf.New(logf.Opts{Writer: io.Discard})
 	lcl := testutil.NewI18n(t)
-	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n")
+	fs, err := stuffbin.NewLocalFS("/", "../i18n:i18n", "../static:static")
 	if err != nil {
 		t.Fatalf("creating test filesystem: %v", err)
 	}
@@ -86,6 +90,28 @@ func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
 	}
 	app := &App{auth: auth, user: users, activityLog: activities, conversation: conversations, setting: settings, inbox: inboxes, redis: rd, i18n: lcl, lo: &lo, fs: fs, wsHub: ws.NewHub(&lo, nil)}
 	app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL})
+	funcMap := getTmplFuncs(app.consts.Load().(*constants), lcl, fs)
+	emailTpls, err := stuffbin.ParseTemplatesGlob(funcMap, fs, "/static/email-templates/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.tmpl, err = tmpl.New(&lo, db, nil, emailTpls, funcMap, lcl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emailProvider := &recordingEmailProvider{sent: make(chan notifier.Message, 32)}
+	outbound := notifier.NewService(map[string]notifier.Notifier{notifier.ProviderEmail: emailProvider}, 1, 32, &lo)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		outbound.Run(ctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	app.notifier = outbound
 
 	original := ko
 	t.Cleanup(func() { ko = original })
@@ -93,7 +119,7 @@ func newPortalAPIFixture(t *testing.T, dbName string) portalAPIFixture {
 	if err := ko.Set("app.lang", "en-US"); err != nil {
 		t.Fatal(err)
 	}
-	return portalAPIFixture{app: app, db: db, mr: mr, t: t}
+	return portalAPIFixture{app: app, db: db, mr: mr, t: t, emailMessages: emailProvider.sent}
 }
 
 func (f portalAPIFixture) newUser(t *testing.T, typ, email string, enabled bool, password string) int {

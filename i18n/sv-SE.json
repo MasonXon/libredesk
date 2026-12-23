@@ -1804,6 +1804,7 @@
   "validation.invalidAvailabilityStatus": "Ogiltig tillgänglighetsstatus",
   "validation.invalidColor": "Ogiltig färg",
   "validation.invalidCredential": "Ogiltiga inloggningsuppgifter",
+  "validation.invalidContentType": "Ogiltig innehållstyp",
   "validation.invalidCsvFile": "Ogiltig CSV-fil",
   "validation.invalidDomain": "Ogiltig domän: {domain}. Ange bara domännamn (t.ex. example.com), utan protokoll eller sökväg.",
   "validation.invalidDuration": "Ogiltigt tidsformat. Använd ett giltigt format (t.ex. 30m, 1h, 48h).",

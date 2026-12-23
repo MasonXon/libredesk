@@ -728,13 +728,18 @@ var portalOIDCEmails = map[string]struct {
 	email    string
 	verified any
 }{
-	"unverified": {"customer@example.com", false},
-	"missing":    {"customer@example.com", nil},
-	"verified":   {"customer@example.com", true},
-	"agent":      {"Agent@Example.com", true},
-	"disabled":   {"disabled@example.com", true},
-	"new":        {"new@example.com", true},
-	"unknown":    {"unknown@example.com", true},
+	"unverified":           {"customer@example.com", false},
+	"missing":              {"customer@example.com", nil},
+	"verified":             {"customer@example.com", true},
+	"agent":                {"Agent@Example.com", true},
+	"disabled":             {"disabled@example.com", true},
+	"new":                  {"new@example.com", true},
+	"unknown":              {"unknown@example.com", true},
+	"allowlist-agent":      {"allowlisted-agent@example.com", true},
+	"allowlist-disabled":   {"allowlisted-disabled@example.com", true},
+	"allowlist-contact":    {"allowlisted-contact@example.com", true},
+	"allowlist-unverified": {"allowlisted-unverified@example.com", false},
+	"allowlist-sub":        {"allowlisted-sub@sub.example.com", true},
 }
 
 func newPortalOIDCFixture(t *testing.T, dbName string) portalOIDCFixture {

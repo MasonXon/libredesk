@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,13 +25,67 @@ type ssoAccessDecisionRequest struct {
 	LastName  string `json:"last_name"`
 }
 
+type ssoAccessAllowedDomainRequest struct {
+	Domain string `json:"domain"`
+}
+
 func handleGetSSOAccessRequests(r *fastglue.Request) error {
 	app := r.Context.(*App)
-	requests, err := app.user.ListPendingSSOAccessRequests()
+	var (
+		status   = string(r.RequestCtx.QueryArgs().Peek("status"))
+		requests []models.SSOAccessRequest
+		err      error
+	)
+	switch status {
+	case "", models.SSOAccessStatusPending:
+		requests, err = app.user.ListPendingSSOAccessRequests()
+	case models.SSOAccessStatusApproved:
+		requests, err = app.user.ListApprovedSSOAccessRequests()
+	default:
+		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("ssoAccess.invalidStatus"), nil))
+	}
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(requests)
+}
+
+func handleListSSOAccessAllowedDomains(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	domains, err := app.user.ListSSOAllowedDomains()
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(domains)
+}
+
+func handleCreateSSOAccessAllowedDomain(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	actorID := r.RequestCtx.UserValue("user").(amodels.User).ID
+	if err := ensureRoleGrantAllowed(app, actorID, []string{rmodels.RoleAgent}); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	var req ssoAccessAllowedDomainRequest
+	if err := r.Decode(&req, "json"); err != nil {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
+	}
+	domain, err := app.user.CreateSSOAllowedDomain(req.Domain, actorID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(domain)
+}
+
+func handleDeleteSSOAccessAllowedDomain(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	id, err := ssoAccessRequestID(r)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := app.user.DeleteSSOAllowedDomain(id); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(true)
 }
 
 func handleApproveSSOAccessAgent(r *fastglue.Request) error {
@@ -47,7 +102,12 @@ func handleApproveSSOAccessAgent(r *fastglue.Request) error {
 	if err := ensureRoleGrantAllowed(app, actorID, []string{rmodels.RoleAgent}); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	agent, err := app.user.ApproveSSOAccessRequestAgent(id, actorID, req.FirstName, req.LastName)
+	request, err := app.user.ApproveSSOAccessRequestAgent(id, actorID, req.FirstName, req.LastName)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	notifySSOAccessDecision(app, request)
+	agent, err := app.user.Get(request.CreatedUserID.Int, "", []string{models.UserTypeAgent})
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -75,7 +135,12 @@ func handleApproveSSOAccessContact(r *fastglue.Request) error {
 	if !app.consts.Load().(*constants).PortalEnabled {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.ConflictError, app.i18n.T("ssoAccess.portalDisabled"), nil))
 	}
-	contact, err := app.user.ApproveSSOAccessRequestContact(id, actorID, req.FirstName, req.LastName)
+	request, err := app.user.ApproveSSOAccessRequestContact(id, actorID, req.FirstName, req.LastName)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	notifySSOAccessDecision(app, request)
+	contact, err := app.user.Get(request.CreatedUserID.Int, "", []string{models.UserTypeContact})
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -88,9 +153,11 @@ func handleRejectSSOAccessRequest(r *fastglue.Request) error {
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	if err := app.user.RejectSSOAccessRequest(id, r.RequestCtx.UserValue("user").(amodels.User).ID); err != nil {
+	request, err := app.user.RejectSSOAccessRequest(id, r.RequestCtx.UserValue("user").(amodels.User).ID)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+	notifySSOAccessDecision(app, request)
 	return r.SendEnvelope(true)
 }
 
@@ -158,6 +225,63 @@ func notifySSOAccessRequest(app *App, request models.SSOAccessRequest) {
 	}
 }
 
+func notifySSOAccessDecision(app *App, request models.SSOAccessRequest) {
+	var tmplName, subjectKey string
+	switch request.Status {
+	case models.SSOAccessStatusApproved:
+		tmplName = tmpl.TmplSSOAccessApproved
+		if request.Decision.String == models.SSOAccessDecisionContact {
+			subjectKey = "email.ssoAccess.approvedContact.subject"
+		} else {
+			subjectKey = "email.ssoAccess.approvedAgent.subject"
+		}
+	case models.SSOAccessStatusRejected:
+		tmplName = tmpl.TmplSSOAccessRejected
+		subjectKey = "email.ssoAccess.rejected.subject"
+	default:
+		return
+	}
+	if !stringutil.ValidEmail(request.Email) {
+		app.lo.Warn("skipping SSO access decision email with invalid email", "request_id", request.ID, "status", request.Status)
+		return
+	}
+
+	consts := app.consts.Load().(*constants)
+	data := map[string]any{
+		"Email": request.Email,
+		"Name":  tmpl.FormatPersonName(request.FirstName, request.LastName),
+	}
+	if request.Status == models.SSOAccessStatusApproved {
+		rootURL := strings.TrimRight(consts.AppBaseURL, "/")
+		if request.Decision.String == models.SSOAccessDecisionContact {
+			data["Role"] = "contact"
+			if consts.PortalEnabled {
+				data["LoginURL"] = rootURL + "/portal/login"
+			} else {
+				data["LoginURL"] = ""
+			}
+		} else {
+			data["Role"] = "agent"
+			data["LoginURL"] = rootURL + "/"
+		}
+	}
+
+	content, err := app.tmpl.RenderInMemoryTemplate(tmplName, data)
+	if err != nil {
+		app.lo.Error("error rendering SSO access decision email", "request_id", request.ID, "status", request.Status, "decision", request.Decision.String, "error", err)
+		return
+	}
+	subject := app.i18n.Ts(subjectKey, "brand", consts.BrandName)
+	if err := app.notifier.Send(notifier.Message{
+		RecipientEmails: []string{request.Email},
+		Subject:         subject,
+		Content:         content,
+		Provider:        notifier.ProviderEmail,
+	}); err != nil {
+		app.lo.Error("error queueing SSO access decision email", "request_id", request.ID, "status", request.Status, "decision", request.Decision.String, "error", err)
+	}
+}
+
 func ssoAccessNames(claims authpkg.OIDCclaim, email string) (string, string) {
 	firstName := strings.TrimSpace(claims.GivenName)
 	lastName := strings.TrimSpace(claims.FamilyName)
@@ -172,6 +296,19 @@ func ssoAccessNames(claims authpkg.OIDCclaim, email string) (string, string) {
 		firstName, _, _ = strings.Cut(email, "@")
 	}
 	return truncateSSOAccessName(firstName), truncateSSOAccessName(lastName)
+}
+
+func ssoAccessEmailDomain(email string) string {
+	at := strings.LastIndexByte(email, '@')
+	if at < 0 {
+		return ""
+	}
+	return email[at+1:]
+}
+
+func isSSOAccessConflict(err error) bool {
+	var e envelope.Error
+	return errors.As(err, &e) && e.ErrorType == envelope.ConflictError
 }
 
 func ssoAccessProviderName(app *App, providerID int) string {

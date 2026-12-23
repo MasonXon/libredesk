@@ -1804,6 +1804,7 @@
   "validation.invalidAvailabilityStatus": "Estado de disponibilidade inválido",
   "validation.invalidColor": "Cor inválida",
   "validation.invalidCredential": "Credencial inválida",
+  "validation.invalidContentType": "Tipo de conteúdo inválido",
   "validation.invalidCsvFile": "Arquivo CSV inválido",
   "validation.invalidDomain": "Domínio inválido: {domain}. Digite apenas nomes de domínio (por exemplo example.com), sem protocolo ou caminhos.",
   "validation.invalidDuration": "Formato de duração inválido. Use um formato válido (por exemplo 30m, 1h, 48h).",

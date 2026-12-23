@@ -97,7 +97,10 @@ export const parseTextBody = (content) => {
       }
     } else {
       const { url, trailing } = stripTrailingPunctuation(match[0])
-      if (isHTTPURL(url)) {
+      if (isRenderableImageURL(url)) {
+        tokens.push({ type: 'image', src: url, alt: '' })
+        pushTextToken(tokens, trailing)
+      } else if (isHTTPURL(url)) {
         tokens.push({ type: 'link', href: url, label: url })
         pushTextToken(tokens, trailing)
       } else {

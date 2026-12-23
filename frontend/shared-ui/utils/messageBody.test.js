@@ -12,6 +12,8 @@ import {
 } from './messageBody.js'
 
 const UPLOAD_URL = '/uploads/12345678-1234-1234-1234-123456789abc'
+const BARE_IMAGE_URL =
+  'https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/shot.jpg?x-oss-process=image/resize,w_800'
 
 describe('message body parsing', () => {
   beforeEach(() => {
@@ -57,6 +59,14 @@ describe('message body parsing', () => {
     ])
   })
 
+  it('parses bare image URLs with query strings and trailing punctuation as images', () => {
+    expect(parseTextBody(`(${BARE_IMAGE_URL}); next`)).toEqual([
+      { type: 'text', text: '(' },
+      { type: 'image', src: BARE_IMAGE_URL, alt: '' },
+      { type: 'text', text: '); next' }
+    ])
+  })
+
   it('recognizes raster and app-upload images only', () => {
     expect(isImageUrl('https://example.com/a.JPG?size=2')).toBe(true)
     expect(isImageUrl('https://example.com/a.svg')).toBe(false)
@@ -74,6 +84,13 @@ describe('HTML enhancement', () => {
     expect(doc.querySelectorAll('a')).toHaveLength(2)
     expect(doc.querySelector('code').textContent).toBe('https://example.com/code')
     expect(doc.querySelectorAll('a')[0].textContent).toBe('https://example.com/a')
+  })
+
+  it('turns a bare image URL in text into an img node', () => {
+    const html = enhanceHtmlBody(`<p>${BARE_IMAGE_URL}.</p>`)
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    expect(doc.querySelector('img')?.getAttribute('src')).toBe(BARE_IMAGE_URL)
+    expect(doc.querySelector('a')).toBeNull()
   })
 
   it('proxies external images and resolves app-relative upload images', () => {
@@ -115,6 +132,13 @@ describe('HTML enhancement', () => {
 })
 
 describe('link preview URL collection', () => {
+  it('does not collect bare image URLs as previews', () => {
+    expect(collectPreviewUrls(BARE_IMAGE_URL)).toEqual([])
+    expect(collectPreviewUrls(`${BARE_IMAGE_URL} https://example.com/page`)).toEqual([
+      'https://example.com/page'
+    ])
+  })
+
   it('deduplicates links, skips images, quotes and unsubscribe links, and caps results', () => {
     const html = enhanceHtmlBody(`
       <p>https://example.com/one https://example.com/two https://cdn.example.com/a.png</p>

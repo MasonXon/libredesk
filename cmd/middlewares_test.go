@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
@@ -464,6 +465,208 @@ func TestValidateCSRFRequiresScopeBoundSignedToken(t *testing.T) {
 	}
 }
 
+func TestAuthRejectsCSRFWithoutSessionAsUnauthorized(t *testing.T) {
+	app := newAuthTestApp(t)
+	called := false
+	handler := auth(func(r *fastglue.Request) error {
+		called = true
+		return r.SendEnvelope(true)
+	})
+	makeRequest := func(session, cookieToken, headerToken string) *fastglue.Request {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+		ctx.Request.Header.SetMethod(fasthttp.MethodPost)
+		ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/settings/general")
+		ctx.Request.Header.Set("Origin", testAppBaseURL)
+		if session != "" {
+			ctx.Request.Header.SetCookie("libredesk_session", session)
+		}
+		ctx.Request.Header.SetCookie("csrf_token", cookieToken)
+		ctx.Request.Header.Set("X-CSRFTOKEN", headerToken)
+		return &fastglue.Request{RequestCtx: ctx, Context: app}
+	}
+
+	for _, tc := range []struct {
+		name        string
+		cookieToken string
+		headerToken string
+	}{
+		{name: "legacy token", cookieToken: "legacy", headerToken: "legacy"},
+		{name: "mismatched token", cookieToken: "cookie", headerToken: "header"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called = false
+			r := makeRequest("", tc.cookieToken, tc.headerToken)
+			if err := handler(r); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.RequestCtx.Response.StatusCode(); got != fasthttp.StatusUnauthorized {
+				t.Fatalf("status = %d, want %d; body=%s", got, fasthttp.StatusUnauthorized, r.RequestCtx.Response.Body())
+			}
+			if called {
+				t.Fatal("handler ran after CSRF rejection")
+			}
+			var body struct {
+				Message string `json:"message"`
+				Data    any    `json:"data"`
+			}
+			if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Message != app.i18n.T("auth.invalidOrExpiredSession") {
+				t.Fatalf("message = %q, want %q", body.Message, app.i18n.T("auth.invalidOrExpiredSession"))
+			}
+			if body.Data != nil {
+				t.Fatalf("data = %#v, want nil", body.Data)
+			}
+		})
+	}
+
+	called = false
+	r := makeRequest("session-a", "legacy", "legacy")
+	if err := handler(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.RequestCtx.Response.StatusCode(); got != fasthttp.StatusForbidden {
+		t.Fatalf("status = %d, want %d; body=%s", got, fasthttp.StatusForbidden, r.RequestCtx.Response.Body())
+	}
+	if called {
+		t.Fatal("handler ran after CSRF rejection")
+	}
+	if !strings.Contains(string(r.RequestCtx.Response.Body()), `"code":"`+csrfTokenMismatchCode+`"`) {
+		t.Fatalf("body = %s, want code %q", r.RequestCtx.Response.Body(), csrfTokenMismatchCode)
+	}
+}
+
+func TestCSRFErrorCodeOnlyForTokenFailures(t *testing.T) {
+	app := newAuthTestApp(t)
+	token := signedCSRFToken(t, app, "")
+	for _, tc := range []struct {
+		name        string
+		cookieToken string
+		headerToken string
+		origin      string
+		wantCode    bool
+	}{
+		{name: "missing token", origin: testAppBaseURL, wantCode: true},
+		{name: "mismatched token", cookieToken: token, headerToken: "other", origin: testAppBaseURL, wantCode: true},
+		{name: "legacy token", cookieToken: "legacy", headerToken: "legacy", origin: testAppBaseURL, wantCode: true},
+		{name: "tampered token", cookieToken: token + "A", headerToken: token + "A", origin: testAppBaseURL, wantCode: true},
+		{name: "cross-site origin", cookieToken: token, headerToken: token, origin: "https://evil.example.com", wantCode: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := &fasthttp.RequestCtx{}
+			ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+			ctx.Request.Header.SetMethod(fasthttp.MethodPost)
+			ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/settings/general")
+			ctx.Request.Header.Set("Origin", tc.origin)
+			if tc.cookieToken != "" {
+				ctx.Request.Header.SetCookie("csrf_token", tc.cookieToken)
+				ctx.Request.Header.Set("X-CSRFTOKEN", tc.headerToken)
+			}
+			handler := checkCSRF(func(r *fastglue.Request) error {
+				return r.SendEnvelope(true)
+			})
+			if err := handler(&fastglue.Request{RequestCtx: ctx, Context: app}); err != nil {
+				t.Fatal(err)
+			}
+			if got := ctx.Response.StatusCode(); got != fasthttp.StatusForbidden {
+				t.Fatalf("status = %d, want %d; body=%s", got, fasthttp.StatusForbidden, ctx.Response.Body())
+			}
+			var body struct {
+				Data map[string]any `json:"data"`
+			}
+			if err := json.Unmarshal(ctx.Response.Body(), &body); err != nil {
+				t.Fatal(err)
+			}
+			_, hasCode := body.Data["code"]
+			if hasCode != tc.wantCode {
+				t.Fatalf("data = %#v, want code present %v", body.Data, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestHandleCSRFCookieRefreshesToken(t *testing.T) {
+	app := newAuthTestApp(t)
+	app.consts.Store(&constants{AppBaseURL: testAppBaseURL, PortalEnabled: false})
+	makeRequest := func(session, token string) *fastglue.Request {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+		ctx.Request.Header.SetMethod(fasthttp.MethodGet)
+		ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/auth/csrf")
+		if session != "" {
+			ctx.Request.Header.SetCookie("libredesk_session", session)
+		}
+		if token != "" {
+			ctx.Request.Header.SetCookie("csrf_token", token)
+		}
+		return &fastglue.Request{RequestCtx: ctx, Context: app}
+	}
+	validate := func(session, token string) error {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Init(&fasthttp.Request{}, nil /** remoteAddr **/, nil /** logger **/)
+		ctx.Request.Header.SetMethod(fasthttp.MethodPost)
+		ctx.Request.SetRequestURI(testAppBaseURL + "/api/v1/settings/general")
+		ctx.Request.Header.Set("Origin", testAppBaseURL)
+		if session != "" {
+			ctx.Request.Header.SetCookie("libredesk_session", session)
+		}
+		ctx.Request.Header.SetCookie("csrf_token", token)
+		ctx.Request.Header.Set("X-CSRFTOKEN", token)
+		return validateCSRF(&fastglue.Request{RequestCtx: ctx, Context: app})
+	}
+
+	sessionRequest := makeRequest("session-a", "legacy")
+	if err := handleCSRFCookie(sessionRequest); err != nil {
+		t.Fatal(err)
+	}
+	if got := sessionRequest.RequestCtx.Response.StatusCode(); got != fasthttp.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", got, fasthttp.StatusOK, sessionRequest.RequestCtx.Response.Body())
+	}
+	if got := string(sessionRequest.RequestCtx.Response.Header.Peek("Cache-Control")); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	sessionToken := responseCookie(t, sessionRequest, "csrf_token")
+	if sessionToken == "legacy" || strings.Count(sessionToken, ".") != 1 {
+		t.Fatalf("refreshed token = %q, want signed token", sessionToken)
+	}
+	if err := validate("session-a", sessionToken); err != nil {
+		t.Fatalf("refreshed session token rejected: %v", err)
+	}
+	if err := validate("", sessionToken); err == nil {
+		t.Fatal("session token accepted without its session")
+	}
+	if err := validate("session-b", sessionToken); err == nil {
+		t.Fatal("session token accepted for another session")
+	}
+
+	anonymous := makeRequest("", "legacy")
+	if err := handleCSRFCookie(anonymous); err != nil {
+		t.Fatal(err)
+	}
+	if got := anonymous.RequestCtx.Response.StatusCode(); got != fasthttp.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", got, fasthttp.StatusOK, anonymous.RequestCtx.Response.Body())
+	}
+	anonymousToken := responseCookie(t, anonymous, "csrf_token")
+	if err := validate("", anonymousToken); err != nil {
+		t.Fatalf("anonymous token rejected: %v", err)
+	}
+	if err := validate("session-a", anonymousToken); err == nil {
+		t.Fatal("anonymous token accepted with a session")
+	}
+
+	keep := makeRequest("", anonymousToken)
+	if err := handleCSRFCookie(keep); err != nil {
+		t.Fatal(err)
+	}
+	var cookie fasthttp.Cookie
+	cookie.SetKey("csrf_token")
+	if keep.RequestCtx.Response.Header.Cookie(&cookie) {
+		t.Fatal("valid csrf token was reissued")
+	}
+}
+
 func TestExpiredSessionCSRFSurvivesAndLoginRotates(t *testing.T) {
 	f := newPortalAPIFixture(t, "csrf_expired_relogin")
 	agentID := f.newUser(t, "agent", "expired-session@example.com", true, "")
@@ -634,6 +837,9 @@ func TestTryAuthRejectsSessionWithBadCSRF(t *testing.T) {
 	}
 	if got := ctx.Response.StatusCode(); got != fasthttp.StatusForbidden {
 		t.Fatalf("status = %d, want %d; body=%s", got, fasthttp.StatusForbidden, ctx.Response.Body())
+	}
+	if !strings.Contains(string(ctx.Response.Body()), `"code":"`+csrfTokenMismatchCode+`"`) {
+		t.Fatalf("body = %s, want code %q", ctx.Response.Body(), csrfTokenMismatchCode)
 	}
 	if called {
 		t.Fatal("handler ran after CSRF rejection")

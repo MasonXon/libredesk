@@ -505,7 +505,7 @@ func TestScionExistingMappingRepairsLinkedIssue(t *testing.T) {
 		"scion_issue": issueURL,
 	}}
 	m.convo = store
-	if _, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 8, issueURL, "open", 0, 0, ""); err != nil {
+	if _, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 8, issueURL, "open", 0, 0, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	sc := &scionClient{baseURL: "https://scion.example.com", repo: "team/project"}

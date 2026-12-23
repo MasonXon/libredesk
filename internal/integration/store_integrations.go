@@ -204,16 +204,27 @@ func (m *Manager) UpdateIntegration(id int, row models.Integration) (models.Inte
 		if _, err := tx.Exec(`
 			UPDATE integration_scion_issues si
 			SET last_outgoing_message_id = GREATEST(
-				si.last_outgoing_message_id,
-				COALESCE((
-					SELECT MAX(m.id)
-					FROM conversation_messages m
-					JOIN conversations c ON c.id = m.conversation_id
-					WHERE c.uuid = si.conversation_uuid
-					  AND m.type = 'outgoing'
-					  AND m.private = FALSE
-				), 0)
-			)
+					si.last_outgoing_message_id,
+					COALESCE((
+						SELECT MAX(m.id)
+						FROM conversation_messages m
+						JOIN conversations c ON c.id = m.conversation_id
+						WHERE c.uuid = si.conversation_uuid
+						  AND m.type = 'outgoing'
+						  AND m.private = FALSE
+					), 0)
+				),
+				last_incoming_message_id = GREATEST(
+					si.last_incoming_message_id,
+					COALESCE((
+						SELECT MAX(m.id)
+						FROM conversation_messages m
+						JOIN conversations c ON c.id = m.conversation_id
+						WHERE c.uuid = si.conversation_uuid
+						  AND m.type = 'incoming'
+						  AND m.private = FALSE
+					), 0)
+				)
 			WHERE si.integration_id = $1`, id); err != nil {
 			m.lo.Error("error baselining Scion reply cursor", "id", id, "error", err)
 			return models.Integration{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)

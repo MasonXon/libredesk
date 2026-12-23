@@ -636,7 +636,7 @@
   "admin.integrations.scion.polling": "轮询仍会按同步间隔运行作为兜底，即使不配置 Webhook 也能工作。",
   "admin.integrations.scion.inbound.description": "新 Issue 会转为工单并导入其评论，通过 Webhook 或定时轮询完成。",
   "admin.integrations.scion.syncReplies": "同步回复到 Scion",
-  "admin.integrations.scion.syncReplies.description": "把此工单中的公开回复追加为关联 Scion Issue 的评论。内部备注、SLA 提醒及从 Scion 导入的评论都不会回写。",
+  "admin.integrations.scion.syncReplies.description": "把此工单中的客服公开回复和客户消息追加为关联 Scion Issue 的评论。内部备注、SLA 提醒及从 Scion 导入的评论都不会回写。",
   "admin.integrations.scion.repositories.description": "填写要同步 Issue 的 namespace/repo。组织直属 Issue 请填 orgs/组织路径（例如 orgs/OpenCSG/csghub），组织 Issue 通过轮询同步。",
   "admin.integrations.gitlab": "GitLab",
   "admin.integrations.gitlab.baseURL": "GitLab 地址",

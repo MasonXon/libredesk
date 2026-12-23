@@ -385,7 +385,7 @@ func TestUpdateIntegrationBaselinesScionRepliesWhenEnabled(t *testing.T) {
 	}
 
 	mapping, err := m.insertScionIssue(created.ID, conversationUUID, "", "team/project", 7,
-		"https://scion.test/team/project/issues/7", "open", 0, 0, "")
+		"https://scion.test/team/project/issues/7", "open", 0, 0, 0, "")
 	if err != nil || mapping == nil {
 		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
 	}

@@ -105,7 +105,7 @@ func TestScionOutboundPushesRepliesAndStopsOnFailure(t *testing.T) {
 	m.users = &fakeWebhookContactStore{contactID: 42}
 
 	mapping, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 7,
-		"https://scion.test/team/project/issues/7", "open", 0, 0, "")
+		"https://scion.test/team/project/issues/7", "open", 0, 0, 0, "")
 	if err != nil || mapping == nil {
 		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
 	}
@@ -195,7 +195,7 @@ func TestScionOutboundSkipsImportedCommentEcho(t *testing.T) {
 	m.users = &fakeWebhookContactStore{contactID: 42}
 
 	mapping, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 7,
-		"https://scion.test/team/project/issues/7", "open", 0, 0, "")
+		"https://scion.test/team/project/issues/7", "open", 0, 0, 0, "")
 	if err != nil || mapping == nil {
 		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
 	}
@@ -316,7 +316,7 @@ func TestScionOutboundDoesNothingWhenRepliesDisabled(t *testing.T) {
 	m.convo = store
 
 	mapping, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 7,
-		"https://scion.test/team/project/issues/7", "open", 0, 0, "")
+		"https://scion.test/team/project/issues/7", "open", 0, 0, 0, "")
 	if err != nil || mapping == nil {
 		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
 	}
@@ -353,7 +353,7 @@ func TestSyncScionIssuePushesReply(t *testing.T) {
 	m.users = &fakeWebhookContactStore{contactID: 42}
 
 	mapping, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 7,
-		"https://scion.test/team/project/issues/7", "open", 0, 0, "")
+		"https://scion.test/team/project/issues/7", "open", 0, 0, 0, "")
 	if err != nil || mapping == nil {
 		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
 	}
@@ -407,7 +407,7 @@ func TestScionOutboundPushesOnlySentReplies(t *testing.T) {
 	m.convo = store
 
 	mapping, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 7,
-		"https://scion.test/team/project/issues/7", "open", 0, 0, "")
+		"https://scion.test/team/project/issues/7", "open", 0, 0, 0, "")
 	if err != nil || mapping == nil {
 		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
 	}
@@ -441,6 +441,81 @@ func TestScionOutboundPushesOnlySentReplies(t *testing.T) {
 	}
 }
 
+func TestScionOutboundPushesCustomerMessages(t *testing.T) {
+	m, _, conversationUUID := newStoreFixture(t, "scion_outbound_customer")
+	store := &scionReplyConversationStore{
+		fakeWebhookConversationStore: fakeWebhookConversationStore{
+			uuid:         conversationUUID,
+			contactEmail: "customer@example.com",
+		},
+		messages: []cmodels.Message{
+			{ID: 1, Type: cmodels.MessageIncoming, Status: cmodels.MessageStatusReceived, SenderType: cmodels.SenderTypeContact, TextContent: "first customer reply"},
+			{ID: 2, Type: cmodels.MessageIncoming, Status: cmodels.MessageStatusReceived, Private: true, SenderType: cmodels.SenderTypeContact, TextContent: "private customer note"},
+			{ID: 3, Type: cmodels.MessageIncoming, Status: cmodels.MessageStatusReceived, SenderType: cmodels.SenderTypeAgent, TextContent: "agent message on the incoming side"},
+			{ID: 4, Type: cmodels.MessageIncoming, Status: cmodels.MessageStatusReceived, SenderType: cmodels.SenderTypeContact, TextContent: "imported comment", Meta: json.RawMessage(`{"source_url":"https://scion.test/team/project/issues/7"}`)},
+			{ID: 5, Type: cmodels.MessageOutgoing, Status: cmodels.MessageStatusSent, SenderType: cmodels.SenderTypeAgent, TextContent: "agent reply"},
+			{ID: 6, Type: cmodels.MessageOutgoing, Status: cmodels.MessageStatusSent, SenderType: cmodels.SenderTypeAgent, TextContent: autoMarker + "\nold reply"},
+			{ID: 7, Type: cmodels.MessageIncoming, Status: cmodels.MessageStatusReceived, SenderType: cmodels.SenderTypeContact, TextContent: "second customer reply"},
+			{ID: 8, Type: cmodels.MessageIncoming, Status: cmodels.MessageStatusPending, SenderType: cmodels.SenderTypeContact, TextContent: "not received yet"},
+		},
+	}
+	m.convo = store
+
+	mapping, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 7,
+		"https://scion.test/team/project/issues/7", "open", 0, 0, 0, "")
+	if err != nil || mapping == nil {
+		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
+	}
+	var bodies []string
+	sc := scionReplyClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/repos/team/project/-/issues/7/comments" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var payload struct {
+			Body string `json:"body"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decoding comment: %v", err)
+		}
+		bodies = append(bodies, payload.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	m.syncScionOutbound(context.Background(), Config{ID: 1, ScionSyncReplies: true}, sc, *mapping)
+
+	if len(bodies) != 3 {
+		t.Fatalf("posted %d comments, want 3: %#v", len(bodies), bodies)
+	}
+	customerPrefix := autoMarker + "\n客户回复（customer@example.com）：\n\n"
+	if bodies[0] != customerPrefix+"first customer reply" {
+		t.Fatalf("first comment = %q", bodies[0])
+	}
+	if bodies[1] != autoMarker+"\nagent reply" {
+		t.Fatalf("second comment = %q", bodies[1])
+	}
+	if bodies[2] != customerPrefix+"second customer reply" {
+		t.Fatalf("third comment = %q", bodies[2])
+	}
+
+	updated, err := m.findScionIssue("team/project", 7)
+	if err != nil || updated == nil {
+		t.Fatalf("reading mapping: mapping=%+v err=%v", updated, err)
+	}
+	if updated.LastOutgoingMessageID != 6 {
+		t.Fatalf("outgoing cursor = %d, want 6", updated.LastOutgoingMessageID)
+	}
+	if updated.LastIncomingMessageID != 8 {
+		t.Fatalf("incoming cursor = %d, want 8", updated.LastIncomingMessageID)
+	}
+
+	m.syncScionOutbound(context.Background(), Config{ID: 1, ScionSyncReplies: true}, sc, *mapping)
+	if len(bodies) != 3 {
+		t.Fatalf("stale mapping replayed synced messages: %#v", bodies)
+	}
+}
+
 func TestSyncScionConversationPushesReplyAfterPendingBecomesSent(t *testing.T) {
 	m, _, conversationUUID := newStoreFixture(t, "scion_conversation_pending_sent")
 	store := &scionReplyConversationStore{
@@ -452,7 +527,7 @@ func TestSyncScionConversationPushesReplyAfterPendingBecomesSent(t *testing.T) {
 	m.convo = store
 
 	mapping, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 7,
-		"https://scion.test/team/project/issues/7", "open", 0, 0, "")
+		"https://scion.test/team/project/issues/7", "open", 0, 0, 0, "")
 	if err != nil || mapping == nil {
 		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
 	}
@@ -521,7 +596,7 @@ func TestSyncScionConversationSendsReplyPastPending(t *testing.T) {
 	m.convo = store
 
 	mapping, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 7,
-		"https://scion.test/team/project/issues/7", "open", 0, 0, "")
+		"https://scion.test/team/project/issues/7", "open", 0, 0, 0, "")
 	if err != nil || mapping == nil {
 		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
 	}
@@ -574,7 +649,7 @@ func TestSyncScionConversationAuditsRedactedReply(t *testing.T) {
 	m.users = &fakeWebhookContactStore{contactID: 42}
 
 	mapping, err := m.insertScionIssue(1, conversationUUID, "", "team/project", 7,
-		"https://scion.test/team/project/issues/7", "open", 0, 0, "")
+		"https://scion.test/team/project/issues/7", "open", 0, 0, 0, "")
 	if err != nil || mapping == nil {
 		t.Fatalf("inserting mapping: mapping=%+v err=%v", mapping, err)
 	}

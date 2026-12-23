@@ -1804,6 +1804,7 @@
   "validation.invalidAvailabilityStatus": "無効な稼働状況ステータス",
   "validation.invalidColor": "無効な色",
   "validation.invalidCredential": "無効な認証情報",
+  "validation.invalidContentType": "無効なコンテンツタイプ",
   "validation.invalidCsvFile": "無効なCSVファイル",
   "validation.invalidDomain": "無効なドメイン: {domain}。ドメイン名のみを入力してください（例: example.com）。プロトコルやパスは不要です。",
   "validation.invalidDuration": "無効な期間形式です。有効な形式を使用してください（例：30m、1h、48h）。",

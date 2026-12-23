@@ -2220,6 +2220,7 @@
   "validation.invalidAvailabilityStatus": "无效的可用状态",
   "validation.invalidColor": "无效颜色",
   "validation.invalidCredential": "无效凭据",
+  "validation.invalidContentType": "无效的内容类型",
   "validation.invalidCsvFile": "无效的 CSV 文件",
   "validation.invalidDomain": "无效域名：{domain}。仅输入域名（例如 example.com），不要带协议或路径。",
   "validation.invalidDuration": "无效的时长格式。请使用有效格式（例如 30m、1h、48h）。",

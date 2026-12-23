@@ -2324,6 +2324,7 @@
   "validation.invalidAvailabilityStatus": "Invalid availability status",
   "validation.invalidColor": "Invalid color",
   "validation.invalidCredential": "Invalid credential",
+  "validation.invalidContentType": "Invalid content type",
   "validation.invalidCsvFile": "Invalid CSV file",
   "validation.invalidDomain": "Invalid domain: {domain}. Enter domain names only (e.g. example.com), without protocol or paths.",
   "validation.invalidDuration": "Invalid duration format. Please use a valid format (e.g. 30m, 1h, 48h).",

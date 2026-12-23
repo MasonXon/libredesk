@@ -71,8 +71,9 @@ type createConversationRequest struct {
 	Content                string            `json:"content"`
 	SendFrom               string            `json:"send_from"`
 	Attachments            []int             `json:"attachments"`
-	Initiator              string            `json:"initiator"` // "contact" | "agent"
-	SourceID               string            `json:"source_id"` // RFC 5322 Message-ID of the inbound message. Stored on the created contact message so replies thread on it. Contact-initiated only.
+	Initiator              string            `json:"initiator"`    // "contact" | "agent"
+	SourceID               string            `json:"source_id"`    // RFC 5322 Message-ID of the inbound message. Stored on the created contact message so replies thread on it. Contact-initiated only.
+	ContentType            string            `json:"content_type"` // "html" | "text"; contact-initiated only. Defaults to html.
 	CustomAttributes       map[string]any    `json:"custom_attributes"`
 	ContactID              int               `json:"contact_id"`
 	PhoneNumber            string            `json:"phone_number"`
@@ -1044,7 +1045,8 @@ func handleCreateConversation(r *fastglue.Request) error {
 		_, sendErr = app.conversation.QueueReply(media, req.InboxID, auser.ID, contactID, conversationUUID, content, to, req.CC, req.BCC, req.SendFrom, map[string]any{} /** meta **/)
 	case req.Initiator == umodels.UserTypeContact:
 		agentInitiated = false
-		_, sendErr = app.conversation.CreateContactMessage(media, contactID, conversationUUID, req.Content, cmodels.ContentTypeHTML, true, req.SourceID, auser.ID)
+		contentType, _ := contactContentType(req.ContentType)
+		_, sendErr = app.conversation.CreateContactMessage(media, contactID, conversationUUID, req.Content, contentType, true, req.SourceID, auser.ID)
 	default:
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
 	}
@@ -1162,9 +1164,25 @@ func handleGetWhatsAppOpenConversation(r *fastglue.Request) error {
 	return r.SendEnvelope(resp)
 }
 
+// contactContentType normalizes and validates content_type for a contact-initiated message.
+// Empty defaults to HTML for backward compatibility.
+func contactContentType(contentType string) (string, bool) {
+	switch contentType {
+	case "":
+		return cmodels.ContentTypeHTML, true
+	case cmodels.ContentTypeHTML, cmodels.ContentTypeText:
+		return contentType, true
+	default:
+		return "", false
+	}
+}
+
 func validateCreateConversationRequest(req createConversationRequest, app *App) (string, error) {
 	if req.InboxID <= 0 {
 		return "", envelope.NewError(envelope.InputError, app.i18n.Ts("globals.messages.required", "name", "`inbox_id`"), nil)
+	}
+	if _, ok := contactContentType(req.ContentType); !ok {
+		return "", envelope.NewError(envelope.InputError, app.i18n.T("validation.invalidContentType"), nil)
 	}
 
 	inbox, err := app.inbox.GetDBRecord(req.InboxID)

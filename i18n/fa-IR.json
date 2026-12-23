@@ -1804,6 +1804,7 @@
   "validation.invalidAvailabilityStatus": "وضعیت دسترسپذیری نامعتبر است",
   "validation.invalidColor": "رنگ نامعتبر",
   "validation.invalidCredential": "اعتبارنامه نامعتبر",
+  "validation.invalidContentType": "نوع محتوای نامعتبر",
   "validation.invalidCsvFile": "فایل CSV نامعتبر",
   "validation.invalidDomain": "دامنه نامعتبر: {domain}. فقط نام دامنه را وارد کنید (مثل example.com)، بدون پروتکل یا مسیر.",
   "validation.invalidDuration": "فرمت مدت‌زمان نامعتبر. لطفاً از فرمت معتبر استفاده کنید (مثل 30m، 1h، 48h).",

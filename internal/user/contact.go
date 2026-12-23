@@ -254,12 +254,16 @@ func (u *Manager) syncContact(user *models.User) error {
 		return nil
 	}
 
+	var existingContact bool
 	if user.Email.Valid && user.Email.String != "" {
 		// An ext_id contact owns this email - reuse it; the no-ext-id upsert below can't match it and would insert a duplicate.
 		existing, err := u.GetContactByEmail(user.Email.String)
-		if err == nil && existing.ExternalUserID.String != "" {
-			user.ID = existing.ID
-			return nil
+		if err == nil {
+			existingContact = true
+			if existing.ExternalUserID.String != "" {
+				user.ID = existing.ID
+				return nil
+			}
 		}
 
 		// Other error than not found - fail.
@@ -270,7 +274,8 @@ func (u *Manager) syncContact(user *models.User) error {
 		}
 	}
 
-	if user.Email.Valid && user.Email.String != "" {
+	// Existing contacts created before the agent/contact email rule must keep working.
+	if user.Email.Valid && user.Email.String != "" && !existingContact {
 		usedByAgent, err := u.emailUsedByOtherType(user.Email.String, models.UserTypeContact, 0)
 		if err != nil {
 			return err

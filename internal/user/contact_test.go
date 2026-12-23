@@ -975,6 +975,32 @@ func TestResolveContactSyncRejectsEmailUsedByAgent(t *testing.T) {
 	}
 }
 
+func TestResolveContactSyncReusesExistingContactWithAgentEmail(t *testing.T) {
+	mgr, db := newTestManager(t)
+	const email = "legacy-shared-contact@example.com"
+	insertAgent(t, db, email, "")
+
+	var contactID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, email, first_name, last_name)
+		VALUES ('contact', $1, 'Legacy', 'Contact') RETURNING id`, email); err != nil {
+		t.Fatal(err)
+	}
+
+	c := newContact("  LEGACY-SHARED-CONTACT@Example.COM  ", "", "Updated", "Name")
+	if err := mgr.ResolveContact(c, models.ContactSync); err != nil {
+		t.Fatalf("ResolveContact: %v", err)
+	}
+	if c.ID != contactID {
+		t.Fatalf("resolved contact %d, want existing %d", c.ID, contactID)
+	}
+	if r := fetchRow(t, db, c.ID); r.FirstName != "Updated" || r.LastName != "Name" {
+		t.Fatalf("existing contact was not updated: %+v", r)
+	}
+	if n := countByEmail(t, db, email); n != 2 {
+		t.Fatalf("users with email = %d, want 2 (agent and contact)", n)
+	}
+}
+
 func TestCrossTypeEmailUpdatesRejected(t *testing.T) {
 	mgr, db := newTestManager(t)
 	agentID := insertAgent(t, db, "agent@example.com", "")

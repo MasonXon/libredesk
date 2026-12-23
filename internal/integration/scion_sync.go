@@ -657,6 +657,11 @@ func (m *Manager) syncTicketToScion(ctx context.Context, cfg Config, sc *scionCl
 		return
 	}
 
+	if err := sc.validate(ctx); err != nil {
+		m.lo.Error("error validating Scion repository", "conversation_uuid", conv.UUID, "error", err)
+		return
+	}
+
 	claim, owned, recovered, err := m.acquireScionClaim(cfg.ID, conv.UUID, cfg.RuleID, repo)
 	if err != nil {
 		m.lo.Error("error claiming Scion issue creation", "conversation_uuid", conv.UUID, "error", err)

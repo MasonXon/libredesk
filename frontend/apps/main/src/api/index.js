@@ -232,6 +232,12 @@ const updateOIDC = (id, data) =>
   })
 const deleteOIDC = (id) => http.delete(`/api/v1/oidc/${id}`)
 const getSSOAccessRequests = () => http.get('/api/v1/sso-access-requests')
+const getApprovedSSOAccessRequests = () =>
+  http.get('/api/v1/sso-access-requests', { params: { status: 'approved' } })
+const getSSOAccessAllowedDomains = () => http.get('/api/v1/sso-access-allowed-domains')
+const createSSOAccessAllowedDomain = (domain) =>
+  http.post('/api/v1/sso-access-allowed-domains', { domain })
+const deleteSSOAccessAllowedDomain = (id) => http.delete(`/api/v1/sso-access-allowed-domains/${id}`)
 const approveSSOAccessRequestAgent = (id, data) =>
   http.post(`/api/v1/sso-access-requests/${id}/approve-agent`, data, {
     headers: {
@@ -1073,6 +1079,10 @@ export default {
   updateOIDC,
   deleteOIDC,
   getSSOAccessRequests,
+  getApprovedSSOAccessRequests,
+  getSSOAccessAllowedDomains,
+  createSSOAccessAllowedDomain,
+  deleteSSOAccessAllowedDomain,
   approveSSOAccessRequestAgent,
   approveSSOAccessRequestContact,
   rejectSSOAccessRequest,

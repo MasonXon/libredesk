@@ -518,6 +518,15 @@ CREATE TABLE sso_access_requests (
 CREATE INDEX index_sso_access_requests_on_status_created_at
 	ON sso_access_requests (status, created_at ASC);
 
+DROP TABLE IF EXISTS sso_access_allowed_domains CASCADE;
+CREATE TABLE sso_access_allowed_domains (
+	id BIGSERIAL PRIMARY KEY,
+	domain TEXT NOT NULL UNIQUE,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	created_by BIGINT NULL REFERENCES users(id) ON DELETE SET NULL,
+	CONSTRAINT constraint_sso_access_allowed_domains_on_domain CHECK (LENGTH(domain) BETWEEN 1 AND 253)
+);
+
 DROP TABLE IF EXISTS settings CASCADE;
 CREATE TABLE settings (
 	updated_at TIMESTAMPTZ DEFAULT NOW(),

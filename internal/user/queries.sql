@@ -692,11 +692,26 @@ FROM sso_access_requests
 WHERE id = $1
 FOR UPDATE;
 
+-- name: lock-sso-access-request-by-email
+SELECT id
+FROM sso_access_requests
+WHERE email = $1
+FOR UPDATE;
+
+-- name: lock-sso-access-email
+SELECT pg_advisory_xact_lock(hashtextextended($1, 0));
+
 -- name: list-pending-sso-access-requests
 SELECT id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id
 FROM sso_access_requests
 WHERE status = 'pending'
 ORDER BY created_at ASC;
+
+-- name: list-approved-sso-access-requests
+SELECT id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id
+FROM sso_access_requests
+WHERE status = 'approved'
+ORDER BY decided_at DESC NULLS LAST, id DESC;
 
 -- name: approve-sso-access-request
 UPDATE sso_access_requests
@@ -727,6 +742,46 @@ SELECT EXISTS (
     FROM users
     WHERE deleted_at IS NULL
         AND lower(btrim(email)) = $1
+);
+
+-- name: upsert-provisioned-sso-access-request
+INSERT INTO sso_access_requests (
+    email, first_name, last_name, source, provider_id, provider_name, email_verified,
+    status, decision, decided_by, decided_at, created_user_id
+)
+VALUES ($1, $2, $3, $4, $5, $6, true, 'approved', $7, NULL, now(), $8)
+ON CONFLICT (email) DO UPDATE
+SET status = 'approved',
+    email_verified = true,
+    decision = EXCLUDED.decision,
+    decided_by = NULL,
+    decided_at = now(),
+    created_user_id = EXCLUDED.created_user_id,
+    first_name = EXCLUDED.first_name,
+    last_name = EXCLUDED.last_name,
+    updated_at = now()
+RETURNING id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id;
+
+-- name: list-sso-access-allowed-domains
+SELECT id, domain, created_at, created_by
+FROM sso_access_allowed_domains
+ORDER BY domain ASC;
+
+-- name: create-sso-access-allowed-domain
+INSERT INTO sso_access_allowed_domains (domain, created_by)
+VALUES ($1, $2)
+RETURNING id, domain, created_at, created_by;
+
+-- name: delete-sso-access-allowed-domain
+DELETE FROM sso_access_allowed_domains
+WHERE id = $1
+RETURNING id;
+
+-- name: is-sso-domain-allowed
+SELECT EXISTS (
+    SELECT 1
+    FROM sso_access_allowed_domains
+    WHERE domain = $1
 );
 
 -- name: delete-contact

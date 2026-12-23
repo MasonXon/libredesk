@@ -966,7 +966,7 @@ func handleCreateConversation(r *fastglue.Request) error {
 			policy = umodels.ContactSync
 		}
 		if err := app.user.ResolveContact(&contact, policy); err != nil {
-			return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
+			return sendErrorEnvelope(r, err)
 		}
 		// A contact matched by external ID keeps its stored email as the recipient.
 		if policy == umodels.ContactReuse && contact.Email.String != "" {

@@ -68,12 +68,97 @@
       </SimpleTable>
     </div>
 
-    <PaginationBar
-      class="-mx-6 sm:-mx-8 -mb-6 sm:-mb-8 px-6 sm:px-8"
-      v-model:page="page"
-      v-model:per-page="perPage"
-      :total-pages="totalPages"
-    />
+    <div
+      class="mt-4 flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+    >
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
+        <span class="tabular-nums">
+          {{
+            totalCount
+              ? $t('admin.integrations.history.pagination.range', {
+                  from: rangeStart,
+                  to: rangeEnd,
+                  total: totalCount
+                })
+              : $t('admin.integrations.history.pagination.empty')
+          }}
+        </span>
+        <label class="flex items-center gap-2">
+          <span>{{ $t('admin.integrations.history.pagination.perPage') }}</span>
+          <Select :model-value="perPage" @update:model-value="handlePerPageChange">
+            <SelectTrigger class="h-8 w-[80px]">
+              <SelectValue :placeholder="String(perPage)" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem v-for="option in perPageOptions" :key="option" :value="option">
+                {{ option }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </label>
+      </div>
+
+      <nav
+        v-if="totalPages > 1"
+        class="flex items-center gap-2 self-start sm:self-auto"
+        :aria-label="$t('globals.terms.pagination')"
+      >
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          :disabled="page <= 1"
+          :aria-label="$t('globals.messages.previousPage')"
+          @click="goToPage(page - 1)"
+        >
+          <ChevronLeft class="h-4 w-4 sm:mr-1" aria-hidden="true" />
+          <span class="hidden sm:inline">{{ $t('globals.messages.previousPage') }}</span>
+        </Button>
+
+        <div class="hidden items-center gap-1 sm:flex">
+          <template v-for="pageNumber in visiblePages" :key="pageNumber">
+            <span
+              v-if="pageNumber === '...'"
+              aria-hidden="true"
+              class="flex h-8 w-8 items-center justify-center text-sm text-muted-foreground"
+            >
+              …
+            </span>
+            <button
+              v-else
+              type="button"
+              :aria-label="`${$t('globals.terms.page')} ${pageNumber}`"
+              :aria-current="pageNumber === page ? 'page' : undefined"
+              class="h-8 min-w-8 rounded-md px-2 text-sm font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              :class="
+                pageNumber === page
+                  ? 'bg-primary text-primary-foreground shadow-sm'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+              "
+              @click="goToPage(pageNumber)"
+            >
+              {{ pageNumber }}
+            </button>
+          </template>
+        </div>
+
+        <span class="text-sm tabular-nums text-muted-foreground sm:hidden">
+          {{ $t('globals.messages.pageNofTotal', { page, total: totalPages }) }}
+        </span>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          :disabled="page >= totalPages"
+          :aria-label="$t('globals.messages.nextPage')"
+          @click="goToPage(page + 1)"
+        >
+          <span class="hidden sm:inline">{{ $t('globals.messages.nextPage') }}</span>
+          <ChevronRight class="h-4 w-4 sm:ml-1" aria-hidden="true" />
+        </Button>
+      </nav>
+    </div>
   </div>
 </template>
 
@@ -81,14 +166,21 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { RefreshCw } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-vue-next'
 import api from '@/api'
 import SimpleTable from '@main/components/table/SimpleTable.vue'
 import TableDate from '@main/components/table/TableDate.vue'
-import PaginationBar from '@main/components/pagination/PaginationBar.vue'
+import { getVisiblePages } from '@main/utils/pagination'
 import { Badge } from '@shared-ui/components/ui/badge'
 import { Button } from '@shared-ui/components/ui/button'
 import { CustomBreadcrumb } from '@shared-ui/components/ui/breadcrumb'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@shared-ui/components/ui/select'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { useEmitter } from '@/composables/useEmitter'
 import { EMITTER_EVENTS } from '@/constants/emitterEvents.js'
@@ -109,9 +201,28 @@ const integration = ref(null)
 const logs = ref([])
 const page = ref(1)
 const perPage = ref(30)
+const totalCount = ref(0)
 const totalPages = ref(0)
 const isLoading = ref(false)
+const perPageOptions = [15, 30, 50, 100]
 let suppressFetch = false
+
+const visiblePages = computed(() => getVisiblePages(page.value, totalPages.value))
+const rangeStart = computed(() =>
+  totalCount.value ? (page.value - 1) * perPage.value + 1 : 0
+)
+const rangeEnd = computed(() => Math.min(page.value * perPage.value, totalCount.value))
+
+const goToPage = (value) => {
+  if (value >= 1 && value <= totalPages.value && value !== page.value) {
+    page.value = value
+  }
+}
+
+const handlePerPageChange = (value) => {
+  perPage.value = Number(value)
+  page.value = 1
+}
 
 const setPageSilently = (value) => {
   suppressFetch = true
@@ -165,6 +276,7 @@ const fetchLogs = async () => {
     })
     const data = resp.data.data
     const total = data.total_pages || 0
+    totalCount.value = data.total || 0
     totalPages.value = total
     logs.value = data.results || []
     const clamped = clampHistoryPage(page.value, total)
@@ -174,6 +286,7 @@ const fetchLogs = async () => {
     }
   } catch (error) {
     logs.value = []
+    totalCount.value = 0
     totalPages.value = 0
     if (page.value !== 1) setPageSilently(1)
     showError(error)

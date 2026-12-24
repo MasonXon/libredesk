@@ -211,7 +211,7 @@ func (m *Manager) handleGitLabNoteEvent(ctx context.Context, cfg Config, payload
 	}
 
 	text := strings.TrimSpace(payload.ObjectAttributes.Note)
-	if text == "" || strings.Contains(text, autoMarker) {
+	if text == "" || hasAutoMarker(text, cfg.BrandName) {
 		return m.updateGitLabCursor(mapping.ID, payload.ObjectAttributes.ID, mapping.IssueState)
 	}
 
@@ -389,7 +389,7 @@ func (m *Manager) handleGitHubCommentEvent(ctx context.Context, cfg Config, payl
 	}
 
 	text := strings.TrimSpace(payload.Comment.Body)
-	if text == "" || strings.Contains(text, autoMarker) {
+	if text == "" || hasAutoMarker(text, cfg.BrandName) {
 		return m.updateGitHubCursors(repo, mapping.RuleID, mapping.IssueNumber, payload.Comment.ID, mapping.LastOutgoingMessageID, mapping.IssueState)
 	}
 

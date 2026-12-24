@@ -34,6 +34,9 @@ func TestScionIssueUsesConfiguredBrand(t *testing.T) {
 			if !strings.Contains(description, tc.wantHead+" 工单：ABC123") {
 				t.Fatalf("description does not use brand %q:\n%s", tc.wantHead, description)
 			}
+			if tc.brand != "" && strings.Contains(strings.ToLower(description), "libredesk") {
+				t.Fatalf("description still mentions libredesk:\n%s", description)
+			}
 		})
 	}
 }

@@ -176,7 +176,7 @@ func (m *Manager) importScionIssues(ctx context.Context, cfg Config, sc *scionCl
 // matching the label filter are imported, and the first-run baseline skips
 // older issues.
 func scionIssueNeedsImport(cfg Config, issue scionIssue) bool {
-	if issue.Number <= 0 || hasAnyConversationMarker(issue.Body) {
+	if issue.Number <= 0 || hasAnyConversationMarker(issue.Body, cfg.BrandName) {
 		return false
 	}
 	// The listing asks for open issues only, so an omitted state (proto3 drops
@@ -467,7 +467,7 @@ func (m *Manager) syncScionIssue(ctx context.Context, cfg Config, sc *scionClien
 				continue
 			}
 			text := strings.TrimSpace(comment.Body)
-			if text == "" || strings.Contains(text, autoMarker) {
+			if text == "" || hasAutoMarker(text, cfg.BrandName) {
 				lastCommentID = comment.ID
 				continue
 			}
@@ -587,7 +587,7 @@ loop:
 				continue
 			}
 			text := strings.TrimSpace(messageText(&message))
-			if text == "" || strings.Contains(text, autoMarker) {
+			if text == "" || hasAutoMarker(text, cfg.BrandName) {
 				outCursor = int64(message.ID)
 				continue
 			}
@@ -596,7 +596,7 @@ loop:
 				outCursor = int64(message.ID)
 				continue
 			}
-			if err := sc.createComment(ctx, mapping.IssueNumber, autoMarker+"\n"+safe); err != nil {
+			if err := sc.createComment(ctx, mapping.IssueNumber, autoMarkerFor(cfg.BrandName)+"\n"+safe); err != nil {
 				m.lo.Error("error pushing reply to Scion", "repo", mapping.Repo, "issue_number", mapping.IssueNumber, "error", err)
 				break loop
 			}
@@ -619,7 +619,7 @@ loop:
 			continue
 		}
 		text := strings.TrimSpace(messageText(&message))
-		if text == "" || strings.Contains(text, autoMarker) {
+		if text == "" || hasAutoMarker(text, cfg.BrandName) {
 			inCursor = int64(message.ID)
 			continue
 		}
@@ -628,7 +628,7 @@ loop:
 			inCursor = int64(message.ID)
 			continue
 		}
-		body := fmt.Sprintf("%s\n客户回复（%s）：\n\n%s", autoMarker, customerLabel, safe)
+		body := fmt.Sprintf("%s\n客户回复（%s）：\n\n%s", autoMarkerFor(cfg.BrandName), customerLabel, safe)
 		if err := sc.createComment(ctx, mapping.IssueNumber, body); err != nil {
 			m.lo.Error("error pushing customer message to Scion", "repo", mapping.Repo, "issue_number", mapping.IssueNumber, "error", err)
 			break loop
@@ -830,7 +830,7 @@ func (m *Manager) syncSLAForScionConversation(ctx context.Context, cfg Config, s
 	}
 	for _, notice := range m.pendingSLANotices(cfg, conv) {
 		m.publishSLANotice(ctx, cfg, conv, notice, func(body string) error {
-			return sc.createComment(ctx, mapping.IssueNumber, autoMarker+"\n"+body)
+			return sc.createComment(ctx, mapping.IssueNumber, autoMarkerFor(cfg.BrandName)+"\n"+body)
 		}, fmt.Sprintf("Scion %s#%d", mapping.Repo, mapping.IssueNumber))
 	}
 }
@@ -1051,7 +1051,7 @@ func scionIssueDescription(conv cmodels.Conversation, rootURL, subject, body, br
 		fmt.Sprintf("工单链接：%s/inboxes/all/conversation/%s", rootURL, conv.UUID),
 		note,
 	}, "\n")
-	return scionConversationMarker(conv.UUID) + "\n\n" + body + "\n\n---\n\n" + meta
+	return scionConversationMarker(brand, conv.UUID) + "\n\n" + body + "\n\n---\n\n" + meta
 }
 
 // isScionSourced reports whether a conversation was imported from Scion and

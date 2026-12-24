@@ -250,6 +250,7 @@ func (m *Manager) loadIntegrations() ([]Config, error) {
 		}
 		cfg.RootURL = trimRightSlash(rootURL)
 		cfg.BrandName = m.settings.GetAppBrandName()
+		rememberMarkerBrand(cfg.BrandName)
 		cfgs = append(cfgs, cfg)
 	}
 	return cfgs, nil
@@ -271,6 +272,7 @@ func (m *Manager) GetIntegrationConfig(id int) (Config, error) {
 	}
 	cfg.RootURL = trimRightSlash(rootURL)
 	cfg.BrandName = m.settings.GetAppBrandName()
+	rememberMarkerBrand(cfg.BrandName)
 	return cfg, nil
 }
 

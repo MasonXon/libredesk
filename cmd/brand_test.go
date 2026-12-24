@@ -26,6 +26,22 @@ func TestBrandString(t *testing.T) {
 	}
 }
 
+func TestBrandNameFromApp(t *testing.T) {
+	app := &App{}
+	brand := brandNameFromApp(app)
+	if got := brand(); got != "libredesk" {
+		t.Fatalf("default brand = %q", got)
+	}
+	app.consts.Store(&constants{BrandName: "CSGHub"})
+	if got := brand(); got != "CSGHub" {
+		t.Fatalf("brand after update = %q", got)
+	}
+	app.consts.Store(&constants{SiteName: "Support"})
+	if got := brand(); got != "Support" {
+		t.Fatalf("site name fallback = %q", got)
+	}
+}
+
 func TestEmailLogoURL(t *testing.T) {
 	tests := []struct {
 		name   string

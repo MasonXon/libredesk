@@ -234,6 +234,12 @@ export const adminNavItems = [
         icon: 'Mail'
       },
       {
+        titleKey: 'globals.terms.feishu',
+        href: '/admin/notification/feishu',
+        permission: 'notification_settings:manage',
+        icon: 'Bell'
+      },
+      {
         titleKey: 'globals.terms.template',
         href: '/admin/templates',
         createRouteName: 'new-template',

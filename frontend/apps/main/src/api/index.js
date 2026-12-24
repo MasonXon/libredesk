@@ -999,6 +999,22 @@ const updateNotificationPreferences = (data) => http.put('/api/v1/notifications/
 const createPushSubscription = (data) => http.post('/api/v1/notifications/push-subscriptions', data)
 const deletePushSubscription = (endpoint) =>
   http.delete('/api/v1/notifications/push-subscriptions', { data: { endpoint } })
+const getFeishuBinding = () => http.get('/api/v1/feishu/binding')
+const getFeishuAuthorizeURL = () => http.get('/api/v1/feishu/oauth/start')
+const unbindFeishu = () => http.delete('/api/v1/feishu/binding')
+const getFeishuApp = () => http.get('/api/v1/feishu/app')
+const saveFeishuApp = (data) =>
+  http.put('/api/v1/feishu/app', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
+const testFeishuApp = (data) =>
+  http.post('/api/v1/feishu/app/test', data, {
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  })
 
 const getCampaignStats = (id, params) =>
   http.get(`/api/v1/inboxes/${id}/campaign-stats`, { params })
@@ -1328,5 +1344,11 @@ export default {
   updateNotificationPreferences,
   createPushSubscription,
   deletePushSubscription,
+  getFeishuBinding,
+  getFeishuAuthorizeURL,
+  unbindFeishu,
+  getFeishuApp,
+  saveFeishuApp,
+  testFeishuApp,
   getContactPageVisits
 }

@@ -1,22 +1,47 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
 
-const { getPreferences, savePreferences, refresh, enable, disable, emit } = vi.hoisted(() => ({
+const {
+  getPreferences,
+  savePreferences,
+  getFeishuBinding,
+  getFeishuAuthorizeURL,
+  unbindFeishu,
+  refresh,
+  enable,
+  disable,
+  emit,
+  routeState,
+  replace
+} = vi.hoisted(() => ({
   getPreferences: vi.fn(),
   savePreferences: vi.fn().mockResolvedValue({}),
+  getFeishuBinding: vi.fn(),
+  getFeishuAuthorizeURL: vi.fn(),
+  unbindFeishu: vi.fn().mockResolvedValue({}),
   refresh: vi.fn(),
   enable: vi.fn().mockResolvedValue(true),
   disable: vi.fn().mockResolvedValue(),
-  emit: vi.fn()
+  emit: vi.fn(),
+  routeState: { path: '/account/notifications', query: {} },
+  replace: vi.fn().mockResolvedValue()
 }))
+
 vi.mock('@/api', () => ({
   default: {
     getNotificationPreferences: getPreferences,
-    updateNotificationPreferences: savePreferences
+    updateNotificationPreferences: savePreferences,
+    getFeishuBinding,
+    getFeishuAuthorizeURL,
+    unbindFeishu
   }
 }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
+vi.mock('vue-router', () => ({
+  useRoute: () => routeState,
+  useRouter: () => ({ replace })
+}))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: translate }) }))
 vi.mock('@/composables/useEmitter', () => ({ useEmitter: () => ({ emit }) }))
 vi.mock('@shared-ui/utils/http.js', () => ({ handleHTTPError: (error) => error }))
 vi.mock('@/composables/usePushNotifications', () => ({
@@ -34,15 +59,43 @@ vi.mock('@shared-ui/components/ui/switch', () => ({
     props: ['checked', 'disabled'],
     emits: ['update:checked'],
     setup:
-      (props, { emit }) =>
+      (props, { emit, attrs }) =>
       () =>
         h('button', {
           type: 'button',
           disabled: props.disabled,
+          'aria-label': attrs['aria-label'],
           onClick: () => emit('update:checked', !props.checked)
         })
   }
 }))
+vi.mock('@shared-ui/components/ui/alert-dialog', async () => {
+  const { h } = await import('vue')
+  const slotComponent = (tag, extra = {}) => ({
+    setup: (_, { slots, attrs }) => () => h(tag, { ...extra, ...attrs }, slots.default?.())
+  })
+  return {
+    AlertDialog: {
+      props: ['open'],
+      setup: (props, { slots }) => () =>
+        props.open ? h('div', { 'data-alert-dialog': '' }, slots.default?.()) : null
+    },
+    AlertDialogContent: slotComponent('div'),
+    AlertDialogHeader: slotComponent('div'),
+    AlertDialogTitle: slotComponent('p'),
+    AlertDialogDescription: slotComponent('p'),
+    AlertDialogFooter: slotComponent('div'),
+    AlertDialogCancel: slotComponent('button', { type: 'button' }),
+    AlertDialogAction: slotComponent('button', { type: 'button', 'data-alert-dialog-action': '' })
+  }
+})
+
+function translate(key, params) {
+  if (key === 'account.feishu.boundTo') return `Bound account: ${params.name}`
+  if (key === 'notification.channelToggleLabel') return `${params.channel}:${params.type}`
+  return key
+}
+
 import NotificationPreferences from './NotificationPreferences.vue'
 
 let app
@@ -50,11 +103,13 @@ let root
 const settle = async () => {
   for (let i = 0; i < 10; i++) await nextTick()
 }
-afterEach(() => {
-  app?.unmount()
-  root?.remove()
-  vi.clearAllMocks()
-})
+
+const defaultFeishuBinding = {
+  configured: true,
+  bound: false,
+  feishu_enabled: false,
+  binding: null
+}
 
 const mount = async (vapidPublicKey = 'test-key') => {
   getPreferences.mockResolvedValue({
@@ -73,10 +128,39 @@ const mount = async (vapidPublicKey = 'test-key') => {
   root = document.createElement('div')
   document.body.append(root)
   app = createApp(NotificationPreferences)
-  app.config.globalProperties.$t = (key) => key
+  app.config.globalProperties.$t = translate
   app.mount(root)
   await settle()
 }
+
+const channelLabelKeys = {
+  in_app: 'globals.terms.inApp',
+  email: 'globals.terms.email',
+  push: 'globals.terms.browser',
+  feishu: 'globals.terms.feishu'
+}
+
+const channelSwitch = (channelKey) =>
+  root.querySelector(
+    `button[aria-label="${channelLabelKeys[channelKey]}:notification.type.newReply"]`
+  )
+
+afterEach(() => {
+  app?.unmount()
+  root?.remove()
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+  routeState.query = {}
+})
+
+beforeEach(() => {
+  getFeishuBinding.mockResolvedValue({
+    data: { data: { ...defaultFeishuBinding } }
+  })
+  getFeishuAuthorizeURL.mockResolvedValue({
+    data: { data: { url: 'https://open.feishu.cn/open-apis/authen/v1/authorize?state=abc' } }
+  })
+})
 
 describe('notification preferences', () => {
   it('shows a loader until preferences are loaded', async () => {
@@ -89,7 +173,7 @@ describe('notification preferences', () => {
     root = document.createElement('div')
     document.body.append(root)
     app = createApp(NotificationPreferences)
-    app.config.globalProperties.$t = (key) => key
+    app.config.globalProperties.$t = translate
     app.mount(root)
     await nextTick()
 
@@ -114,8 +198,8 @@ describe('notification preferences', () => {
 
   it('saves a channel toggle', async () => {
     await mount()
-    const email = root.querySelectorAll('button')[2]
-    expect(email).toBeDefined()
+    const email = channelSwitch('email')
+    expect(email).not.toBeNull()
     email.click()
     await settle()
     expect(savePreferences).toHaveBeenCalledWith([
@@ -132,9 +216,8 @@ describe('notification preferences', () => {
         })
     )
     await mount()
-    const switches = root.querySelectorAll('button')
-    const inApp = switches[1]
-    const email = switches[2]
+    const inApp = channelSwitch('in_app')
+    const email = channelSwitch('email')
 
     email.click()
     email.click()
@@ -181,5 +264,89 @@ describe('notification preferences', () => {
     finishEnable(true)
     await settle()
     expect(root.querySelector('.animate-dot-flashing')).toBeNull()
+  })
+
+  it('disables Feishu switches until the agent binds an account', async () => {
+    getFeishuBinding.mockResolvedValueOnce({
+      data: {
+        data: {
+          configured: true,
+          bound: false,
+          feishu_enabled: true,
+          binding: null
+        }
+      }
+    })
+    await mount()
+
+    expect(root.textContent).toContain('account.feishu.title')
+    expect(root.textContent).toContain('account.feishu.bindFirst')
+    expect(channelSwitch('feishu').disabled).toBe(true)
+
+    const bindButton = [...root.querySelectorAll('button')].find(
+      (button) => button.textContent.trim() === 'account.feishu.bind'
+    )
+    expect(bindButton).toBeDefined()
+    vi.stubGlobal('location', { href: '' })
+    bindButton.click()
+    await settle()
+
+    expect(getFeishuAuthorizeURL).toHaveBeenCalled()
+    expect(window.location.href).toBe(
+      'https://open.feishu.cn/open-apis/authen/v1/authorize?state=abc'
+    )
+  })
+
+  it('enables Feishu switches and unbinds a bound account', async () => {
+    getFeishuBinding.mockResolvedValue({
+      data: {
+        data: {
+          configured: true,
+          bound: true,
+          feishu_enabled: true,
+          binding: { display_name: 'Alice', bound_at: '2026-01-01T00:00:00Z' }
+        }
+      }
+    })
+    await mount()
+
+    expect(root.textContent).toContain('Bound account: Alice')
+    expect(channelSwitch('feishu').disabled).toBe(false)
+
+    const unbindButton = [...root.querySelectorAll('button')].find(
+      (button) => button.textContent.trim() === 'account.feishu.unbind'
+    )
+    expect(unbindButton).toBeDefined()
+    unbindButton.click()
+    await settle()
+
+    const action = root.querySelector('[data-alert-dialog-action]')
+    expect(action).not.toBeNull()
+    action.click()
+    await settle()
+
+    expect(unbindFeishu).toHaveBeenCalled()
+    expect(getFeishuBinding).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a success toast for the OAuth callback and clears the query', async () => {
+    routeState.query = { feishu: 'bound' }
+    await mount()
+
+    expect(emit).toHaveBeenCalledWith('show-toast', {
+      description: 'account.feishu.bindSuccess'
+    })
+    expect(replace).toHaveBeenCalledWith({ path: '/account/notifications', query: {} })
+  })
+
+  it('shows an already-bound toast for a binding conflict', async () => {
+    routeState.query = { feishu: 'error', reason: 'already_bound' }
+    await mount()
+
+    expect(emit).toHaveBeenCalledWith('show-toast', {
+      variant: 'destructive',
+      description: 'account.feishu.alreadyBound'
+    })
+    expect(replace).toHaveBeenCalledWith({ path: '/account/notifications', query: {} })
   })
 })

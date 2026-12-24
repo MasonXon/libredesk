@@ -126,6 +126,16 @@ concurrency = 2
 # Maximum number of notifications that can be queued
 queue_size = 2000
 
+[feishu]
+# Number of Feishu notification delivery workers
+workers = 2
+# HTTP timeout for Feishu API requests
+timeout = "10s"
+# Maximum delivery attempts (initial attempt plus retries)
+max_attempts = 3
+# Initial retry backoff; doubles between attempts, capped at 10 minutes
+retry_backoff = "30s"
+
 [automation]
 # Number of workers processing automation rules
 worker_count = 10

@@ -61,6 +61,8 @@ func channelOrder(channel models.NotificationChannel) int {
 		return 1
 	case models.NotificationChannelPush:
 		return 2
+	case models.NotificationChannelFeishu:
+		return 3
 	default:
 		return 3
 	}

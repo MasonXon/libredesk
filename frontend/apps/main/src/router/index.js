@@ -642,6 +642,12 @@ const routes = [
             meta: { titleKey: 'globals.terms.notification', titleCount: 2 }
           },
           {
+            path: 'notification/feishu',
+            name: 'feishu-settings',
+            component: () => import('@main/views/admin/feishu/FeishuSettings.vue'),
+            meta: { titleKey: 'globals.terms.feishu' }
+          },
+          {
             path: 'teams',
             meta: { titleKey: 'globals.terms.team', titleCount: 2 },
             children: [

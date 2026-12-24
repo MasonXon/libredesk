@@ -77,6 +77,9 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.PUT("/api/v1/settings/general", perm(handleUpdateGeneralSettings, "general_settings:manage"))
 	g.GET("/api/v1/settings/notifications/email", perm(handleGetEmailNotificationSettings, "notification_settings:manage"))
 	g.PUT("/api/v1/settings/notifications/email", perm(handleUpdateEmailNotificationSettings, "notification_settings:manage"))
+	g.GET("/api/v1/feishu/app", perm(handleGetFeishuApp, "notification_settings:manage"))
+	g.PUT("/api/v1/feishu/app", perm(handleSaveFeishuApp, "notification_settings:manage"))
+	g.POST("/api/v1/feishu/app/test", perm(handleTestFeishuApp, "notification_settings:manage"))
 	g.GET("/api/v1/help-center-form-options", perm(handleGetHelpCenterFormOptions, "help_center:manage"))
 	g.GET("/api/v1/portal-forms", perm(handleGetPortalForms, "general_settings:manage"))
 	g.GET("/api/v1/portal-forms/{id}", perm(handleGetPortalForm, "general_settings:manage"))
@@ -456,6 +459,10 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.PUT("/api/v1/notifications/preferences", auth(handleUpdateNotificationPreferences))
 	g.POST("/api/v1/notifications/push-subscriptions", auth(handleCreatePushSubscription))
 	g.DELETE("/api/v1/notifications/push-subscriptions", auth(handleDeletePushSubscription))
+	g.GET("/api/v1/feishu/binding", auth(handleGetFeishuBinding))
+	g.DELETE("/api/v1/feishu/binding", auth(handleUnbindFeishu))
+	g.GET("/api/v1/feishu/oauth/start", rateLimit(auth(handleFeishuOAuthStart), "auth"))
+	g.GET("/api/v1/feishu/oauth/callback", rateLimit(auth(handleFeishuOAuthCallback), "auth"))
 
 	// WebSocket.
 	g.GET("/ws", auth(func(r *fastglue.Request) error {

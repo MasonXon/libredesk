@@ -28,6 +28,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/colorlog"
 	"github.com/abhinavxd/libredesk/internal/csat"
 	customAttribute "github.com/abhinavxd/libredesk/internal/custom_attribute"
+	"github.com/abhinavxd/libredesk/internal/feishu"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat/proactive"
 	"github.com/abhinavxd/libredesk/internal/macro"
 	notifier "github.com/abhinavxd/libredesk/internal/notification"
@@ -142,6 +143,7 @@ type App struct {
 	userNotification   *notifier.UserNotificationManager
 	notificationPref   *notifier.PreferenceManager
 	pushNotification   *notifier.PushManager
+	feishu             *feishu.Manager
 	customAttribute    *customAttribute.Manager
 	report             *report.Manager
 	webhook            *webhook.Manager
@@ -280,7 +282,8 @@ func main() {
 		replyDeliveryChecker        = initReplyDeliveryChecker(userNotification, user, notificationPreference)
 		pushNotification            = initPushNotification(db, settings, i18n, replyDeliveryChecker)
 		notificationEmailQueue      = initNotificationEmailQueue(db, notifier, replyDeliveryChecker)
-		notifDispatcher             = initNotifDispatcher(userNotification, notificationPreference, pushNotification, notificationEmailQueue, wsHub, ko.Bool("notification.email.enabled"))
+		feishuManager               = initFeishu(db, settings, i18n, ssrfControl)
+		notifDispatcher             = initNotifDispatcher(userNotification, notificationPreference, pushNotification, notificationEmailQueue, feishuManager, wsHub, ko.Bool("notification.email.enabled"))
 		automation                  = initAutomationEngine(db, i18n)
 		ai                          = initAI(ctx, db, i18n, ssrfControl, settings)
 		sla                         = initSLA(db, team, settings, businessHours, template, user, i18n, notifDispatcher)
@@ -327,6 +330,7 @@ func main() {
 		go notificationEmailQueue.Run(ctx)
 	}
 	go pushNotification.Run(ctx)
+	go feishuManager.Run(ctx)
 	go aiAgent.Run(ctx, cmp.Or(ko.Int("ai_agent.worker_count"), 10))
 	go ai.Run(ctx)
 	go integrationManager.Run(ctx)
@@ -383,6 +387,7 @@ func main() {
 		whatsappTemplate: waTemplates,
 		notificationPref: notificationPreference,
 		pushNotification: pushNotification,
+		feishu:           feishuManager,
 		wsHub:            wsHub,
 	}
 	app.consts.Store(constants)

@@ -23,7 +23,7 @@ DROP TYPE IF EXISTS "sla_notification_type" CASCADE; CREATE TYPE "sla_notificati
 DROP TYPE IF EXISTS "activity_log_type" CASCADE; CREATE TYPE "activity_log_type" AS ENUM ('agent_login', 'agent_logout', 'agent_away', 'agent_away_reassigned', 'agent_online', 'agent_password_set', 'agent_role_permissions_changed', 'contact_deleted', 'contact_data_exported');
 DROP TYPE IF EXISTS "macro_visible_when" CASCADE; CREATE TYPE "macro_visible_when" AS ENUM ('replying', 'starting_conversation', 'adding_private_note');
 DROP TYPE IF EXISTS "user_notification_type" CASCADE; CREATE TYPE "user_notification_type" AS ENUM ('mention', 'assignment', 'sla_warning', 'sla_breach', 'new_reply', 'new_reply_participating', 'sla_first_response_warning', 'sla_first_response_breach', 'sla_next_response_warning', 'sla_next_response_breach', 'sla_resolution_warning', 'sla_resolution_breach', 'conversation_reopened', 'automation');
-DROP TYPE IF EXISTS "notification_channel" CASCADE; CREATE TYPE "notification_channel" AS ENUM ('in_app', 'email', 'push');
+DROP TYPE IF EXISTS "notification_channel" CASCADE; CREATE TYPE "notification_channel" AS ENUM ('in_app', 'email', 'push', 'feishu');
 DROP TYPE IF EXISTS "conversation_status_category" CASCADE; CREATE TYPE "conversation_status_category" AS ENUM ('open', 'waiting', 'resolved');
 DROP TYPE IF EXISTS "ai_knowledge_type" CASCADE; CREATE TYPE "ai_knowledge_type" AS ENUM ('snippet');
 DROP TYPE IF EXISTS "webhook_event" CASCADE; CREATE TYPE webhook_event AS ENUM (
@@ -1179,6 +1179,58 @@ CREATE TABLE notification_email_queue (
 	CONSTRAINT constraint_uniq_notification_email_queue UNIQUE (user_id, notification_type, conversation_id)
 );
 CREATE INDEX index_notification_email_queue_on_send_at ON notification_email_queue(send_at);
+
+DROP TABLE IF EXISTS feishu_notification_queue CASCADE;
+DROP TABLE IF EXISTS feishu_user_bindings CASCADE;
+DROP TABLE IF EXISTS feishu_apps CASCADE;
+CREATE TABLE feishu_apps (
+    id SERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    name TEXT NOT NULL DEFAULT 'Feishu',
+    app_id TEXT NOT NULL UNIQUE,
+    app_secret TEXT NOT NULL DEFAULT '',
+    base_url TEXT NOT NULL DEFAULT 'https://open.feishu.cn',
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    is_default BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT constraint_feishu_apps_on_name CHECK (length(name) <= 255),
+    CONSTRAINT constraint_feishu_apps_on_app_id CHECK (length(app_id) <= 255),
+    CONSTRAINT constraint_feishu_apps_on_secret CHECK (length(app_secret) <= 500)
+);
+
+CREATE TABLE feishu_user_bindings (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    app_id INT NOT NULL REFERENCES feishu_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    open_id TEXT NOT NULL,
+    union_id TEXT NOT NULL DEFAULT '',
+    feishu_user_id TEXT NOT NULL DEFAULT '',
+    tenant_key TEXT NOT NULL DEFAULT '',
+    display_name TEXT NOT NULL DEFAULT '',
+    avatar_url TEXT NOT NULL DEFAULT '',
+    CONSTRAINT constraint_uniq_feishu_user_bindings_user_app UNIQUE (user_id, app_id),
+    CONSTRAINT constraint_uniq_feishu_user_bindings_app_open UNIQUE (app_id, open_id)
+);
+CREATE INDEX index_feishu_user_bindings_on_user_id ON feishu_user_bindings(user_id);
+
+CREATE TABLE feishu_notification_queue (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    app_id INT NOT NULL REFERENCES feishu_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    notification_type user_notification_type NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    link_url TEXT NOT NULL DEFAULT '',
+    attempts INT NOT NULL DEFAULT 0,
+    send_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX index_feishu_notification_queue_on_send_at
+    ON feishu_notification_queue(send_at);
 
 DROP TABLE IF EXISTS widget_campaign_deliveries CASCADE;
 CREATE TABLE widget_campaign_deliveries (

@@ -28,12 +28,13 @@ func (p *push) Send(delivery Delivery) Result {
 		Title: n.Title,
 		Body:  n.Body.String,
 		Tag:   fmt.Sprintf("%s_%s", n.Type, n.ConversationUUID),
-		URL:   pushRoute(n.Type, n.ConversationUUID, n.MessageUUID),
+		URL:   Route(n.Type, n.ConversationUUID, n.MessageUUID),
 	}, models.NotificationReference{Type: n.Type, ConversationID: n.ConversationID, MessageID: n.MessageID, NotificationID: delivery.NotificationID})
 	return Result{Sent: sent}
 }
 
-func pushRoute(notificationType models.NotificationType, conversationUUID, messageUUID string) string {
+// Route builds the in-app conversation route shared by push and Feishu links.
+func Route(notificationType models.NotificationType, conversationUUID, messageUUID string) string {
 	list := "assigned"
 	if notificationType == models.NotificationTypeMention {
 		list = "mentioned"

@@ -31,9 +31,10 @@ const (
 	NotificationTypeSLAWarning NotificationType = "sla_warning"
 	NotificationTypeSLABreach  NotificationType = "sla_breach"
 
-	NotificationChannelInApp NotificationChannel = "in_app"
-	NotificationChannelEmail NotificationChannel = "email"
-	NotificationChannelPush  NotificationChannel = "push"
+	NotificationChannelInApp  NotificationChannel = "in_app"
+	NotificationChannelEmail  NotificationChannel = "email"
+	NotificationChannelPush   NotificationChannel = "push"
+	NotificationChannelFeishu NotificationChannel = "feishu"
 )
 
 // AgentNotificationTypes are the notification types agents can set preferences for.
@@ -56,6 +57,7 @@ var NotificationChannels = []NotificationChannel{
 	NotificationChannelInApp,
 	NotificationChannelEmail,
 	NotificationChannelPush,
+	NotificationChannelFeishu,
 }
 
 var ReplyTypes = []NotificationType{

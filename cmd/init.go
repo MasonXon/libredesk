@@ -30,6 +30,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/conversation/status"
 	"github.com/abhinavxd/libredesk/internal/csat"
 	customAttribute "github.com/abhinavxd/libredesk/internal/custom_attribute"
+	"github.com/abhinavxd/libredesk/internal/feishu"
 	"github.com/abhinavxd/libredesk/internal/helpcenter"
 	"github.com/abhinavxd/libredesk/internal/importer"
 	"github.com/abhinavxd/libredesk/internal/inbox"
@@ -1552,8 +1553,28 @@ func initPushNotification(db *sqlx.DB, settings *setting.Manager, i18n *i18n.I18
 	return m
 }
 
+// initFeishu initializes the Feishu notification manager.
+func initFeishu(db *sqlx.DB, settings *setting.Manager, i18n *i18n.I18n, dialControl ssrf.Control) *feishu.Manager {
+	m, err := feishu.New(feishu.Opts{
+		DB:            db,
+		Lo:            initLogger("feishu"),
+		I18n:          i18n,
+		EncryptionKey: ko.MustString("app.encryption_key"),
+		Settings:      settings,
+		DialControl:   dialControl,
+		Workers:       cmp.Or(ko.Int("feishu.workers"), 2),
+		Timeout:       cmp.Or(ko.Duration("feishu.timeout"), 10*time.Second),
+		MaxAttempts:   cmp.Or(ko.Int("feishu.max_attempts"), 3),
+		RetryBackoff:  cmp.Or(ko.Duration("feishu.retry_backoff"), 30*time.Second),
+	})
+	if err != nil {
+		log.Fatalf("error initializing feishu manager: %v", err)
+	}
+	return m
+}
+
 // initNotifDispatcher initializes the notification dispatcher.
-func initNotifDispatcher(userNotification *notifier.UserNotificationManager, prefs *notifier.PreferenceManager, push *notifier.PushManager, emailQueue *notifier.EmailQueue, wsHub *ws.Hub, emailEnabled bool) *notifier.Dispatcher {
+func initNotifDispatcher(userNotification *notifier.UserNotificationManager, prefs *notifier.PreferenceManager, push *notifier.PushManager, emailQueue *notifier.EmailQueue, feishuManager *feishu.Manager, wsHub *ws.Hub, emailEnabled bool) *notifier.Dispatcher {
 	providers := []notificationchannels.Provider{
 		notificationchannels.NewInApp(userNotification, wsHub, initLogger("notification-in-app")),
 	}
@@ -1561,6 +1582,7 @@ func initNotifDispatcher(userNotification *notifier.UserNotificationManager, pre
 		providers = append(providers, notificationchannels.NewEmail(emailQueue))
 	}
 	providers = append(providers, notificationchannels.NewPush(push))
+	providers = append(providers, notificationchannels.NewFeishu(feishuManager))
 	return notifier.NewDispatcher(notifier.DispatcherOpts{
 		Pipeline: notificationchannels.NewPipeline(providers...),
 		Prefs:    prefs,

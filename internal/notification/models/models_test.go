@@ -1,6 +1,9 @@
 package models
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestDefaultEnabled(t *testing.T) {
 	tests := []struct {
@@ -20,5 +23,11 @@ func TestDefaultEnabled(t *testing.T) {
 				t.Fatalf("DefaultEnabled(%q) = %v, want %v", tt.nType, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestNotificationChannelsIncludesFeishu(t *testing.T) {
+	if !slices.Contains(NotificationChannels, NotificationChannelFeishu) {
+		t.Fatalf("NotificationChannels = %v, want feishu", NotificationChannels)
 	}
 }

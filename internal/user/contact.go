@@ -26,6 +26,29 @@ func (u *Manager) ResolveContact(user *models.User, policy models.ContactPolicy)
 	return u.reuseContact(user)
 }
 
+// ResolveInboundContact resolves a contact for an inbound channel message.
+// It returns skipped=true without creating or modifying any user when the
+// normalized email belongs to an agent and no existing contact has that email.
+func (u *Manager) ResolveInboundContact(user *models.User) (bool, error) {
+	user.Email = null.NewString(strings.ToLower(strings.TrimSpace(user.Email.String)), user.Email.Valid)
+	if user.Email.Valid && user.Email.String != "" {
+		if _, err := u.GetContactByEmail(user.Email.String); err == nil {
+			// Legacy contacts created before the agent/contact email rule win (67b73f74).
+			return false, u.ResolveContact(user, models.ContactSync)
+		} else if envErr, ok := err.(envelope.Error); !ok || envErr.ErrorType != envelope.NotFoundError {
+			return false, err
+		}
+		usedByAgent, err := u.emailUsedByOtherType(user.Email.String, models.UserTypeContact, 0)
+		if err != nil {
+			return false, err
+		}
+		if usedByAgent {
+			return true, nil
+		}
+	}
+	return false, u.ResolveContact(user, models.ContactSync)
+}
+
 // CreateContact inserts an agent-created contact. Channel-sourced contacts go through ResolveContact.
 func (u *Manager) CreateContact(user *models.User) error {
 	var (

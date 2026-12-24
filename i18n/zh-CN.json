@@ -882,7 +882,7 @@
   "admin.sso.logoURLDescription": "登录页上显示的 Logo URL，留空则使用提供商的默认 Logo。",
   "admin.sso.requireApproval": "需要登录审批",
   "admin.sso.requireApprovalDescription": "开启后，未知的 SSO 邮箱需命中白名单域名或经管理员审批后才能创建账号；关闭后，通过 SSO 登录会自动创建账号。",
-  "admin.sso.setThisUrlForCallback": "将此 URI 设置为回调。",
+  "admin.sso.setThisUrlForCallback": "此回调 URL 由应用根地址自动生成，不可编辑。请复制后填入身份提供商的回调设置。",
   "admin.sso.verifyEmailDescription": "禁用后，无需确认邮箱所有权即可登录。",
   "admin.status.help": "创建自定义会话状态以扩展默认工作流。",
   "admin.tag.help": "标签可用于筛选会话，并作为自动化中的条件。",

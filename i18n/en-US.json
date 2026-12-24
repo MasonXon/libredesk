@@ -907,7 +907,7 @@
   "admin.sso.logoURLDescription": "Logo URL to display on the login page. Leave empty to use the provider's default logo.",
   "admin.sso.requireApproval": "Require login approval",
   "admin.sso.requireApprovalDescription": "When enabled, unknown SSO emails need a whitelisted domain or administrator approval before an account is created. When disabled, SSO sign-in creates accounts automatically.",
-  "admin.sso.setThisUrlForCallback": "Set this URI for callback.",
+  "admin.sso.setThisUrlForCallback": "This callback URL is generated from the app root URL and cannot be edited. Copy it into your identity provider's settings.",
   "admin.sso.verifyEmailDescription": "Disabling this allows sign in without confirming email ownership.",
   "admin.status.help": "Create custom conversation statuses to extend default workflow.",
   "admin.tag.help": "Tags can be used to filter conversations and as conditions in automations.",

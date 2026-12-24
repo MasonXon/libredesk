@@ -55,10 +55,10 @@
     <FormField v-slot="{ value, handleChange }" type="checkbox" name="enabled" v-if="!isNewForm">
       <FormItem class="flex flex-row items-start gap-x-3 space-y-0">
         <FormControl>
-          <Checkbox :checked="value" @update:checked="handleChange" />
+          <Checkbox id="agent-enabled" :checked="value" @update:checked="handleChange" />
         </FormControl>
         <div class="space-y-1 leading-none">
-          <FormLabel> {{ $t('globals.terms.enabled') }} </FormLabel>
+          <Label for="agent-enabled">{{ $t('globals.terms.enabled') }}</Label>
           <FormMessage />
         </div>
       </FormItem>

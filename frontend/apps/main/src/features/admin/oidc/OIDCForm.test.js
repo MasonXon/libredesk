@@ -57,10 +57,14 @@ vi.mock('@shared-ui/components/ui/button/index.js', async () => {
   const { h } = await import('vue')
   return {
     Button: {
-      setup: (_, { slots }) => () => h('button', { type: 'submit' }, slots.default?.())
+      setup: (_, { slots, attrs }) => () => h('button', attrs, slots.default?.())
     }
   }
 })
+
+vi.mock('@shared-ui/utils/clipboard.js', () => ({
+  copyToClipboard: vi.fn(async () => true)
+}))
 
 vi.mock('@shared-ui/components/ui/label/index.js', async () => {
   const { h } = await import('vue')
@@ -98,10 +102,14 @@ vi.mock('@shared-ui/components/ui/select/index.js', async () => {
 })
 
 import OIDCForm from './OIDCForm.vue'
+import { copyToClipboard } from '@shared-ui/utils/clipboard.js'
 
 const translations = {
   'globals.messages.required': 'Required',
   'globals.messages.create': 'Create',
+  'globals.messages.save': 'Save',
+  'globals.messages.copied': 'Copied to clipboard',
+  'globals.messages.copyFailed': 'Could not copy to clipboard',
   'globals.terms.enabled': 'Enabled',
   'globals.terms.provider': 'Provider',
   'globals.terms.name': 'Name',
@@ -109,8 +117,12 @@ const translations = {
   'globals.terms.logoUrl': 'Logo URL',
   'globals.terms.clientID': 'Client ID',
   'globals.terms.clientSecret': 'Client secret',
+  'globals.terms.callbackURL': 'Callback URL',
+  'globals.terms.copy': 'Copy',
   'admin.sso.enabledForPortal': 'Enable on the customer portal',
   'admin.sso.logoURLDescription': 'Logo URL to display on the login page.',
+  'admin.sso.setThisUrlForCallback':
+    "This callback URL is generated from the app root URL and cannot be edited. Copy it into your identity provider's settings.",
   'admin.sso.requireApproval': 'Require login approval',
   'admin.sso.requireApprovalDescription':
     'When disabled, SSO sign-in creates accounts automatically.',
@@ -137,13 +149,13 @@ const settle = async () => {
   for (let i = 0; i < 10; i++) await nextTick()
 }
 
-const mountForm = async (initialValues, submitForm = vi.fn()) => {
+const mountForm = async (initialValues, submitForm = vi.fn(), isNewForm = true) => {
   host = document.createElement('div')
   document.body.append(host)
   app = createApp(OIDCForm, {
     initialValues,
     submitForm,
-    isNewForm: true
+    isNewForm
   })
   app.use(i18n)
   app.mount(host)
@@ -177,5 +189,35 @@ describe('OIDCForm login approval', () => {
   it('checks require_approval when the saved provider enables it', async () => {
     await mountForm({ ...validValues, require_approval: true })
     expect(host.querySelector('#require-approval').checked).toBe(true)
+  })
+})
+
+describe('OIDCForm callback URL', () => {
+  it('shows the generated callback URL as read-only with a copy action', async () => {
+    const redirectURI = 'https://desk.example.com/api/v1/oidc/1/finish'
+    await mountForm({ ...validValues, redirect_uri: redirectURI }, vi.fn(), false)
+
+    const input = host.querySelector('input[readonly]')
+    expect(input).not.toBeNull()
+    expect(input.value).toBe(redirectURI)
+    expect(input.classList.contains('bg-muted')).toBe(true)
+    expect(input.classList.contains('text-muted-foreground')).toBe(true)
+    expect(input.classList.contains('cursor-default')).toBe(true)
+    expect(input.classList.contains('font-mono')).toBe(true)
+    expect(input.classList.contains('text-xs')).toBe(true)
+
+    const copyButton = host.querySelector('button[aria-label="Copy"]')
+    expect(copyButton).not.toBeNull()
+    expect(copyButton.getAttribute('type')).toBe('button')
+
+    copyButton.click()
+    await vi.waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(redirectURI))
+  })
+
+  it('hides the callback URL when creating a provider', async () => {
+    await mountForm({ ...validValues })
+
+    expect(host.textContent).not.toContain('Callback URL')
+    expect(host.querySelector('input[readonly]')).toBeNull()
   })
 })

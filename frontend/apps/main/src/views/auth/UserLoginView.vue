@@ -286,6 +286,18 @@ export const oidcErrorKeys = {
   disabled: 'portal.accountDisabled'
 }
 
+export const portalOIDCErrorKeys = {
+  oidc: 'portal.oidcFailed',
+  oidc_email_unverified: 'portal.oidcEmailUnverified',
+  oidc_pending_approval: 'portal.oidcPendingApproval',
+  oidc_request_rejected: 'portal.oidcRequestRejected'
+}
+
+export const oidcErrorKey = (error, audience = 'agent') => {
+  const keys = audience === 'portal' ? { ...oidcErrorKeys, ...portalOIDCErrorKeys } : oidcErrorKeys
+  return Object.hasOwn(keys, error) ? keys[error] : 'auth.oidcLoginFailed'
+}
+
 const isPortalNext = (next) =>
   next === '/portal' || next.startsWith('/portal/') || next.startsWith('/portal?')
 
@@ -425,7 +437,7 @@ onMounted(async () => {
 const showOIDCError = () => {
   const { error, ...query } = router.currentRoute.value.query
   if (!error) return
-  const key = Object.hasOwn(oidcErrorKeys, error) ? oidcErrorKeys[error] : 'auth.oidcLoginFailed'
+  const key = oidcErrorKey(error, props.audience)
   if (error === 'oidc_pending_approval') {
     noticeMessage.value = t(key)
   } else {

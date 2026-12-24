@@ -146,8 +146,8 @@ import UserLoginView, {
 let app
 let host
 
-const mountLogin = async ({ audience = 'agent', path = '/', providers = [] } = {}) => {
-  mocks.route.value = { path, query: {} }
+const mountLogin = async ({ audience = 'agent', path = '/', query = {}, providers = [] } = {}) => {
+  mocks.route.value = { path, query }
   mocks.settings.public_config = {
     'app.customer_portal_enabled': true,
     'auth.local_login_enabled': true,
@@ -167,6 +167,7 @@ afterEach(() => {
   app?.unmount()
   host?.remove()
   mocks.push.mockClear()
+  mocks.replace.mockClear()
 })
 
 describe('login audience navigation', () => {
@@ -245,5 +246,24 @@ describe('login audience navigation', () => {
     expect(host.textContent).toContain('Both')
     expect(host.textContent).not.toContain('Agent only')
     expect(host.textContent).not.toContain('Disabled')
+  })
+
+  it('shows the portal copy for an unverified portal SSO email', async () => {
+    await mountLogin({
+      audience: 'portal',
+      path: '/portal/login',
+      query: { error: 'oidc_email_unverified' }
+    })
+    expect(host.textContent).toContain('portal.oidcEmailUnverified')
+    expect(host.textContent).not.toContain('auth.oidcLoginFailed')
+    expect(mocks.replace).toHaveBeenCalledWith({ query: {} })
+  })
+
+  it('keeps the agent copy for an unverified agent SSO email', async () => {
+    await mountLogin({
+      audience: 'agent',
+      query: { error: 'oidc_email_not_verified' }
+    })
+    expect(host.textContent).toContain('auth.oidcEmailNotVerified')
   })
 })

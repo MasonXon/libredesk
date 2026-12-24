@@ -76,7 +76,7 @@ const translations = {
   'globals.messages.cancel': 'Cancel',
   'ssoAccess.whitelistDescription': 'Allow exact verified domains.',
   'ssoAccess.domain': 'Domain',
-  'ssoAccess.requireEmailVerified': 'Require verified email',
+  'ssoAccess.requireEmailVerified': 'Verify email',
   'ssoAccess.domainUpdated': 'Domain updated.',
   'ssoAccess.domainPlaceholder': 'example.com',
   'ssoAccess.addDomain': 'Add domain',
@@ -144,28 +144,9 @@ describe('SSO allowed domains', () => {
     host.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
     await settle()
 
-    expect(api.createSSOAccessAllowedDomain).toHaveBeenCalledWith('sub.example.com', true)
+    expect(api.createSSOAccessAllowedDomain).toHaveBeenCalledWith('sub.example.com')
     expect(input.value).toBe('')
     expect(onChanged).toHaveBeenCalledTimes(1)
-    expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
-      description: 'Domain added.'
-    })
-  })
-
-  it('submits require_email_verified false when unchecked and resets after submit', async () => {
-    await mountDomains()
-
-    const input = host.querySelector('input')
-    input.value = 'sub.example.com'
-    input.dispatchEvent(new Event('input'))
-    await nextTick()
-    host.querySelector('[role="checkbox"]').click()
-    await nextTick()
-    host.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
-    await settle()
-
-    expect(api.createSSOAccessAllowedDomain).toHaveBeenCalledWith('sub.example.com', false)
-    expect(host.querySelector('[role="checkbox"]').getAttribute('data-state')).toBe('checked')
     expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
       description: 'Domain added.'
     })

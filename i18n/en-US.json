@@ -2159,7 +2159,7 @@
   "ssoAccess.automatic": "Automatic",
   "ssoAccess.whitelistDescription": "Email addresses on these exact domains can create an account and sign in without approval. Subdomains are not included. Each domain can separately require a verified email address.",
   "ssoAccess.domain": "Domain",
-  "ssoAccess.requireEmailVerified": "Require verified email",
+  "ssoAccess.requireEmailVerified": "Verify email",
   "ssoAccess.domainUpdated": "Domain updated.",
   "ssoAccess.domainPlaceholder": "example.com",
   "ssoAccess.addDomain": "Add domain",

@@ -182,9 +182,20 @@
               {{ $t('account.twoFactorEnable') }}
             </Button>
           </div>
-          <Button v-if="!setup2fa" type="button" variant="ghost" class="self-start" @click="cancelTOTPSetup">
-            {{ $t('globals.messages.cancel') }}
-          </Button>
+          <div class="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              :disabled="totpBusy"
+              @click="startTwoFactorSetup({ reset: true })"
+            >
+              {{ $t('account.twoFactorResetSetup') }}
+            </Button>
+            <Button v-if="!setup2fa" type="button" variant="ghost" @click="cancelTOTPSetup">
+              {{ $t('globals.messages.cancel') }}
+            </Button>
+          </div>
+          <p class="text-xs text-muted-foreground">{{ $t('account.twoFactorResetSetupHelp') }}</p>
         </template>
 
         <template v-else-if="recoveryCodes.length">
@@ -232,7 +243,7 @@
           variant="outline"
           class="self-start"
           :disabled="totpBusy"
-          @click="startTwoFactorSetup"
+          @click="startTwoFactorSetup()"
         >
           {{ $t('account.twoFactorEnable') }}
         </Button>
@@ -479,11 +490,13 @@ const setTOTPEnabled = (enabled) => {
   }
 }
 
-const startTwoFactorSetup = async () => {
-  if (totpBusy.value) return
+const startTwoFactorSetup = async ({ reset = false } = {}) => {
+  if (totpBusy.value || (!reset && totpSetup.value)) return
   totpBusy.value = true
   try {
-    const response = isPortal.value ? await api.setupPortal2FA() : await api.setupAgent2FA()
+    const response = isPortal.value
+      ? await api.setupPortal2FA(reset ? { reset: true } : undefined)
+      : await api.setupAgent2FA(reset ? { reset: true } : undefined)
     totpSetup.value = response?.data?.data || null
     totpCode.value = ''
   } catch (error) {

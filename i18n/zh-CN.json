@@ -28,6 +28,8 @@
   "account.twoFactorRecoveryFileHeader": "两步验证恢复码",
   "account.twoFactorRecoveryHelp": "请妥善保存这些恢复码。丢失验证器时，每个恢复码可使用一次。",
   "account.twoFactorRecoverySaved": "我已保存",
+  "account.twoFactorResetSetup": "换用新二维码",
+  "account.twoFactorResetSetupHelp": "会替换上面的二维码，旧二维码立即失效。",
   "account.twoFactorSetupRequired": "需要开通双重认证",
   "account.twoFactorSetupRequiredHelp": "请立即绑定验证器应用以恢复完整访问。",
   "account.twoFactorTitle": "两步验证",

@@ -372,7 +372,8 @@ const setPortalPassword = (data) =>
       'Content-Type': 'application/json'
     }
   })
-const setupPortal2FA = () => http.post('/api/v1/portal/account/2fa/setup')
+const setupPortal2FA = ({ reset = false } = {}) =>
+  http.post('/api/v1/portal/account/2fa/setup', null, reset ? { params: { reset: 1 } } : undefined)
 const enablePortal2FA = (data) =>
   http.post('/api/v1/portal/account/2fa/enable', data, {
     headers: {
@@ -518,7 +519,8 @@ const setAgentPassword = (data) =>
       'Content-Type': 'application/json'
     }
   })
-const setupAgent2FA = () => http.post('/api/v1/agents/me/2fa/setup')
+const setupAgent2FA = ({ reset = false } = {}) =>
+  http.post('/api/v1/agents/me/2fa/setup', null, reset ? { params: { reset: 1 } } : undefined)
 const enableAgent2FA = (data) =>
   http.post('/api/v1/agents/me/2fa/enable', data, {
     headers: {

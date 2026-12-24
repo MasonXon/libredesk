@@ -3,6 +3,7 @@ package user
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -11,7 +12,9 @@ import (
 	"strings"
 
 	"github.com/abhinavxd/libredesk/internal/crypto"
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 	qrcode "github.com/skip2/go-qrcode"
 )
@@ -21,6 +24,8 @@ var ErrInvalidTOTPCode = errors.New("invalid two-factor code")
 
 // ErrTOTPAlreadyEnabled is returned when setup is started while 2FA is on.
 var ErrTOTPAlreadyEnabled = errors.New("two-factor authentication is already enabled")
+
+var errEmptyTOTPSecret = errors.New("empty totp secret")
 
 const (
 	totpRecoveryCodeCount = 10
@@ -34,14 +39,25 @@ type TOTPSetup struct {
 	QRCode string
 }
 
-// SetupTOTP starts enrolment by storing a fresh secret that stays inactive until EnableTOTP confirms a code.
-func (u *Manager) SetupTOTP(id int, issuer, account string) (TOTPSetup, error) {
+// SetupTOTP starts enrolment by storing a pending secret that stays inactive until EnableTOTP confirms a code.
+// It reuses a usable pending secret unless reset is set, so reloading the page does not invalidate the QR code.
+func (u *Manager) SetupTOTP(id int, issuer, account string, reset bool) (TOTPSetup, error) {
 	user, err := u.Get(id, "", nil)
 	if err != nil {
 		return TOTPSetup{}, err
 	}
 	if user.TOTPEnabled {
 		return TOTPSetup{}, ErrTOTPAlreadyEnabled
+	}
+
+	if !reset {
+		if secret, ok := u.pendingTOTPSecret(user); ok {
+			key, err := totpKeyFromSecret(issuer, account, secret)
+			if err == nil {
+				return buildTOTPSetup(key)
+			}
+			u.lo.Error("error decoding pending totp secret", "user_id", id, "error", err)
+		}
 	}
 
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: issuer, AccountName: account})
@@ -53,10 +69,69 @@ func (u *Manager) SetupTOTP(id int, issuer, account string) (TOTPSetup, error) {
 		u.lo.Error("error encrypting totp secret", "user_id", id, "error", err)
 		return TOTPSetup{}, fmt.Errorf("encrypting totp secret: %w", err)
 	}
-	if _, err := u.q.SetTOTPSecret.Exec(id, encryptedSecret); err != nil {
+	res, err := u.q.SetTOTPSecret.Exec(id, encryptedSecret, user.TOTPSecret.String, reset)
+	if err != nil {
 		u.lo.Error("error storing totp secret", "user_id", id, "error", err)
 		return TOTPSetup{}, fmt.Errorf("storing totp secret: %w", err)
 	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return TOTPSetup{}, fmt.Errorf("reading updated totp secret count: %w", err)
+	}
+	if affected == 0 {
+		user, err = u.Get(id, "", nil)
+		if err != nil {
+			return TOTPSetup{}, err
+		}
+		if user.TOTPEnabled {
+			return TOTPSetup{}, ErrTOTPAlreadyEnabled
+		}
+		if !reset {
+			if secret, ok := u.pendingTOTPSecret(user); ok {
+				key, err := totpKeyFromSecret(issuer, account, secret)
+				if err == nil {
+					return buildTOTPSetup(key)
+				}
+				u.lo.Error("error decoding pending totp secret", "user_id", id, "error", err)
+			}
+		}
+		return TOTPSetup{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return buildTOTPSetup(key)
+}
+
+func (u *Manager) pendingTOTPSecret(user models.User) (string, bool) {
+	if !user.TOTPSecret.Valid || user.TOTPSecret.String == "" {
+		return "", false
+	}
+	secret, err := crypto.Decrypt(user.TOTPSecret.String, u.encryptionKey)
+	if err != nil {
+		u.lo.Error("error decrypting pending totp secret", "user_id", user.ID, "error", err)
+		return "", false
+	}
+	if strings.TrimSpace(secret) == "" {
+		u.lo.Error("pending totp secret is empty", "user_id", user.ID, "error", errEmptyTOTPSecret)
+		return "", false
+	}
+	return secret, true
+}
+
+func totpKeyFromSecret(issuer, account, secret string) (*otp.Key, error) {
+	normalized := strings.ToUpper(strings.TrimSpace(secret))
+	raw, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(normalized)
+	if err != nil {
+		raw, err = base32.StdEncoding.DecodeString(normalized)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, errEmptyTOTPSecret
+	}
+	return totp.Generate(totp.GenerateOpts{Issuer: issuer, AccountName: account, Secret: raw})
+}
+
+func buildTOTPSetup(key *otp.Key) (TOTPSetup, error) {
 	uri := key.URL()
 	png, err := qrcode.Encode(uri, qrcode.Medium, 512)
 	if err != nil {

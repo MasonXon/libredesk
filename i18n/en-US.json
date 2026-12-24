@@ -28,6 +28,8 @@
   "account.twoFactorRecoveryFileHeader": "Two-factor authentication recovery codes",
   "account.twoFactorRecoveryHelp": "Save these recovery codes somewhere safe. Each one works once if you lose your authenticator.",
   "account.twoFactorRecoverySaved": "I saved them",
+  "account.twoFactorResetSetup": "Use a new QR code",
+  "account.twoFactorResetSetupHelp": "Replaces the QR code above. The old one stops working.",
   "account.twoFactorSetupRequired": "Two-factor authentication setup required",
   "account.twoFactorSetupRequiredHelp": "Set up an authenticator app now to restore full access.",
   "account.twoFactorTitle": "Two-factor authentication",

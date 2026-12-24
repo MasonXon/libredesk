@@ -869,7 +869,9 @@ SELECT jsonb_build_object(
 -- name: set-totp-secret
 UPDATE users
 SET totp_secret = $2, totp_enabled = false, totp_recovery_codes = '[]'::jsonb, updated_at = now()
-WHERE id = $1;
+WHERE id = $1
+  AND totp_enabled = false
+  AND ($4 OR COALESCE(totp_secret, '') = $3);
 
 -- name: enable-totp
 UPDATE users

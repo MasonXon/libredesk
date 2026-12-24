@@ -1001,6 +1001,66 @@ func TestResolveContactSyncReusesExistingContactWithAgentEmail(t *testing.T) {
 	}
 }
 
+func TestResolveInboundContactSkipsEmailUsedByAgent(t *testing.T) {
+	mgr, db := newTestManager(t)
+	const email = "agent-sender@example.com"
+	insertAgent(t, db, email, "")
+
+	c := newContact("  AGENT-SENDER@Example.COM  ", "", "Agent", "Sender")
+	c.Type = models.UserTypeContact
+	skipped, err := mgr.ResolveInboundContact(c)
+	if err != nil {
+		t.Fatalf("ResolveInboundContact: %v", err)
+	}
+	if !skipped {
+		t.Fatal("ResolveInboundContact did not skip agent email")
+	}
+	if c.ID != 0 {
+		t.Fatalf("skipped inbound resolved to user %d", c.ID)
+	}
+	var contacts int
+	if err := db.Get(&contacts, `SELECT COUNT(*) FROM users WHERE type = 'contact' AND email = $1`, email); err != nil {
+		t.Fatal(err)
+	}
+	if contacts != 0 {
+		t.Fatalf("created %d contacts with email used by an agent", contacts)
+	}
+}
+
+func TestResolveInboundContactPrefersExistingContactWithAgentEmail(t *testing.T) {
+	mgr, db := newTestManager(t)
+	const email = "shared-sender@example.com"
+	insertAgent(t, db, email, "")
+
+	var contactID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, email, first_name, last_name)
+		VALUES ('contact', $1, 'Existing', 'Contact') RETURNING id`, email); err != nil {
+		t.Fatal(err)
+	}
+
+	c := newContact(email, "", "Updated", "Name")
+	c.Type = models.UserTypeContact
+	skipped, err := mgr.ResolveInboundContact(c)
+	if err != nil {
+		t.Fatalf("ResolveInboundContact: %v", err)
+	}
+	if skipped {
+		t.Fatal("ResolveInboundContact skipped existing legacy contact")
+	}
+	if c.ID != contactID {
+		t.Fatalf("resolved sender %d, want contact %d", c.ID, contactID)
+	}
+	if c.Type != models.UserTypeContact {
+		t.Fatalf("resolved sender type %q, want %q", c.Type, models.UserTypeContact)
+	}
+	if r := fetchRow(t, db, c.ID); r.FirstName != "Updated" || r.LastName != "Name" {
+		t.Fatalf("existing contact was not updated: %+v", r)
+	}
+	if n := countByEmail(t, db, email); n != 2 {
+		t.Fatalf("users with email = %d, want 2 (agent and contact)", n)
+	}
+}
+
 func TestCrossTypeEmailUpdatesRejected(t *testing.T) {
 	mgr, db := newTestManager(t)
 	agentID := insertAgent(t, db, "agent@example.com", "")

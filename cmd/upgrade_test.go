@@ -67,6 +67,9 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 	if byVersion["v2.11.0-rc.24"] == nil {
 		t.Fatalf("Scion customer message cursor migration missing from pending migrations: %+v", pending)
 	}
+	if byVersion["v2.11.0-rc.25"] == nil {
+		t.Fatalf("ignored incoming messages migration missing from pending migrations: %+v", pending)
+	}
 	if err := portalMigration.fn(db, nil /** fs **/, nil /** ko **/); err != nil {
 		t.Fatalf("running portal migration: %v", err)
 	}
@@ -112,7 +115,7 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, pending, err = getPendingMigrations(db)
-	if err != nil || len(pending) != 8 || pending[0].version != "v2.11.0-rc.17" || pending[1].version != "v2.11.0-rc.18" || pending[2].version != "v2.11.0-rc.19" || pending[3].version != "v2.11.0-rc.20" || pending[4].version != "v2.11.0-rc.21" || pending[5].version != "v2.11.0-rc.22" || pending[6].version != "v2.11.0-rc.23" || pending[7].version != "v2.11.0-rc.24" {
+	if err != nil || len(pending) != 9 || pending[0].version != "v2.11.0-rc.17" || pending[1].version != "v2.11.0-rc.18" || pending[2].version != "v2.11.0-rc.19" || pending[3].version != "v2.11.0-rc.20" || pending[4].version != "v2.11.0-rc.21" || pending[5].version != "v2.11.0-rc.22" || pending[6].version != "v2.11.0-rc.23" || pending[7].version != "v2.11.0-rc.24" || pending[8].version != "v2.11.0-rc.25" {
 		t.Fatalf("completed portal upgrade remains pending: %+v, %v", pending, err)
 	}
 	if err := recordMigrationVersion("v2.11.0-rc.17", db); err != nil {
@@ -137,6 +140,9 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := recordMigrationVersion("v2.11.0-rc.24", db); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordMigrationVersion("v2.11.0-rc.25", db); err != nil {
 		t.Fatal(err)
 	}
 	_, pending, err = getPendingMigrations(db)

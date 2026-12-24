@@ -361,6 +361,17 @@ CREATE INDEX index_conversation_messages_on_conversation_id_and_created_at ON co
 CREATE INDEX index_conversation_messages_on_pending_claim ON conversation_messages (status, claimed_at) WHERE status = 'pending' AND type = 'outgoing' AND private = false;
 CREATE INDEX index_conversation_messages_on_sender_id_and_created_at ON conversation_messages (sender_id, created_at);
 
+DROP TABLE IF EXISTS ignored_incoming_messages CASCADE;
+CREATE TABLE ignored_incoming_messages (
+    source_id TEXT PRIMARY KEY,
+    inbox_id BIGINT NULL REFERENCES inboxes(id) ON DELETE SET NULL,
+    channel TEXT NOT NULL,
+    sender_email TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT constraint_ignored_incoming_messages_on_source_id CHECK (source_id <> '')
+);
+
 DROP TABLE IF EXISTS automation_rules CASCADE;
 CREATE TABLE automation_rules (
     id SERIAL PRIMARY KEY,

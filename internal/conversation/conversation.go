@@ -217,7 +217,7 @@ type userStore interface {
 	Get(int, string, []string) (umodels.User, error)
 	GetAgentCachedOrLoad(int) (umodels.User, error)
 	GetSystemUser() (umodels.User, error)
-	ResolveContact(user *umodels.User, policy umodels.ContactPolicy) error
+	ResolveInboundContact(user *umodels.User) (skipped bool, err error)
 	UpgradeVisitorToContact(visitorID int) error
 	GetChannelIdentity(contactID int, channel string) (string, error)
 	LinkChannelIdentity(contactID int, channel, identifier string) (int, error)
@@ -439,6 +439,8 @@ type queries struct {
 	GetEmailSenderMessage              *sqlx.Stmt `query:"get-email-sender-message"`
 	GetConversationUUIDFromMessageUUID *sqlx.Stmt `query:"get-conversation-uuid-from-message-uuid"`
 	MessageExistsBySourceID            *sqlx.Stmt `query:"message-exists-by-source-id"`
+	IncomingMessageIgnored             *sqlx.Stmt `query:"incoming-message-ignored"`
+	InsertIgnoredIncomingMessage       *sqlx.Stmt `query:"insert-ignored-incoming-message"`
 	GetConversationByMessageID         *sqlx.Stmt `query:"get-conversation-by-message-id"`
 	InsertMessage                      *sqlx.Stmt `query:"insert-message"`
 	UpdateMessageStatus                *sqlx.Stmt `query:"update-message-status"`

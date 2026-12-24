@@ -131,6 +131,19 @@
       </FormItem>
     </FormField>
 
+    <FormField name="require_approval" v-slot="{ value, handleChange }">
+      <FormItem>
+        <FormControl>
+          <div class="flex items-center space-x-2">
+            <Checkbox id="require-approval" :checked="value" @update:checked="handleChange" />
+            <Label for="require-approval">{{ $t('admin.sso.requireApproval') }}</Label>
+          </div>
+        </FormControl>
+        <FormDescription>{{ $t('admin.sso.requireApprovalDescription') }}</FormDescription>
+        <FormMessage />
+      </FormItem>
+    </FormField>
+
     <Button type="submit" :isLoading="isLoading"> {{ submitLabel }} </Button>
   </form>
 </template>
@@ -213,7 +226,8 @@ watch(
       {
         ...newValues,
         logo_url: logoURL.startsWith('/images/') ? '' : logoURL,
-        verify_email: newValues?.verify_email ?? true
+        verify_email: newValues?.verify_email ?? true,
+        require_approval: newValues?.require_approval ?? false
       },
       false
     )

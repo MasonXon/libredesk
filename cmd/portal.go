@@ -835,12 +835,38 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 		return renderPortalError(r, fasthttp.StatusInternalServerError)
 	}
 
-	if app.consts.Load().(*constants).PortalSelfRegistrationEnabled {
-		return startPortalSession(r, email, portalViaOIDC, returnTo)
-	}
-
 	firstName, lastName := ssoAccessNames(claims, email)
 	verified := claims.EmailVerified != nil && *claims.EmailVerified
+	if !provider.RequireApproval {
+		request, provisionErr := app.user.ProvisionSSOAccountFromAllowlist(
+			email, firstName, lastName, umodels.SSOAccessSourcePortal, providerID, provider.Name, verified,
+			null.Int{},
+		)
+		switch {
+		case provisionErr == nil:
+			app.lo.Info("portal SSO contact provisioned", "provider_id", providerID, "user_id", request.CreatedUserID.Int)
+			return startPortalSession(r, email, portalViaOIDC, returnTo)
+		case isSSOAccessConflict(provisionErr):
+			if _, checkErr := app.user.GetAgent(0, email); checkErr == nil {
+				return redirectPortalLoginError(r, "agent_email")
+			} else if !userNotFound(checkErr) {
+				app.lo.Error("error checking portal provisioning conflict against agents", "email", email, "error", checkErr)
+				return renderPortalError(r, fasthttp.StatusInternalServerError)
+			}
+			if _, checkErr := app.user.GetContactByEmail(email); checkErr == nil {
+				return startPortalSession(r, email, portalViaOIDC, returnTo)
+			} else if !userNotFound(checkErr) {
+				app.lo.Error("error checking portal provisioning conflict against contacts", "email", email, "error", checkErr)
+				return renderPortalError(r, fasthttp.StatusInternalServerError)
+			}
+			app.lo.Error("portal SSO provisioning conflict left no matching account", "provider_id", providerID, "email", email)
+			return renderPortalError(r, fasthttp.StatusInternalServerError)
+		default:
+			app.lo.Error("error provisioning portal SSO contact", "provider_id", providerID, "email", email, "error", provisionErr)
+			return renderPortalError(r, fasthttp.StatusInternalServerError)
+		}
+	}
+
 	entry, allowed, allowErr := app.user.LookupSSOAllowedDomain(ssoAccessEmailDomain(email))
 	if allowErr != nil {
 		app.lo.Error("error checking SSO allowlist during portal login", "provider_id", providerID, "error", allowErr)
@@ -848,7 +874,7 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 	}
 	if allowed && (!entry.RequireEmailVerified || verified) {
 		request, provisionErr := app.user.ProvisionSSOAccountFromAllowlist(
-			email, firstName, lastName, umodels.SSOAccessSourcePortal, providerID, ssoAccessProviderName(app, providerID), verified,
+			email, firstName, lastName, umodels.SSOAccessSourcePortal, providerID, provider.Name, verified,
 			null.Int{}, // Contacts have no roles; whitelist roles apply only to agent accounts.
 		)
 		switch {
@@ -875,7 +901,7 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 	}
 	request, created, err := app.user.CreateSSOAccessRequest(
 		email, firstName, lastName, umodels.SSOAccessSourcePortal, providerID,
-		ssoAccessProviderName(app, providerID), verified,
+		provider.Name, verified,
 	)
 	if err != nil {
 		app.lo.Error("error creating portal SSO access request", "provider_id", providerID, "error", err)

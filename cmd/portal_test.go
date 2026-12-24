@@ -659,6 +659,7 @@ func TestAgentOIDCRespectsForcedTwoFactorWindow(t *testing.T) {
 
 func TestPortalOIDCSelfRegistration(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_self_registration")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	const email = "new@example.com"
 
 	t.Run("pending request when self-registration is off", func(t *testing.T) {
@@ -696,19 +697,73 @@ func TestPortalOIDCSelfRegistration(t *testing.T) {
 		}
 	})
 
-	t.Run("enabled creates the contact", func(t *testing.T) {
+	t.Run("self-registration on still requires approval", func(t *testing.T) {
 		f.app.consts.Store(&constants{PortalEnabled: true, PortalSelfRegistrationEnabled: true, AppBaseURL: "https://app.example.com"})
+		r := f.callback(t, "new", "")
+		if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error=oidc_pending_approval") {
+			t.Fatalf("redirect = %q", got)
+		}
+		var contacts int
+		if err := f.db.Get(&contacts, `SELECT COUNT(*) FROM users WHERE email = $1`, email); err != nil {
+			t.Fatal(err)
+		}
+		if contacts != 0 {
+			t.Fatalf("self-registration on created %d contacts", contacts)
+		}
+		var requests int
+		if err := f.db.Get(&requests, `SELECT COUNT(*) FROM sso_access_requests WHERE email = $1 AND status = 'pending'`, email); err != nil {
+			t.Fatal(err)
+		}
+		if requests != 1 {
+			t.Fatalf("self-registration on created %d access requests, want 1", requests)
+		}
+	})
+}
+
+func TestPortalOIDCDefaultProvisionsWithoutSelfRegistration(t *testing.T) {
+	f := newPortalOIDCFixture(t, "portal_oidc_default_provision")
+	f.db.MustExec(`INSERT INTO users (type, first_name, last_name, email) VALUES ('agent', 'Agent', '', 'agent@example.com')`)
+
+	t.Run("unknown email creates a contact and signs in", func(t *testing.T) {
 		r := f.callback(t, "new", "")
 		if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal") {
 			t.Fatalf("redirect = %q", got)
 		}
 		responseCookie(t, r, "libredesk_session")
-		var contacts int
-		if err := f.db.Get(&contacts, `SELECT COUNT(*) FROM users WHERE email = $1`, email); err != nil {
+		var contact struct {
+			ID      int    `db:"id"`
+			Type    string `db:"type"`
+			Enabled bool   `db:"enabled"`
+		}
+		if err := f.db.Get(&contact, `SELECT id, type, enabled FROM users WHERE email = 'new@example.com'`); err != nil {
 			t.Fatal(err)
 		}
-		if contacts != 1 {
-			t.Fatalf("self-registration on created %d contacts, want 1", contacts)
+		if contact.Type != umodels.UserTypeContact || !contact.Enabled {
+			t.Fatalf("provisioned contact = %+v", contact)
+		}
+		var request struct {
+			Status        string `db:"status"`
+			Decision      string `db:"decision"`
+			DecidedByNull bool   `db:"decided_by_null"`
+			CreatedUserID int    `db:"created_user_id"`
+		}
+		if err := f.db.Get(&request, `
+			SELECT status, decision, decided_by IS NULL AS decided_by_null, created_user_id
+			FROM sso_access_requests WHERE email = 'new@example.com'
+		`); err != nil {
+			t.Fatal(err)
+		}
+		if request.Status != umodels.SSOAccessStatusApproved || request.Decision != umodels.SSOAccessDecisionContact ||
+			!request.DecidedByNull || request.CreatedUserID != contact.ID {
+			t.Fatalf("provisioned request = %+v", request)
+		}
+		expectNoEmail(t, f.emailMessages)
+	})
+
+	t.Run("existing agent still rejected", func(t *testing.T) {
+		r := f.callback(t, "agent", "")
+		if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error=agent_email") {
+			t.Fatalf("redirect = %q", got)
 		}
 	})
 }

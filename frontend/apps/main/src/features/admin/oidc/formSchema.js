@@ -34,5 +34,6 @@ export const createFormSchema = (t) =>
     redirect_uri: z.string().readonly().optional(),
     enabled: z.boolean().default(true),
     verify_email: z.boolean().default(true),
+    require_approval: z.boolean().default(false),
     enabled_for_portal: z.boolean().default(false)
   })

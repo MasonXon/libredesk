@@ -499,6 +499,7 @@ CREATE TABLE oidc (
 	enabled bool DEFAULT TRUE NOT NULL,
 	enabled_for_portal bool DEFAULT FALSE NOT NULL,
 	verify_email BOOLEAN DEFAULT TRUE NOT NULL,
+	require_approval BOOLEAN NOT NULL DEFAULT false,
 	provider VARCHAR NULL,
 	logo_url TEXT NOT NULL DEFAULT '',
 	CONSTRAINT constraint_oidc_on_name CHECK (length("name") <= 140)

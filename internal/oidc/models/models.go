@@ -23,6 +23,7 @@ type OIDC struct {
 	Enabled          bool      `db:"enabled" json:"enabled"`
 	EnabledForPortal bool      `db:"enabled_for_portal" json:"enabled_for_portal"`
 	VerifyEmail      bool      `db:"verify_email" json:"verify_email"`
+	RequireApproval  bool      `db:"require_approval" json:"require_approval"`
 	ClientID         string    `db:"client_id" json:"client_id,omitempty"`
 	ClientSecret     string    `db:"client_secret" json:"client_secret,omitempty"`
 	Provider         string    `db:"provider" json:"provider"`

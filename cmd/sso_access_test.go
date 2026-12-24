@@ -163,6 +163,7 @@ func insertSSOAccessAdmin(t *testing.T, f portalOIDCFixture) int {
 
 func TestAgentOIDCUnknownSSOCreatesPendingRequestAndNotifies(t *testing.T) {
 	f := newPortalOIDCFixture(t, "agent_oidc_unknown_sso")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	insertSSOAccessAdmin(t, f)
 
 	r := agentOIDCCallback(t, f, "unknown")
@@ -363,6 +364,7 @@ func TestAgentOIDCUnknownSSORequiresVerificationWhenConfigured(t *testing.T) {
 func TestAgentOIDCUnknownSSOAllowsUnverifiedWhenProviderAllows(t *testing.T) {
 	f := newPortalOIDCFixture(t, "agent_oidc_unverified_allowed")
 	f.db.MustExec(`UPDATE oidc SET verify_email = false WHERE id = 1`)
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	insertSSOAccessAdmin(t, f)
 
 	r := agentOIDCCallback(t, f, "unverified")
@@ -385,9 +387,68 @@ func TestAgentOIDCUnknownSSOAllowsUnverifiedWhenProviderAllows(t *testing.T) {
 	}
 }
 
+func TestAgentOIDCDefaultProvisionsUnknownAgent(t *testing.T) {
+	f := newPortalOIDCFixture(t, "agent_oidc_default_provision")
+	var roleID int
+	if err := f.db.Get(&roleID, `INSERT INTO roles (name, permissions) VALUES ('Support L2', ARRAY['conversations:read']) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO sso_access_allowed_domains (domain, role_id) VALUES ('example.com', $1)`, roleID); err != nil {
+		t.Fatal(err)
+	}
+	activities, err := activitylog.New(activitylog.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.activityLog = activities
+
+	r := agentOIDCCallback(t, f, "unknown")
+	if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/inboxes/all") {
+		t.Fatalf("redirect = %q", got)
+	}
+	var agent struct {
+		ID      int    `db:"id"`
+		Type    string `db:"type"`
+		Enabled bool   `db:"enabled"`
+	}
+	if err := f.db.Get(&agent, `SELECT id, type, enabled FROM users WHERE email = 'unknown@example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	if agent.Type != umodels.UserTypeAgent || !agent.Enabled {
+		t.Fatalf("provisioned agent = %+v", agent)
+	}
+	var roles []string
+	if err := f.db.Select(&roles, `
+		SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1
+	`, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(roles) != 1 || roles[0] != "Agent" {
+		t.Fatalf("provisioned agent roles = %v, want [Agent]", roles)
+	}
+	var request struct {
+		Status        string `db:"status"`
+		Decision      string `db:"decision"`
+		DecidedByNull bool   `db:"decided_by_null"`
+		CreatedUserID int    `db:"created_user_id"`
+	}
+	if err := f.db.Get(&request, `
+		SELECT status, decision, decided_by IS NULL AS decided_by_null, created_user_id
+		FROM sso_access_requests WHERE email = 'unknown@example.com'
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if request.Status != umodels.SSOAccessStatusApproved || request.Decision != umodels.SSOAccessDecisionAgent ||
+		!request.DecidedByNull || request.CreatedUserID != agent.ID {
+		t.Fatalf("provisioned request = %+v", request)
+	}
+	expectNoEmail(t, f.emailMessages)
+}
+
 func TestPortalOIDCAllowsUnverifiedWhenProviderAllows(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_unverified_allowed")
 	f.db.MustExec(`UPDATE oidc SET verify_email = false WHERE id = 1`)
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 
 	r := f.callback(t, "unverified", "")
 	if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal/login?error=oidc_pending_approval") {
@@ -1278,6 +1339,7 @@ func TestSSOAccessAllowedDomainCreationRequiresAgentRoleGrant(t *testing.T) {
 
 func TestAgentOIDCLoginProvisionsAllowlistedVerifiedEmail(t *testing.T) {
 	f := newPortalOIDCFixture(t, "agent_oidc_allowlist")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	var roleID int
 	if err := f.db.Get(&roleID, `INSERT INTO roles (name, permissions) VALUES ('Support L2', ARRAY['conversations:read']) RETURNING id`); err != nil {
 		t.Fatal(err)
@@ -1338,6 +1400,7 @@ func TestAgentOIDCLoginProvisionsAllowlistedVerifiedEmail(t *testing.T) {
 
 func TestAgentOIDCAllowlistRequiresVerifiedEmail(t *testing.T) {
 	f := newPortalOIDCFixture(t, "agent_oidc_allowlist_unverified")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain) VALUES ('example.com')`)
 	f.db.MustExec(`UPDATE oidc SET verify_email = false WHERE id = 1`)
 
@@ -1367,6 +1430,7 @@ func TestAgentOIDCAllowlistRequiresVerifiedEmail(t *testing.T) {
 
 func TestAgentOIDCAllowlistProvisionsUnverifiedEmail(t *testing.T) {
 	f := newPortalOIDCFixture(t, "agent_oidc_allowlist_unverified_auto")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain, require_email_verified) VALUES ('example.com', false)`)
 	f.db.MustExec(`UPDATE oidc SET verify_email = false WHERE id = 1`)
 	activities, err := activitylog.New(activitylog.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n})
@@ -1412,6 +1476,7 @@ func TestAgentOIDCAllowlistProvisionsUnverifiedEmail(t *testing.T) {
 
 func TestAgentOIDCAllowlistDoesNotMatchSubdomains(t *testing.T) {
 	f := newPortalOIDCFixture(t, "agent_oidc_allowlist_subdomain")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain) VALUES ('example.com')`)
 
 	r := agentOIDCCallback(t, f, "allowlist-sub")
@@ -1436,6 +1501,7 @@ func TestAgentOIDCAllowlistDoesNotMatchSubdomains(t *testing.T) {
 
 func TestAgentOIDCAllowlistRespectsExistingAccounts(t *testing.T) {
 	f := newPortalOIDCFixture(t, "agent_oidc_allowlist_existing")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain) VALUES ('example.com')`)
 	f.db.MustExec(`INSERT INTO users (type, email, first_name) VALUES ('contact', 'allowlisted-contact@example.com', 'Contact')`)
 	f.db.MustExec(`INSERT INTO users (type, email, first_name, enabled) VALUES ('agent', 'allowlisted-disabled@example.com', 'Disabled', false)`)
@@ -1465,6 +1531,7 @@ func TestAgentOIDCAllowlistRespectsExistingAccounts(t *testing.T) {
 
 func TestPortalOIDCLoginProvisionsAllowlistedContact(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_allowlist")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain) VALUES ('example.com')`)
 
 	r := f.callback(t, "allowlist-contact", "")
@@ -1509,6 +1576,7 @@ func TestPortalOIDCLoginProvisionsAllowlistedContact(t *testing.T) {
 
 func TestPortalOIDCAllowlistRequiresVerifiedEmail(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_allowlist_unverified")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain) VALUES ('example.com')`)
 	f.db.MustExec(`UPDATE oidc SET verify_email = false WHERE id = 1`)
 
@@ -1538,6 +1606,7 @@ func TestPortalOIDCAllowlistRequiresVerifiedEmail(t *testing.T) {
 
 func TestPortalOIDCAllowlistProvisionsUnverifiedEmail(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_allowlist_unverified_auto")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain, require_email_verified) VALUES ('example.com', false)`)
 	f.db.MustExec(`UPDATE oidc SET verify_email = false WHERE id = 1`)
 
@@ -1578,6 +1647,7 @@ func TestPortalOIDCAllowlistProvisionsUnverifiedEmail(t *testing.T) {
 
 func TestPortalOIDCAllowlistRespectsExistingAgentAndRemovedDomain(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_allowlist_existing")
+	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	var domainID int
 	if err := f.db.Get(&domainID, `INSERT INTO sso_access_allowed_domains (domain) VALUES ('example.com') RETURNING id`); err != nil {
 		t.Fatal(err)

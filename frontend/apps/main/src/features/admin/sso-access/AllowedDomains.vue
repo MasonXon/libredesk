@@ -12,14 +12,6 @@
         {{ $t('ssoAccess.addDomain') }}
       </Button>
     </div>
-    <div class="flex items-center gap-2">
-      <Checkbox
-        id="sso-access-require-email-verified"
-        :checked="requireEmailVerified"
-        @update:checked="requireEmailVerified = $event"
-      />
-      <Label for="sso-access-require-email-verified">{{ $t('ssoAccess.requireEmailVerified') }}</Label>
-    </div>
   </form>
 
   <DataTable
@@ -55,9 +47,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DataTable from '@main/components/datatable/DataTable.vue'
 import { Button } from '@shared-ui/components/ui/button'
-import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import { Input } from '@shared-ui/components/ui/input'
-import { Label } from '@shared-ui/components/ui/label'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -83,7 +73,6 @@ const emit = defineEmits(['changed'])
 const { t } = useI18n()
 const emitter = useEmitter()
 const domain = ref('')
-const requireEmailVerified = ref(true)
 const isSubmitting = ref(false)
 const deleteTarget = ref(null)
 const deleteOpen = ref(false)
@@ -110,9 +99,8 @@ const addDomain = async () => {
   if (!canSubmit.value) return
   try {
     isSubmitting.value = true
-    await api.createSSOAccessAllowedDomain(domain.value.trim(), requireEmailVerified.value)
+    await api.createSSOAccessAllowedDomain(domain.value.trim())
     domain.value = ''
-    requireEmailVerified.value = true
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('ssoAccess.domainAdded')
     })

@@ -20,6 +20,9 @@ const pickOption = (field, optionText) => {
   cy.get('[role="option"]').contains(optionText).click()
 }
 
+const redactionSwitch = () =>
+  cy.contains('p', 'Redact tool results').parent().parent().find('button[role="switch"]')
+
 const headerKeys = () => cy.get('input[placeholder="Authorization"]')
 const headerValues = () => cy.get('input[placeholder="Bearer xxx"]')
 
@@ -53,6 +56,11 @@ describe('AI tool form', () => {
       expect(response.statusCode).to.eq(200)
       expect(response.body.data.display_name).to.eq(toolDisplayName)
       expect(response.body.data.name).to.eq(toolName)
+      expect(response.body.data.redaction).to.deep.eq({
+        enabled: true,
+        preset: 'default',
+        terms: []
+      })
       toolId = response.body.data.id
     })
 
@@ -125,6 +133,49 @@ describe('AI tool form', () => {
     cy.visit(`${listPath}/${toolId}/edit`)
     cy.get('input[name="url"]').should('have.value', editedUrl)
     cy.get('select[name="method"]').should('have.value', 'POST')
+  })
+
+  it('persists redaction settings', () => {
+    cy.intercept('PUT', `**/api/v1/ai/tools/${toolId}`).as('updateTool')
+
+    cy.visit(`${listPath}/${toolId}/edit`)
+    cy.get('input[name="name"]').should('have.value', toolName)
+    pickOption('redaction_preset', 'Credentials only')
+    cy.get('input[placeholder="Add a term"]').type('Acme Corp{enter}')
+
+    cy.get('button[type="submit"]').click()
+    cy.wait('@updateTool').then(({ response }) => {
+      expect(response.statusCode).to.eq(200)
+      expect(response.body.data.redaction).to.deep.eq({
+        enabled: true,
+        preset: 'credentials_only',
+        terms: ['Acme Corp']
+      })
+    })
+
+    cy.visit(`${listPath}/${toolId}/edit`)
+    cy.get('input[name="name"]').should('have.value', toolName)
+    cy.get('select[name="redaction_preset"]').should('have.value', 'credentials_only')
+    cy.contains('Acme Corp').should('exist')
+
+    redactionSwitch().click()
+    redactionSwitch().should('have.attr', 'data-state', 'unchecked')
+    cy.get('button[type="submit"]').click()
+    cy.wait('@updateTool').then(({ response }) => {
+      expect(response.statusCode).to.eq(200)
+      expect(response.body.data.redaction).to.deep.eq({
+        enabled: false,
+        preset: 'credentials_only',
+        terms: ['Acme Corp']
+      })
+    })
+
+    cy.visit(`${listPath}/${toolId}/edit`)
+    cy.get('input[name="name"]').should('have.value', toolName)
+    redactionSwitch().should('have.attr', 'data-state', 'unchecked')
+    redactionSwitch().click()
+    cy.get('select[name="redaction_preset"]').should('have.value', 'credentials_only')
+    cy.contains('Acme Corp').should('exist')
   })
 
   it('renames the tool without changing its key', () => {

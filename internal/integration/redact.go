@@ -2,8 +2,9 @@ package integration
 
 import (
 	"context"
-	"regexp"
 	"strings"
+
+	"github.com/abhinavxd/libredesk/internal/redact"
 )
 
 const (
@@ -161,42 +162,10 @@ func (m *Manager) redactWithAI(ctx context.Context, cfg Config, text string) (st
 // set, the configured terms. It returns the sanitised result and the labels
 // that matched.
 func applyRedactionRules(cfg Config, text string, withTerms bool) (string, []string) {
-	findings := []string{}
-	out := text
-
-	sub := func(re *regexp.Regexp, replacement, label string) {
-		replaced := re.ReplaceAllString(out, replacement)
-		if replaced != out {
-			findings = append(findings, label)
-			out = replaced
-		}
-	}
-
-	for index, rule := range effectiveRedactionRules(cfg) {
-		if !rule.Enabled {
-			continue
-		}
-		re, err := regexp.Compile(rule.Pattern)
-		if err != nil {
-			continue
-		}
-		sub(re, rule.Replacement, redactionRuleLabel(index, rule))
-	}
-
+	out, findings := redact.ApplyRules(effectiveRedactionRules(cfg), text)
 	if !withTerms {
 		return out, findings
 	}
-
-	for _, term := range cfg.RedactionTerms {
-		if term == "" {
-			continue
-		}
-		re := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(term))
-		if re.MatchString(out) {
-			out = re.ReplaceAllString(out, redactedTerm)
-			findings = append(findings, "指定敏感词")
-		}
-	}
-
-	return out, findings
+	termsOut, termFindings := redact.ApplyTerms(cfg.RedactionTerms, out)
+	return termsOut, append(findings, termFindings...)
 }

@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/crypto"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
+	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/jmoiron/sqlx/types"
 	"github.com/knadh/go-i18n"
 	"github.com/zerodha/logf"
@@ -223,5 +225,79 @@ func TestMaskToolAuthMasksAllHeaders(t *testing.T) {
 		if h.Value != dummy {
 			t.Fatalf("header %q value not masked: %q", h.Key, h.Value)
 		}
+	}
+}
+
+func TestToolRedactionRoundTrip(t *testing.T) {
+	db := testutil.NewDB(t, "ai_tool_redaction")
+	lo := logf.New(logf.Opts{})
+	m, err := New(Opts{Ctx: t.Context(), DB: db, Lo: &lo, I18n: testutil.NewI18n(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+
+	created, err := m.CreateTool(models.Tool{
+		Name:        "lookup_order",
+		DisplayName: "Lookup order",
+		URL:         "https://api.example.com/orders",
+		Method:      "GET",
+		Parameters:  types.JSONText(`{}`),
+		Enabled:     true,
+	})
+	if err != nil {
+		t.Fatalf("CreateTool: %v", err)
+	}
+	wantDefault := toolRedaction{Enabled: true, Preset: "default", Terms: []string{}}
+	assertToolRedaction(t, "created", created.Redaction, wantDefault)
+
+	fetched, err := m.GetTool(created.ID)
+	if err != nil {
+		t.Fatalf("GetTool: %v", err)
+	}
+	assertToolRedaction(t, "fetched", fetched.Redaction, wantDefault)
+
+	tools, err := m.GetTools()
+	if err != nil {
+		t.Fatalf("GetTools: %v", err)
+	}
+	if len(tools) != 1 {
+		t.Fatalf("GetTools returned %d tools, want 1", len(tools))
+	}
+	assertToolRedaction(t, "listed", tools[0].Redaction, wantDefault)
+
+	enabled, err := m.GetEnabledToolsByIDs([]int{created.ID})
+	if err != nil {
+		t.Fatalf("GetEnabledToolsByIDs: %v", err)
+	}
+	if len(enabled) != 1 {
+		t.Fatalf("GetEnabledToolsByIDs returned %d tools, want 1", len(enabled))
+	}
+	assertToolRedaction(t, "enabled", enabled[0].Redaction, wantDefault)
+
+	updateInput := fetched
+	updateInput.Redaction = types.JSONText(`{"enabled":false,"preset":"credentials_only","terms":[" Acme Corp ",""]}`)
+	updated, err := m.UpdateTool(created.ID, updateInput)
+	if err != nil {
+		t.Fatalf("UpdateTool: %v", err)
+	}
+	wantUpdated := toolRedaction{Enabled: false, Preset: "credentials_only", Terms: []string{"Acme Corp"}}
+	assertToolRedaction(t, "updated", updated.Redaction, wantUpdated)
+
+	fetched, err = m.GetTool(created.ID)
+	if err != nil {
+		t.Fatalf("GetTool after update: %v", err)
+	}
+	assertToolRedaction(t, "fetched after update", fetched.Redaction, wantUpdated)
+}
+
+func assertToolRedaction(t *testing.T, label string, raw types.JSONText, want toolRedaction) {
+	t.Helper()
+	var got toolRedaction
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("%s: unmarshal redaction %q: %v", label, raw, err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s: redaction = %+v, want %+v", label, got, want)
 	}
 }

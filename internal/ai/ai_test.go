@@ -13,6 +13,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/ai/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/jmoiron/sqlx/types"
 	"github.com/zerodha/logf"
 )
 
@@ -249,5 +250,86 @@ func TestCustomToolReportsRequestOnlyWhenSent(t *testing.T) {
 	}
 	if requests != 1 || len(reported) != 1 || reported[0] != "issue_refund|Issue refund" {
 		t.Fatalf("requests=%d reported=%v, want one issue_refund|Issue refund", requests, reported)
+	}
+}
+
+func TestCustomToolRedactsResult(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+				w.Write([]byte("contact alice@example.com from 10.0.0.1"))
+			}))
+			defer server.Close()
+			lo := logf.New(logf.Opts{})
+			tool := newHTTPTool(models.Tool{Name: "lookup", URL: server.URL, Method: http.MethodGet}, "" /** encryptionKey **/, &lo, server.Client(), ToolContext{})
+			out, err := tool.Execute(t.Context(), `{}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out, "alice@example.com") || strings.Contains(out, "10.0.0.1") {
+				t.Fatalf("raw sensitive data returned: %q", out)
+			}
+			if !strings.Contains(out, "[邮箱已脱敏]") || !strings.Contains(out, "[IP已脱敏]") {
+				t.Fatalf("missing placeholders: %q", out)
+			}
+		})
+	}
+}
+
+func TestCustomToolRedactionDisabled(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("contact alice@example.com"))
+	}))
+	defer server.Close()
+	lo := logf.New(logf.Opts{})
+	tool := newHTTPTool(models.Tool{
+		Name:      "lookup",
+		URL:       server.URL,
+		Method:    http.MethodGet,
+		Redaction: types.JSONText(`{"enabled":false}`),
+	}, "" /** encryptionKey **/, &lo, server.Client(), ToolContext{})
+	out, err := tool.Execute(t.Context(), `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "contact alice@example.com" {
+		t.Fatalf("disabled redaction changed result: %q", out)
+	}
+}
+
+func TestCustomToolRedactsBeforeTruncation(t *testing.T) {
+	const email = "alice.long.name@example.com"
+	payload := strings.Repeat("a", maxToolResultChars-21) + " " + email
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(payload))
+	}))
+	defer server.Close()
+	lo := logf.New(logf.Opts{})
+	tool := newHTTPTool(models.Tool{Name: "lookup", URL: server.URL, Method: http.MethodGet}, "" /** encryptionKey **/, &lo, server.Client(), ToolContext{})
+	out, err := tool.Execute(t.Context(), `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "[邮箱已脱敏]") || strings.Contains(out, email) {
+		t.Fatalf("boundary email not redacted before truncation: length=%d", len(out))
+	}
+}
+
+func TestCustomToolResultDebugLogRedacted(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("contact alice@example.com from 10.0.0.1"))
+	}))
+	defer server.Close()
+	var logs bytes.Buffer
+	lo := logf.New(logf.Opts{Writer: &logs, Level: logf.DebugLevel})
+	tool := newHTTPTool(models.Tool{ID: 7, Name: "lookup", URL: server.URL, Method: http.MethodGet}, "" /** encryptionKey **/, &lo, server.Client(), ToolContext{})
+	manager := &Manager{lo: &lo}
+	result := manager.executeToolCall(t.Context(), map[string]Tool{"lookup": tool}, models.ToolCall{Function: models.ToolCallFunction{Name: "lookup", Arguments: `{}`}})
+	if strings.Contains(result, "alice@example.com") || !strings.Contains(result, "[邮箱已脱敏]") {
+		t.Fatalf("result not redacted: %q", result)
+	}
+	if strings.Contains(logs.String(), "alice@example.com") || !strings.Contains(logs.String(), "[邮箱已脱敏]") {
+		t.Fatalf("debug log leaked raw result or missed redacted value: %s", logs.String())
 	}
 }

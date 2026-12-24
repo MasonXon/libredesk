@@ -915,6 +915,7 @@ CREATE TABLE ai_tools (
 	copilot_enabled BOOLEAN NOT NULL DEFAULT false,
 	generate_reply_enabled BOOLEAN NOT NULL DEFAULT false,
 	requires_agent_approval BOOLEAN NOT NULL DEFAULT true,
+	redaction JSONB NOT NULL DEFAULT '{"enabled":true,"preset":"default","terms":[]}'::jsonb,
 	CONSTRAINT constraint_ai_tools_on_name CHECK (name ~ '^[a-zA-Z0-9_-]+$' AND length(name) <= 64),
 	CONSTRAINT constraint_ai_tools_on_display_name CHECK (length(display_name) <= 140)
 );

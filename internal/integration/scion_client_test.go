@@ -113,13 +113,18 @@ func TestScionDecodesProtoJSON(t *testing.T) {
 }
 
 func TestScionCreateIssueAndComment(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
 	var createBody, commentBody map[string]any
 	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/team/project":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"repo": map[string]any{"name": "team/project"},
+			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/team/project/-/issues":
 			_ = json.NewDecoder(r.Body).Decode(&createBody)
 			w.Header().Set("Content-Type", "application/json")
@@ -158,6 +163,143 @@ func TestScionCreateIssueAndComment(t *testing.T) {
 	}
 }
 
+func TestScionCreateIssueRejectsMissingRepository(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/missing")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	posted := false
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posted = true
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"code":"NOT_FOUND","message":"repository not found"}}`))
+	}))
+
+	_, err = client.createIssue(context.Background(), "Title", "Body", nil)
+	if err == nil {
+		t.Fatal("createIssue accepted a missing repository")
+	}
+	if !createRejected(err) {
+		t.Fatalf("createRejected(%v) = false, want true", err)
+	}
+	if posted {
+		t.Fatal("createIssue posted an issue after the repository check failed")
+	}
+}
+
+func TestScionCreateIssuePreflightServerError(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	posted := false
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posted = true
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":{"code":"UNAVAILABLE","message":"try again"}}`))
+	}))
+
+	_, err = client.createIssue(context.Background(), "Title", "Body", nil)
+	if err == nil {
+		t.Fatal("createIssue succeeded while the repository check failed")
+	}
+	if posted {
+		t.Fatal("createIssue posted an issue after the repository check failed")
+	}
+	if createRejected(err) {
+		t.Fatalf("createRejected(%v) = true, want false for a 5xx preflight failure", err)
+	}
+}
+
+func TestScionValidateCachesSuccess(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	gets, posts := 0, 0
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/team/project":
+			gets++
+			_ = json.NewEncoder(w).Encode(map[string]any{"repo": map[string]any{"name": "team/project"}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/team/project/-/issues":
+			posts++
+			_ = json.NewEncoder(w).Encode(map[string]any{"issue": map[string]any{"number": 7}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	for i := 0; i < 2; i++ {
+		if _, err := client.createIssue(context.Background(), "Title", "Body", nil); err != nil {
+			t.Fatalf("createIssue %d: %v", i, err)
+		}
+	}
+	if gets != 1 || posts != 2 {
+		t.Fatalf("requests = %d GET, %d POST, want 1 GET and 2 POST", gets, posts)
+	}
+}
+
+func TestScionValidateRetriesAfterFailure(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	gets, posts := 0, 0
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/team/project":
+			gets++
+			if gets == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"repo": map[string]any{"name": "team/project"}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/team/project/-/issues":
+			posts++
+			_ = json.NewEncoder(w).Encode(map[string]any{"issue": map[string]any{"number": 7}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	if _, err := client.createIssue(context.Background(), "Title", "Body", nil); err == nil {
+		t.Fatal("createIssue succeeded while the repository check failed")
+	}
+	if _, err := client.createIssue(context.Background(), "Title", "Body", nil); err != nil {
+		t.Fatalf("createIssue after recovery: %v", err)
+	}
+	if gets != 2 || posts != 1 {
+		t.Fatalf("requests = %d GET, %d POST, want 2 GET and 1 POST", gets, posts)
+	}
+}
+
+func TestScionValidatePersonalRepositoryPath(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "user/alice/app")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	var path string
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.EscapedPath()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"repo":{"name":"user/alice/app"}}`))
+	}))
+
+	if err := client.validate(context.Background()); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if want := "/api/v1/repos/user/alice/app"; path != want {
+		t.Fatalf("path = %q, want %q", path, want)
+	}
+}
+
 // TestScionOrganizationScope covers issues owned directly by an organization:
 // the REST path is /orgs/{org}/-, not /repos/{repo}/-.
 func TestScionOrganizationScope(t *testing.T) {
@@ -170,6 +312,8 @@ func TestScionOrganizationScope(t *testing.T) {
 		paths = append(paths, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/orgs/OpenCSG/csghub/-/issues":
+			_ = json.NewEncoder(w).Encode(map[string]any{"issues": []any{}})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/orgs/OpenCSG/csghub/-/issues":
 			_ = json.NewEncoder(w).Encode(map[string]any{"issue": map[string]any{"number": 7}})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/orgs/OpenCSG/csghub/-/issues/7/comments":
@@ -187,10 +331,16 @@ func TestScionOrganizationScope(t *testing.T) {
 	}
 	want := []string{
 		"/api/v1/orgs/OpenCSG/csghub/-/issues",
+		"/api/v1/orgs/OpenCSG/csghub/-/issues",
 		"/api/v1/orgs/OpenCSG/csghub/-/issues/7/comments",
 	}
-	if len(paths) != len(want) || paths[0] != want[0] || paths[1] != want[1] {
+	if len(paths) != len(want) {
 		t.Fatalf("paths = %v, want %v", paths, want)
+	}
+	for i := range want {
+		if paths[i] != want[i] {
+			t.Fatalf("paths = %v, want %v", paths, want)
+		}
 	}
 }
 
@@ -258,7 +408,7 @@ func TestScionIssueURLFollowsWebRoutes(t *testing.T) {
 }
 
 func TestScionAddIssueLabelsMerges(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -287,7 +437,7 @@ func TestScionAddIssueLabelsMerges(t *testing.T) {
 }
 
 func TestScionListCommentsSortsByID(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -311,7 +461,7 @@ func TestScionListCommentsSortsByID(t *testing.T) {
 }
 
 func TestScionFindIssueByConversationVerifiesMarker(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -323,7 +473,7 @@ func TestScionFindIssueByConversationVerifiesMarker(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issues": []map[string]any{
 				{"number": 1, "body": "unrelated match"},
-				{"number": 2, "body": scionConversationMarker("conv-uuid")},
+				{"number": 2, "body": scionConversationMarker("CSGHub", "conv-uuid")},
 			},
 		})
 	}))
@@ -334,5 +484,174 @@ func TestScionFindIssueByConversationVerifiesMarker(t *testing.T) {
 	}
 	if issue == nil || issue.Number != 2 {
 		t.Fatalf("issue = %+v, want #2", issue)
+	}
+}
+
+func TestScionAttachmentPath(t *testing.T) {
+	cases := []struct {
+		name   string
+		rawURL string
+		want   string
+		wantOK bool
+	}{
+		{
+			name:   "relative attachment keeps query and drops fragment",
+			rawURL: "/hub/v1/attachments/image_1.png?download=1#preview",
+			want:   "/hub/v1/attachments/image_1.png?download=1",
+			wantOK: true,
+		},
+		{
+			name:   "absolute URL ignores its host",
+			rawURL: "https://other.example/hub/v1/attachments/image-1.webp",
+			want:   "/hub/v1/attachments/image-1.webp",
+			wantOK: true,
+		},
+		{
+			name:   "repository scoped attachment",
+			rawURL: "/hub/v1/attachments/OpenCSG/csghub/csghub-portal/b0a711bd3a9441cd0418809827b11cd7/paste-20261223-095412.png",
+			want:   "/hub/v1/attachments/OpenCSG/csghub/csghub-portal/b0a711bd3a9441cd0418809827b11cd7/paste-20261223-095412.png",
+			wantOK: true,
+		},
+		{
+			name:   "escaped file name keeps encoding",
+			rawURL: "/hub/v1/attachments/team/repo/hash/Screen%20Shot.png",
+			want:   "/hub/v1/attachments/team/repo/hash/Screen%20Shot.png",
+			wantOK: true,
+		},
+		{
+			name:   "plus in file name",
+			rawURL: "/hub/v1/attachments/team/repo/hash/a+b.png",
+			want:   "/hub/v1/attachments/team/repo/hash/a+b.png",
+			wantOK: true,
+		},
+		{name: "empty id", rawURL: "/hub/v1/attachments/"},
+		{name: "empty segment", rawURL: "/hub/v1/attachments/team//file.png"},
+		{name: "parent segment", rawURL: "/hub/v1/attachments/.."},
+		{name: "nested parent segment", rawURL: "/hub/v1/attachments/team/../file.png"},
+		{name: "encoded parent segment", rawURL: "/hub/v1/attachments/team/%2e%2e/file.png"},
+		{name: "double encoded parent segment", rawURL: "/hub/v1/attachments/team/%252e%252e/file.png"},
+		{name: "escaped slash", rawURL: "/hub/v1/attachments/a%2Fb"},
+		{name: "escaped backslash", rawURL: "/hub/v1/attachments/a%5Cb"},
+		{name: "control character", rawURL: "/hub/v1/attachments/a%00b"},
+		{name: "encoded prefix", rawURL: "/hub/v1/att%61chments/a"},
+		{name: "different prefix", rawURL: "/api/v1/attachments/a"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := scionAttachmentPath(tc.rawURL)
+			if got != tc.want || ok != tc.wantOK {
+				t.Fatalf("scionAttachmentPath(%q) = %q, %v; want %q, %v", tc.rawURL, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestScionDownloadAttachmentUsesConfiguredBaseAndBearer(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\nattachment")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	requests := 0
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if got, want := r.Host, "scion.test"; got != want {
+			t.Errorf("Host = %q, want configured base host %q", got, want)
+		}
+		if got, want := r.URL.EscapedPath(), "/hub/v1/attachments/OpenCSG/csghub/csghub-portal/b0a711bd3a9441cd0418809827b11cd7/paste-20261223-095412.png"; got != want {
+			t.Errorf("path = %q, want %q", got, want)
+		}
+		if got, want := r.URL.RawQuery, "download=1"; got != want {
+			t.Errorf("query = %q, want %q", got, want)
+		}
+		if got, want := r.Header.Get("Authorization"), "Bearer token"; got != want {
+			t.Errorf("Authorization = %q, want %q", got, want)
+		}
+		if got, want := r.Header.Get("Accept"), "image/*"; got != want {
+			t.Errorf("Accept = %q, want %q", got, want)
+		}
+		w.Header().Set("Content-Disposition", `inline; filename="shot.png"`)
+		w.Write(png)
+	}))
+
+	path, ok := scionAttachmentPath("https://scion.opencsg.com/hub/v1/attachments/OpenCSG/csghub/csghub-portal/b0a711bd3a9441cd0418809827b11cd7/paste-20261223-095412.png?download=1#preview")
+	if !ok {
+		t.Fatal("absolute Scion attachment URL was rejected")
+	}
+	attachment, err := client.downloadAttachment(context.Background(), path)
+	if err != nil {
+		t.Fatalf("downloadAttachment: %v", err)
+	}
+	if requests != 1 || attachment.fileName != "shot.png" || attachment.contentType != "image/png" ||
+		string(attachment.data) != string(png) {
+		t.Fatalf("requests = %d, attachment = %+v", requests, attachment)
+	}
+}
+
+func TestScionDownloadAttachmentDefaultsFileName(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("\x89PNG\r\n\x1a\nattachment"))
+	}))
+
+	attachment, err := client.downloadAttachment(context.Background(), "/hub/v1/attachments/image")
+	if err != nil {
+		t.Fatalf("downloadAttachment: %v", err)
+	}
+	if attachment.fileName != "attachment.png" {
+		t.Fatalf("fileName = %q, want attachment.png", attachment.fileName)
+	}
+}
+
+func TestScionDownloadAttachmentReportsHTTPStatus(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
+			if err != nil {
+				t.Fatalf("newScionClient: %v", err)
+			}
+			client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "attachment unavailable", status)
+			}))
+
+			_, err = client.downloadAttachment(context.Background(), "/hub/v1/attachments/image")
+			if got := httpStatus(err); got != status {
+				t.Fatalf("httpStatus(%v) = %d, want %d", err, got, status)
+			}
+		})
+	}
+}
+
+func TestScionDownloadAttachmentEnforcesLimitAndImageTypes(t *testing.T) {
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
+	if err != nil {
+		t.Fatalf("newScionClient: %v", err)
+	}
+
+	data := make([]byte, scionMaxAttachmentBytes+1)
+	copy(data, []byte("\x89PNG\r\n\x1a\n"))
+	client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(data)
+	}))
+	if _, err := client.downloadAttachment(context.Background(), "/hub/v1/attachments/too-large"); err == nil {
+		t.Fatal("attachment over 10 MiB was accepted")
+	}
+
+	for name, body := range map[string]string{
+		"svg":  `<svg xmlns="http://www.w3.org/2000/svg"></svg>`,
+		"text": "not an image",
+	} {
+		t.Run(name, func(t *testing.T) {
+			client.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "image/png")
+				w.Write([]byte(body))
+			}))
+			if _, err := client.downloadAttachment(context.Background(), "/hub/v1/attachments/file"); err == nil {
+				t.Fatalf("%s attachment was accepted", name)
+			}
+		})
 	}
 }

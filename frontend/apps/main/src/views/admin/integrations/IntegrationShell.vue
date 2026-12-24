@@ -1,5 +1,5 @@
 <template>
-  <AdminSplitLayout>
+  <AdminSplitLayout :hide-help="route.meta.hideHelp === true">
     <template #content>
       <router-view :key="route.fullPath" />
     </template>

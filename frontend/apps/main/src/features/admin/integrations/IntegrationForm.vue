@@ -232,6 +232,22 @@
             </FormItem>
           </FormField>
 
+          <FormField
+            v-if="provider === 'scion'"
+            v-slot="{ componentField, handleChange }"
+            name="sync_replies"
+          >
+            <FormItem>
+              <SwitchField
+                :title="$t('admin.integrations.scion.syncReplies')"
+                :description="$t('admin.integrations.scion.syncReplies.description')"
+                :checked="componentField.modelValue"
+                @update:checked="handleChange"
+              />
+              <FormMessage />
+            </FormItem>
+          </FormField>
+
           <FormField v-slot="{ componentField, handleChange }" name="mail_customer">
             <FormItem>
               <SwitchField

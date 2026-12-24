@@ -13,6 +13,8 @@ import (
 
 // queries contains prepared SQL queries.
 type queries struct {
+	GetLinkedIssueAttrKey *sqlx.Stmt `query:"get-linked-issue-attribute-key"`
+
 	GetGitLabIssueByConversation   *sqlx.Stmt `query:"get-gitlab-issue-by-conversation"`
 	ListGitLabIssuesByConversation *sqlx.Stmt `query:"list-gitlab-issues-by-conversation"`
 	GetGitLabIssueByProjectIID     *sqlx.Stmt `query:"get-gitlab-issue-by-project-iid"`
@@ -53,6 +55,10 @@ type queries struct {
 	UpdateScionIssueCursor        *sqlx.Stmt `query:"update-scion-issue-cursor"`
 	UpdateScionMappedStatus       *sqlx.Stmt `query:"update-scion-mapped-status"`
 
+	InsertTriggerLog *sqlx.Stmt `query:"insert-trigger-log"`
+	ListTriggerLogs  *sqlx.Stmt `query:"list-trigger-logs"`
+	CountTriggerLogs *sqlx.Stmt `query:"count-trigger-logs"`
+
 	InsertSLANotice *sqlx.Stmt `query:"insert-sla-notice"`
 	DeleteSLANotice *sqlx.Stmt `query:"delete-sla-notice"`
 
@@ -60,10 +66,12 @@ type queries struct {
 	ListConversationsForOutbound *sqlx.Stmt `query:"list-conversations-for-outbound"`
 	ListConversationsWithAttr    *sqlx.Stmt `query:"list-conversations-with-custom-attribute"`
 	GetMaxOutgoingMessageID      *sqlx.Stmt `query:"get-max-outgoing-message-id"`
+	GetMaxIncomingMessageID      *sqlx.Stmt `query:"get-max-incoming-message-id"`
 
 	ListIntegrations                     *sqlx.Stmt `query:"list-integrations"`
 	ListIntegrationSummaries             *sqlx.Stmt `query:"list-integrations-summary"`
 	GetIntegration                       *sqlx.Stmt `query:"get-integration"`
+	GetIntegrationProvider               *sqlx.Stmt `query:"get-integration-provider"`
 	GetConversationRedactionIntegrations *sqlx.Stmt `query:"get-conversation-redaction-integrations"`
 	InsertIntegration                    *sqlx.Stmt `query:"insert-integration"`
 	UpdateIntegration                    *sqlx.Stmt `query:"update-integration"`
@@ -391,6 +399,8 @@ func (m *Manager) insertScionIssue(
 	number int,
 	url, state string,
 	lastCommentID int64,
+	lastOutgoingID int64,
+	lastIncomingID int64,
 	claimToken string,
 ) (*models.ScionIssue, error) {
 	var issue models.ScionIssue
@@ -404,6 +414,8 @@ func (m *Manager) insertScionIssue(
 		url,
 		state,
 		lastCommentID,
+		lastOutgoingID,
+		lastIncomingID,
 		claimToken,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -420,9 +432,10 @@ func (m *Manager) deleteScionIssue(id int64) error {
 	return err
 }
 
-// updateScionCursor persists how far the issue comments were consumed.
-func (m *Manager) updateScionCursor(id, lastCommentID int64, state string) error {
-	_, err := m.q.UpdateScionIssueCursor.Exec(id, lastCommentID, state)
+// All cursors must advance together without one pass replaying the other
+// direction's history.
+func (m *Manager) updateScionCursor(id, lastCommentID, lastOutgoingID, lastIncomingID int64, state string) error {
+	_, err := m.q.UpdateScionIssueCursor.Exec(id, lastCommentID, lastOutgoingID, lastIncomingID, state)
 	return err
 }
 
@@ -654,4 +667,27 @@ func (m *Manager) maxOutgoingMessageID(uuid string) (int64, error) {
 		return 0, err
 	}
 	return id, nil
+}
+
+// maxIncomingMessageID returns the highest public incoming message ID of a conversation.
+func (m *Manager) maxIncomingMessageID(uuid string) (int64, error) {
+	var id int64
+	if err := m.q.GetMaxIncomingMessageID.Get(&id, uuid); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// maxPublicMessageIDs returns the highest public outgoing and incoming message
+// IDs of a conversation.
+func (m *Manager) maxPublicMessageIDs(uuid string) (int64, int64, error) {
+	outgoingID, err := m.maxOutgoingMessageID(uuid)
+	if err != nil {
+		return 0, 0, err
+	}
+	incomingID, err := m.maxIncomingMessageID(uuid)
+	if err != nil {
+		return 0, 0, err
+	}
+	return outgoingID, incomingID, nil
 }

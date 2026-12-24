@@ -361,6 +361,17 @@ CREATE INDEX index_conversation_messages_on_conversation_id_and_created_at ON co
 CREATE INDEX index_conversation_messages_on_pending_claim ON conversation_messages (status, claimed_at) WHERE status = 'pending' AND type = 'outgoing' AND private = false;
 CREATE INDEX index_conversation_messages_on_sender_id_and_created_at ON conversation_messages (sender_id, created_at);
 
+DROP TABLE IF EXISTS ignored_incoming_messages CASCADE;
+CREATE TABLE ignored_incoming_messages (
+    source_id TEXT PRIMARY KEY,
+    inbox_id BIGINT NULL REFERENCES inboxes(id) ON DELETE SET NULL,
+    channel TEXT NOT NULL,
+    sender_email TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT constraint_ignored_incoming_messages_on_source_id CHECK (source_id <> '')
+);
+
 DROP TABLE IF EXISTS automation_rules CASCADE;
 CREATE TABLE automation_rules (
     id SERIAL PRIMARY KEY,
@@ -1269,6 +1280,8 @@ CREATE TABLE integration_scion_issues (
 	issue_state TEXT NOT NULL DEFAULT 'open',
 	mapped_status TEXT NOT NULL DEFAULT '',
 	last_comment_id BIGINT NOT NULL DEFAULT 0,
+	last_outgoing_message_id BIGINT NOT NULL DEFAULT 0,
+	last_incoming_message_id BIGINT NOT NULL DEFAULT 0,
 	claim_token TEXT,
 	claimed_at TIMESTAMPTZ
 );
@@ -1278,6 +1291,27 @@ CREATE UNIQUE INDEX index_integration_scion_issues_on_integration_conversation_r
 	ON integration_scion_issues (integration_id, conversation_uuid, rule_id);
 CREATE UNIQUE INDEX index_integration_scion_issues_on_repo_number
 	ON integration_scion_issues (repo, issue_number) WHERE issue_number > 0;
+
+DROP TABLE IF EXISTS integration_trigger_logs CASCADE;
+CREATE TABLE integration_trigger_logs (
+	id BIGSERIAL PRIMARY KEY,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+	integration_id BIGINT NOT NULL REFERENCES integrations(id) ON DELETE CASCADE,
+	source TEXT NOT NULL CHECK (source IN ('webhook', 'outbound')),
+	event TEXT NOT NULL DEFAULT '',
+	event_id TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL CHECK (status IN ('success', 'failed', 'ignored')),
+	http_status INT NOT NULL DEFAULT 0,
+	http_status_scope TEXT NOT NULL DEFAULT '' CHECK (http_status_scope IN ('', 'upstream', 'response')),
+	repo TEXT NOT NULL DEFAULT '',
+	issue_number INT NOT NULL DEFAULT 0,
+	conversation_uuid UUID NULL REFERENCES conversations(uuid) ON DELETE SET NULL ON UPDATE CASCADE,
+	rule_id TEXT NOT NULL DEFAULT '',
+	message TEXT NOT NULL DEFAULT '',
+	duration_ms INT NOT NULL DEFAULT 0
+);
+CREATE INDEX index_integration_trigger_logs_on_integration_created
+	ON integration_trigger_logs (integration_id, created_at DESC, id DESC);
 
 DROP TABLE IF EXISTS integration_github_issues CASCADE;
 CREATE TABLE integration_github_issues (

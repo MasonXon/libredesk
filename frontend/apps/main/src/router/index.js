@@ -427,6 +427,13 @@ const routes = [
                 name: 'edit-scion-integration',
                 component: () => import('@main/views/admin/integrations/CreateEditIntegration.vue'),
                 meta: { titleKey: 'admin.integrations.edit' }
+              },
+              {
+                path: ':id/history',
+                props: true,
+                name: 'scion-integration-history',
+                component: () => import('@main/views/admin/integrations/IntegrationHistory.vue'),
+                meta: { titleKey: 'admin.integrations.history', hideHelp: true }
               }
             ]
           },

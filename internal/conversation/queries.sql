@@ -1264,6 +1264,16 @@ SELECT conversation_id
 FROM conversation_messages
 WHERE source_id = ANY($1::text []);
 
+-- name: incoming-message-ignored
+SELECT EXISTS (
+    SELECT 1 FROM ignored_incoming_messages WHERE source_id = $1
+);
+
+-- name: insert-ignored-incoming-message
+INSERT INTO ignored_incoming_messages (source_id, inbox_id, channel, sender_email, reason)
+VALUES ($1, NULLIF($2, 0), $3, $4, $5)
+ON CONFLICT (source_id) DO NOTHING;
+
 -- name: update-message-status
 UPDATE conversation_messages
 SET status = $1::message_status, claimed_at = NULL, updated_at = NOW()

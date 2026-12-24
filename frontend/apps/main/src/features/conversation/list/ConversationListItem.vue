@@ -11,6 +11,11 @@
           'can-hover:hover:bg-surface-2': !isCurrent && !isItemSelected
         }"
       >
+        <span
+          v-if="overdueSla"
+          class="pointer-events-none absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-destructive"
+          aria-hidden="true"
+        />
         <div class="relative size-7">
           <div class="transition-opacity" :class="avatarOpacityClass" :aria-hidden="showCheckbox">
             <span
@@ -72,6 +77,28 @@
               </template>
               <template v-else>{{ trimmedLastMessage }}</template>
             </p>
+            <Tooltip v-if="overdueSla">
+              <TooltipTrigger as-child>
+                <span
+                  tabindex="0"
+                  class="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-destructive/25 bg-destructive/10 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-destructive tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  :aria-label="overdueAriaLabel"
+                  @keydown.enter.prevent.stop
+                  @keydown.space.prevent.stop
+                >
+                  <AlertCircle class="size-3 shrink-0" :stroke-width="2" aria-hidden="true" />
+                  <span class="whitespace-nowrap">{{ t('sla.overdueBy') }} {{ overdueSla.sla.value }}</span>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="top" class="max-w-[16rem]">
+                <div v-for="deadline in overdueSlaDeadlines" :key="deadline.key" class="py-1">
+                  <p class="font-medium">{{ t(deadline.title) }}</p>
+                  <p class="text-muted-foreground">
+                    {{ t('sla.overdueBy') }} {{ deadline.sla.value }} · {{ formatFullTimestamp(deadline.dueAt, locale) }}
+                  </p>
+                </div>
+              </TooltipContent>
+            </Tooltip>
             <span
               v-if="isUnread"
               class="inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-4 text-primary-foreground"
@@ -105,7 +132,7 @@
 <script setup>
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { MailOpen, SquareCheck } from 'lucide-vue-next'
+import { AlertCircle, MailOpen, SquareCheck } from 'lucide-vue-next'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -113,6 +140,7 @@ import {
   ContextMenuTrigger
 } from '@shared-ui/components/ui/context-menu'
 import { Checkbox } from '@shared-ui/components/ui/checkbox'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@shared-ui/components/ui/tooltip'
 import { useConversationStore } from '@main/stores/conversation'
 import { useUsersStore } from '@main/stores/users'
 import { useTeamStore } from '@main/stores/team'
@@ -120,6 +148,8 @@ import { useAppSettingsStore } from '@main/stores/appSettings'
 import { useBulkActionPermissions } from '@/composables/useBulkActionPermissions'
 import { useI18n } from 'vue-i18n'
 import { formatPersonName, formatPersonInitials } from '@shared-ui/utils/string'
+import { formatFullTimestamp } from '@shared-ui/utils/datetime.js'
+import { getOverdueSlaDeadlines } from '@main/utils/overdueSla'
 
 const route = useRoute()
 const conversationStore = useConversationStore()
@@ -127,12 +157,13 @@ const usersStore = useUsersStore()
 const teamStore = useTeamStore()
 const appSettingsStore = useAppSettingsStore()
 const { canBulkAct } = useBulkActionPermissions()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const props = defineProps({
   conversation: Object,
   currentConversation: Object,
-  contactFullName: String
+  contactFullName: String,
+  now: { type: Number, required: true }
 })
 
 const handleMarkAsUnread = () => {
@@ -174,6 +205,18 @@ watch(
   },
   { immediate: true }
 )
+
+const conversationStatus = computed(() =>
+  conversationStore.statuses.find((status) => status.name === props.conversation.status))
+
+const overdueSlaDeadlines = computed(() =>
+  getOverdueSlaDeadlines(props.conversation, conversationStatus.value?.category, props.now))
+
+const overdueSla = computed(() => overdueSlaDeadlines.value[0])
+const overdueAriaLabel = computed(() =>
+  overdueSla.value
+    ? `${t(overdueSla.value.title)}: ${t('sla.overdueBy')} ${overdueSla.value.sla.value}`
+    : '')
 
 const trimmedLastMessage = computed(() => {
   const message = String(props.conversation.customer_message || '')

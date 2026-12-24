@@ -177,12 +177,19 @@ func (e *Email) Send(m models.OutboundMessage) error {
 	// Prepare attachments if there are any
 	var attachments []smtppool.Attachment
 	if m.Attachments != nil {
+		lowerContent := strings.ToLower(m.Content)
+		isHTML := m.ContentType != "plain" && m.ContentType != models.ContentTypeText
 		attachments = make([]smtppool.Attachment, 0, len(m.Attachments))
 		for _, file := range m.Attachments {
 			attachment := smtppool.Attachment{
 				Filename: file.Name,
 				Header:   file.Header,
 				Content:  make([]byte, len(file.Content)),
+			}
+			// Inline media referenced by the HTML body belongs in multipart/related,
+			// otherwise mail clients list it as a downloadable attachment too.
+			if isHTML && file.Disposition == dispositionInline && file.ContentID != "" {
+				attachment.HTMLRelated = strings.Contains(lowerContent, "cid:"+strings.ToLower(file.ContentID))
 			}
 			copy(attachment.Content, file.Content)
 			attachments = append(attachments, attachment)

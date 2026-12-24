@@ -40,8 +40,9 @@ import (
 const (
 	maxMessagesPerPage = 500
 	// Only allow visitor-to-contact upgrade within this window after the last continuity email.
-	upgradeWindowTTL    = 7 * 24 * time.Hour
-	maxPreviousMessages = 10
+	upgradeWindowTTL        = 7 * 24 * time.Hour
+	maxPreviousMessages     = 10
+	ignoredReasonAgentEmail = "agent_email"
 )
 
 // Matches <img ... src="URL"> and captures the URL for downstream parsing.
@@ -1133,6 +1134,17 @@ func (m *Manager) ProcessIncomingMessage(in models.IncomingMessage) (models.Mess
 	if dupConvID > 0 {
 		return models.Message{}, nil
 	}
+	if in.SourceID.String != "" {
+		ignored, err := m.isIncomingMessageIgnored(in.SourceID.String)
+		if err != nil {
+			m.lo.Error("error checking ignored incoming message", "message_source_id", in.SourceID.String, "error", err)
+			return models.Message{}, err
+		}
+		if ignored {
+			m.lo.Debug("skipping ignored incoming message", "inbox_id", in.InboxID, "channel", in.Channel, "message_source_id", in.SourceID.String)
+			return models.Message{}, nil
+		}
+	}
 
 	// Resolve sender and conversation from plus addressing.
 	senderID, conversationID, conversationUUID, err := m.resolveSender(&in)
@@ -1148,9 +1160,16 @@ func (m *Manager) ProcessIncomingMessage(in models.IncomingMessage) (models.Mess
 			Email:     in.Contact.Email,
 			Type:      umodels.UserTypeContact,
 		}
-		if err := m.userStore.ResolveContact(&user, umodels.ContactSync); err != nil {
+		skipped, err := m.userStore.ResolveInboundContact(&user)
+		if err != nil {
 			m.lo.Error("error creating contact for incoming message", "message_source_id", in.SourceID.String, "error", err)
 			return models.Message{}, fmt.Errorf("creating contact: %w", err)
+		}
+		if skipped {
+			if err := m.ignoreIncomingMessage(in, user.Email.String, ignoredReasonAgentEmail); err != nil {
+				return models.Message{}, err
+			}
+			return models.Message{}, nil
 		}
 		senderID = user.ID
 		in.Contact.ID = senderID
@@ -1283,6 +1302,13 @@ func (m *Manager) resolveByPlusAddress(in *models.IncomingMessage) (senderID, co
 
 	if envErr, ok := contactErr.(envelope.Error); !ok || envErr.ErrorType != envelope.NotFoundError {
 		return 0, 0, "", fmt.Errorf("fetching contact by email: %w", contactErr)
+	}
+
+	if _, agentErr := m.userStore.Get(0, in.Contact.Email.String, []string{umodels.UserTypeAgent}); agentErr == nil {
+		m.lo.Debug("an agent exists with the same email as visitor; not upgrading visitor", "conversation_uuid", conversation.UUID, "contact_email", in.Contact.Email.String)
+		return 0, conversationID, conversationUUID, nil
+	} else if envErr, ok := agentErr.(envelope.Error); !ok || envErr.ErrorType != envelope.NotFoundError {
+		return 0, 0, "", fmt.Errorf("fetching agent by email: %w", agentErr)
 	}
 
 	// Block upgrade if continuity email TTL expired.
@@ -1442,13 +1468,39 @@ func (m *Manager) ProcessIncomingWhatsAppMessage(msg models.Message, isNewConver
 func (m *Manager) MessageExists(messageID string) (bool, error) {
 	_, err := m.messageExistsBySourceID([]string{messageID})
 	if err != nil {
-		if errors.Is(err, errConversationNotFound) {
-			return false, nil
+		if !errors.Is(err, errConversationNotFound) {
+			m.lo.Error("error fetching message from db", "error", err)
+			return false, err
 		}
-		m.lo.Error("error fetching message from db", "error", err)
-		return false, err
+		return m.isIncomingMessageIgnored(messageID)
 	}
 	return true, nil
+}
+
+func (m *Manager) isIncomingMessageIgnored(sourceID string) (bool, error) {
+	sourceID = strings.TrimSpace(sourceID)
+	if sourceID == "" {
+		return false, nil
+	}
+	var ignored bool
+	if err := m.q.IncomingMessageIgnored.Get(&ignored, sourceID); err != nil {
+		return false, fmt.Errorf("checking ignored incoming message: %w", err)
+	}
+	return ignored, nil
+}
+
+func (m *Manager) ignoreIncomingMessage(in models.IncomingMessage, senderEmail, reason string) error {
+	sourceID := strings.TrimSpace(in.SourceID.String)
+	if sourceID == "" {
+		m.lo.Warn("skipping incoming message without source ID", "inbox_id", in.InboxID, "channel", in.Channel, "sender_email", senderEmail, "reason", reason)
+		return nil
+	}
+	if _, err := m.q.InsertIgnoredIncomingMessage.Exec(sourceID, in.InboxID, in.Channel, senderEmail, reason); err != nil {
+		m.lo.Error("error recording ignored incoming message", "inbox_id", in.InboxID, "channel", in.Channel, "sender_email", senderEmail, "source_id", sourceID, "reason", reason, "error", err)
+		return fmt.Errorf("recording ignored incoming message: %w", err)
+	}
+	m.lo.Warn("skipping incoming message from agent email", "inbox_id", in.InboxID, "channel", in.Channel, "sender_email", senderEmail, "source_id", sourceID, "reason", reason)
+	return nil
 }
 
 func (m *Manager) AdvanceWhatsAppWindowForMessage(messageID string, inboundAt time.Time) (bool, error) {
@@ -1778,6 +1830,7 @@ func (m *Manager) fetchMessageAttachments(messageID int) (attachment.Attachments
 			ContentID:   contentID,
 			Content:     blob,
 			Size:        media.Size,
+			Disposition: media.Disposition.String,
 			Header:      attachment.MakeHeader(media.ContentType, contentID, media.Filename, "base64", media.Disposition.String),
 			URL:         m.mediaStore.GetURL(media.UUID, media.ContentType, media.Filename),
 		}

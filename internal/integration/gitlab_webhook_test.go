@@ -18,8 +18,9 @@ import (
 )
 
 type webhookCreatedConversation struct {
-	inboxID int
-	subject string
+	inboxID          int
+	subject          string
+	customAttributes map[string]any
 }
 
 type webhookStatusCall struct {
@@ -94,8 +95,8 @@ func (f *fakeWebhookConversationStore) QueueReply(media []mmodels.Media, _, _, _
 	return cmodels.Message{}, nil
 }
 
-func (f *fakeWebhookConversationStore) CreateConversation(_, inboxID int, _ string, _ time.Time, subject string, _ bool, _, _ map[string]any, _ int, _ time.Duration) (int, string, error) {
-	f.created = append(f.created, webhookCreatedConversation{inboxID: inboxID, subject: subject})
+func (f *fakeWebhookConversationStore) CreateConversation(_, inboxID int, _ string, _ time.Time, subject string, _ bool, _, customAttributes map[string]any, _ int, _ time.Duration) (int, string, error) {
+	f.created = append(f.created, webhookCreatedConversation{inboxID: inboxID, subject: subject, customAttributes: customAttributes})
 	return 1, f.uuid, nil
 }
 

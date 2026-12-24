@@ -70,6 +70,47 @@ func (m *Manager) stageGitLabImages(ctx context.Context, gl *gitlabClient, proje
 	return rewritten, media
 }
 
+func (m *Manager) stageScionImages(ctx context.Context, sc *scionClient, text string, actorUserID int) (string, []mmodels.Media) {
+	if m.media == nil {
+		return text, nil
+	}
+
+	var media []mmodels.Media
+	seen := make(map[string]bool)
+	stagedURL := make(map[string]string)
+
+	rewritten := markdownImageRE.ReplaceAllStringFunc(text, func(match string) string {
+		parts := markdownImageRE.FindStringSubmatch(match)
+		rawURL := parts[2]
+		path, ok := scionAttachmentPath(rawURL)
+		if !ok {
+			return match
+		}
+		if seen[rawURL] {
+			if replacement := stagedURL[rawURL]; replacement != "" {
+				return strings.Replace(match, rawURL, replacement, 1)
+			}
+			return match
+		}
+		seen[rawURL] = true
+
+		download, err := sc.downloadAttachment(ctx, path)
+		if err != nil {
+			m.lo.Warn("skipping Scion attachment image download", "path", path, "error", err)
+			return match
+		}
+		uploaded, err := m.media.UploadInlineImage(download.fileName, download.contentType, download.data, actorUserID)
+		if err != nil {
+			m.lo.Warn("skipping Scion attachment image storage", "path", path, "error", err)
+			return match
+		}
+		media = append(media, uploaded)
+		stagedURL[rawURL] = "/uploads/" + uploaded.UUID
+		return strings.Replace(match, rawURL, stagedURL[rawURL], 1)
+	})
+	return rewritten, media
+}
+
 // importGitLabNote writes a GitLab note into the conversation, as a customer
 // reply when mailing the customer is enabled, otherwise as a private note.
 func (m *Manager) importGitLabNote(ctx context.Context, cfg Config, mapping models.GitLabIssue, author, text, url string) error {

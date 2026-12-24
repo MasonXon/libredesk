@@ -6,12 +6,13 @@ import { getRelativeTime } from '@shared-ui/utils/datetime'
  *
  * @param {string} dueAt - The due date and time in ISO format.
  * @param {string} actualAt - The actual date and time in ISO format.
+ * @param {Date|number} [now] - The current time used when actualAt is not provided.
  * @returns {Object} An object containing the SLA status and the remaining or overdue time.
  * @returns {string} return.status - The SLA status, either 'remaining' or 'overdue'.
  * @returns {string} return.value - The remaining or overdue time in minutes, hours, or days.
  */
-export function calculateSla (dueAt, actualAt) {
-    const compareTime = actualAt ? new Date(actualAt) : new Date()
+export function calculateSla (dueAt, actualAt, now = new Date()) {
+    const compareTime = actualAt ? new Date(actualAt) : new Date(now)
     const dueTime = new Date(dueAt)
     // Difference in minutes will be negative if overdue, positive if remaining.
     const diffInMinutes = differenceInMinutes(dueTime, compareTime)

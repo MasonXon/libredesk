@@ -22,6 +22,7 @@ const (
 
 	defaultBaselineOnFirstRun = true
 	defaultSyncComments       = true
+	defaultSyncReplies        = false
 
 	// slaWarnModeFixed uses the instance's own lead time, slaWarnModeAuto takes
 	// it from the ticket's SLA policy.
@@ -31,9 +32,10 @@ const (
 
 // Config is the runtime configuration of one integration instance.
 type Config struct {
-	ID       int
-	Provider string
-	Name     string
+	ID        int
+	Provider  string
+	Name      string
+	BrandName string
 
 	RootURL       string
 	SyncInterval  time.Duration
@@ -95,6 +97,7 @@ type Config struct {
 	ScionOutboundEnabled    bool
 	ScionBaselineOnFirstRun bool
 	ScionSyncComments       bool
+	ScionSyncReplies        bool
 	ScionTags               []string
 	ScionInboundSince       time.Time
 	ScionOutboundRepository string
@@ -217,6 +220,7 @@ type scionConfig struct {
 	CACert             string          `json:"ca_cert"`
 	BaselineOnFirstRun *bool           `json:"baseline_on_first_run,omitempty"`
 	SyncComments       *bool           `json:"sync_comments,omitempty"`
+	SyncReplies        *bool           `json:"sync_replies,omitempty"`
 	Tags               []string        `json:"tags,omitempty"`
 
 	InboundEnabled  *bool     `json:"inbound_enabled,omitempty"`
@@ -245,6 +249,8 @@ func (m *Manager) loadIntegrations() ([]Config, error) {
 			return nil, err
 		}
 		cfg.RootURL = trimRightSlash(rootURL)
+		cfg.BrandName = m.settings.GetAppBrandName()
+		rememberMarkerBrand(cfg.BrandName)
 		cfgs = append(cfgs, cfg)
 	}
 	return cfgs, nil
@@ -265,6 +271,8 @@ func (m *Manager) GetIntegrationConfig(id int) (Config, error) {
 		return Config{}, err
 	}
 	cfg.RootURL = trimRightSlash(rootURL)
+	cfg.BrandName = m.settings.GetAppBrandName()
+	rememberMarkerBrand(cfg.BrandName)
 	return cfg, nil
 }
 
@@ -361,6 +369,7 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.ScionOutboundEnabled = boolValue(providerCfg.OutboundEnabled, true)
 		cfg.ScionBaselineOnFirstRun = boolValue(providerCfg.BaselineOnFirstRun, defaultBaselineOnFirstRun)
 		cfg.ScionSyncComments = boolValue(providerCfg.SyncComments, defaultSyncComments)
+		cfg.ScionSyncReplies = boolValue(providerCfg.SyncReplies, defaultSyncReplies)
 		cfg.ScionTags = nonNil(providerCfg.Tags)
 		cfg.ScionInboundSince = providerCfg.InboundSince
 		cfg.ScionOutboundRepository = normalizeScionScope(providerCfg.OutboundRepository)

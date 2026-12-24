@@ -17,9 +17,21 @@
       :directionAmbiguous="directionAmbiguous"
     >
       <template #footer>
-        <Button type="submit" :isLoading="formLoading">
-          {{ isNewForm ? t('globals.messages.create') : t('globals.messages.save') }}
-        </Button>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button type="submit" :isLoading="formLoading">
+            {{ isNewForm ? t('globals.messages.create') : t('globals.messages.save') }}
+          </Button>
+          <Button
+            v-if="provider === 'scion' && !isNewForm"
+            type="button"
+            variant="outline"
+            class="gap-1.5 px-3"
+            @click="openHistory"
+          >
+            <History class="size-4" aria-hidden="true" />
+            {{ t('admin.integrations.history.button') }}
+          </Button>
+        </div>
       </template>
     </IntegrationForm>
   </LoadingOverlay>
@@ -36,6 +48,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { History } from 'lucide-vue-next'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import api from '@/api'
@@ -115,6 +128,7 @@ const initialValues = {
   ca_cert: '',
   baseline_on_first_run: true,
   sync_comments: true,
+  sync_replies: false,
   tags: provider.value === 'github' ? ['GitHub'] : provider.value === 'scion' ? ['Scion'] : []
 }
 
@@ -163,6 +177,10 @@ const onSubmit = form.handleSubmit(async (values) => {
     formLoading.value = false
   }
 })
+
+const openHistory = () => {
+  router.push({ name: 'scion-integration-history', params: { id: props.id } })
+}
 
 const finishCreate = () => {
   showWebhookDialog.value = false

@@ -138,7 +138,7 @@ func outboundRepositories(cfg Config) []string {
 func (m *Manager) syncSLAForGitHubConversation(ctx context.Context, cfg Config, gh *githubClient, conv cmodels.Conversation, mapping models.GitHubIssue) {
 	for _, notice := range m.pendingSLANotices(cfg, conv) {
 		m.publishSLANotice(ctx, cfg, conv, notice, func(body string) error {
-			return gh.createComment(ctx, mapping.Repo, mapping.IssueNumber, autoMarker+"\n"+body)
+			return gh.createComment(ctx, mapping.Repo, mapping.IssueNumber, autoMarkerFor(cfg.BrandName)+"\n"+body)
 		}, fmt.Sprintf("GitHub %s#%d", mapping.Repo, mapping.IssueNumber))
 	}
 }
@@ -248,7 +248,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 	if !cfg.GitHubInboundEnabled {
 		return
 	}
-	if hasAnyConversationMarker(issue.Body) {
+	if hasAnyConversationMarker(issue.Body, cfg.BrandName) {
 		return
 	}
 	// Only open issues are imported: a closed issue is not a new request.
@@ -325,7 +325,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 		attributes := map[string]any{
 			"source": "github",
 		}
-		writeGitHubIssueAttr(attributes, repo, issue.HTMLURL, issue.Number)
+		writeGitHubIssueAttr(attributes, repo, issue.HTMLURL, issue.Number, m.linkedIssueAttrKey())
 		subject := fmt.Sprintf("[GitHub %s#%d] %s", repo, issue.Number, title)
 
 		_, uuid, err = m.convo.CreateConversation(
@@ -505,7 +505,7 @@ func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *github
 		if text == "" {
 			text = strings.TrimSpace(message.Content)
 		}
-		if text == "" || strings.Contains(text, autoMarker) {
+		if text == "" || hasAutoMarker(text, cfg.BrandName) {
 			cursor = int64(message.ID)
 			continue
 		}
@@ -516,7 +516,7 @@ func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *github
 			continue
 		}
 
-		if err := gh.createComment(ctx, mapping.Repo, mapping.IssueNumber, autoMarker+"\n"+safe); err != nil {
+		if err := gh.createComment(ctx, mapping.Repo, mapping.IssueNumber, autoMarkerFor(cfg.BrandName)+"\n"+safe); err != nil {
 			m.lo.Error("error pushing reply to GitHub", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)
 			break
 		}
@@ -530,15 +530,27 @@ func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *github
 }
 
 // outgoingMessagesSince returns the public outgoing messages newer than cursor
-// in chronological order. It pages backwards until it reaches the cursor, so a
-// backlog larger than one page is not silently skipped.
+// in chronological order.
 func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) ([]cmodels.Message, error) {
+	return m.messagesSince(conversationUUID, cursor, cmodels.MessageOutgoing)
+}
+
+// incomingMessagesSince returns the public incoming messages newer than cursor
+// in chronological order.
+func (m *Manager) incomingMessagesSince(conversationUUID string, cursor int64) ([]cmodels.Message, error) {
+	return m.messagesSince(conversationUUID, cursor, cmodels.MessageIncoming)
+}
+
+// messagesSince pages backwards until it reaches the cursor, so a backlog
+// larger than one page is not silently skipped.
+func (m *Manager) messagesSince(conversationUUID string, cursor int64, msgType string) ([]cmodels.Message, error) {
 	const maxPages = 20
 
 	messages := []cmodels.Message{}
+	seen := map[int]bool{}
 	truncated := true
 	for page := 1; page <= maxPages; page++ {
-		batch, _, err := m.convo.GetConversationMessages(conversationUUID, page, pageSize, boolPtr(false), []string{cmodels.MessageOutgoing})
+		batch, _, err := m.convo.GetConversationMessages(conversationUUID, page, pageSize, boolPtr(false), []string{msgType})
 		if err != nil {
 			return nil, err
 		}
@@ -549,6 +561,10 @@ func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) (
 				reached = true
 				break
 			}
+			if seen[message.ID] {
+				continue
+			}
+			seen[message.ID] = true
 			messages = append(messages, message)
 		}
 		if reached || len(batch) < pageSize {
@@ -557,7 +573,7 @@ func (m *Manager) outgoingMessagesSince(conversationUUID string, cursor int64) (
 		}
 	}
 	if truncated {
-		m.lo.Warn("GitHub outbound sync hit the page limit, older replies may be skipped",
+		m.lo.Warn("outbound sync hit the page limit, older messages may be skipped",
 			"conversation_uuid", conversationUUID,
 			"messages", len(messages))
 	}
@@ -584,7 +600,7 @@ func (m *Manager) syncGitHubComments(ctx context.Context, cfg Config, gh *github
 		}
 
 		text := strings.TrimSpace(comment.Body)
-		if text == "" || strings.Contains(text, autoMarker) {
+		if text == "" || hasAutoMarker(text, cfg.BrandName) {
 			cursor = comment.ID
 			continue
 		}
@@ -623,12 +639,26 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 			if !slices.Contains(cfg.GitHubRepositories, repo) {
 				continue
 			}
+			issueURL := githubIssueAttrs(attrs)[repo]
+			if issueURL == "" {
+				issueURL, _ = attrs["github_issue"].(string)
+			}
 			existing, err := m.getGitHubIssue(repo, number)
 			if err != nil {
 				continue
 			}
-			// Already linked to a conversation, nothing to adopt.
+			// Already linked to a conversation; only repair a failed mirror write.
 			if existing != nil && existing.ConversationUUID != "" {
+				if existing.ConversationUUID != conv.UUID {
+					continue
+				}
+				targetURL := existing.IssueURL
+				if targetURL == "" {
+					targetURL = issueURL
+				}
+				if err := m.mirrorLinkedIssueAttr(conv, targetURL); err != nil {
+					m.lo.Error("error repairing linked GitHub issue mirror", "conversation_uuid", existing.ConversationUUID, "error", err)
+				}
 				continue
 			}
 
@@ -644,7 +674,6 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 				}
 			}
 
-			issueURL := githubIssueAttrs(attrs)[repo]
 			if existing == nil {
 				if err := m.insertGitHubIssue(repo, "", number, row.UUID, issueURL, "open", lastComment, lastOutgoing); err != nil {
 					m.lo.Error("error adopting GitHub issue mapping", "repo", repo, "number", number, "error", err)
@@ -667,6 +696,10 @@ func (m *Manager) discoverGitHubMappings(ctx context.Context, cfg Config, gh *gi
 					m.lo.Error("error initialising GitHub cursors", "repo", repo, "number", number, "error", err)
 					continue
 				}
+			}
+			if err := m.mirrorLinkedIssueAttr(conv, issueURL); err != nil {
+				m.lo.Error("error mirroring adopted GitHub issue URL", "conversation_uuid", row.UUID, "error", err)
+				continue
 			}
 			m.lo.Info("adopted existing GitHub issue", "repo", repo, "number", number, "conversation_uuid", row.UUID)
 		}

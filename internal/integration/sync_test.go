@@ -135,9 +135,9 @@ func TestGitLabTargetProject(t *testing.T) {
 
 func TestGitLabIssueDescriptionCarriesMarker(t *testing.T) {
 	conv := cmodels.Conversation{UUID: "8f7e7f0e-1111-2222-3333-444455556666", ReferenceNumber: "ABC123"}
-	description := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文", false)
+	description := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文", "CSGHub", false)
 
-	if !hasGitLabConversationMarker(description, conv.UUID) {
+	if !hasGitLabConversationMarker(description, conv.UUID, "CSGHub") {
 		t.Fatalf("description does not carry the conversation marker:\n%s", description)
 	}
 	if !strings.Contains(description, "客户正文") {
@@ -153,7 +153,7 @@ func TestGitLabIssueDescriptionCarriesMarker(t *testing.T) {
 func TestGitLabIssueDescriptionRedactionNoticeFollowsConfig(t *testing.T) {
 	conv := cmodels.Conversation{UUID: "8f7e7f0e-1111-2222-3333-444455556666", ReferenceNumber: "ABC123"}
 
-	off := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文", false)
+	off := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文", "CSGHub", false)
 	if strings.Contains(off, "已脱敏") {
 		t.Fatalf("description claims redaction with redaction off:\n%s", off)
 	}
@@ -161,7 +161,7 @@ func TestGitLabIssueDescriptionRedactionNoticeFollowsConfig(t *testing.T) {
 		t.Fatalf("description lost the reply instruction:\n%s", off)
 	}
 
-	on := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文", true)
+	on := gitlabIssueDescription(conv, "https://desk.example.com", "退款申请", "客户正文", "CSGHub", true)
 	if !strings.Contains(on, "客户联系方式与敏感信息已脱敏") {
 		t.Fatalf("description does not mention redaction with redaction on:\n%s", on)
 	}
@@ -175,15 +175,15 @@ func TestHasGitLabConversationMarker(t *testing.T) {
 		description string
 		want        bool
 	}{
-		{name: "marker at the start", description: gitlabConversationMarker(uuid) + "\n\nbody", want: true},
-		{name: "marker inside a larger description", description: "intro\n" + gitlabConversationMarker(uuid) + "\nbody", want: true},
-		{name: "another conversation", description: gitlabConversationMarker("other") + "\nbody", want: false},
+		{name: "marker at the start", description: gitlabConversationMarker("CSGHub", uuid) + "\n\nbody", want: true},
+		{name: "marker inside a larger description", description: "intro\n" + gitlabConversationMarker("CSGHub", uuid) + "\nbody", want: true},
+		{name: "another conversation", description: gitlabConversationMarker("CSGHub", "other") + "\nbody", want: false},
 		{name: "no marker", description: "body", want: false},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := hasGitLabConversationMarker(tc.description, uuid); got != tc.want {
+			if got := hasGitLabConversationMarker(tc.description, uuid, "CSGHub"); got != tc.want {
 				t.Fatalf("hasGitLabConversationMarker() = %v, want %v", got, tc.want)
 			}
 		})

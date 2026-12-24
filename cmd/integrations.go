@@ -89,11 +89,17 @@ func handleIntegrationWebhook(r *fastglue.Request) error {
 	}
 	if secret == "" {
 		app.lo.Warn("integration webhook rejected: no secret configured", "id", id, "provider", provider)
+		if provider == "scion" {
+			app.integration.RecordScionWebhookRejected(cfg, fasthttp.StatusForbidden, "webhook secret not configured")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusForbidden, "webhook secret not configured", nil, envelope.PermissionError)
 	}
 
 	body, err := integrationWebhookBody(r)
 	if err != nil {
+		if provider == "scion" {
+			app.integration.RecordScionWebhookRejected(cfg, fasthttp.StatusRequestEntityTooLarge, "webhook payload too large")
+		}
 		return r.SendErrorEnvelope(fasthttp.StatusRequestEntityTooLarge, "webhook payload too large", nil, envelope.InputError)
 	}
 
@@ -117,6 +123,7 @@ func handleIntegrationWebhook(r *fastglue.Request) error {
 		signature := string(r.RequestCtx.Request.Header.Peek("X-Scion-Signature-256"))
 		if !integration.VerifyScionSignature(body, signature, secret) {
 			app.lo.Warn("Scion webhook rejected: signature mismatch", "id", id)
+			app.integration.RecordScionWebhookRejected(cfg, fasthttp.StatusForbidden, "invalid webhook signature")
 			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "invalid webhook signature", nil, envelope.PermissionError)
 		}
 		err = app.integration.HandleScionWebhook(r.RequestCtx, cfg, body)
@@ -184,6 +191,39 @@ func handleGetIntegration(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(integrationDetailFrom(app, row))
+}
+
+// handleGetIntegrationHistory returns the webhook and outbound execution log of
+// one integration.
+func handleGetIntegrationHistory(r *fastglue.Request) error {
+	var (
+		app   = r.Context.(*App)
+		id, _ = strconv.Atoi(r.RequestCtx.UserValue("id").(string))
+	)
+	if id <= 0 {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.somethingWentWrong"), nil, envelope.InputError)
+	}
+	// History is only exposed for Scion, the only provider that records triggers.
+	provider, err := app.integration.GetIntegrationProvider(id)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if provider != "scion" {
+		return r.SendErrorEnvelope(fasthttp.StatusNotFound, app.i18n.T("globals.messages.notFound"), nil, envelope.NotFoundError)
+	}
+
+	page, pageSize := getPagination(r)
+	logs, total, err := app.integration.ListTriggerLogs(id, page, pageSize)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(envelope.PageResults{
+		Results:    logs,
+		Total:      total,
+		PerPage:    pageSize,
+		TotalPages: (total + pageSize - 1) / pageSize,
+		Page:       page,
+	})
 }
 
 // handleCreateIntegration creates a GitLab or GitHub instance.
@@ -332,6 +372,7 @@ type integrationRequest struct {
 	CACert             string                    `json:"ca_cert"`
 	BaselineOnFirstRun *bool                     `json:"baseline_on_first_run"`
 	SyncComments       *bool                     `json:"sync_comments"`
+	SyncReplies        *bool                     `json:"sync_replies"`
 	Tags               []string                  `json:"tags"`
 
 	InboundEnabled  *bool `json:"inbound_enabled"`
@@ -462,6 +503,9 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 	if req.SyncComments != nil {
 		providerConfig["sync_comments"] = *req.SyncComments
 	}
+	if provider == "scion" && req.SyncReplies != nil {
+		providerConfig["sync_replies"] = *req.SyncReplies
+	}
 	if req.InboundLabels != nil {
 		providerConfig["inbound_labels"] = nonNilStrings(req.InboundLabels)
 	}
@@ -588,6 +632,7 @@ type integrationDetail struct {
 	CACert             string                    `json:"ca_cert"`
 	BaselineOnFirstRun bool                      `json:"baseline_on_first_run"`
 	SyncComments       bool                      `json:"sync_comments"`
+	SyncReplies        bool                      `json:"sync_replies"`
 	Tags               []string                  `json:"tags"`
 
 	InboundEnabled  bool      `json:"inbound_enabled"`
@@ -617,6 +662,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		CACert             string                      `json:"ca_cert"`
 		BaselineOnFirstRun *bool                       `json:"baseline_on_first_run"`
 		SyncComments       *bool                       `json:"sync_comments"`
+		SyncReplies        *bool                       `json:"sync_replies"`
 		Tags               []string                    `json:"tags"`
 		InboundEnabled     *bool                       `json:"inbound_enabled"`
 		OutboundEnabled    *bool                       `json:"outbound_enabled"`
@@ -639,6 +685,10 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	syncComments := true
 	if cfg.SyncComments != nil {
 		syncComments = *cfg.SyncComments
+	}
+	syncReplies := false
+	if row.Provider == "scion" && cfg.SyncReplies != nil {
+		syncReplies = *cfg.SyncReplies
 	}
 	direction, ambiguous := syncDirectionFrom(inbound, outbound)
 	if outbound {
@@ -736,6 +786,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		CACert:                cfg.CACert,
 		BaselineOnFirstRun:    baseline,
 		SyncComments:          syncComments,
+		SyncReplies:           syncReplies,
 		Tags:                  nonNilStrings(cfg.Tags),
 		InboundEnabled:        inbound,
 		OutboundEnabled:       outbound,

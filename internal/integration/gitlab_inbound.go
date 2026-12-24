@@ -14,19 +14,6 @@ import (
 	"github.com/volatiletech/null/v9"
 )
 
-const conversationMarkerPrefix = "<!-- libredesk-conversation:"
-
-// hasAnyConversationMarker reports whether text was written by an outbound
-// sync, regardless of which conversation it belongs to.
-func hasAnyConversationMarker(text string) bool {
-	return strings.Contains(text, conversationMarkerPrefix)
-}
-
-// hasConversationMarker reports whether text belongs to the given conversation.
-func hasConversationMarker(text, conversationUUID string) bool {
-	return strings.Contains(text, gitlabConversationMarker(conversationUUID))
-}
-
 // isGitLabSourced reports whether a conversation came from GitLab and therefore
 // must not create another GitLab issue.
 func isGitLabSourced(attrs map[string]any) bool {
@@ -92,7 +79,7 @@ func (m *Manager) importGitLabIssues(ctx context.Context, cfg Config, gl *gitlab
 // still open becomes a ticket. A redelivered webhook can arrive after the
 // issue was closed, and importing it would leave a ticket nobody closes.
 func gitlabIssueNeedsImport(cfg Config, issue gitlabIssue) bool {
-	if issue.IID <= 0 || hasAnyConversationMarker(issue.Description) {
+	if issue.IID <= 0 || hasAnyConversationMarker(issue.Description, cfg.BrandName) {
 		return false
 	}
 	if issue.State != "opened" {
@@ -134,6 +121,13 @@ func (m *Manager) importGitLabIssue(ctx context.Context, cfg Config, gl *gitlabC
 		return
 	}
 	if existing != nil {
+		if existing.ConversationUUID != "" {
+			if conv, err := m.convo.GetConversation(0, existing.ConversationUUID, ""); err != nil {
+				m.lo.Error("error reading conversation for linked GitLab issue", "conversation_uuid", existing.ConversationUUID, "error", err)
+			} else if err := m.mirrorLinkedIssueAttr(conv, issue.WebURL); err != nil {
+				m.lo.Error("error repairing linked GitLab issue mirror", "conversation_uuid", existing.ConversationUUID, "error", err)
+			}
+		}
 		return
 	}
 
@@ -169,6 +163,9 @@ func (m *Manager) importGitLabIssue(ctx context.Context, cfg Config, gl *gitlabC
 		if linked == nil {
 			m.lo.Warn("GitLab issue mapping was linked by another attempt", "conversation_uuid", conversationUUID, "issue_iid", issue.IID)
 			return
+		}
+		if err := m.mirrorLinkedIssueAttr(conv, issue.WebURL); err != nil {
+			m.lo.Error("error mirroring adopted GitLab issue URL", "conversation_uuid", conversationUUID, "error", err)
 		}
 		m.addTags(conv, actor, cfg.GitLabTags)
 		m.auditRedaction(actor, conversationUUID, findings, fmt.Sprintf("GitLab %s#%d", project, issue.IID))
@@ -211,12 +208,14 @@ func (m *Manager) importGitLabIssue(ctx context.Context, cfg Config, gl *gitlabC
 		title = "(无标题)"
 	}
 	subject := fmt.Sprintf("[GitLab %s#%d] %s", project, issue.IID, title)
+	linkedKey := m.linkedIssueAttrKey()
 	attributes := map[string]any{
 		"gitlab_issue":     issue.WebURL,
 		"gitlab_project":   project,
 		"gitlab_issue_iid": issue.IID,
 		"source":           "gitlab",
 	}
+	setLinkedIssueAttr(attributes, linkedKey, issue.WebURL)
 	_, conversationUUID, err := m.convo.CreateConversation(
 		contact.ID,
 		cfg.InboxID,

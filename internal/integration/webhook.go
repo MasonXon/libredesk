@@ -8,8 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
+	"time"
 	"unicode"
+
+	"github.com/abhinavxd/libredesk/internal/integration/models"
 )
 
 // ErrWebhookNotConfigured is returned when inbound webhooks are not enabled.
@@ -207,7 +211,7 @@ func (m *Manager) handleGitLabNoteEvent(ctx context.Context, cfg Config, payload
 	}
 
 	text := strings.TrimSpace(payload.ObjectAttributes.Note)
-	if text == "" || strings.Contains(text, autoMarker) {
+	if text == "" || hasAutoMarker(text, cfg.BrandName) {
 		return m.updateGitLabCursor(mapping.ID, payload.ObjectAttributes.ID, mapping.IssueState)
 	}
 
@@ -385,7 +389,7 @@ func (m *Manager) handleGitHubCommentEvent(ctx context.Context, cfg Config, payl
 	}
 
 	text := strings.TrimSpace(payload.Comment.Body)
-	if text == "" || strings.Contains(text, autoMarker) {
+	if text == "" || hasAutoMarker(text, cfg.BrandName) {
 		return m.updateGitHubCursors(repo, mapping.RuleID, mapping.IssueNumber, payload.Comment.ID, mapping.LastOutgoingMessageID, mapping.IssueState)
 	}
 
@@ -492,7 +496,31 @@ type scionWebhookPayload struct {
 // webhook path and the polling pass share one source of truth and the comment
 // cursor stays correct. Delivery is at least once, so every action here is
 // idempotent.
-func (m *Manager) HandleScionWebhook(ctx context.Context, cfg Config, body []byte) error {
+func (m *Manager) HandleScionWebhook(ctx context.Context, cfg Config, body []byte) (err error) {
+	started := time.Now()
+	log := models.TriggerLog{
+		IntegrationID: cfg.ID,
+		Source:        triggerSourceWebhook,
+		Status:        triggerStatusSuccess,
+	}
+	defer func() {
+		if err != nil {
+			log.Status = triggerStatusFailed
+			log.Message = err.Error()
+			if errors.Is(err, ErrWebhookNotConfigured) {
+				log.HTTPStatus = http.StatusForbidden
+				log.HTTPStatusScope = triggerHTTPStatusResponse
+			} else {
+				log.HTTPStatus = httpStatus(err)
+				if log.HTTPStatus > 0 {
+					log.HTTPStatusScope = triggerHTTPStatusUpstream
+				}
+			}
+		}
+		log.DurationMs = int(time.Since(started).Milliseconds())
+		m.recordTriggerLog(log)
+	}()
+
 	if !cfg.ScionEnabled {
 		return ErrWebhookNotConfigured
 	}
@@ -501,17 +529,34 @@ func (m *Manager) HandleScionWebhook(ctx context.Context, cfg Config, body []byt
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return fmt.Errorf("decoding Scion webhook payload: %w", err)
 	}
+	log.Event = payload.Type
+	log.EventID = payload.ID
+	log.Repo = normalizeScionScope(payload.Repo)
+	log.IssueNumber = clampIssueNumber(int64(payload.Number))
+
 	if payload.Schema != "" && payload.Schema != "scion.hub.event/v1" {
+		log.Status = triggerStatusIgnored
+		log.Message = "unsupported event schema"
 		return nil
 	}
 	if payload.SubjectKind != "" && payload.SubjectKind != "issue" {
+		log.Status = triggerStatusIgnored
+		log.Message = "unsupported subject kind"
 		return nil
 	}
 	repo := scionWebhookRepo(cfg, payload.Repo)
-	number := int(payload.Number)
-	if repo == "" || number <= 0 {
+	number := clampIssueNumber(int64(payload.Number))
+	if repo == "" {
+		log.Status = triggerStatusIgnored
+		log.Message = "repository is not configured for this integration"
 		return nil
 	}
+	if number <= 0 {
+		log.Status = triggerStatusIgnored
+		log.Message = "event has no issue number"
+		return nil
+	}
+	log.Repo = repo
 
 	sc, err := newScionClient(cfg, repo)
 	if err != nil {
@@ -524,13 +569,22 @@ func (m *Manager) HandleScionWebhook(ctx context.Context, cfg Config, body []byt
 	switch payload.Type {
 	case "issue.created":
 		if !cfg.ScionInboundEnabled {
+			log.Status = triggerStatusIgnored
+			log.Message = "inbound sync is disabled"
 			return nil
 		}
 		issue, err := sc.getIssue(ctx, number)
 		if err != nil {
 			return err
 		}
-		m.importScionIssue(ctx, cfg, sc, repo, issue)
+		handled, err := m.importScionIssue(ctx, cfg, sc, repo, issue)
+		if err != nil {
+			return err
+		}
+		if !handled {
+			log.Status = triggerStatusIgnored
+			log.Message = "issue does not match the inbound filters"
+		}
 		return nil
 	case "issue.updated", "issue.commented", "issue.closed", "issue.reopened":
 		mapping, err := m.findScionIssue(repo, number)
@@ -545,13 +599,33 @@ func (m *Manager) HandleScionWebhook(ctx context.Context, cfg Config, body []byt
 				if err != nil {
 					return err
 				}
-				m.importScionIssue(ctx, cfg, sc, repo, issue)
+				handled, err := m.importScionIssue(ctx, cfg, sc, repo, issue)
+				if err != nil {
+					return err
+				}
+				if !handled {
+					log.Status = triggerStatusIgnored
+					log.Message = "issue does not match the inbound filters"
+				}
+				return nil
 			}
+			log.Status = triggerStatusIgnored
+			log.Message = "issue is not tracked by this integration"
 			return nil
 		}
-		m.syncScionIssue(ctx, cfg, sc, *mapping)
+		handled, err := m.syncScionIssue(ctx, cfg, sc, *mapping)
+		if err != nil {
+			return err
+		}
+		if !handled {
+			log.Status = triggerStatusIgnored
+			log.Message = "issue conversation is unavailable"
+		}
 		return nil
 	}
+
+	log.Status = triggerStatusIgnored
+	log.Message = "unsupported event type"
 	return nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -39,7 +40,7 @@ const (
 	autoMarker = "<!-- libredesk:auto -->"
 
 	// redactionTag marks conversations whose external content was redacted.
-	redactionTag = "敏感信息已脱敏"
+	redactionTag = "脱敏"
 
 	pageSize = 100
 	// eventDedupeWindow coalesces bursts of events for the same conversation.
@@ -130,6 +131,12 @@ type Manager struct {
 	cfgMu sync.Mutex
 	cfgs  []Config
 	cfgAt time.Time
+
+	// Resolving the linked issue definition is repeated for every adoption event.
+	linkedIssueMu     sync.Mutex
+	linkedIssueKey    string
+	linkedIssueAt     time.Time
+	linkedIssueLoaded bool
 
 	// locks serialises work per issue or per conversation. A slow reconcile
 	// pass therefore never blocks an inbound webhook for an unrelated issue.
@@ -416,7 +423,8 @@ func (m *Manager) HandleEvent(event wmodels.WebhookEvent, data any) {
 	case wmodels.EventConversationCreated,
 		wmodels.EventConversationTagsChanged,
 		wmodels.EventConversationStatusChanged,
-		wmodels.EventMessageCreated:
+		wmodels.EventMessageCreated,
+		wmodels.EventMessageUpdated:
 	default:
 		return
 	}
@@ -433,13 +441,15 @@ func (m *Manager) HandleEvent(event wmodels.WebhookEvent, data any) {
 		return
 	}
 
-	// Coalesce bursts (a new conversation emits created + message events).
+	// Coalesce bursts of the same event without dropping a later status
+	// update for the same conversation.
+	dedupeKey := string(event) + ":" + uuid
 	m.seenMu.Lock()
-	if last, ok := m.seen[uuid]; ok && time.Since(last) < eventDedupeWindow {
+	if last, ok := m.seen[dedupeKey]; ok && time.Since(last) < eventDedupeWindow {
 		m.seenMu.Unlock()
 		return
 	}
-	m.seen[uuid] = time.Now()
+	m.seen[dedupeKey] = time.Now()
 	if len(m.seen) > 10000 {
 		for key, seenAt := range m.seen {
 			if time.Since(seenAt) > eventDedupeWindow {
@@ -587,13 +597,18 @@ func conversationCustomAttributes(conv cmodels.Conversation) map[string]any {
 	return attrs
 }
 
-// mergeCustomAttributes updates only the given keys, keeping the rest.
+// mergeCustomAttributes updates only the given keys, rereading the
+// conversation so a long-running sync cannot overwrite concurrent edits.
 func (m *Manager) mergeCustomAttributes(conv cmodels.Conversation, values map[string]any) error {
-	attrs := conversationCustomAttributes(conv)
+	latest, err := m.convo.GetConversation(0, conv.UUID, "")
+	if err != nil {
+		return err
+	}
+	attrs := conversationCustomAttributes(latest)
 	for k, v := range values {
 		attrs[k] = v
 	}
-	return m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs)
+	return m.convo.UpdateConversationCustomAttributes(latest.UUID, attrs)
 }
 
 // isGitHubSourced reports whether a conversation was imported from GitHub and
@@ -637,6 +652,105 @@ func reference(conv cmodels.Conversation) string {
 	return ref
 }
 
+func issueBrand(brand string) string {
+	brand = strings.TrimSpace(brand)
+	if brand != "" {
+		return brand
+	}
+	return "LibreDesk"
+}
+
+var knownMarkerBrands sync.Map
+
+func rememberMarkerBrand(brand string) {
+	knownMarkerBrands.Store(markerBrand(brand), struct{}{})
+}
+
+func isKnownMarkerBrand(name string) bool {
+	if name == "libredesk" {
+		return true
+	}
+	_, ok := knownMarkerBrands.Load(name)
+	return ok
+}
+
+func markerBrand(brand string) string {
+	brand = strings.NewReplacer("<", "", ">", "", "\r", " ", "\n", " ").Replace(strings.TrimSpace(brand))
+	for strings.Contains(brand, "--") {
+		brand = strings.ReplaceAll(brand, "--", "-")
+	}
+	brand = strings.Trim(strings.TrimSpace(brand), "-:")
+	if brand == "" {
+		return "libredesk"
+	}
+	return brand
+}
+
+func autoMarkerFor(brand string) string {
+	return "<!-- " + markerBrand(brand) + ":auto -->"
+}
+
+func leadingMarker(text string) string {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "<!--") {
+		return ""
+	}
+	line, _, _ := strings.Cut(text, "\n")
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, "<!--") || !strings.HasSuffix(line, "-->") {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "<!--"), "-->"))
+}
+
+func hasAutoMarker(text, brand string) bool {
+	if strings.Contains(text, autoMarkerFor(brand)) || strings.Contains(text, autoMarker) {
+		return true
+	}
+	marker := leadingMarker(text)
+	if !strings.HasSuffix(marker, ":auto") {
+		return false
+	}
+	return isKnownMarkerBrand(strings.TrimSuffix(marker, ":auto"))
+}
+
+func conversationMarkerPrefix(brand string) string {
+	return "<!-- " + markerBrand(brand) + "-conversation:"
+}
+
+func conversationMarker(brand, conversationUUID string) string {
+	return conversationMarkerPrefix(brand) + conversationUUID + " -->"
+}
+
+func hasAnyConversationMarker(text, brand string) bool {
+	if strings.Contains(text, conversationMarkerPrefix(brand)) || strings.Contains(text, "<!-- libredesk-conversation:") {
+		return true
+	}
+	marker := leadingMarker(text)
+	idx := strings.LastIndex(marker, "-conversation:")
+	if idx <= 0 || idx+len("-conversation:") >= len(marker) {
+		return false
+	}
+	return isKnownMarkerBrand(marker[:idx])
+}
+
+func hasConversationMarker(text, conversationUUID, brand string) bool {
+	if strings.Contains(text, conversationMarker(brand, conversationUUID)) ||
+		strings.Contains(text, "<!-- libredesk-conversation:"+conversationUUID+" -->") {
+		return true
+	}
+	suffix := "-conversation:" + conversationUUID
+	marker := leadingMarker(text)
+	if !strings.HasSuffix(marker, suffix) {
+		return false
+	}
+	return isKnownMarkerBrand(strings.TrimSuffix(marker, suffix))
+}
+
+func issueTitle(brand string, conv cmodels.Conversation, subject string) string {
+	return fmt.Sprintf("[%s #%s] %s", issueBrand(brand), reference(conv), subject)
+}
+
 // systemUser returns the user recorded as the sender of automated messages.
 func (m *Manager) systemUser() (umodels.User, error) {
 	return m.users.GetSystemUser()
@@ -667,6 +781,7 @@ func (m *Manager) addGitLabIssueToAttrs(conv cmodels.Conversation, project, url 
 		attrs["gitlab_project"] = project
 		attrs["gitlab_issue"] = url
 	}
+	setLinkedIssueAttr(attrs, m.linkedIssueAttrKey(), url)
 	if err := m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs); err != nil {
 		m.lo.Error("error storing GitLab issue on conversation", "conversation_uuid", conv.UUID, "error", err)
 	}

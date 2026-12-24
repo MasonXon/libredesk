@@ -10,7 +10,7 @@ export const usePortalTicketsStore = defineStore('portalTickets', {
     countLoaded: false,
     page: 1,
     totalPages: 1,
-    statusFilter: '',
+    statusFilter: 'open',
     loading: false,
     loadingMore: false,
     error: '',

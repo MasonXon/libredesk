@@ -119,6 +119,7 @@
           :conversation="conversation"
           :currentConversation="conversationStore.current"
           :contactFullName="conversationStore.getContactFullName(conversation.uuid)"
+          :now="slaNow"
           class="transition-colors duration-[140ms]"
         />
       </div>
@@ -175,7 +176,7 @@ const SORT_OPTIONS = [
   { value: 'priority_first', labelKey: 'conversation.sort.priorityFirst' }
 ]
 
-import { computed, ref, watch, nextTick } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Inbox, MessageCircleWarning, Loader2 } from 'lucide-vue-next'
@@ -202,6 +203,16 @@ import ConversationListItemSkeleton from '@/features/conversation/list/Conversat
 const conversationStore = useConversationStore()
 const teamStore = useTeamStore()
 const userStore = useUserStore()
+const slaNow = ref(Date.now())
+let slaTimer = null
+onMounted(() => {
+  slaTimer = window.setInterval(() => {
+    slaNow.value = Date.now()
+  }, 30000)
+})
+onUnmounted(() => {
+  window.clearInterval(slaTimer)
+})
 const { canBulkAct } = useBulkActionPermissions()
 const route = useRoute()
 const { t } = useI18n()

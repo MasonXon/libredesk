@@ -208,7 +208,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 	if subject == "" {
 		subject = "(无标题)"
 	}
-	title := fmt.Sprintf("[LibreDesk #%s] %s", reference(conv), subject)
+	title := issueTitle(cfg.BrandName, conv, subject)
 
 	// The previous attempt may have created the issue before it died.
 	if recovered {
@@ -239,7 +239,7 @@ func (m *Manager) syncTicketToGitLab(ctx context.Context, cfg Config, gl *gitlab
 		body = "（客户正文为空）"
 	}
 
-	issue, err := gl.createIssue(ctx, title, gitlabIssueDescription(conv, cfg.RootURL, subject, body, redactionOn(cfg)), cfg.GitLabLabels)
+	issue, err := gl.createIssue(ctx, title, gitlabIssueDescription(conv, cfg.RootURL, subject, body, cfg.BrandName, redactionOn(cfg)), cfg.GitLabLabels)
 	if err != nil {
 		m.lo.Error("error creating GitLab issue", "conversation_uuid", conv.UUID, "error", err)
 		if createRejected(err) {
@@ -392,6 +392,12 @@ func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config,
 			"mapped_to", existing.ConversationUUID)
 		return
 	}
+	if existing != nil {
+		if err := m.mirrorLinkedIssueAttr(conv, issueURL); err != nil {
+			m.lo.Error("error repairing linked GitLab issue mirror", "conversation_uuid", conv.UUID, "error", err)
+		}
+		return
+	}
 
 	lastNoteID, err := latestGitLabNoteID(ctx, gl, iid)
 	if err != nil {
@@ -407,6 +413,9 @@ func (m *Manager) registerGitLabMappingFromAttr(ctx context.Context, cfg Config,
 	if linked == nil {
 		m.lo.Debug("GitLab issue mapping changed while adopting it", "conversation_uuid", conv.UUID, "issue_iid", iid)
 		return
+	}
+	if err := m.mirrorLinkedIssueAttr(conv, issueURL); err != nil {
+		m.lo.Error("error mirroring adopted GitLab issue URL", "conversation_uuid", conv.UUID, "error", err)
 	}
 	m.lo.Info("adopted existing GitLab issue", "conversation_uuid", conv.UUID, "issue_iid", iid)
 }
@@ -438,7 +447,20 @@ func (m *Manager) discoverGitLabRuleMappings(ctx context.Context, cfg Config, gl
 			if isGitHubSourced(attrs) {
 				continue
 			}
-			if existing, err := m.getGitLabIssue(cfg.ID, row.UUID, cfg.RuleID); err != nil || existing != nil {
+			existing, err := m.getGitLabIssue(cfg.ID, row.UUID, cfg.RuleID)
+			if err != nil {
+				continue
+			}
+			if existing != nil {
+				if existing.ConversationUUID == row.UUID {
+					issueURL := existing.IssueURL
+					if issueURL == "" {
+						issueURL, _ = attrs["gitlab_issue"].(string)
+					}
+					if err := m.mirrorLinkedIssueAttr(conv, issueURL); err != nil {
+						m.lo.Error("error repairing linked GitLab issue mirror", "conversation_uuid", row.UUID, "error", err)
+					}
+				}
 				continue
 			}
 			issueURL, _ := attrs["gitlab_issue"].(string)
@@ -514,7 +536,7 @@ func (m *Manager) syncGitLabNotes(ctx context.Context, cfg Config, gl *gitlabCli
 		}
 
 		text := strings.TrimSpace(note.Body)
-		if note.System || text == "" || strings.Contains(text, autoMarker) {
+		if note.System || text == "" || hasAutoMarker(text, cfg.BrandName) {
 			lastNoteID = note.ID
 			continue
 		}
@@ -590,10 +612,17 @@ func (m *Manager) removeStaleGitLabMapping(ctx context.Context, gl *gitlabClient
 		return
 	}
 	attrs := conversationCustomAttributes(conv)
-	if attrs["gitlab_issue"] == nil {
+	removedURL := mapping.IssueURL
+	if removedURL == "" {
+		removedURL, _ = attrs["gitlab_issue"].(string)
+	}
+	changed := removeIssueURLFromAttrs(attrs, removedURL)
+	if refreshLinkedIssueAttr(attrs, m.linkedIssueAttrKey(), removedURL) {
+		changed = true
+	}
+	if !changed {
 		return
 	}
-	delete(attrs, "gitlab_issue")
 	if err := m.convo.UpdateConversationCustomAttributes(conv.UUID, attrs); err != nil {
 		m.lo.Error("error clearing stale GitLab issue URL", "conversation_uuid", conv.UUID, "error", err)
 	}
@@ -639,7 +668,7 @@ func (m *Manager) syncSLAForConversation(ctx context.Context, cfg Config, gl *gi
 	}
 	for _, notice := range m.pendingSLANotices(cfg, conv) {
 		m.publishSLANotice(ctx, cfg, conv, notice, func(body string) error {
-			return gl.createNote(ctx, mapping.IssueIID, autoMarker+"\n"+body)
+			return gl.createNote(ctx, mapping.IssueIID, autoMarkerFor(cfg.BrandName)+"\n"+body)
 		}, fmt.Sprintf("GitLab issue #%d", mapping.IssueIID))
 	}
 }
@@ -920,17 +949,17 @@ func (m *Manager) uploadGitLabIssueImages(ctx context.Context, gl *gitlabClient,
 // always find the issue it already created. The redaction notice is only added
 // when redaction is configured; claiming it otherwise misstates what happens
 // to the customer's data.
-func gitlabIssueDescription(conv cmodels.Conversation, rootURL, subject, body string, redacted bool) string {
+func gitlabIssueDescription(conv cmodels.Conversation, rootURL, subject, body, brand string, redacted bool) string {
 	note := "说明：请通过工单系统回复客户。"
 	if redacted {
 		note = "说明：客户联系方式与敏感信息已脱敏，请通过工单系统回复客户。"
 	}
 	meta := strings.Join([]string{
-		fmt.Sprintf("LibreDesk 工单：%s（%s）", reference(conv), html.EscapeString(subject)),
+		fmt.Sprintf("%s 工单：%s（%s）", issueBrand(brand), reference(conv), html.EscapeString(subject)),
 		fmt.Sprintf("工单链接：%s/inboxes/all/conversation/%s", rootURL, conv.UUID),
 		note,
 	}, "\n")
-	return gitlabConversationMarker(conv.UUID) + "\n\n" + body + "\n\n---\n\n" + meta
+	return gitlabConversationMarker(brand, conv.UUID) + "\n\n" + body + "\n\n---\n\n" + meta
 }
 
 // gitlabIssueLinked reports whether a conversation already has a real issue

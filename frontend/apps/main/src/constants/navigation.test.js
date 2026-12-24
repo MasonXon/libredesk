@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { adminNavItems } from './navigation.js'
+import {
+  accountNavItems,
+  adminNavItems,
+  isAccountPath,
+  isPortalAccountPath,
+  portalAccountNavItems
+} from './navigation.js'
 import { filterNavItems } from '../utils/nav-permissions.js'
 
 const integrationsGroup = adminNavItems.find((item) =>
@@ -76,5 +82,29 @@ describe('admin navigation', () => {
       .flatMap((group) => group.children ?? [])
       .map((child) => child.href)
     expect(hrefs).not.toContain('/admin/sso/requests')
+  })
+})
+
+describe('account navigation', () => {
+  it('keeps portal account pages limited to profile and preferences', () => {
+    expect(accountNavItems.map((item) => item.href)).toEqual([
+      '/account/profile',
+      '/account/preferences',
+      '/account/notifications'
+    ])
+    expect(portalAccountNavItems.map((item) => item.href)).toEqual([
+      '/portal/account/profile',
+      '/portal/account/preferences'
+    ])
+  })
+
+  it('matches account paths without matching unrelated prefixes', () => {
+    expect(isAccountPath('/account')).toBe(true)
+    expect(isAccountPath('/account/profile')).toBe(true)
+    expect(isAccountPath('/portal/account/profile')).toBe(true)
+    expect(isAccountPath('/accounting')).toBe(false)
+    expect(isPortalAccountPath('/portal/account')).toBe(true)
+    expect(isPortalAccountPath('/portal/account/preferences')).toBe(true)
+    expect(isPortalAccountPath('/account/profile')).toBe(false)
   })
 })

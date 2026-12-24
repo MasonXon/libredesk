@@ -183,13 +183,16 @@
       </template>
 
       <template v-else-if="section === 'account'">
-        <p class="app-nav-label">{{ t('globals.terms.account') }}</p>
+        <p v-if="!collapsed" class="app-nav-label">{{ t('globals.terms.account') }}</p>
         <router-link
-          v-for="item in accountNavItems"
+          v-for="item in accountItems"
           :key="item.titleKey"
           :to="item.href"
           class="app-nav-item"
+          :class="collapsed && 'justify-center px-0'"
           :aria-current="isPathActive(item.href) ? 'page' : undefined"
+          :aria-label="collapsed ? accountItemLabel(item) : undefined"
+          :title="collapsed ? accountItemLabel(item) : undefined"
         >
           <component
             :is="navIconMap[item.icon]"
@@ -197,7 +200,9 @@
             class="size-[18px] shrink-0"
             aria-hidden="true"
           />
-          <span class="truncate">{{ t(item.titleKey, item.isTitleKeyPlural ? 2 : 1) }}</span>
+          <span v-if="!collapsed" class="truncate">
+            {{ accountItemLabel(item) }}
+          </span>
         </router-link>
       </template>
     </nav>
@@ -250,7 +255,13 @@ import { useSidebar } from '@shared-ui/components/ui/sidebar'
 import BetaBadge from '@main/components/BetaBadge.vue'
 import { navIconMap } from '@main/constants/navIcons'
 import { permissions } from '@main/constants/permissions'
-import { accountNavItems, adminNavItems } from '@main/constants/navigation'
+import {
+  accountNavItems,
+  adminNavItems,
+  isAccountPath,
+  isPortalAccountPath,
+  portalAccountNavItems
+} from '@main/constants/navigation'
 import { filterNavItems } from '@main/utils/nav-permissions'
 import { useInboxNavigation } from '@main/composables/useInboxNavigation'
 import { useEmitter } from '@main/composables/useEmitter'
@@ -263,7 +274,9 @@ import api from '@main/api'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 
 const props = defineProps({
-  forceSection: { type: String, default: '' }
+  forceSection: { type: String, default: '' },
+  // Only the account section renders while collapsed; other sections stay hidden.
+  collapsed: { type: Boolean, default: false }
 })
 
 const route = useRoute()
@@ -299,10 +312,14 @@ const section = computed(() => {
   if (route.path.startsWith('/admin')) return null
   // Reports has a single view; the primary nav item is the only entry.
   if (route.path.startsWith('/reports')) return null
-  if (route.path.startsWith('/account')) return 'account'
+  if (isAccountPath(route.path)) return 'account'
   return null
 })
 
+const accountItems = computed(() =>
+  isPortalAccountPath(route.path) ? portalAccountNavItems : accountNavItems
+)
+const accountItemLabel = (item) => t(item.titleKey, item.isTitleKeyPlural ? 2 : 1)
 const filteredAdminNavItems = computed(() => filterNavItems(adminNavItems, userStore.can))
 
 const isPathActive = (href) => route.path === href || route.path.startsWith(`${href}/`)

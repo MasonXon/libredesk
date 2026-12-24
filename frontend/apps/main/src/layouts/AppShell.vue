@@ -33,10 +33,7 @@
         </div>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 py-3">
           <PrimaryNavItems />
-          <SidebarSectionNav
-            v-if="!isPortal && !route.path.startsWith('/admin')"
-            class="mt-4 border-t border-border pt-3"
-          />
+          <SidebarSectionNav v-if="showMobileSectionNav" class="mt-4 border-t border-border pt-3" />
         </div>
         <div class="shrink-0 border-t border-border p-2">
           <SidebarMenu>
@@ -84,6 +81,7 @@ import { useConversationStore } from '@main/stores/conversation'
 import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import { CONVERSATION_LIST_TYPE } from '@main/constants/conversation'
+import { isPortalAccountPath } from '@main/constants/navigation'
 import { resolveBrandName } from '@shared-ui/utils/brand'
 
 const route = useRoute()
@@ -91,6 +89,10 @@ const isMobile = useIsMobile()
 const sidebarOpen = useStorage('mainSidebarOpen', false)
 const portalStore = usePortalStore()
 const isPortal = computed(() => portalStore.isContact)
+const isPortalAccountRoute = computed(() => isPortalAccountPath(route.path))
+const showMobileSectionNav = computed(
+  () => !route.path.startsWith('/admin') && (!isPortal.value || isPortalAccountRoute.value)
+)
 const appSettingsStore = useAppSettingsStore()
 const viewStore = useViewStore()
 const conversationStore = useConversationStore()

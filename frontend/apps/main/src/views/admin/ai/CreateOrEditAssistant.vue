@@ -12,7 +12,7 @@
           :submit-form="submitForm"
         />
 
-        <Tabs v-else default-value="settings">
+        <Tabs v-else v-model="activeTab">
           <AdminToolbar class="mb-5">
             <template #left>
               <TabsList class="w-max justify-start">
@@ -20,7 +20,7 @@
                   t('admin.ai.assistant.tabs.settings')
                 }}</TabsTrigger>
                 <TabsTrigger value="test">{{ t('admin.ai.assistant.tabs.test') }}</TabsTrigger>
-                <TabsTrigger value="performance">{{
+                <TabsTrigger v-if="showPerformanceTab" value="performance">{{
                   t('admin.ai.assistant.tabs.performance')
                 }}</TabsTrigger>
               </TabsList>
@@ -192,7 +192,7 @@
             </Card>
           </TabsContent>
 
-          <TabsContent value="performance">
+          <TabsContent v-if="showPerformanceTab" value="performance">
             <Card>
               <CardHeader class="flex flex-row items-center justify-between space-y-0">
                 <CardTitle>{{ t('admin.ai.assistant.stats.title') }}</CardTitle>
@@ -271,6 +271,10 @@ const router = useRouter()
 const emitter = useEmitter()
 const aiAssistantStore = useAIAssistantStore()
 const assistant = ref({})
+const activeTab = ref('settings')
+const loadedAssistantId = ref(null)
+// Drops stale responses when the route switches assistants before a load finishes.
+let loadSeq = 0
 const isLoading = ref(false)
 const stats = ref({})
 const range = ref(30)
@@ -282,6 +286,9 @@ const previewSources = ref([])
 const previewLoading = ref(false)
 const classificationPreview = ref(null)
 const isClassificationAssistant = computed(() => assistant.value?.type === 'classification')
+const showPerformanceTab = computed(
+  () => loadedAssistantId.value === props.id && !isClassificationAssistant.value
+)
 const previewReferences = computed(() => previewSources.value.filter((source) => source.url))
 
 const fmtNumber = (value) => Number(value ?? 0).toLocaleString()
@@ -361,7 +368,8 @@ const breadcrumbLinks = [
 const submitForm = async (values) => {
   try {
     if (props.id) {
-      await api.updateAIAssistant(props.id, values)
+      const resp = await api.updateAIAssistant(props.id, values)
+      if (resp?.data?.data) assistant.value = resp.data.data
     } else {
       await api.createAIAssistant(values)
       router.push({ name: 'ai-assistants' })
@@ -410,17 +418,22 @@ const runPreview = async () => {
 }
 
 const fetchStats = async () => {
+  const id = props.id
+  if (!id || isClassificationAssistant.value) return
+  const seq = loadSeq
   try {
     statsLoading.value = true
-    const resp = await api.getAIAssistantStats(props.id, range.value)
+    const resp = await api.getAIAssistantStats(id, range.value)
+    if (seq !== loadSeq || id !== props.id) return
     stats.value = resp.data.data
   } catch (error) {
+    if (seq !== loadSeq || id !== props.id) return
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
       description: handleHTTPError(error).message
     })
   } finally {
-    statsLoading.value = false
+    if (seq === loadSeq) statsLoading.value = false
   }
 }
 
@@ -431,30 +444,62 @@ const selectRange = (option) => {
 }
 
 const loadAssistant = async () => {
-  if (!props.id) return
+  const seq = ++loadSeq
+  if (!props.id) {
+    isLoading.value = false
+    return
+  }
   try {
     isLoading.value = true
-    const [assistantResp] = await Promise.all([api.getAIAssistant(props.id), fetchStats()])
+    const assistantResp = await api.getAIAssistant(props.id)
+    if (seq !== loadSeq) return
     assistant.value = assistantResp.data.data
+    loadedAssistantId.value = props.id
   } catch (error) {
+    if (seq !== loadSeq) return
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
       description: handleHTTPError(error).message
     })
   } finally {
-    isLoading.value = false
+    if (seq === loadSeq) isLoading.value = false
   }
 }
 
 onMounted(loadAssistant)
 
+// Performance stats belong to the loaded assistant, so load them only after the
+// matching support assistant is in place.
+watch(
+  () => [props.id, loadedAssistantId.value, isClassificationAssistant.value],
+  ([id, loadedId, isClassification]) => {
+    if (!id || loadedId !== id || isClassification) {
+      stats.value = {}
+      statsLoading.value = false
+      return
+    }
+    fetchStats()
+  }
+)
+
+// Hiding the performance tab must not leave the view on an empty tab panel.
+watch(showPerformanceTab, (show) => {
+  if (!show && activeTab.value === 'performance') activeTab.value = 'settings'
+})
+
 // The router reuses this view across ai/assistants/:id/edit, so refetch when the id changes.
 watch(
   () => props.id,
   () => {
+    activeTab.value = 'settings'
+    stats.value = {}
+    statsLoading.value = false
+    range.value = 30
+    loadedAssistantId.value = null
     previewMessage.value = ''
     previewReply.value = ''
     previewSources.value = []
+    previewLoading.value = false
     classificationPreview.value = null
     loadAssistant()
   }

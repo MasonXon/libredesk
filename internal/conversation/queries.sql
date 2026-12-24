@@ -1579,5 +1579,5 @@ WHERE id = $1;
 -- name: assign-proactive-team
 UPDATE conversations SET assigned_team_id = NULLIF($2, 0) WHERE id = $1;
 
--- name: is-classification-assistant
-SELECT EXISTS (SELECT 1 FROM ai_assistants WHERE user_id = $1 AND type = 'classification');
+-- name: assistant-assignee-state
+SELECT type, enabled FROM ai_assistants WHERE user_id = $1;

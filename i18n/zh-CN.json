@@ -103,7 +103,7 @@
   "admin.ai.assistant.categoriesEmpty": "还没有分类，添加一个用来给会话分类。",
   "admin.ai.assistant.categoriesHint": "助手会从这些分类中为新会话选择一个。",
   "admin.ai.assistant.classificationInstructions": "分类指令",
-  "admin.ai.assistant.classificationInstructionsHint": "工作区的团队、SLA 策略、优先级和已有标签会自动注入提示词，模型从中选择并完成路由。这里只需写额外指令，例如判断偏好或边界情况。",
+  "admin.ai.assistant.classificationInstructionsHint": "工作区的团队、客服、已启用的客服助手、SLA 策略、优先级和已有标签会自动注入提示词，模型从中选择并完成路由。客服助手可与任意团队搭配并自动接管回复；分类助手不会作为候选。这里只需写额外指令，例如判断偏好或边界情况。",
   "admin.ai.assistant.classificationInstructionsPlaceholder": "例如：账单和退款相关优先转给财务团队；报错类问题加上 bug 标签。",
   "admin.ai.assistant.category": "分类 {n}",
   "admin.ai.assistant.categoryDescription": "描述",

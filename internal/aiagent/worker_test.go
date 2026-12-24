@@ -11,9 +11,15 @@ import (
 	aimodels "github.com/abhinavxd/libredesk/internal/ai/models"
 	"github.com/abhinavxd/libredesk/internal/aiagent/models"
 	"github.com/abhinavxd/libredesk/internal/attachment"
+	"github.com/abhinavxd/libredesk/internal/conversation"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/abhinavxd/libredesk/internal/inbox"
+	"github.com/abhinavxd/libredesk/internal/media"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/testutil"
+	"github.com/abhinavxd/libredesk/internal/user"
+	"github.com/abhinavxd/libredesk/internal/webhook"
+	"github.com/abhinavxd/libredesk/internal/ws"
 	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
@@ -288,5 +294,82 @@ func TestFailedRunReasonNamesCalledTools(t *testing.T) {
 	got := m.failedRunReason(outcome, base)
 	if !strings.HasPrefix(got, base) || !strings.Contains(got, ": Issue refund, Issue refund, Cancel &lt;b&gt;order&lt;/b&gt;.") {
 		t.Fatalf("got %q, want the reason followed by each called tool once per key, HTML-escaped", got)
+	}
+}
+
+func TestHandleSkipsClassificationAssistant(t *testing.T) {
+	db := testutil.NewDB(t, "aiagent_worker_assistant_type")
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	lang := testutil.NewI18n(t)
+	inboxManager, err := inbox.New(&lo, db, lang, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userManager, err := user.New(lang, user.Opts{DB: db, Lo: &lo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediaManager, err := media.New(media.Opts{DB: db, Lo: &lo, I18n: lang})
+	if err != nil {
+		t.Fatal(err)
+	}
+	webhookManager, err := webhook.New(webhook.Opts{DB: db, Lo: &lo, I18n: lang, QueueSize: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	convo, err := conversation.New(
+		ws.NewHub(&lo, nil), lang,
+		nil, nil, nil,
+		inboxManager, userManager, nil, mediaManager,
+		nil, nil, nil, nil,
+		webhookManager, nil,
+		conversation.Opts{DB: db, Lo: &lo},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(Opts{DB: db, Lo: &lo, I18n: lang, QueueSize: 1, MaxSteps: 1, MaxHistoryMessages: 10},
+		nil, convo, inboxManager, mediaManager, nil, userManager, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var contactID, assistantUserID, inboxID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&assistantUserID, `INSERT INTO users (type, first_name, last_name, enabled) VALUES ('ai_assistant', 'Classifier', '', true) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO ai_assistants (user_id, type, enabled, max_turns) VALUES ($1, 'classification', true, 1)`, assistantUserID)
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (channel, name, "from") VALUES ('livechat', 'Support', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	var convID int
+	if err := db.Get(&convID, `INSERT INTO conversations (contact_id, inbox_id, status_id, assigned_user_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE category = 'open' LIMIT 1), $3) RETURNING id`,
+		contactID, inboxID, assistantUserID); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO conversation_messages (conversation_id, type, status, sender_id, sender_type, content, text_content, private, created_at)
+		VALUES ($1, 'outgoing', 'sent', $2, 'agent', 'Earlier reply', 'Earlier reply', false, NOW() - interval '2 minutes')`, convID, assistantUserID)
+	db.MustExec(`INSERT INTO conversation_messages (conversation_id, type, status, sender_id, sender_type, content, text_content, private, created_at)
+		VALUES ($1, 'incoming', 'received', $2, 'contact', 'Hello', 'Hello', false, NOW() - interval '1 minute')`, convID, contactID)
+
+	m.handle(t.Context(), convID)
+
+	var assigned int
+	if err := db.Get(&assigned, `SELECT COALESCE(assigned_user_id, 0) FROM conversations WHERE id = $1`, convID); err != nil {
+		t.Fatal(err)
+	}
+	if assigned != assistantUserID {
+		t.Fatalf("assignee = %d, want the classification assistant left untouched at %d", assigned, assistantUserID)
+	}
+	var messages int
+	if err := db.Get(&messages, `SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = $1`, convID); err != nil {
+		t.Fatal(err)
+	}
+	if messages != 2 {
+		t.Fatalf("messages = %d, want no reply or handoff from a classification assistant", messages)
 	}
 }

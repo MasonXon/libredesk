@@ -216,6 +216,9 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 		return
 	}
 	m.lo.Debug("ai agent handling conversation", "conversation_id", convID, "conversation_uuid", conv.UUID, "assistant_id", assistant.ID, "assistant", assistant.Name, "status", conv.Status.String, "enabled", assistant.Enabled)
+	if assistant.Type != models.AssistantTypeSupport {
+		return
+	}
 	if !assistant.Enabled {
 		return
 	}

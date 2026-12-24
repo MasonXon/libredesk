@@ -7,6 +7,7 @@ import (
 
 	amodels "github.com/abhinavxd/libredesk/internal/aiagent/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/lib/pq"
 )
 
@@ -35,11 +36,12 @@ type namedID struct {
 	Name string `db:"name"`
 }
 
-// routingAgent is an enabled agent the model may assign a conversation to,
-// with the teams it belongs to and its current open conversation load.
+// routingAgent is an enabled agent or support AI assistant the model may
+// assign a conversation to, with its teams and current open conversation load.
 type routingAgent struct {
 	ID                 int           `db:"id"`
 	Name               string        `db:"name"`
+	UserType           string        `db:"user_type"`
 	AvailabilityStatus string        `db:"availability_status"`
 	TeamIDs            pq.Int64Array `db:"team_ids"`
 	OpenCount          int           `db:"open_count"`
@@ -96,13 +98,14 @@ func (c promptContext) validate(result Result) Result {
 }
 
 // validAssignee accepts an agent only when it is in the workspace list and, if
-// a team was picked, belongs to that team.
+// a team was picked, belongs to that team. Support AI assistants are not team
+// members, so any team or no team is allowed for them.
 func (c promptContext) validAssignee(teamID, assigneeID int) int {
 	for _, agent := range c.agents {
 		if agent.ID != assigneeID {
 			continue
 		}
-		if teamID == 0 {
+		if agent.UserType == umodels.UserTypeAIAssistant || teamID == 0 {
 			return assigneeID
 		}
 		for _, id := range agent.TeamIDs {
@@ -172,16 +175,20 @@ func renderList(title string, items []namedID) string {
 	return sb.String()
 }
 
-// renderAgents renders the assignable agents with their teams and load. Team
-// names are used instead of ids so the model can match them to the team list.
+// renderAgents renders the assignable human agents with their teams and load,
+// then the support AI assistants in their own group. Team names are used
+// instead of ids so the model can match them to the team list.
 func (c promptContext) renderAgents() string {
 	var sb strings.Builder
 	sb.WriteString("Agents:\n")
-	if len(c.agents) == 0 {
-		sb.WriteString("- none configured\n")
-		return sb.String()
-	}
+	humanCount := 0
+	assistants := make([]routingAgent, 0)
 	for _, agent := range c.agents {
+		if agent.UserType == umodels.UserTypeAIAssistant {
+			assistants = append(assistants, agent)
+			continue
+		}
+		humanCount++
 		fmt.Fprintf(
 			&sb,
 			"- %d: %s (teams: %s; %s; %d open conversations)\n",
@@ -190,6 +197,22 @@ func (c promptContext) renderAgents() string {
 			c.teamNames(agent.TeamIDs),
 			agent.AvailabilityStatus,
 			agent.OpenCount,
+		)
+	}
+	if humanCount == 0 {
+		sb.WriteString("- none configured\n")
+	}
+	if len(assistants) == 0 {
+		return sb.String()
+	}
+	sb.WriteString("Support AI assistants:\n")
+	for _, assistant := range assistants {
+		fmt.Fprintf(
+			&sb,
+			"- %d: %s (AI support assistant; replies automatically; not limited to a team; %d open conversations)\n",
+			assistant.ID,
+			assistant.Name,
+			assistant.OpenCount,
 		)
 	}
 	return sb.String()
@@ -259,7 +282,7 @@ func buildSystemPrompt(assistant amodels.Assistant, context promptContext) strin
 		sb.WriteString("\n")
 	}
 	sb.WriteString("Only use ids from the lists above and tag names from the tag list. Never invent a team, agent, policy, priority or tag.\n\n")
-	sb.WriteString("Assign the conversation to an agent only when a suitable one is listed, and only an agent that belongs to the chosen team. Priority reflects how hard the conversation is: for a harder conversation prefer an available agent, and balance the load by preferring agents with fewer open conversations. Use 0 when no agent fits.\n\n")
+	sb.WriteString("Assign the conversation only to a suitable candidate listed in Agents or Support AI assistants; an agent in Agents must belong to the chosen team. Support AI assistants are not team members: pair one with any team, including team_id 0, and the conversation is handed to that assistant to reply automatically. Use only ids listed above and never pick an assistant that is not listed; classification assistants are never candidates. Priority reflects how hard the conversation is: for a harder conversation prefer an available agent, and balance the load by preferring agents with fewer open conversations. Use 0 when no agent fits.\n\n")
 	sb.WriteString("Answer with a single JSON object and nothing else, in this format:\n")
 	sb.WriteString(`{"team_id": <id or 0>, "assignee_id": <id or 0>, "sla_policy_id": <id or 0>, "priority_id": <id or 0>, "tags": ["<tag>"], "confidence": <number between 0 and 1>, "reason": "<one short sentence>"}` + "\n")
 	sb.WriteString("Use a confidence below 0.5 when a choice is a guess.\n")

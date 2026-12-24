@@ -103,7 +103,7 @@
   "admin.ai.assistant.categoriesEmpty": "No categories yet, add one to classify conversations into.",
   "admin.ai.assistant.categoriesHint": "The assistant picks one of these categories for a new conversation.",
   "admin.ai.assistant.classificationInstructions": "Classification instructions",
-  "admin.ai.assistant.classificationInstructionsHint": "The workspace teams, SLA policies, priorities and tags are injected into the prompt automatically, and the model routes the conversation by picking from them. Use this field only for extra instructions, such as tie-breaking rules or edge cases.",
+  "admin.ai.assistant.classificationInstructionsHint": "The workspace teams, agents, enabled support AI assistants, SLA policies, priorities and tags are injected into the prompt automatically, and the model routes the conversation by picking from them. Support AI assistants can be paired with any team and reply to the conversation automatically; classification assistants are never candidates. Use this field only for extra instructions, such as tie-breaking rules or edge cases.",
   "admin.ai.assistant.classificationInstructionsPlaceholder": "For example: route billing and refund requests to the finance team; add the bug tag for error reports.",
   "admin.ai.assistant.category": "Category {n}",
   "admin.ai.assistant.categoryDescription": "Description",

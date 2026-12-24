@@ -1,12 +1,64 @@
 package classifier
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
 
+	amodels "github.com/abhinavxd/libredesk/internal/aiagent/models"
+	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
+
+type fixedAssistantStore struct {
+	AssistantStore
+	assistant amodels.Assistant
+}
+
+func (s fixedAssistantStore) GetAssistant(int) (amodels.Assistant, error) {
+	return s.assistant, nil
+}
+
+type guardConversationStore struct {
+	ConversationStore
+	conv         cmodels.Conversation
+	messagesRead bool
+}
+
+func (s *guardConversationStore) GetConversation(int, string, string) (cmodels.Conversation, error) {
+	return s.conv, nil
+}
+
+func (s *guardConversationStore) GetAllConversationMessages(string, *bool, []string, int) ([]cmodels.Message, error) {
+	s.messagesRead = true
+	return nil, nil
+}
+
+func TestClassifySkipsConversationAssignedWithoutTeam(t *testing.T) {
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	store := &guardConversationStore{conv: cmodels.Conversation{
+		UUID:           "conv-uuid",
+		AssignedUserID: null.IntFrom(12),
+	}}
+	m := &Manager{
+		lo:    &lo,
+		convo: store,
+		assistants: fixedAssistantStore{assistant: amodels.Assistant{
+			ID:      1,
+			Type:    amodels.AssistantTypeClassification,
+			Enabled: true,
+		}},
+	}
+
+	if err := m.classify(context.Background(), job{conversationUUID: "conv-uuid", assistantID: 1}); err != nil {
+		t.Fatalf("classify: %v", err)
+	}
+	if store.messagesRead {
+		t.Fatal("conversation with an existing assignee was classified")
+	}
+}
 
 func TestEnqueueDedupesWithoutDropping(t *testing.T) {
 	m := &Manager{

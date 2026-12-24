@@ -75,7 +75,7 @@ vi.mock('./stores/notification', () => ({ useNotificationStore: () => ({ unreadC
 vi.mock('@main/stores/aiPrompt', () => ({ useAiPromptStore: () => ({ fetchPrompts: spies.fetchPrompts }) }))
 vi.mock('./stores/view', () => ({ useViewStore: () => ({ fetchViews: spies.fetchViews }) }))
 
-const routes = ['/account/profile', '/inboxes/all']
+const routes = ['/account/profile', '/inboxes/all', '/inboxes/assigned', '/inboxes/teams/:teamID']
   .map(path => ({ path, component: { template: '<div />' } }))
 
 let app
@@ -100,6 +100,7 @@ const mountApp = async (path) => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
 })
 
 afterEach(() => {
@@ -132,5 +133,15 @@ describe('app store initialization', () => {
 
     expect(spies.fetchViews).toHaveBeenCalledTimes(1)
     expect(conversationOpens()).toHaveLength(1)
+  })
+
+  it('keeps the last primary inbox path while browsing a team inbox', async () => {
+    await mountApp('/inboxes/assigned')
+    expect(localStorage.getItem('lastInboxPath')).toBe('/inboxes/assigned')
+
+    await router.push('/inboxes/teams/42')
+    await nextTick()
+
+    expect(localStorage.getItem('lastInboxPath')).toBe('/inboxes/assigned')
   })
 })

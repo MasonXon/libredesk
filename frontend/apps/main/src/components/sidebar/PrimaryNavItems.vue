@@ -36,6 +36,7 @@ import { usePortalStore } from '@main/stores/portal'
 import { usePortalTicketsStore } from '@main/stores/portalTickets'
 import { useConversationStore } from '@main/stores/conversation'
 import { permissions } from '@main/constants/permissions'
+import { isPrimaryInboxPath, primaryInboxTarget } from '@main/utils/inboxPath'
 
 defineProps({
   collapsed: { type: Boolean, default: false }
@@ -50,12 +51,7 @@ const conversationStore = useConversationStore()
 const isMobile = useIsMobile()
 const lastInboxPath = useStorage('lastInboxPath', '')
 
-const inboxTarget = computed(() => {
-  if (!lastInboxPath.value) return { name: 'inboxes' }
-  if (lastInboxPath.value.startsWith('/inboxes/livechat')) return { name: 'inboxes' }
-  if (!isMobile.value) return lastInboxPath.value
-  return lastInboxPath.value.replace(/\/conversation\/[^/]+$/, '') || { name: 'inboxes' }
-})
+const inboxTarget = computed(() => primaryInboxTarget(lastInboxPath.value, isMobile.value))
 
 const canReadAllConversations = computed(() => userStore.can(permissions.CONVERSATIONS_READ_ALL))
 
@@ -103,7 +99,7 @@ const items = computed(() => {
       icon: Inbox,
       label: t('globals.terms.inbox'),
       to: inboxTarget.value,
-      isActive: route.path.startsWith('/inboxes') && !route.path.startsWith('/inboxes/livechat'),
+      isActive: isPrimaryInboxPath(route.path),
       // Without read-all the user only sees their own inbox, so show that count.
       count: canReadAllConversations.value
         ? conversationStore.sidebarCounts.all || 0

@@ -43,6 +43,7 @@ import Command from '@/features/command/CommandBox.vue'
 import CreateConversation from '@/features/conversation/CreateConversation.vue'
 import { hasNewConversationDraft } from '@/features/conversation/useNewConversationDraft.js'
 import api from '@main/api'
+import { isPrimaryInboxPath } from '@main/utils/inboxPath'
 import { usePushNotifications } from '@/composables/usePushNotifications'
 import AppShell from '@main/layouts/AppShell.vue'
 
@@ -59,7 +60,7 @@ const conversationStore = useConversationStore()
 watch(
   () => route.path,
   (path) => {
-    if (path.startsWith('/inboxes') && path !== '/inboxes/search' && !path.startsWith('/inboxes/livechat')) {
+    if (isPrimaryInboxPath(path)) {
       lastInboxPath.value = path
     }
   },

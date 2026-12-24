@@ -14,6 +14,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
 	"golang.org/x/oauth2"
 )
@@ -209,26 +210,37 @@ func handleOIDCCallback(r *fastglue.Request) error {
 
 		firstName, lastName := ssoAccessNames(claims, email)
 		verified := claims.EmailVerified != nil && *claims.EmailVerified
-		provisioned := false
-		entry, allowed, allowErr := app.user.LookupSSOAllowedDomain(ssoAccessEmailDomain(email))
-		if allowErr != nil {
-			app.lo.Error("error checking SSO allowlist during agent login", "provider_id", providerID, "error", allowErr)
+		provider, providerErr := app.oidc.Get(providerID)
+		if providerErr != nil {
+			app.lo.Error("error loading SSO provider during agent login", "provider_id", providerID, "error", providerErr)
 			return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 		}
-		if allowed && (!entry.RequireEmailVerified || verified) {
+		provisioned := !provider.RequireApproval
+		provisionRoleID := null.Int{}
+		if provider.RequireApproval {
+			entry, allowed, allowErr := app.user.LookupSSOAllowedDomain(ssoAccessEmailDomain(email))
+			if allowErr != nil {
+				app.lo.Error("error checking SSO allowlist during agent login", "provider_id", providerID, "error", allowErr)
+				return redirectLoginError(r, oidcErrLoginFailed, nextStr)
+			}
+			if allowed && (!entry.RequireEmailVerified || verified) {
+				provisionRoleID = entry.RoleID
+				provisioned = true
+			}
+		}
+		if provisioned {
 			request, provisionErr := app.user.ProvisionSSOAccountFromAllowlist(
-				email, firstName, lastName, models.SSOAccessSourceAgent, providerID, ssoAccessProviderName(app, providerID),
-				verified, entry.RoleID,
+				email, firstName, lastName, models.SSOAccessSourceAgent, providerID, provider.Name,
+				verified, provisionRoleID,
 			)
 			switch {
 			case provisionErr == nil:
-				app.lo.Info("SSO agent provisioned from allowlist", "provider_id", providerID, "user_id", request.CreatedUserID.Int)
+				app.lo.Info("SSO agent provisioned", "provider_id", providerID, "user_id", request.CreatedUserID.Int)
 				user, err = app.user.GetAgent(0, email)
 				if err != nil {
-					app.lo.Error("error loading allowlisted agent after provisioning", "provider_id", providerID, "email", email, "error", err)
+					app.lo.Error("error loading provisioned agent", "provider_id", providerID, "email", email, "error", err)
 					return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 				}
-				provisioned = true
 			case isSSOAccessConflict(provisionErr):
 				user, err = app.user.GetAgent(0, email)
 				if err != nil {
@@ -239,23 +251,22 @@ func handleOIDCCallback(r *fastglue.Request) error {
 							return redirectLoginError(r, oidcErrRoleMismatch, nextStr)
 						}
 						if !userNotFound(accountErr) {
-							app.lo.Error("error resolving allowlisted account after conflict", "provider_id", providerID, "email", email, "error", accountErr)
+							app.lo.Error("error resolving account after provisioning conflict", "provider_id", providerID, "email", email, "error", accountErr)
 							return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 						}
 					}
-					app.lo.Error("error resolving allowlisted agent after conflict", "provider_id", providerID, "email", email, "error", err)
+					app.lo.Error("error resolving agent after provisioning conflict", "provider_id", providerID, "email", email, "error", err)
 					return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 				}
-				provisioned = true
 			default:
-				app.lo.Error("error provisioning SSO agent from allowlist", "provider_id", providerID, "email", email, "error", provisionErr)
+				app.lo.Error("error provisioning SSO agent", "provider_id", providerID, "email", email, "error", provisionErr)
 				return redirectLoginError(r, oidcErrLoginFailed, nextStr)
 			}
 		}
 		if !provisioned {
 			request, created, err := app.user.CreateSSOAccessRequest(
 				email, firstName, lastName, models.SSOAccessSourceAgent, providerID,
-				ssoAccessProviderName(app, providerID), verified,
+				provider.Name, verified,
 			)
 			if err != nil {
 				return redirectLoginError(r, oidcErrLoginFailed, nextStr)

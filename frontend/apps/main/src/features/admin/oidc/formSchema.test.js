@@ -84,6 +84,14 @@ describe('OIDC Form Schema', () => {
         expect(schema.parse(validForm).enabled).toBe(true)
     })
 
+    test('require_approval defaults to false', () => {
+        expect(schema.parse(validForm).require_approval).toBe(false)
+    })
+
+    test('require_approval true accepted', () => {
+        expect(() => schema.parse({ ...validForm, require_approval: true })).not.toThrow()
+    })
+
     test('disabled optional', () => {
         expect(() => schema.parse({ ...validForm, disabled: true })).not.toThrow()
     })

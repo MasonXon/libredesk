@@ -27,7 +27,9 @@ vi.mock('vue-router', () => ({
   })
 }))
 vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ t: (key) => key })
+  useI18n: () => ({
+    t: (key, params) => (params?.name ? `${params.name} ${key}` : key)
+  })
 }))
 vi.mock('@main/api', () => ({
   default: {
@@ -228,6 +230,12 @@ describe('login audience navigation', () => {
         { id: 3, name: 'Disabled', disabled: true, enabled_for_portal: true }
       ]
     })
+    const bothButton = [...host.querySelectorAll('button')].find((button) =>
+      button.textContent.includes('Both')
+    )
+    expect(bothButton.textContent).toContain('Both')
+    expect(bothButton.textContent).toContain('auth.ssoButtonAgent')
+    expect(bothButton.textContent).not.toContain('auth.ssoButtonCustomer')
     expect(host.textContent).toContain('Both')
     expect(host.textContent).toContain('Agent only')
     expect(host.textContent).not.toContain('Disabled')
@@ -243,6 +251,12 @@ describe('login audience navigation', () => {
         { id: 3, name: 'Disabled', disabled: true, enabled_for_portal: true }
       ]
     })
+    const bothButton = [...host.querySelectorAll('button')].find((button) =>
+      button.textContent.includes('Both')
+    )
+    expect(bothButton.textContent).toContain('Both')
+    expect(bothButton.textContent).toContain('auth.ssoButtonCustomer')
+    expect(bothButton.textContent).not.toContain('auth.ssoButtonAgent')
     expect(host.textContent).toContain('Both')
     expect(host.textContent).not.toContain('Agent only')
     expect(host.textContent).not.toContain('Disabled')

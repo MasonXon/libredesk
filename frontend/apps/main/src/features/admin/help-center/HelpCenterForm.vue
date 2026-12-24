@@ -500,11 +500,15 @@
             <FormField v-slot="{ value, handleChange }" name="theme.layout.show_popular_articles">
               <FormItem class="flex items-center gap-2 space-y-0">
                 <FormControl>
-                  <Checkbox :checked="value" @update:checked="handleChange" />
+                  <Checkbox
+                    id="hc-show-popular-articles"
+                    :checked="value"
+                    @update:checked="handleChange"
+                  />
                 </FormControl>
-                <FormLabel class="font-normal cursor-pointer">{{
+                <Label for="hc-show-popular-articles" class="font-normal cursor-pointer">{{
                   t('helpCenter.styling.showPopularArticles')
-                }}</FormLabel>
+                }}</Label>
               </FormItem>
             </FormField>
             <div v-show="form.values.theme?.layout?.show_popular_articles">
@@ -521,41 +525,57 @@
             <FormField v-slot="{ value, handleChange }" name="theme.cards.hide_description">
               <FormItem class="flex items-center gap-2 space-y-0">
                 <FormControl>
-                  <Checkbox :checked="!value" @update:checked="(v) => handleChange(!v)" />
+                  <Checkbox
+                    id="hc-show-card-description"
+                    :checked="!value"
+                    @update:checked="(v) => handleChange(!v)"
+                  />
                 </FormControl>
-                <FormLabel class="font-normal cursor-pointer">{{
+                <Label for="hc-show-card-description" class="font-normal cursor-pointer">{{
                   t('helpCenter.styling.showCardDescription')
-                }}</FormLabel>
+                }}</Label>
               </FormItem>
             </FormField>
             <FormField v-slot="{ value, handleChange }" name="theme.cards.hide_count">
               <FormItem class="flex items-center gap-2 space-y-0">
                 <FormControl>
-                  <Checkbox :checked="!value" @update:checked="(v) => handleChange(!v)" />
+                  <Checkbox
+                    id="hc-show-card-count"
+                    :checked="!value"
+                    @update:checked="(v) => handleChange(!v)"
+                  />
                 </FormControl>
-                <FormLabel class="font-normal cursor-pointer">{{
+                <Label for="hc-show-card-count" class="font-normal cursor-pointer">{{
                   t('helpCenter.styling.showCardCount')
-                }}</FormLabel>
+                }}</Label>
               </FormItem>
             </FormField>
             <FormField v-slot="{ value, handleChange }" name="theme.cards.show_icon_tile">
               <FormItem class="flex items-center gap-2 space-y-0">
                 <FormControl>
-                  <Checkbox :checked="value" @update:checked="handleChange" />
+                  <Checkbox
+                    id="hc-show-icon-tile"
+                    :checked="value"
+                    @update:checked="handleChange"
+                  />
                 </FormControl>
-                <FormLabel class="font-normal cursor-pointer">{{
+                <Label for="hc-show-icon-tile" class="font-normal cursor-pointer">{{
                   t('helpCenter.styling.showIconTile')
-                }}</FormLabel>
+                }}</Label>
               </FormItem>
             </FormField>
             <FormField v-slot="{ value, handleChange }" name="theme.cards.show_authors">
               <FormItem class="flex items-center gap-2 space-y-0">
                 <FormControl>
-                  <Checkbox :checked="value" @update:checked="handleChange" />
+                  <Checkbox
+                    id="hc-show-card-authors"
+                    :checked="value"
+                    @update:checked="handleChange"
+                  />
                 </FormControl>
-                <FormLabel class="font-normal cursor-pointer">{{
+                <Label for="hc-show-card-authors" class="font-normal cursor-pointer">{{
                   t('helpCenter.styling.showCardAuthors')
-                }}</FormLabel>
+                }}</Label>
               </FormItem>
             </FormField>
           </CollapsibleSection>
@@ -568,31 +588,43 @@
             <FormField v-slot="{ value, handleChange }" name="theme.article.hide_toc">
               <FormItem class="flex items-center gap-2 space-y-0">
                 <FormControl>
-                  <Checkbox :checked="!value" @update:checked="(v) => handleChange(!v)" />
+                  <Checkbox
+                    id="hc-show-toc"
+                    :checked="!value"
+                    @update:checked="(v) => handleChange(!v)"
+                  />
                 </FormControl>
-                <FormLabel class="font-normal cursor-pointer">{{
+                <Label for="hc-show-toc" class="font-normal cursor-pointer">{{
                   t('helpCenter.styling.showToc')
-                }}</FormLabel>
+                }}</Label>
               </FormItem>
             </FormField>
             <FormField v-slot="{ value, handleChange }" name="theme.article.hide_related">
               <FormItem class="flex items-center gap-2 space-y-0">
                 <FormControl>
-                  <Checkbox :checked="!value" @update:checked="(v) => handleChange(!v)" />
+                  <Checkbox
+                    id="hc-show-related"
+                    :checked="!value"
+                    @update:checked="(v) => handleChange(!v)"
+                  />
                 </FormControl>
-                <FormLabel class="font-normal cursor-pointer">{{
+                <Label for="hc-show-related" class="font-normal cursor-pointer">{{
                   t('helpCenter.styling.showRelated')
-                }}</FormLabel>
+                }}</Label>
               </FormItem>
             </FormField>
             <FormField v-slot="{ value, handleChange }" name="theme.article.show_author">
               <FormItem class="flex items-center gap-2 space-y-0">
                 <FormControl>
-                  <Checkbox :checked="value" @update:checked="handleChange" />
+                  <Checkbox
+                    id="hc-show-author"
+                    :checked="value"
+                    @update:checked="handleChange"
+                  />
                 </FormControl>
-                <FormLabel class="font-normal cursor-pointer">{{
+                <Label for="hc-show-author" class="font-normal cursor-pointer">{{
                   t('helpCenter.styling.showAuthor')
-                }}</FormLabel>
+                }}</Label>
               </FormItem>
             </FormField>
           </CollapsibleSection>

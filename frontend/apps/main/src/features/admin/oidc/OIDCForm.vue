@@ -106,27 +106,47 @@
     <FormField v-slot="{ componentField }" name="redirect_uri" v-if="!isNewForm">
       <FormItem>
         <FormLabel>{{ $t('globals.terms.callbackURL') }}</FormLabel>
-        <FormControl>
-          <Input type="text" placeholder="" v-bind="componentField" readonly />
-        </FormControl>
+        <div class="flex items-center gap-2">
+          <FormControl>
+            <Input
+              type="text"
+              v-bind="componentField"
+              readonly
+              class="bg-muted text-muted-foreground cursor-default font-mono text-xs focus-visible:border-border-strong focus-visible:ring-0"
+            />
+          </FormControl>
+          <CopyButton
+            :text="componentField.modelValue || ''"
+            :aria-label="$t('globals.terms.copy')"
+          />
+        </div>
         <FormDescription>{{ $t('admin.sso.setThisUrlForCallback') }}</FormDescription>
         <FormMessage />
       </FormItem>
     </FormField>
 
-    <FormField name="verify_email" v-slot="{ value, handleChange, meta }">
+    <FormField name="verify_email" v-slot="{ value, handleChange }">
       <FormItem>
-        <div class="flex items-center space-x-2">
-          <FormControl>
-            <Checkbox
-              type="button"
-              :checked="value"
-              @update:checked="(checked) => handleChange(checked, meta.validated)"
-            />
-          </FormControl>
-          <FormLabel>{{ $t('globals.messages.requireVerifiedEmail') }}</FormLabel>
-        </div>
+        <FormControl>
+          <div class="flex items-center space-x-2">
+            <Checkbox id="verify-email" :checked="value" @update:checked="handleChange" />
+            <Label for="verify-email">{{ $t('globals.messages.requireVerifiedEmail') }}</Label>
+          </div>
+        </FormControl>
         <FormDescription>{{ $t('admin.sso.verifyEmailDescription') }}</FormDescription>
+        <FormMessage />
+      </FormItem>
+    </FormField>
+
+    <FormField name="require_approval" v-slot="{ value, handleChange }">
+      <FormItem>
+        <FormControl>
+          <div class="flex items-center space-x-2">
+            <Checkbox id="require-approval" :checked="value" @update:checked="handleChange" />
+            <Label for="require-approval">{{ $t('admin.sso.requireApproval') }}</Label>
+          </div>
+        </FormControl>
+        <FormDescription>{{ $t('admin.sso.requireApprovalDescription') }}</FormDescription>
         <FormMessage />
       </FormItem>
     </FormField>
@@ -162,6 +182,7 @@ import {
   SelectValue
 } from '@shared-ui/components/ui/select/index.js'
 import { Input } from '@shared-ui/components/ui/input/index.js'
+import CopyButton from '@/components/button/CopyButton.vue'
 
 const props = defineProps({
   initialValues: {
@@ -213,7 +234,8 @@ watch(
       {
         ...newValues,
         logo_url: logoURL.startsWith('/images/') ? '' : logoURL,
-        verify_email: newValues?.verify_email ?? true
+        verify_email: newValues?.verify_email ?? true,
+        require_approval: newValues?.require_approval ?? false
       },
       false
     )

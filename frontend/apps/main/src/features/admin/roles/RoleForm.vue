@@ -49,11 +49,16 @@
                 <FormItem class="flex items-start space-x-3 space-y-0">
                   <FormControl>
                     <Checkbox
+                      :id="`permission-${permission.name}`"
                       :checked="selectedPermissions.includes(permission.name)"
                       @update:checked="(newValue) => handleChange(newValue, permission.name)"
                     />
                   </FormControl>
-                  <FormLabel class="font-normal text-sm">{{ permission.label }}</FormLabel>
+                  <Label
+                    :for="`permission-${permission.name}`"
+                    class="font-normal text-sm cursor-pointer"
+                    >{{ permission.label }}</Label
+                  >
                 </FormItem>
               </FormField>
             </div>
@@ -75,6 +80,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { createFormSchema } from './formSchema.js'
 import { vAutoAnimate } from '@formkit/auto-animate/vue'
 import { Checkbox } from '@shared-ui/components/ui/checkbox/index.js'
+import { Label } from '@shared-ui/components/ui/label/index.js'
 import {
   FormControl,
   FormField,

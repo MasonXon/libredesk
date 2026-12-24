@@ -9,6 +9,7 @@ const { api, emitter, reviewDialog } = vi.hoisted(() => ({
     getApprovedSSOAccessRequests: vi.fn(),
     getSSOAccessAllowedDomains: vi.fn(),
     createSSOAccessAllowedDomain: vi.fn(),
+    updateSSOAccessAllowedDomain: vi.fn(),
     deleteSSOAccessAllowedDomain: vi.fn(),
     rejectSSOAccessRequest: vi.fn()
   },

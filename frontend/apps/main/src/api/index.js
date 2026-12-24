@@ -282,8 +282,10 @@ const getSSOAccessRequests = () => http.get('/api/v1/sso-access-requests')
 const getApprovedSSOAccessRequests = () =>
   http.get('/api/v1/sso-access-requests', { params: { status: 'approved' } })
 const getSSOAccessAllowedDomains = () => http.get('/api/v1/sso-access-allowed-domains')
-const createSSOAccessAllowedDomain = (domain) =>
-  http.post('/api/v1/sso-access-allowed-domains', { domain })
+const createSSOAccessAllowedDomain = (domain, requireEmailVerified = true) =>
+  http.post('/api/v1/sso-access-allowed-domains', { domain, require_email_verified: requireEmailVerified })
+const updateSSOAccessAllowedDomain = (id, requireEmailVerified) =>
+  http.put(`/api/v1/sso-access-allowed-domains/${id}`, { require_email_verified: requireEmailVerified })
 const deleteSSOAccessAllowedDomain = (id) => http.delete(`/api/v1/sso-access-allowed-domains/${id}`)
 const approveSSOAccessRequestAgent = (id, data) =>
   http.post(`/api/v1/sso-access-requests/${id}/approve-agent`, data, {
@@ -1138,6 +1140,7 @@ export default {
   getApprovedSSOAccessRequests,
   getSSOAccessAllowedDomains,
   createSSOAccessAllowedDomain,
+  updateSSOAccessAllowedDomain,
   deleteSSOAccessAllowedDomain,
   approveSSOAccessRequestAgent,
   approveSSOAccessRequestContact,

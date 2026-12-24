@@ -6,6 +6,7 @@ import { createI18n } from 'vue-i18n'
 const { api, emitter } = vi.hoisted(() => ({
   api: {
     createSSOAccessAllowedDomain: vi.fn(),
+    updateSSOAccessAllowedDomain: vi.fn(),
     deleteSSOAccessAllowedDomain: vi.fn()
   },
   emitter: { emit: vi.fn() }
@@ -75,6 +76,8 @@ const translations = {
   'globals.messages.cancel': 'Cancel',
   'ssoAccess.whitelistDescription': 'Allow exact verified domains.',
   'ssoAccess.domain': 'Domain',
+  'ssoAccess.requireEmailVerified': 'Require verified email',
+  'ssoAccess.domainUpdated': 'Domain updated.',
   'ssoAccess.domainPlaceholder': 'example.com',
   'ssoAccess.addDomain': 'Add domain',
   'ssoAccess.domainAdded': 'Domain added.',
@@ -115,6 +118,7 @@ const buttonByText = (root, text) =>
 beforeEach(() => {
   vi.clearAllMocks()
   api.createSSOAccessAllowedDomain.mockResolvedValue({})
+  api.updateSSOAccessAllowedDomain.mockResolvedValue({})
   api.deleteSSOAccessAllowedDomain.mockResolvedValue({})
 })
 
@@ -140,11 +144,66 @@ describe('SSO allowed domains', () => {
     host.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
     await settle()
 
-    expect(api.createSSOAccessAllowedDomain).toHaveBeenCalledWith('sub.example.com')
+    expect(api.createSSOAccessAllowedDomain).toHaveBeenCalledWith('sub.example.com', true)
     expect(input.value).toBe('')
     expect(onChanged).toHaveBeenCalledTimes(1)
     expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
       description: 'Domain added.'
+    })
+  })
+
+  it('submits require_email_verified false when unchecked and resets after submit', async () => {
+    await mountDomains()
+
+    const input = host.querySelector('input')
+    input.value = 'sub.example.com'
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+    host.querySelector('[role="checkbox"]').click()
+    await nextTick()
+    host.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+
+    expect(api.createSSOAccessAllowedDomain).toHaveBeenCalledWith('sub.example.com', false)
+    expect(host.querySelector('[role="checkbox"]').getAttribute('data-state')).toBe('checked')
+    expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
+      description: 'Domain added.'
+    })
+  })
+
+  it('renders controlled checkboxes and toggles require_email_verified', async () => {
+    await mountDomains([
+      { id: 1, domain: 'example.com', require_email_verified: true, created_at: '2026-12-16T08:00:00Z' },
+      { id: 2, domain: 'other.com', require_email_verified: false, created_at: '2026-12-16T08:00:00Z' }
+    ])
+
+    const rowCheckboxes = [...host.querySelectorAll('tbody [role="checkbox"]')]
+    expect(rowCheckboxes.map((checkbox) => checkbox.getAttribute('data-state'))).toEqual(['checked', 'unchecked'])
+    expect(rowCheckboxes[0].getAttribute('aria-label')).toContain('example.com')
+
+    rowCheckboxes[0].click()
+    await settle()
+    expect(api.updateSSOAccessAllowedDomain).toHaveBeenCalledWith(1, false)
+    expect(onChanged).toHaveBeenCalledTimes(1)
+    expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
+      description: 'Domain updated.'
+    })
+  })
+
+  it('shows an error toast and refreshes when updating require_email_verified fails', async () => {
+    api.updateSSOAccessAllowedDomain.mockRejectedValue({ message: 'Update failed.' })
+    await mountDomains([
+      { id: 1, domain: 'example.com', require_email_verified: false, created_at: '2026-12-16T08:00:00Z' }
+    ])
+
+    host.querySelector('tbody [role="checkbox"]').click()
+    await settle()
+
+    expect(api.updateSSOAccessAllowedDomain).toHaveBeenCalledWith(1, true)
+    expect(onChanged).toHaveBeenCalledTimes(1)
+    expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
+      variant: 'destructive',
+      description: 'Update failed.'
     })
   })
 

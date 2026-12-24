@@ -82,13 +82,13 @@ func (u *Manager) ListSSOAllowedDomains() ([]models.SSOAccessAllowedDomain, erro
 }
 
 // CreateSSOAllowedDomain adds a normalized domain to the allowlist.
-func (u *Manager) CreateSSOAllowedDomain(domain string, actorID int) (models.SSOAccessAllowedDomain, error) {
+func (u *Manager) CreateSSOAllowedDomain(domain string, requireEmailVerified bool, actorID int) (models.SSOAccessAllowedDomain, error) {
 	domain, ok := NormalizeSSOAllowedDomain(domain)
 	if !ok {
 		return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.InputError, u.i18n.T("ssoAccess.invalidDomain"), nil)
 	}
 	var created models.SSOAccessAllowedDomain
-	if err := u.q.CreateSSOAllowedDomain.Get(&created, domain, actorID); err != nil {
+	if err := u.q.CreateSSOAllowedDomain.Get(&created, domain, requireEmailVerified, actorID); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.ConflictError, u.i18n.T("ssoAccess.domainExists"), nil)
 		}
@@ -96,6 +96,19 @@ func (u *Manager) CreateSSOAllowedDomain(domain string, actorID int) (models.SSO
 		return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return created, nil
+}
+
+// UpdateSSOAllowedDomain changes whether the domain requires a verified email.
+func (u *Manager) UpdateSSOAllowedDomain(id int, requireEmailVerified bool) (models.SSOAccessAllowedDomain, error) {
+	var updated models.SSOAccessAllowedDomain
+	if err := u.q.UpdateSSOAllowedDomain.Get(&updated, id, requireEmailVerified); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.NotFoundError, u.i18n.T("ssoAccess.domainNotFound"), nil)
+		}
+		u.lo.Error("error updating SSO allowed domain", "domain_id", id, "error", err)
+		return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return updated, nil
 }
 
 // DeleteSSOAllowedDomain removes a domain from the allowlist.
@@ -111,15 +124,18 @@ func (u *Manager) DeleteSSOAllowedDomain(id int) error {
 	return nil
 }
 
-// IsSSODomainAllowed reports whether a normalized email domain is allowlisted.
-func (u *Manager) IsSSODomainAllowed(domain string) (bool, error) {
+// LookupSSOAllowedDomain returns the allowlist entry for a normalized email domain.
+func (u *Manager) LookupSSOAllowedDomain(domain string) (models.SSOAccessAllowedDomain, bool, error) {
 	domain = strings.ToLower(strings.TrimSpace(domain))
-	var allowed bool
-	if err := u.q.IsSSODomainAllowed.Get(&allowed, domain); err != nil {
-		u.lo.Error("error checking SSO allowed domain", "domain", domain, "error", err)
-		return false, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	var entry models.SSOAccessAllowedDomain
+	if err := u.q.GetSSOAllowedDomain.Get(&entry, domain); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return models.SSOAccessAllowedDomain{}, false, nil
+		}
+		u.lo.Error("error looking up SSO allowed domain", "domain", domain, "error", err)
+		return models.SSOAccessAllowedDomain{}, false, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
-	return allowed, nil
+	return entry, true, nil
 }
 
 // GetSSOAccessRecipients returns enabled agents holding the given permission.
@@ -209,7 +225,7 @@ func (u *Manager) approveSSOAccessRequest(id, actorID int, decision, firstName, 
 }
 
 // ProvisionSSOAccountFromAllowlist creates the source-specific account and records an automatic approval.
-func (u *Manager) ProvisionSSOAccountFromAllowlist(email, firstName, lastName, source string, providerID int, providerName string) (models.SSOAccessRequest, error) {
+func (u *Manager) ProvisionSSOAccountFromAllowlist(email, firstName, lastName, source string, providerID int, providerName string, emailVerified bool) (models.SSOAccessRequest, error) {
 	email = normalizeSSOAccessEmail(email)
 	if email == "" || len(email) > 320 {
 		return models.SSOAccessRequest{}, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidEmail"), nil)
@@ -283,7 +299,7 @@ func (u *Manager) ProvisionSSOAccountFromAllowlist(email, firstName, lastName, s
 
 	var request models.SSOAccessRequest
 	if err := tx.Stmtx(u.q.UpsertProvisionedSSOAccessRequest).Get(
-		&request, email, firstName, lastName, source, null.NewInt(providerID, providerID > 0), providerName, decision, userID,
+		&request, email, firstName, lastName, source, null.NewInt(providerID, providerID > 0), providerName, emailVerified, decision, userID,
 	); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return models.SSOAccessRequest{}, envelope.NewError(envelope.ConflictError, u.i18n.T("ssoAccess.emailInUse"), nil)

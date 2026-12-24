@@ -1,15 +1,25 @@
 <template>
   <p class="mb-5 text-sm text-muted-foreground">{{ $t('ssoAccess.whitelistDescription') }}</p>
 
-  <form class="mb-5 flex max-w-md items-center gap-2" @submit.prevent="addDomain">
-    <Input
-      v-model="domain"
-      :placeholder="$t('ssoAccess.domainPlaceholder')"
-      :aria-label="$t('ssoAccess.domain')"
-    />
-    <Button type="submit" :disabled="!canSubmit">
-      {{ $t('ssoAccess.addDomain') }}
-    </Button>
+  <form class="mb-5 flex max-w-md flex-col gap-3" @submit.prevent="addDomain">
+    <div class="flex items-center gap-2">
+      <Input
+        v-model="domain"
+        :placeholder="$t('ssoAccess.domainPlaceholder')"
+        :aria-label="$t('ssoAccess.domain')"
+      />
+      <Button type="submit" :disabled="!canSubmit">
+        {{ $t('ssoAccess.addDomain') }}
+      </Button>
+    </div>
+    <div class="flex items-center gap-2">
+      <Checkbox
+        id="sso-access-require-email-verified"
+        :checked="requireEmailVerified"
+        @update:checked="requireEmailVerified = $event"
+      />
+      <Label for="sso-access-require-email-verified">{{ $t('ssoAccess.requireEmailVerified') }}</Label>
+    </div>
   </form>
 
   <DataTable
@@ -45,7 +55,9 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DataTable from '@main/components/datatable/DataTable.vue'
 import { Button } from '@shared-ui/components/ui/button'
+import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import { Input } from '@shared-ui/components/ui/input'
+import { Label } from '@shared-ui/components/ui/label'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -71,6 +83,7 @@ const emit = defineEmits(['changed'])
 const { t } = useI18n()
 const emitter = useEmitter()
 const domain = ref('')
+const requireEmailVerified = ref(true)
 const isSubmitting = ref(false)
 const deleteTarget = ref(null)
 const deleteOpen = ref(false)
@@ -82,6 +95,9 @@ const columns = createColumns(t, {
   onDelete: (row) => {
     deleteTarget.value = row
     deleteOpen.value = true
+  },
+  onToggleRequireEmailVerified: (row, checked) => {
+    toggleRequireEmailVerified(row, checked)
   }
 })
 
@@ -94,8 +110,9 @@ const addDomain = async () => {
   if (!canSubmit.value) return
   try {
     isSubmitting.value = true
-    await api.createSSOAccessAllowedDomain(domain.value.trim())
+    await api.createSSOAccessAllowedDomain(domain.value.trim(), requireEmailVerified.value)
     domain.value = ''
+    requireEmailVerified.value = true
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('ssoAccess.domainAdded')
     })
@@ -107,6 +124,22 @@ const addDomain = async () => {
     })
   } finally {
     isSubmitting.value = false
+  }
+}
+
+const toggleRequireEmailVerified = async (row, checked) => {
+  try {
+    await api.updateSSOAccessAllowedDomain(row.id, checked)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('ssoAccess.domainUpdated')
+    })
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    emit('changed')
   }
 }
 

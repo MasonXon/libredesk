@@ -222,6 +222,7 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.GET("/api/v1/sso-access-requests", perm(handleGetSSOAccessRequests, "users:manage"))
 	g.GET("/api/v1/sso-access-allowed-domains", perm(handleListSSOAccessAllowedDomains, "users:manage"))
 	g.POST("/api/v1/sso-access-allowed-domains", perm(handleCreateSSOAccessAllowedDomain, "users:manage"))
+	g.PUT("/api/v1/sso-access-allowed-domains/{id}", perm(handleUpdateSSOAccessAllowedDomain, "users:manage"))
 	g.DELETE("/api/v1/sso-access-allowed-domains/{id}", perm(handleDeleteSSOAccessAllowedDomain, "users:manage"))
 	g.POST("/api/v1/sso-access-requests/{id}/approve-agent", perm(handleApproveSSOAccessAgent, "users:manage"))
 	g.POST("/api/v1/sso-access-requests/{id}/approve-contact", perm(handleApproveSSOAccessContact, "users:manage"))

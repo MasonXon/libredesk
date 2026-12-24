@@ -157,8 +157,9 @@ type queries struct {
 	UpsertProvisionedSSOAccessRequest *sqlx.Stmt `query:"upsert-provisioned-sso-access-request"`
 	ListSSOAllowedDomains             *sqlx.Stmt `query:"list-sso-access-allowed-domains"`
 	CreateSSOAllowedDomain            *sqlx.Stmt `query:"create-sso-access-allowed-domain"`
+	UpdateSSOAllowedDomain            *sqlx.Stmt `query:"update-sso-access-allowed-domain"`
 	DeleteSSOAllowedDomain            *sqlx.Stmt `query:"delete-sso-access-allowed-domain"`
-	IsSSODomainAllowed                *sqlx.Stmt `query:"is-sso-domain-allowed"`
+	GetSSOAllowedDomain               *sqlx.Stmt `query:"get-sso-access-allowed-domain"`
 
 	// API key queries
 	GetUserByAPIKey      *sqlx.Stmt `query:"get-user-by-api-key"`

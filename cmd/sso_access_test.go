@@ -762,6 +762,7 @@ func TestSSOAccessRoutesRequireUsersManageAndCSRF(t *testing.T) {
 		{"approved requests", "GET", "/api/v1/sso-access-requests?status=approved", "", "", handleGetSSOAccessRequests},
 		{"list domains", "GET", "/api/v1/sso-access-allowed-domains", "", "", handleListSSOAccessAllowedDomains},
 		{"create domain", "POST", "/api/v1/sso-access-allowed-domains", `{"domain":"example.com"}`, "csrf", handleCreateSSOAccessAllowedDomain},
+		{"update domain", "PUT", "/api/v1/sso-access-allowed-domains/1", `{"require_email_verified":false}`, "csrf", handleUpdateSSOAccessAllowedDomain},
 		{"delete domain", "DELETE", "/api/v1/sso-access-allowed-domains/1", "", "csrf", handleDeleteSSOAccessAllowedDomain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -791,6 +792,7 @@ func TestSSOAccessRoutesRequireUsersManageAndCSRF(t *testing.T) {
 		handler fastglue.FastRequestHandler
 	}{
 		{"create domain without CSRF", "POST", "/api/v1/sso-access-allowed-domains", `{"domain":"example.com"}`, handleCreateSSOAccessAllowedDomain},
+		{"update domain without CSRF", "PUT", "/api/v1/sso-access-allowed-domains/1", `{"require_email_verified":false}`, handleUpdateSSOAccessAllowedDomain},
 		{"delete domain without CSRF", "DELETE", "/api/v1/sso-access-allowed-domains/1", "", handleDeleteSSOAccessAllowedDomain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -821,12 +823,25 @@ func TestSSOAccessRoutesRequireUsersManageAndCSRF(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	r = f.request("PUT", testAppBaseURL+"/api/v1/sso-access-allowed-domains/"+strconv.Itoa(domainID), `{"require_email_verified":false}`, adminCookies, "csrf")
+	r.RequestCtx.SetUserValue("id", strconv.Itoa(domainID))
+	if err := perm(handleUpdateSSOAccessAllowedDomain, "users:manage")(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"require_email_verified":false`) {
+		t.Fatalf("updated domain body = %s", body)
+	}
+
 	r = f.request("GET", testAppBaseURL+"/api/v1/sso-access-allowed-domains", "", adminCookies, "")
 	if err := perm(handleListSSOAccessAllowedDomains, "users:manage")(r); err != nil {
 		t.Fatal(err)
 	}
 	requireStatus(t, r, fasthttp.StatusOK)
 	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"domain":"example.com"`) {
+		t.Fatalf("domain list body = %s", body)
+	}
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"require_email_verified":false`) {
 		t.Fatalf("domain list body = %s", body)
 	}
 
@@ -907,7 +922,8 @@ func TestSSOAccessAllowedDomainsAPI(t *testing.T) {
 
 	r := create(`{"domain":"@Example.com"}`)
 	requireStatus(t, r, fasthttp.StatusOK)
-	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"domain":"example.com"`) {
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"domain":"example.com"`) ||
+		!strings.Contains(body, `"require_email_verified":true`) {
 		t.Fatalf("created domain body = %s", body)
 	}
 	r = create(`{"domain":"example.com"}`)
@@ -926,12 +942,52 @@ func TestSSOAccessAllowedDomainsAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireStatus(t, r, fasthttp.StatusOK)
-	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"domain":"example.com"`) {
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"domain":"example.com"`) ||
+		!strings.Contains(body, `"require_email_verified":true`) {
 		t.Fatalf("allowed domains body = %s", body)
 	}
 	var domainID int
 	if err := f.db.Get(&domainID, `SELECT id FROM sso_access_allowed_domains WHERE domain = 'example.com'`); err != nil {
 		t.Fatal(err)
+	}
+
+	updateDomain := func(body string) *fastglue.Request {
+		r := f.request("PUT", testAppBaseURL+"/api/v1/sso-access-allowed-domains/"+strconv.Itoa(domainID), body, nil, "")
+		r.RequestCtx.SetUserValue("id", strconv.Itoa(domainID))
+		r.RequestCtx.SetUserValue("user", amodels.User{ID: adminID})
+		if err := handleUpdateSSOAccessAllowedDomain(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r = updateDomain(`{"require_email_verified":false}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"require_email_verified":false`) {
+		t.Fatalf("updated domain body = %s", body)
+	}
+	var requireVerified bool
+	if err := f.db.Get(&requireVerified, `SELECT require_email_verified FROM sso_access_allowed_domains WHERE id = $1`, domainID); err != nil || requireVerified {
+		t.Fatalf("stored require_email_verified after update = %v, %v", requireVerified, err)
+	}
+	r = updateDomain(`{"require_email_verified":true}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"require_email_verified":true`) {
+		t.Fatalf("updated domain body = %s", body)
+	}
+	r = updateDomain(`{}`)
+	requireStatus(t, r, fasthttp.StatusBadRequest)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, f.app.i18n.T("errors.parsingRequest")) {
+		t.Fatalf("missing field body = %s", body)
+	}
+	r = f.request("PUT", testAppBaseURL+"/api/v1/sso-access-allowed-domains/999999", `{"require_email_verified":false}`, nil, "")
+	r.RequestCtx.SetUserValue("id", "999999")
+	r.RequestCtx.SetUserValue("user", amodels.User{ID: adminID})
+	if err := handleUpdateSSOAccessAllowedDomain(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusNotFound)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, f.app.i18n.T("ssoAccess.domainNotFound")) {
+		t.Fatalf("missing domain body = %s", body)
 	}
 
 	deleteDomain := func(id string) *fastglue.Request {
@@ -952,6 +1008,15 @@ func TestSSOAccessAllowedDomainsAPI(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("allowed domains after delete = %d, want 0", count)
+	}
+
+	r = create(`{"domain":"unverified.example.com","require_email_verified":false}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"require_email_verified":false`) {
+		t.Fatalf("created unverified-allowed domain body = %s", body)
+	}
+	if err := f.db.Get(&requireVerified, `SELECT require_email_verified FROM sso_access_allowed_domains WHERE domain = 'unverified.example.com'`); err != nil || requireVerified {
+		t.Fatalf("stored require_email_verified for explicit false = %v, %v", requireVerified, err)
 	}
 }
 
@@ -977,6 +1042,13 @@ func TestSSOAccessAllowedDomainCreationRequiresAgentRoleGrant(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("denied actor created %d domains", count)
 	}
+	r = f.request("PUT", testAppBaseURL+"/api/v1/sso-access-allowed-domains/1", `{"require_email_verified":false}`, nil, "")
+	r.RequestCtx.SetUserValue("id", "1")
+	r.RequestCtx.SetUserValue("user", amodels.User{ID: managerID})
+	if err := handleUpdateSSOAccessAllowedDomain(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusForbidden)
 }
 
 func TestAgentOIDCLoginProvisionsAllowlistedVerifiedEmail(t *testing.T) {
@@ -1056,6 +1128,55 @@ func TestAgentOIDCAllowlistRequiresVerifiedEmail(t *testing.T) {
 	if status != umodels.SSOAccessStatusPending {
 		t.Fatalf("request status = %q, want pending", status)
 	}
+	var verified bool
+	if err := f.db.Get(&verified, `SELECT email_verified FROM sso_access_requests WHERE email = 'allowlisted-unverified@example.com'`); err != nil || verified {
+		t.Fatalf("pending request email_verified = %v, %v; want false", verified, err)
+	}
+}
+
+func TestAgentOIDCAllowlistProvisionsUnverifiedEmail(t *testing.T) {
+	f := newPortalOIDCFixture(t, "agent_oidc_allowlist_unverified_auto")
+	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain, require_email_verified) VALUES ('example.com', false)`)
+	f.db.MustExec(`UPDATE oidc SET verify_email = false WHERE id = 1`)
+	activities, err := activitylog.New(activitylog.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.activityLog = activities
+
+	r := agentOIDCCallback(t, f, "allowlist-unverified")
+	if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/inboxes/all") {
+		t.Fatalf("redirect = %q", got)
+	}
+	var agent struct {
+		ID      int    `db:"id"`
+		Type    string `db:"type"`
+		Enabled bool   `db:"enabled"`
+	}
+	if err := f.db.Get(&agent, `SELECT id, type, enabled FROM users WHERE email = 'allowlisted-unverified@example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	if agent.Type != umodels.UserTypeAgent || !agent.Enabled {
+		t.Fatalf("provisioned agent = %+v", agent)
+	}
+	var request struct {
+		Status        string `db:"status"`
+		Decision      string `db:"decision"`
+		EmailVerified bool   `db:"email_verified"`
+		DecidedByNull bool   `db:"decided_by_null"`
+		CreatedUserID int    `db:"created_user_id"`
+	}
+	if err := f.db.Get(&request, `
+		SELECT status, decision, email_verified, decided_by IS NULL AS decided_by_null, created_user_id
+		FROM sso_access_requests WHERE email = 'allowlisted-unverified@example.com'
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if request.Status != umodels.SSOAccessStatusApproved || request.Decision != umodels.SSOAccessDecisionAgent ||
+		request.EmailVerified || !request.DecidedByNull || request.CreatedUserID != agent.ID {
+		t.Fatalf("provisioned request = %+v", request)
+	}
+	expectNoEmail(t, f.emailMessages)
 }
 
 func TestAgentOIDCAllowlistDoesNotMatchSubdomains(t *testing.T) {
@@ -1178,6 +1299,50 @@ func TestPortalOIDCAllowlistRequiresVerifiedEmail(t *testing.T) {
 	if status != umodels.SSOAccessStatusPending {
 		t.Fatalf("request status = %q, want pending", status)
 	}
+	var verified bool
+	if err := f.db.Get(&verified, `SELECT email_verified FROM sso_access_requests WHERE email = 'allowlisted-unverified@example.com'`); err != nil || verified {
+		t.Fatalf("pending request email_verified = %v, %v; want false", verified, err)
+	}
+}
+
+func TestPortalOIDCAllowlistProvisionsUnverifiedEmail(t *testing.T) {
+	f := newPortalOIDCFixture(t, "portal_oidc_allowlist_unverified_auto")
+	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain, require_email_verified) VALUES ('example.com', false)`)
+	f.db.MustExec(`UPDATE oidc SET verify_email = false WHERE id = 1`)
+
+	r := f.callback(t, "allowlist-unverified", "")
+	if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal") {
+		t.Fatalf("redirect = %q, want /portal", got)
+	}
+	var contact struct {
+		ID      int    `db:"id"`
+		Type    string `db:"type"`
+		Enabled bool   `db:"enabled"`
+	}
+	if err := f.db.Get(&contact, `SELECT id, type, enabled FROM users WHERE email = 'allowlisted-unverified@example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	if contact.Type != umodels.UserTypeContact || !contact.Enabled {
+		t.Fatalf("provisioned contact = %+v", contact)
+	}
+	var request struct {
+		Status        string `db:"status"`
+		Decision      string `db:"decision"`
+		EmailVerified bool   `db:"email_verified"`
+		DecidedByNull bool   `db:"decided_by_null"`
+		CreatedUserID int    `db:"created_user_id"`
+	}
+	if err := f.db.Get(&request, `
+		SELECT status, decision, email_verified, decided_by IS NULL AS decided_by_null, created_user_id
+		FROM sso_access_requests WHERE email = 'allowlisted-unverified@example.com'
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if request.Status != umodels.SSOAccessStatusApproved || request.Decision != umodels.SSOAccessDecisionContact ||
+		request.EmailVerified || !request.DecidedByNull || request.CreatedUserID != contact.ID {
+		t.Fatalf("provisioned request = %+v", request)
+	}
+	expectNoEmail(t, f.emailMessages)
 }
 
 func TestPortalOIDCAllowlistRespectsExistingAgentAndRemovedDomain(t *testing.T) {

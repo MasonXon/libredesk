@@ -26,7 +26,8 @@ type ssoAccessDecisionRequest struct {
 }
 
 type ssoAccessAllowedDomainRequest struct {
-	Domain string `json:"domain"`
+	Domain               string `json:"domain"`
+	RequireEmailVerified *bool  `json:"require_email_verified"`
 }
 
 func handleGetSSOAccessRequests(r *fastglue.Request) error {
@@ -69,7 +70,32 @@ func handleCreateSSOAccessAllowedDomain(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
-	domain, err := app.user.CreateSSOAllowedDomain(req.Domain, actorID)
+	requireEmailVerified := true
+	if req.RequireEmailVerified != nil {
+		requireEmailVerified = *req.RequireEmailVerified
+	}
+	domain, err := app.user.CreateSSOAllowedDomain(req.Domain, requireEmailVerified, actorID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	return r.SendEnvelope(domain)
+}
+
+func handleUpdateSSOAccessAllowedDomain(r *fastglue.Request) error {
+	app := r.Context.(*App)
+	id, err := ssoAccessRequestID(r)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	var req ssoAccessAllowedDomainRequest
+	if err := r.Decode(&req, "json"); err != nil || req.RequireEmailVerified == nil {
+		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
+	}
+	actorID := r.RequestCtx.UserValue("user").(amodels.User).ID
+	if err := ensureRoleGrantAllowed(app, actorID, []string{rmodels.RoleAgent}); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	domain, err := app.user.UpdateSSOAllowedDomain(id, *req.RequireEmailVerified)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}

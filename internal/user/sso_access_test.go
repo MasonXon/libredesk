@@ -398,51 +398,72 @@ func TestSSOAllowedDomainsCRUDAndLookup(t *testing.T) {
 	}
 	actorID := insertForce2FAUser(t, db, models.UserTypeAgent, "admin@example.com", true, false, false, "Admin")
 
-	first, err := manager.CreateSSOAllowedDomain(" @Example.com ", actorID)
+	first, err := manager.CreateSSOAllowedDomain(" @Example.com ", true, actorID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Domain != "example.com" || first.CreatedBy.Int != actorID || !first.CreatedBy.Valid {
+	if first.Domain != "example.com" || !first.RequireEmailVerified || first.CreatedBy.Int != actorID || !first.CreatedBy.Valid {
 		t.Fatalf("created domain = %+v", first)
 	}
-	if _, err := manager.CreateSSOAllowedDomain("sub.example.com", actorID); err != nil {
+	if _, err := manager.CreateSSOAllowedDomain("sub.example.com", false, actorID); err != nil {
 		t.Fatal(err)
 	}
 	domains, err := manager.ListSSOAllowedDomains()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(domains) != 2 || domains[0].Domain != "example.com" || domains[1].Domain != "sub.example.com" {
+	if len(domains) != 2 || domains[0].Domain != "example.com" || !domains[0].RequireEmailVerified ||
+		domains[1].Domain != "sub.example.com" || domains[1].RequireEmailVerified {
 		t.Fatalf("allowed domains = %+v", domains)
 	}
 
-	_, existsErr := manager.CreateSSOAllowedDomain("EXAMPLE.COM", actorID)
+	_, existsErr := manager.CreateSSOAllowedDomain("EXAMPLE.COM", true, actorID)
 	var envErr envelope.Error
 	if !errors.As(existsErr, &envErr) || envErr.ErrorType != envelope.ConflictError {
 		t.Fatalf("duplicate domain error = %v, want conflict", existsErr)
 	}
-	_, invalidErr := manager.CreateSSOAllowedDomain("user@example.com", actorID)
+	_, invalidErr := manager.CreateSSOAllowedDomain("user@example.com", true, actorID)
 	if !errors.As(invalidErr, &envErr) || envErr.ErrorType != envelope.InputError {
 		t.Fatalf("invalid domain error = %v, want input", invalidErr)
 	}
 
 	for _, tc := range []struct {
-		domain string
-		want   bool
+		domain           string
+		want             bool
+		wantRequireEmail bool
 	}{
-		{"example.com", true},
-		{"EXAMPLE.COM", true},
-		{"sub.example.com", true},
-		{"notexample.com", false},
-		{"other.example.com", false},
+		{"example.com", true, true},
+		{"EXAMPLE.COM", true, true},
+		{"sub.example.com", true, false},
+		{"notexample.com", false, false},
+		{"other.example.com", false, false},
 	} {
-		allowed, err := manager.IsSSODomainAllowed(tc.domain)
+		entry, allowed, err := manager.LookupSSOAllowedDomain(tc.domain)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if allowed != tc.want {
-			t.Errorf("IsSSODomainAllowed(%q) = %v, want %v", tc.domain, allowed, tc.want)
+		if allowed != tc.want || (allowed && entry.RequireEmailVerified != tc.wantRequireEmail) {
+			t.Errorf("LookupSSOAllowedDomain(%q) = %+v, %v; want allowed %v, require verified %v", tc.domain, entry, allowed, tc.want, tc.wantRequireEmail)
 		}
+	}
+
+	updated, err := manager.UpdateSSOAllowedDomain(first.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.ID != first.ID || updated.Domain != "example.com" || updated.RequireEmailVerified {
+		t.Fatalf("updated domain = %+v", updated)
+	}
+	entry, allowed, err := manager.LookupSSOAllowedDomain("EXAMPLE.COM")
+	if err != nil || !allowed || entry.RequireEmailVerified {
+		t.Fatalf("lookup after update = %+v, %v, %v", entry, allowed, err)
+	}
+	updated, err = manager.UpdateSSOAllowedDomain(first.ID, true)
+	if err != nil || !updated.RequireEmailVerified {
+		t.Fatalf("updating flag back to true = %+v, %v", updated, err)
+	}
+	if _, err := manager.UpdateSSOAllowedDomain(999999, false); !errors.As(err, &envErr) || envErr.ErrorType != envelope.NotFoundError {
+		t.Fatalf("updating missing domain error = %v, want not found", err)
 	}
 
 	if err := manager.DeleteSSOAllowedDomain(first.ID); err != nil {
@@ -476,7 +497,7 @@ func TestProvisionSSOAccountFromAllowlistAgent(t *testing.T) {
 	}
 
 	provisioned, err := manager.ProvisionSSOAccountFromAllowlist(
-		"agent-auto@example.com", "New", "Name", models.SSOAccessSourceAgent, 0, "OtherProvider",
+		"agent-auto@example.com", "New", "Name", models.SSOAccessSourceAgent, 0, "OtherProvider", true,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -517,12 +538,12 @@ func TestProvisionSSOAccountFromAllowlistAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	overwritten, err := manager.ProvisionSSOAccountFromAllowlist(
-		"rejected-auto@example.com", "Rejected", "", models.SSOAccessSourceAgent, 0, "",
+		"rejected-auto@example.com", "Rejected", "", models.SSOAccessSourceAgent, 0, "", false,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if overwritten.Status != models.SSOAccessStatusApproved || overwritten.DecidedBy.Valid {
+	if overwritten.Status != models.SSOAccessStatusApproved || overwritten.DecidedBy.Valid || overwritten.EmailVerified {
 		t.Fatalf("rejected request was not overwritten by allowlist provisioning: %+v", overwritten)
 	}
 
@@ -540,7 +561,7 @@ func TestProvisionSSOAccountFromAllowlistAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	reprovisioned, err := manager.ProvisionSSOAccountFromAllowlist(
-		"deleted-auto@example.com", "Deleted", "", models.SSOAccessSourceAgent, 0, "",
+		"deleted-auto@example.com", "Deleted", "", models.SSOAccessSourceAgent, 0, "", true,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -558,12 +579,12 @@ func TestProvisionSSOAccountFromAllowlistContactAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	provisioned, err := manager.ProvisionSSOAccountFromAllowlist(
-		"contact-auto@example.com", "Contact", "Person", models.SSOAccessSourcePortal, 0, "Provider",
+		"contact-auto@example.com", "Contact", "Person", models.SSOAccessSourcePortal, 0, "Provider", false,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if provisioned.Status != models.SSOAccessStatusApproved ||
+	if provisioned.Status != models.SSOAccessStatusApproved || provisioned.EmailVerified ||
 		provisioned.Decision.String != models.SSOAccessDecisionContact || provisioned.DecidedBy.Valid {
 		t.Fatalf("provisioned contact request = %+v", provisioned)
 	}
@@ -584,7 +605,7 @@ func TestProvisionSSOAccountFromAllowlistContactAndConflict(t *testing.T) {
 
 	existingID := insertForce2FAUser(t, db, models.UserTypeContact, "taken@example.com", true, false, false)
 	_, err = manager.ProvisionSSOAccountFromAllowlist(
-		" TAKEN@Example.com ", "Taken", "", models.SSOAccessSourceAgent, 0, "",
+		" TAKEN@Example.com ", "Taken", "", models.SSOAccessSourceAgent, 0, "", true,
 	)
 	var envErr envelope.Error
 	if !errors.As(err, &envErr) || envErr.ErrorType != envelope.ConflictError {
@@ -610,7 +631,7 @@ func TestProvisionSSOAccountFromAllowlistNormalizesEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	provisioned, err := manager.ProvisionSSOAccountFromAllowlist(
-		"  Mixed@Example.com ", "Mixed", "", models.SSOAccessSourceAgent, 0, "",
+		"  Mixed@Example.com ", "Mixed", "", models.SSOAccessSourceAgent, 0, "", true,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -626,7 +647,7 @@ func TestProvisionSSOAccountFromAllowlistNormalizesEmail(t *testing.T) {
 		t.Fatalf("provisioned agent email = %q", agent.Email.String)
 	}
 
-	_, err = manager.ProvisionSSOAccountFromAllowlist(" ", "Empty", "", models.SSOAccessSourceAgent, 0, "")
+	_, err = manager.ProvisionSSOAccountFromAllowlist(" ", "Empty", "", models.SSOAccessSourceAgent, 0, "", true)
 	var envErr envelope.Error
 	if !errors.As(err, &envErr) || envErr.ErrorType != envelope.InputError {
 		t.Fatalf("empty email error = %v, want input", err)
@@ -654,7 +675,7 @@ func TestProvisionSSOAccountFromAllowlistSerializesConcurrentSources(t *testing.
 		go func(source string) {
 			defer wg.Done()
 			<-start
-			request, err := manager.ProvisionSSOAccountFromAllowlist(email, "Race", "User", source, 0, "Provider")
+			request, err := manager.ProvisionSSOAccountFromAllowlist(email, "Race", "User", source, 0, "Provider", true)
 			results <- result{source: source, request: request, err: err}
 		}(source)
 	}

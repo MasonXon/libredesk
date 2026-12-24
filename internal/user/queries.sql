@@ -749,10 +749,10 @@ INSERT INTO sso_access_requests (
     email, first_name, last_name, source, provider_id, provider_name, email_verified,
     status, decision, decided_by, decided_at, created_user_id
 )
-VALUES ($1, $2, $3, $4, $5, $6, true, 'approved', $7, NULL, now(), $8)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 'approved', $8, NULL, now(), $9)
 ON CONFLICT (email) DO UPDATE
 SET status = 'approved',
-    email_verified = true,
+    email_verified = EXCLUDED.email_verified,
     decision = EXCLUDED.decision,
     decided_by = NULL,
     decided_at = now(),
@@ -763,26 +763,30 @@ SET status = 'approved',
 RETURNING id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id;
 
 -- name: list-sso-access-allowed-domains
-SELECT id, domain, created_at, created_by
+SELECT id, domain, require_email_verified, created_at, created_by
 FROM sso_access_allowed_domains
 ORDER BY domain ASC;
 
 -- name: create-sso-access-allowed-domain
-INSERT INTO sso_access_allowed_domains (domain, created_by)
-VALUES ($1, $2)
-RETURNING id, domain, created_at, created_by;
+INSERT INTO sso_access_allowed_domains (domain, require_email_verified, created_by)
+VALUES ($1, $2, $3)
+RETURNING id, domain, require_email_verified, created_at, created_by;
 
 -- name: delete-sso-access-allowed-domain
 DELETE FROM sso_access_allowed_domains
 WHERE id = $1
 RETURNING id;
 
--- name: is-sso-domain-allowed
-SELECT EXISTS (
-    SELECT 1
-    FROM sso_access_allowed_domains
-    WHERE domain = $1
-);
+-- name: get-sso-access-allowed-domain
+SELECT id, domain, require_email_verified, created_at, created_by
+FROM sso_access_allowed_domains
+WHERE domain = $1;
+
+-- name: update-sso-access-allowed-domain
+UPDATE sso_access_allowed_domains
+SET require_email_verified = $2
+WHERE id = $1
+RETURNING id, domain, require_email_verified, created_at, created_by;
 
 -- name: delete-contact
 DELETE FROM users

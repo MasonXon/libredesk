@@ -168,10 +168,11 @@ type SSOAccessRequest struct {
 }
 
 type SSOAccessAllowedDomain struct {
-	ID        int       `db:"id" json:"id"`
-	Domain    string    `db:"domain" json:"domain"`
-	CreatedAt time.Time `db:"created_at" json:"created_at"`
-	CreatedBy null.Int  `db:"created_by" json:"created_by"`
+	ID                   int       `db:"id" json:"id"`
+	Domain               string    `db:"domain" json:"domain"`
+	RequireEmailVerified bool      `db:"require_email_verified" json:"require_email_verified"`
+	CreatedAt            time.Time `db:"created_at" json:"created_at"`
+	CreatedBy            null.Int  `db:"created_by" json:"created_by"`
 }
 
 // ChannelIdentity is a per-channel identifier (e.g. a WhatsApp phone) linked to a contact.

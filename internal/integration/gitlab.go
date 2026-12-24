@@ -47,14 +47,14 @@ type gitlabIssue struct {
 // gitlabConversationMarker is written into the issue description at creation.
 // It is the durable key an interrupted import uses to find the issue it created
 // before crashing; the title cannot serve that purpose because it can be edited.
-func gitlabConversationMarker(conversationUUID string) string {
-	return "<!-- libredesk-conversation:" + conversationUUID + " -->"
+func gitlabConversationMarker(brand, conversationUUID string) string {
+	return conversationMarker(brand, conversationUUID)
 }
 
 // hasGitLabConversationMarker reports whether a description carries the marker
 // of the given conversation.
-func hasGitLabConversationMarker(description, conversationUUID string) bool {
-	return strings.Contains(description, gitlabConversationMarker(conversationUUID))
+func hasGitLabConversationMarker(description, conversationUUID, brand string) bool {
+	return hasConversationMarker(description, conversationUUID, brand)
 }
 
 // gitlabNote is a single issue note.
@@ -80,6 +80,7 @@ type gitlabUpload struct {
 type gitlabClient struct {
 	c       *jsonClient
 	project string
+	brand   string
 }
 
 // newGitLabClient returns a client scoped to one project of the instance.
@@ -91,6 +92,7 @@ func newGitLabClient(cfg Config, project string) *gitlabClient {
 			headers: map[string]string{"PRIVATE-TOKEN": cfg.GitLabToken},
 		},
 		project: project,
+		brand:   cfg.BrandName,
 	}
 }
 
@@ -294,7 +296,7 @@ func (g *gitlabClient) findIssueByConversation(ctx context.Context, conversation
 			return nil, err
 		}
 		for i := range batch {
-			if hasGitLabConversationMarker(batch[i].Description, conversationUUID) {
+			if hasGitLabConversationMarker(batch[i].Description, conversationUUID, g.brand) {
 				return &batch[i], nil
 			}
 		}

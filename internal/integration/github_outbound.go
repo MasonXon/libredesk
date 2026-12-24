@@ -2,7 +2,6 @@ package integration
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -145,7 +144,7 @@ func (m *Manager) syncGitHubOutboundIssue(ctx context.Context, cfg Config, gh *g
 	if subject == "" {
 		subject = "(无标题)"
 	}
-	title := githubOutboundIssueTitle(conv)
+	title := githubOutboundIssueTitle(cfg.BrandName, conv)
 
 	messages, err := m.convo.GetAllConversationMessages(conv.UUID, boolPtr(false), []string{cmodels.MessageIncoming}, 100)
 	if err != nil {
@@ -163,7 +162,7 @@ func (m *Manager) syncGitHubOutboundIssue(ctx context.Context, cfg Config, gh *g
 		return
 	}
 
-	issue, err := gh.createIssue(ctx, repo, title, gitlabIssueDescription(conv, cfg.RootURL, subject, body, redactionOn(cfg)), cfg.GitHubLabels)
+	issue, err := gh.createIssue(ctx, repo, title, gitlabIssueDescription(conv, cfg.RootURL, subject, body, cfg.BrandName, redactionOn(cfg)), cfg.GitHubLabels)
 	if err != nil {
 		m.lo.Error("error creating GitHub issue", "conversation_uuid", conv.UUID, "repo", repo, "error", err)
 		return
@@ -199,12 +198,12 @@ func (m *Manager) recoverGitHubOutboundIssue(ctx context.Context, cfg Config, gh
 	if err != nil {
 		return false, err
 	}
-	title := githubOutboundIssueTitle(conv)
+	title := githubOutboundIssueTitle(cfg.BrandName, conv)
 	for _, issue := range issues {
 		if issue.PullRequest != nil {
 			continue
 		}
-		if !hasConversationMarker(issue.Body, conv.UUID) && issue.Title != title {
+		if !hasConversationMarker(issue.Body, conv.UUID, cfg.BrandName) && issue.Title != title {
 			continue
 		}
 
@@ -231,12 +230,12 @@ func (m *Manager) recoverGitHubOutboundIssue(ctx context.Context, cfg Config, gh
 	return false, nil
 }
 
-func githubOutboundIssueTitle(conv cmodels.Conversation) string {
+func githubOutboundIssueTitle(brand string, conv cmodels.Conversation) string {
 	subject := strings.TrimSpace(conv.Subject.String)
 	if subject == "" {
 		subject = "(无标题)"
 	}
-	return fmt.Sprintf("[LibreDesk #%s] %s", reference(conv), subject)
+	return issueTitle(brand, conv, subject)
 }
 
 // clearGitHubOutboundPending removes one repo's marker left before a create call.

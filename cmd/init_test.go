@@ -40,7 +40,7 @@ func TestInboxConfigCannotChangeAppPolicy(t *testing.T) {
 					if channel == "livechat" {
 						_, err = initLiveChatInbox(record, nil /** msgStore **/, nil /** usrStore **/, nil /** signAvatarURL **/)
 					} else {
-						_, err = initEmailInbox(record, nil /** msgStore **/, nil /** usrStore **/, nil /** mgr **/, nil /** authStatusHook **/)
+						_, err = initEmailInbox(record, nil /** msgStore **/, nil /** usrStore **/, nil /** mgr **/, nil /** authStatusHook **/, nil /** brandName **/)
 					}
 					if (err != nil) != (payload == "{") {
 						t.Fatalf("config %q: unexpected error %v", payload, err)

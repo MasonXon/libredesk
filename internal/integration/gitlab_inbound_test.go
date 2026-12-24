@@ -9,18 +9,18 @@ import (
 
 func TestConversationMarkerDetection(t *testing.T) {
 	const uuid = "8f7e7f0e-1111-2222-3333-444455556666"
-	body := "intro\n" + gitlabConversationMarker(uuid) + "\nbody"
+	body := "intro\n" + gitlabConversationMarker("CSGHub", uuid) + "\nbody"
 
-	if !hasAnyConversationMarker(body) {
+	if !hasAnyConversationMarker(body, "CSGHub") {
 		t.Fatal("marker was not detected")
 	}
-	if !hasConversationMarker(body, uuid) {
+	if !hasConversationMarker(body, uuid, "CSGHub") {
 		t.Fatal("marker did not match its conversation")
 	}
-	if hasConversationMarker(body, "another-conversation") {
+	if hasConversationMarker(body, "another-conversation", "CSGHub") {
 		t.Fatal("marker matched another conversation")
 	}
-	if hasAnyConversationMarker("plain issue body") {
+	if hasAnyConversationMarker("plain issue body", "CSGHub") {
 		t.Fatal("plain issue body was treated as outbound")
 	}
 }
@@ -109,7 +109,7 @@ func TestGitLabIssueNeedsImport(t *testing.T) {
 		},
 		{
 			name:  "outbound issue",
-			issue: gitlabIssue{IID: 2, Description: gitlabConversationMarker("uuid"), State: "opened", CreatedAt: since},
+			issue: gitlabIssue{IID: 2, Description: gitlabConversationMarker("CSGHub", "uuid"), State: "opened", CreatedAt: since},
 			want:  false,
 		},
 		{
@@ -129,7 +129,7 @@ func TestGitLabIssueNeedsImport(t *testing.T) {
 		},
 	}
 
-	cfg := Config{GitLabBaselineOnFirstRun: true, GitLabInboundSince: since}
+	cfg := Config{GitLabBaselineOnFirstRun: true, GitLabInboundSince: since, BrandName: "CSGHub"}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := gitlabIssueNeedsImport(cfg, tc.issue); got != tc.want {
@@ -219,7 +219,7 @@ func TestGitLabIssueNeedsImportFiltersLabels(t *testing.T) {
 		{name: "issue without labels is skipped", filter: []string{"bug"}, labels: nil, want: false},
 	}
 
-	cfg := Config{GitLabBaselineOnFirstRun: true, GitLabInboundSince: since}
+	cfg := Config{GitLabBaselineOnFirstRun: true, GitLabInboundSince: since, BrandName: "CSGHub"}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg.GitLabInboundLabels = tc.filter

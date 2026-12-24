@@ -42,6 +42,7 @@ type Email struct {
 	from                      string
 	primary                   string
 	receiveAddresses          map[string]struct{}
+	brandName                 func() string
 	fromNameTemplate          string
 	replyTo                   string
 	enablePlusAddressing      bool
@@ -71,6 +72,7 @@ type Opts struct {
 	Aliases                   models.EmailAliases
 	Headers                   map[string]string
 	Config                    models.Config
+	BrandName                 func() string
 	Lo                        *logf.Logger
 	TokenRefreshCallback      TokenRefreshCallback // Optional callback for token refresh
 	AliasVerificationCallback func(context.Context, string, string) error
@@ -118,6 +120,7 @@ func New(store inbox.MessageStore, userStore inbox.UserStore, opts Opts) (*Email
 		from:                      opts.Config.From,
 		primary:                   primary,
 		receiveAddresses:          receiveSet,
+		brandName:                 opts.BrandName,
 		fromNameTemplate:          opts.Config.FromNameTemplate,
 		replyTo:                   opts.Config.ReplyTo,
 		smtpCfg:                   opts.Config.SMTP,
@@ -160,15 +163,25 @@ func (e *Email) ReceivesAddress(value string) bool {
 	return ok
 }
 
+func (e *Email) brand() string {
+	if e.brandName != nil {
+		if name := strings.TrimSpace(e.brandName()); name != "" {
+			return name
+		}
+	}
+	return "libredesk"
+}
+
 // StartAliasVerification sends a verification message using this inbox's SMTP pool.
 func (e *Email) StartAliasVerification(alias, token string) error {
 	_, domain, _ := strings.Cut(e.PrimaryAddress(), "@")
+	brand := e.brand()
 	return e.Send(conversationmodels.OutboundMessage{
 		From:                   alias,
 		To:                     []string{cmp.Or(e.ReplyToAddress(), e.PrimaryAddress())},
-		Subject:                "libredesk alias verification",
+		Subject:                brand + " alias verification",
 		ContentType:            conversationmodels.ContentTypeText,
-		Content:                "This message verifies the sending capability of a libredesk email alias.",
+		Content:                "This message verifies the sending capability of a " + brand + " email alias.",
 		SourceID:               "alias-verification-" + token + "@" + domain,
 		AliasVerificationToken: token,
 	})

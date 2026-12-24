@@ -113,7 +113,7 @@ func TestScionDecodesProtoJSON(t *testing.T) {
 }
 
 func TestScionCreateIssueAndComment(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestScionCreateIssueRejectsMissingRepository(t *testing.T) {
 }
 
 func TestScionCreateIssuePreflightServerError(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestScionCreateIssuePreflightServerError(t *testing.T) {
 }
 
 func TestScionValidateCachesSuccess(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestScionValidateCachesSuccess(t *testing.T) {
 }
 
 func TestScionValidateRetriesAfterFailure(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -408,7 +408,7 @@ func TestScionIssueURLFollowsWebRoutes(t *testing.T) {
 }
 
 func TestScionAddIssueLabelsMerges(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -437,7 +437,7 @@ func TestScionAddIssueLabelsMerges(t *testing.T) {
 }
 
 func TestScionListCommentsSortsByID(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -461,7 +461,7 @@ func TestScionListCommentsSortsByID(t *testing.T) {
 }
 
 func TestScionFindIssueByConversationVerifiesMarker(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -473,7 +473,7 @@ func TestScionFindIssueByConversationVerifiesMarker(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issues": []map[string]any{
 				{"number": 1, "body": "unrelated match"},
-				{"number": 2, "body": scionConversationMarker("conv-uuid")},
+				{"number": 2, "body": scionConversationMarker("CSGHub", "conv-uuid")},
 			},
 		})
 	}))
@@ -548,7 +548,7 @@ func TestScionAttachmentPath(t *testing.T) {
 
 func TestScionDownloadAttachmentUsesConfiguredBaseAndBearer(t *testing.T) {
 	png := []byte("\x89PNG\r\n\x1a\nattachment")
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -589,7 +589,7 @@ func TestScionDownloadAttachmentUsesConfiguredBaseAndBearer(t *testing.T) {
 }
 
 func TestScionDownloadAttachmentDefaultsFileName(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}
@@ -609,7 +609,7 @@ func TestScionDownloadAttachmentDefaultsFileName(t *testing.T) {
 func TestScionDownloadAttachmentReportsHTTPStatus(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
-			client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+			client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 			if err != nil {
 				t.Fatalf("newScionClient: %v", err)
 			}
@@ -626,7 +626,7 @@ func TestScionDownloadAttachmentReportsHTTPStatus(t *testing.T) {
 }
 
 func TestScionDownloadAttachmentEnforcesLimitAndImageTypes(t *testing.T) {
-	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token"}, "team/project")
+	client, err := newScionClient(Config{ScionBaseURL: "http://scion.test", ScionToken: "token", BrandName: "CSGHub"}, "team/project")
 	if err != nil {
 		t.Fatalf("newScionClient: %v", err)
 	}

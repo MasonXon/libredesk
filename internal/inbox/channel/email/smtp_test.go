@@ -352,6 +352,7 @@ func TestAliasReplyRouting(t *testing.T) {
 
 func TestAliasVerificationMessageFormat(t *testing.T) {
 	message := captureSMTPMessage(t, func(e *Email) error {
+		e.brandName = func() string { return "CSGHub" }
 		return e.StartAliasVerification("billing@example.com", "test-token")
 	})
 	require.Contains(t, message.GetHeader("Content-Type"), "text/plain")
@@ -359,6 +360,20 @@ func TestAliasVerificationMessageFormat(t *testing.T) {
 	require.Equal(t, "test-token", message.GetHeader(headerAliasVerification))
 	require.Equal(t, "<billing@example.com>", message.GetHeader("From"))
 	require.Equal(t, "<support@example.com>", message.GetHeader("To"))
+	require.Equal(t, "CSGHub alias verification", message.GetHeader("Subject"))
+	require.Contains(t, message.Text, "CSGHub email alias")
+}
+
+func TestAliasVerificationReadsCurrentBrand(t *testing.T) {
+	brand := "FirstBrand"
+	for _, want := range []string{"FirstBrand", "SecondBrand"} {
+		message := captureSMTPMessage(t, func(e *Email) error {
+			e.brandName = func() string { return brand }
+			return e.StartAliasVerification("billing@example.com", "test-token")
+		})
+		require.Equal(t, want+" alias verification", message.GetHeader("Subject"))
+		brand = "SecondBrand"
+	}
 }
 
 func TestAliasVerificationReceivingAddress(t *testing.T) {

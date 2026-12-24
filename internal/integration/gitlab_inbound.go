@@ -14,19 +14,6 @@ import (
 	"github.com/volatiletech/null/v9"
 )
 
-const conversationMarkerPrefix = "<!-- libredesk-conversation:"
-
-// hasAnyConversationMarker reports whether text was written by an outbound
-// sync, regardless of which conversation it belongs to.
-func hasAnyConversationMarker(text string) bool {
-	return strings.Contains(text, conversationMarkerPrefix)
-}
-
-// hasConversationMarker reports whether text belongs to the given conversation.
-func hasConversationMarker(text, conversationUUID string) bool {
-	return strings.Contains(text, gitlabConversationMarker(conversationUUID))
-}
-
 // isGitLabSourced reports whether a conversation came from GitLab and therefore
 // must not create another GitLab issue.
 func isGitLabSourced(attrs map[string]any) bool {
@@ -92,7 +79,7 @@ func (m *Manager) importGitLabIssues(ctx context.Context, cfg Config, gl *gitlab
 // still open becomes a ticket. A redelivered webhook can arrive after the
 // issue was closed, and importing it would leave a ticket nobody closes.
 func gitlabIssueNeedsImport(cfg Config, issue gitlabIssue) bool {
-	if issue.IID <= 0 || hasAnyConversationMarker(issue.Description) {
+	if issue.IID <= 0 || hasAnyConversationMarker(issue.Description, cfg.BrandName) {
 		return false
 	}
 	if issue.State != "opened" {

@@ -660,6 +660,93 @@ func issueBrand(brand string) string {
 	return "LibreDesk"
 }
 
+var knownMarkerBrands sync.Map
+
+func rememberMarkerBrand(brand string) {
+	knownMarkerBrands.Store(markerBrand(brand), struct{}{})
+}
+
+func isKnownMarkerBrand(name string) bool {
+	if name == "libredesk" {
+		return true
+	}
+	_, ok := knownMarkerBrands.Load(name)
+	return ok
+}
+
+func markerBrand(brand string) string {
+	brand = strings.NewReplacer("<", "", ">", "", "\r", " ", "\n", " ").Replace(strings.TrimSpace(brand))
+	for strings.Contains(brand, "--") {
+		brand = strings.ReplaceAll(brand, "--", "-")
+	}
+	brand = strings.Trim(strings.TrimSpace(brand), "-:")
+	if brand == "" {
+		return "libredesk"
+	}
+	return brand
+}
+
+func autoMarkerFor(brand string) string {
+	return "<!-- " + markerBrand(brand) + ":auto -->"
+}
+
+func leadingMarker(text string) string {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "<!--") {
+		return ""
+	}
+	line, _, _ := strings.Cut(text, "\n")
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, "<!--") || !strings.HasSuffix(line, "-->") {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "<!--"), "-->"))
+}
+
+func hasAutoMarker(text, brand string) bool {
+	if strings.Contains(text, autoMarkerFor(brand)) || strings.Contains(text, autoMarker) {
+		return true
+	}
+	marker := leadingMarker(text)
+	if !strings.HasSuffix(marker, ":auto") {
+		return false
+	}
+	return isKnownMarkerBrand(strings.TrimSuffix(marker, ":auto"))
+}
+
+func conversationMarkerPrefix(brand string) string {
+	return "<!-- " + markerBrand(brand) + "-conversation:"
+}
+
+func conversationMarker(brand, conversationUUID string) string {
+	return conversationMarkerPrefix(brand) + conversationUUID + " -->"
+}
+
+func hasAnyConversationMarker(text, brand string) bool {
+	if strings.Contains(text, conversationMarkerPrefix(brand)) || strings.Contains(text, "<!-- libredesk-conversation:") {
+		return true
+	}
+	marker := leadingMarker(text)
+	idx := strings.LastIndex(marker, "-conversation:")
+	if idx <= 0 || idx+len("-conversation:") >= len(marker) {
+		return false
+	}
+	return isKnownMarkerBrand(marker[:idx])
+}
+
+func hasConversationMarker(text, conversationUUID, brand string) bool {
+	if strings.Contains(text, conversationMarker(brand, conversationUUID)) ||
+		strings.Contains(text, "<!-- libredesk-conversation:"+conversationUUID+" -->") {
+		return true
+	}
+	suffix := "-conversation:" + conversationUUID
+	marker := leadingMarker(text)
+	if !strings.HasSuffix(marker, suffix) {
+		return false
+	}
+	return isKnownMarkerBrand(strings.TrimSuffix(marker, suffix))
+}
+
 func issueTitle(brand string, conv cmodels.Conversation, subject string) string {
 	return fmt.Sprintf("[%s #%s] %s", issueBrand(brand), reference(conv), subject)
 }

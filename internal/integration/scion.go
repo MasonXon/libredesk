@@ -245,14 +245,14 @@ type scionCommentEnvelope struct {
 // scionConversationMarker is written into the issue body at creation, exactly
 // like the GitLab marker, so an interrupted import can find the issue it
 // created without trusting an editable title.
-func scionConversationMarker(conversationUUID string) string {
-	return "<!-- libredesk-conversation:" + conversationUUID + " -->"
+func scionConversationMarker(brand, conversationUUID string) string {
+	return conversationMarker(brand, conversationUUID)
 }
 
 // hasScionConversationMarker reports whether a body carries the marker for the
 // given conversation.
-func hasScionConversationMarker(body, conversationUUID string) bool {
-	return strings.Contains(body, scionConversationMarker(conversationUUID))
+func hasScionConversationMarker(body, conversationUUID, brand string) bool {
+	return hasConversationMarker(body, conversationUUID, brand)
 }
 
 type scionAttachment struct {
@@ -267,6 +267,7 @@ type scionClient struct {
 	// baseURL is the instance root without the API prefix.
 	baseURL string
 	repo    string
+	brand   string
 
 	mu        sync.Mutex
 	validated bool
@@ -291,6 +292,7 @@ func newScionClient(cfg Config, repo string) (*scionClient, error) {
 		},
 		baseURL: baseURL,
 		repo:    repo,
+		brand:   cfg.BrandName,
 	}, nil
 }
 
@@ -617,7 +619,7 @@ func (s *scionClient) listLabels(ctx context.Context) ([]string, error) {
 // unrelated issue.
 func (s *scionClient) findIssueByConversation(ctx context.Context, conversationUUID string) (*scionIssue, error) {
 	return s.searchIssue(ctx, conversationUUID, func(issue scionIssue) bool {
-		return hasScionConversationMarker(issue.Body, conversationUUID)
+		return hasScionConversationMarker(issue.Body, conversationUUID, s.brand)
 	})
 }
 

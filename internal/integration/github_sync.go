@@ -138,7 +138,7 @@ func outboundRepositories(cfg Config) []string {
 func (m *Manager) syncSLAForGitHubConversation(ctx context.Context, cfg Config, gh *githubClient, conv cmodels.Conversation, mapping models.GitHubIssue) {
 	for _, notice := range m.pendingSLANotices(cfg, conv) {
 		m.publishSLANotice(ctx, cfg, conv, notice, func(body string) error {
-			return gh.createComment(ctx, mapping.Repo, mapping.IssueNumber, autoMarker+"\n"+body)
+			return gh.createComment(ctx, mapping.Repo, mapping.IssueNumber, autoMarkerFor(cfg.BrandName)+"\n"+body)
 		}, fmt.Sprintf("GitHub %s#%d", mapping.Repo, mapping.IssueNumber))
 	}
 }
@@ -248,7 +248,7 @@ func (m *Manager) createGitHubTicket(ctx context.Context, cfg Config, gh *github
 	if !cfg.GitHubInboundEnabled {
 		return
 	}
-	if hasAnyConversationMarker(issue.Body) {
+	if hasAnyConversationMarker(issue.Body, cfg.BrandName) {
 		return
 	}
 	// Only open issues are imported: a closed issue is not a new request.
@@ -505,7 +505,7 @@ func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *github
 		if text == "" {
 			text = strings.TrimSpace(message.Content)
 		}
-		if text == "" || strings.Contains(text, autoMarker) {
+		if text == "" || hasAutoMarker(text, cfg.BrandName) {
 			cursor = int64(message.ID)
 			continue
 		}
@@ -516,7 +516,7 @@ func (m *Manager) syncGitHubOutbound(ctx context.Context, cfg Config, gh *github
 			continue
 		}
 
-		if err := gh.createComment(ctx, mapping.Repo, mapping.IssueNumber, autoMarker+"\n"+safe); err != nil {
+		if err := gh.createComment(ctx, mapping.Repo, mapping.IssueNumber, autoMarkerFor(cfg.BrandName)+"\n"+safe); err != nil {
 			m.lo.Error("error pushing reply to GitHub", "repo", mapping.Repo, "number", mapping.IssueNumber, "error", err)
 			break
 		}
@@ -600,7 +600,7 @@ func (m *Manager) syncGitHubComments(ctx context.Context, cfg Config, gh *github
 		}
 
 		text := strings.TrimSpace(comment.Body)
-		if text == "" || strings.Contains(text, autoMarker) {
+		if text == "" || hasAutoMarker(text, cfg.BrandName) {
 			cursor = comment.ID
 			continue
 		}

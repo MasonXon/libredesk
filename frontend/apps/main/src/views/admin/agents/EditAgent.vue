@@ -45,6 +45,7 @@ const updateUser = async (payload) => {
   try {
     formLoading.value = true
     await api.updateUser(user.value.id, payload)
+    emitter.emit(EMITTER_EVENTS.REFRESH_LIST, { model: 'agent' })
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('globals.messages.savedSuccessfully')
     })

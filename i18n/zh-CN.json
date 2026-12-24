@@ -1010,6 +1010,8 @@
   "auth.showPassword": "显示密码",
   "auth.signIn": "登录您的帐户",
   "auth.signInButton": "登录",
+  "auth.ssoButtonAgent": "{name}（客服登录）",
+  "auth.ssoButtonCustomer": "{name}（客户登录）",
   "auth.useAgentSignIn": "该账户是客服账户，请使用客服登录标签页。",
   "auth.useCustomerSignIn": "该账户是客户账户，请使用客户登录标签页。",
   "automation.deletionConfirmation": "此操作无法撤消。这将永久删除此自动化规则。",

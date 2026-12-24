@@ -1035,6 +1035,8 @@
   "auth.showPassword": "Show password",
   "auth.signIn": "Sign in to your account",
   "auth.signInButton": "Sign in",
+  "auth.ssoButtonAgent": "{name} (Agent sign in)",
+  "auth.ssoButtonCustomer": "{name} (Customer sign in)",
   "auth.useAgentSignIn": "This is an agent account. Use the agent sign-in tab.",
   "auth.useCustomerSignIn": "This is a customer account. Use the customer sign-in tab.",
   "automation.deletionConfirmation": "This action cannot be undone. This will permanently delete this automation rule.",

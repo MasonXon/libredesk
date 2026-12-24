@@ -262,7 +262,7 @@
               width="20"
               v-if="oidcProvider.logo_url"
             />
-            {{ oidcProvider.name }}
+            {{ audience === 'portal' ? t('auth.ssoButtonCustomer', { name: oidcProvider.name }) : t('auth.ssoButtonAgent', { name: oidcProvider.name }) }}
           </Button>
         </div>
       </CardContent>

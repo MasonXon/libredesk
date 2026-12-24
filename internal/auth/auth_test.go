@@ -107,7 +107,7 @@ func TestOIDCEmailVerification(t *testing.T) {
 		{name: "failed reload verifies through userinfo", reload: true, failReload: true, failureFirst: true, email: "agent@example.com", verifyEmail: true, userInfo: map[string]any{"sub": "test-user", "email": "agent@example.com", "email_verified": true}, want: true, wantUserInfo: true},
 		{name: "failed reload rejects missing verification", reload: true, failReload: true, email: "agent@example.com", verifyEmail: true, userInfo: map[string]any{"sub": "test-user", "email": "agent@example.com"}, wantUserInfo: true},
 		{name: "failed reload cannot disable verification", reload: true, failReload: true, email: "agent@example.com", verified: false},
-		{name: "successful reload cannot disable verification", reload: true, email: "agent@example.com", verified: false},
+		{name: "successful reload disables verification", reload: true, email: "agent@example.com", verified: false, want: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var token string
@@ -218,35 +218,32 @@ func TestRemovedProviderStaysDisabledWhenReloadFails(t *testing.T) {
 	}
 }
 
-func TestReloadPreservesTightenedEmailVerification(t *testing.T) {
+func TestReloadCanRelaxEmailVerification(t *testing.T) {
 	server := newOIDCDiscoveryServer(t)
 
 	lo := logf.New(logf.Opts{})
 	redirectURL := func() (string, error) { return "https://app.example.com/finish", nil }
-	verified := Provider{ID: 1, ProviderURL: server.URL, ClientID: "desk", VerifyEmail: true, RedirectURL: redirectURL}
-	plain := Provider{ID: 2, ProviderURL: server.URL, ClientID: "desk", RedirectURL: redirectURL}
-	a, err := New(Config{Providers: []Provider{verified, plain}, SigningKey: testCSRFSigningKey}, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
+	provider := Provider{ID: 1, ProviderURL: server.URL, ClientID: "desk", VerifyEmail: true, RedirectURL: redirectURL}
+	a, err := New(Config{Providers: []Provider{provider}, SigningKey: testCSRFSigningKey}, testutil.NewI18n(t), nil /** rd **/, &lo, nil /** dialControl **/)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	verified.VerifyEmail = false
-	if err := a.Reload(Config{Providers: []Provider{verified, plain}}); err != nil {
+	provider.VerifyEmail = false
+	if err := a.Reload(Config{Providers: []Provider{provider}}); err != nil {
 		t.Fatal(err)
 	}
-	if !a.providers[1].verifyEmail || !a.cfg.Providers[0].VerifyEmail {
-		t.Fatal("reload relaxed verification from the previous config")
+	if a.providers[1].verifyEmail || a.cfg.Providers[0].VerifyEmail {
+		t.Fatal("successful reload did not disable verification")
 	}
 
-	current := a.providers[2]
-	current.verifyEmail = true
-	a.providers[2] = current
-	a.cfg.Providers[1].VerifyEmail = false
-	if err := a.Reload(Config{Providers: []Provider{verified, plain}}); err != nil {
-		t.Fatal(err)
+	provider.VerifyEmail = true
+	unavailable := Provider{ID: 2, ProviderURL: server.URL + "/unavailable"}
+	if err := a.Reload(Config{Providers: []Provider{provider, unavailable}}); err == nil {
+		t.Fatal("expected failed discovery")
 	}
-	if !a.providers[2].verifyEmail || !a.cfg.Providers[1].VerifyEmail {
-		t.Fatal("reload relaxed verification from the initialized provider")
+	if !a.providers[1].verifyEmail {
+		t.Fatal("failed reload did not tighten verification")
 	}
 }
 

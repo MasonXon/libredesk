@@ -170,20 +170,11 @@ func (a *Auth) Reload(cfg Config) error {
 	a.providerMu.Lock()
 	defer a.providerMu.Unlock()
 
-	// Email verification can only tighten, so incoming settings are ORed with
-	// the previous config and the provider already in use.
 	cfgProviders := slices.Clone(cfg.Providers)
-	for i := range cfgProviders {
-		if current, ok := a.providers[cfgProviders[i].ID]; ok && current.verifyEmail {
-			cfgProviders[i].VerifyEmail = true
-		}
-		if previous, ok := a.configuredProvider(cfgProviders[i].ID); ok && previous.VerifyEmail {
-			cfgProviders[i].VerifyEmail = true
-		}
-	}
 
 	// Persist retry settings before discovery so a failed reload keeps the new
-	// configuration and verification cannot be relaxed.
+	// configuration. Verification only tightens here; a successful reload
+	// applies the saved database settings, including an explicit disable.
 	for _, provider := range cfgProviders {
 		if current, ok := a.providers[provider.ID]; ok {
 			if provider.VerifyEmail {
@@ -194,6 +185,7 @@ func (a *Auth) Reload(cfg Config) error {
 		}
 		for i, previous := range a.cfg.Providers {
 			if previous.ID == provider.ID {
+				provider.VerifyEmail = provider.VerifyEmail || previous.VerifyEmail
 				a.cfg.Providers[i] = provider
 				break
 			}

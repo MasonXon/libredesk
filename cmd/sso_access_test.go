@@ -1432,7 +1432,16 @@ func TestAgentOIDCAllowlistProvisionsUnverifiedEmail(t *testing.T) {
 	f := newPortalOIDCFixture(t, "agent_oidc_allowlist_unverified_auto")
 	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain, require_email_verified) VALUES ('example.com', false)`)
-	f.db.MustExec(`UPDATE oidc SET verify_email = false WHERE id = 1`)
+	// Reproduce a provider initialized with verification before the admin disables it.
+	provider := f.provider
+	provider.VerifyEmail = true
+	if err := f.app.auth.Reload(authpkg.Config{Providers: []authpkg.Provider{provider}}); err != nil {
+		t.Fatal(err)
+	}
+	f.db.MustExec(`UPDATE oidc SET verify_email = false, client_id = 'portal-test' WHERE id = 1`)
+	if err := reloadAuth(f.app); err != nil {
+		t.Fatal(err)
+	}
 	activities, err := activitylog.New(activitylog.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n})
 	if err != nil {
 		t.Fatal(err)
@@ -1608,7 +1617,16 @@ func TestPortalOIDCAllowlistProvisionsUnverifiedEmail(t *testing.T) {
 	f := newPortalOIDCFixture(t, "portal_oidc_allowlist_unverified_auto")
 	f.db.MustExec(`UPDATE oidc SET require_approval = true WHERE id = 1`)
 	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain, require_email_verified) VALUES ('example.com', false)`)
-	f.db.MustExec(`UPDATE oidc SET verify_email = false WHERE id = 1`)
+	// Reproduce a provider initialized with verification before the admin disables it.
+	provider := f.provider
+	provider.VerifyEmail = true
+	if err := f.app.auth.Reload(authpkg.Config{Providers: []authpkg.Provider{provider}}); err != nil {
+		t.Fatal(err)
+	}
+	f.db.MustExec(`UPDATE oidc SET verify_email = false, client_id = 'portal-test' WHERE id = 1`)
+	if err := reloadAuth(f.app); err != nil {
+		t.Fatal(err)
+	}
 
 	r := f.callback(t, "allowlist-unverified", "")
 	if got := string(r.RequestCtx.Response.Header.Peek("Location")); !strings.HasSuffix(got, "/portal") {

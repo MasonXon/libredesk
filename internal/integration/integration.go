@@ -26,6 +26,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/setting"
 	slamodels "github.com/abhinavxd/libredesk/internal/sla/models"
 	"github.com/abhinavxd/libredesk/internal/ssrf"
+	"github.com/abhinavxd/libredesk/internal/stringutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/abhinavxd/libredesk/internal/webhook"
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
@@ -747,8 +748,35 @@ func hasConversationMarker(text, conversationUUID, brand string) bool {
 	return isKnownMarkerBrand(strings.TrimSuffix(marker, suffix))
 }
 
+// Scion rejects titles over 256 bytes; GitLab caps titles at 255 characters.
+const (
+	maxIssueTitleBytes = 255
+	maxIssueBrandBytes = 64
+)
+
 func issueTitle(brand string, conv cmodels.Conversation, subject string) string {
-	return fmt.Sprintf("[%s #%s] %s", issueBrand(brand), reference(conv), subject)
+	brand = truncateTitlePart(stringutil.SanitizeUTF8(issueBrand(brand)), maxIssueBrandBytes)
+	subject = stringutil.SanitizeUTF8(subject)
+	prefix := fmt.Sprintf("[%s #%s] ", brand, reference(conv))
+	title := prefix + subject
+	if len(title) <= maxIssueTitleBytes {
+		return title
+	}
+	if len(prefix) >= maxIssueTitleBytes {
+		return stringutil.TruncateUTF8(title, maxIssueTitleBytes)
+	}
+	return prefix + truncateTitlePart(subject, maxIssueTitleBytes-len(prefix))
+}
+
+func truncateTitlePart(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	const ellipsis = "…"
+	if maxBytes <= len(ellipsis) {
+		return stringutil.TruncateUTF8(s, maxBytes)
+	}
+	return stringutil.TruncateUTF8(s, maxBytes-len(ellipsis)) + ellipsis
 }
 
 // systemUser returns the user recorded as the sender of automated messages.

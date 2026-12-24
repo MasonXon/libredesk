@@ -1,18 +1,33 @@
 <template>
   <p class="mb-5 text-sm text-muted-foreground">{{ $t('ssoAccess.whitelistDescription') }}</p>
 
-  <form class="mb-5 flex max-w-md flex-col gap-3" @submit.prevent="addDomain">
-    <div class="flex items-center gap-2">
+  <form
+    class="mb-5 grid max-w-xl gap-3 sm:grid-cols-[minmax(0,1fr)_200px_auto] sm:items-end"
+    @submit.prevent="addDomain"
+  >
+    <div class="grid gap-1.5">
+      <Label for="sso-allowed-domain">{{ $t('ssoAccess.domain') }}</Label>
       <Input
+        id="sso-allowed-domain"
         v-model="domain"
         :placeholder="$t('ssoAccess.domainPlaceholder')"
         :aria-label="$t('ssoAccess.domain')"
       />
-      <Button type="submit" :disabled="!canSubmit">
-        {{ $t('ssoAccess.addDomain') }}
-      </Button>
     </div>
+    <div class="grid gap-1.5">
+      <Label for="sso-allowed-domain-role">{{ $t('ssoAccess.agentRole') }}</Label>
+      <AgentRoleSelect
+        id="sso-allowed-domain-role"
+        v-model="newRole"
+        :roles="roles"
+        :aria-label="$t('ssoAccess.agentRole')"
+      />
+    </div>
+    <Button type="submit" :disabled="!canSubmit">
+      {{ $t('ssoAccess.addDomain') }}
+    </Button>
   </form>
+  <p class="mb-5 max-w-xl text-xs text-muted-foreground">{{ $t('ssoAccess.agentRoleHint') }}</p>
 
   <DataTable
     :searchable="false"
@@ -43,11 +58,12 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DataTable from '@main/components/datatable/DataTable.vue'
 import { Button } from '@shared-ui/components/ui/button'
 import { Input } from '@shared-ui/components/ui/input'
+import { Label } from '@shared-ui/components/ui/label/index.js'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -63,6 +79,7 @@ import { useEmitter } from '@main/composables/useEmitter'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import api from '@main/api'
 import { createColumns } from '@main/features/admin/sso-access/allowedDomainColumns.js'
+import AgentRoleSelect from '@main/features/admin/sso-access/AgentRoleSelect.vue'
 
 defineProps({
   domains: { type: Array, default: () => [] },
@@ -73,6 +90,8 @@ const emit = defineEmits(['changed'])
 const { t } = useI18n()
 const emitter = useEmitter()
 const domain = ref('')
+const roles = ref([])
+const newRole = ref(null)
 const isSubmitting = ref(false)
 const deleteTarget = ref(null)
 const deleteOpen = ref(false)
@@ -81,12 +100,28 @@ const isDeleting = ref(false)
 const canSubmit = computed(() => domain.value.trim() !== '' && !isSubmitting.value)
 
 const columns = createColumns(t, {
+  roles,
   onDelete: (row) => {
     deleteTarget.value = row
     deleteOpen.value = true
   },
   onToggleRequireEmailVerified: (row, checked) => {
     toggleRequireEmailVerified(row, checked)
+  },
+  onChangeRole: (row, roleId) => {
+    changeRole(row, roleId)
+  }
+})
+
+onMounted(async () => {
+  try {
+    const resp = await api.getRoles()
+    roles.value = resp.data.data
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
   }
 })
 
@@ -99,8 +134,9 @@ const addDomain = async () => {
   if (!canSubmit.value) return
   try {
     isSubmitting.value = true
-    await api.createSSOAccessAllowedDomain(domain.value.trim())
+    await api.createSSOAccessAllowedDomain(domain.value.trim(), true, newRole.value)
     domain.value = ''
+    newRole.value = null
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('ssoAccess.domainAdded')
     })
@@ -117,7 +153,23 @@ const addDomain = async () => {
 
 const toggleRequireEmailVerified = async (row, checked) => {
   try {
-    await api.updateSSOAccessAllowedDomain(row.id, checked)
+    await api.updateSSOAccessAllowedDomain(row.id, checked, row.role_id ?? null)
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      description: t('ssoAccess.domainUpdated')
+    })
+  } catch (error) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: handleHTTPError(error).message
+    })
+  } finally {
+    emit('changed')
+  }
+}
+
+const changeRole = async (row, roleId) => {
+  try {
+    await api.updateSSOAccessAllowedDomain(row.id, row.require_email_verified, roleId)
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('ssoAccess.domainUpdated')
     })

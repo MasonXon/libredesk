@@ -82,15 +82,18 @@ func (u *Manager) ListSSOAllowedDomains() ([]models.SSOAccessAllowedDomain, erro
 }
 
 // CreateSSOAllowedDomain adds a normalized domain to the allowlist.
-func (u *Manager) CreateSSOAllowedDomain(domain string, requireEmailVerified bool, actorID int) (models.SSOAccessAllowedDomain, error) {
+func (u *Manager) CreateSSOAllowedDomain(domain string, requireEmailVerified bool, roleID null.Int, actorID int) (models.SSOAccessAllowedDomain, error) {
 	domain, ok := NormalizeSSOAllowedDomain(domain)
 	if !ok {
 		return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.InputError, u.i18n.T("ssoAccess.invalidDomain"), nil)
 	}
 	var created models.SSOAccessAllowedDomain
-	if err := u.q.CreateSSOAllowedDomain.Get(&created, domain, requireEmailVerified, actorID); err != nil {
+	if err := u.q.CreateSSOAllowedDomain.Get(&created, domain, requireEmailVerified, roleID, actorID); err != nil {
 		if dbutil.IsUniqueViolationError(err) {
 			return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.ConflictError, u.i18n.T("ssoAccess.domainExists"), nil)
+		}
+		if dbutil.IsForeignKeyError(err) {
+			return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.InputError, u.i18n.T("ssoAccess.invalidRole"), nil)
 		}
 		u.lo.Error("error creating SSO allowed domain", "domain", domain, "error", err)
 		return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
@@ -98,17 +101,38 @@ func (u *Manager) CreateSSOAllowedDomain(domain string, requireEmailVerified boo
 	return created, nil
 }
 
-// UpdateSSOAllowedDomain changes whether the domain requires a verified email.
-func (u *Manager) UpdateSSOAllowedDomain(id int, requireEmailVerified bool) (models.SSOAccessAllowedDomain, error) {
+// UpdateSSOAllowedDomain changes whether the domain requires a verified email and optionally its role.
+func (u *Manager) UpdateSSOAllowedDomain(id int, requireEmailVerified bool, roleID *null.Int) (models.SSOAccessAllowedDomain, error) {
+	setRole := roleID != nil
+	roleValue := null.Int{}
+	if setRole {
+		roleValue = *roleID
+	}
 	var updated models.SSOAccessAllowedDomain
-	if err := u.q.UpdateSSOAllowedDomain.Get(&updated, id, requireEmailVerified); err != nil {
+	if err := u.q.UpdateSSOAllowedDomain.Get(&updated, id, requireEmailVerified, setRole, roleValue); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.NotFoundError, u.i18n.T("ssoAccess.domainNotFound"), nil)
+		}
+		if dbutil.IsForeignKeyError(err) {
+			return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.InputError, u.i18n.T("ssoAccess.invalidRole"), nil)
 		}
 		u.lo.Error("error updating SSO allowed domain", "domain_id", id, "error", err)
 		return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return updated, nil
+}
+
+// GetSSOAllowedDomainByID returns the allowlist entry for an id.
+func (u *Manager) GetSSOAllowedDomainByID(id int) (models.SSOAccessAllowedDomain, error) {
+	var entry models.SSOAccessAllowedDomain
+	if err := u.q.GetSSOAllowedDomainByID.Get(&entry, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.NotFoundError, u.i18n.T("ssoAccess.domainNotFound"), nil)
+		}
+		u.lo.Error("error fetching SSO allowed domain", "domain_id", id, "error", err)
+		return models.SSOAccessAllowedDomain{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return entry, nil
 }
 
 // DeleteSSOAllowedDomain removes a domain from the allowlist.
@@ -225,7 +249,7 @@ func (u *Manager) approveSSOAccessRequest(id, actorID int, decision, firstName, 
 }
 
 // ProvisionSSOAccountFromAllowlist creates the source-specific account and records an automatic approval.
-func (u *Manager) ProvisionSSOAccountFromAllowlist(email, firstName, lastName, source string, providerID int, providerName string, emailVerified bool) (models.SSOAccessRequest, error) {
+func (u *Manager) ProvisionSSOAccountFromAllowlist(email, firstName, lastName, source string, providerID int, providerName string, emailVerified bool, roleID null.Int) (models.SSOAccessRequest, error) {
 	email = normalizeSSOAccessEmail(email)
 	if email == "" || len(email) > 320 {
 		return models.SSOAccessRequest{}, envelope.NewError(envelope.InputError, u.i18n.T("validation.invalidEmail"), nil)
@@ -281,8 +305,26 @@ func (u *Manager) ProvisionSSOAccountFromAllowlist(email, firstName, lastName, s
 	var userID int
 	switch decision {
 	case models.SSOAccessDecisionAgent:
+		roleName := rmodels.RoleAgent
+		if roleID.Valid {
+			var name string
+			lookupErr := tx.Stmtx(u.q.LockRoleNameByID).Get(&name, roleID.Int)
+			switch {
+			case lookupErr == nil && name != "":
+				if name == rmodels.RoleAdmin {
+					u.lo.Error("allowlisted SSO role cannot be Admin during provisioning, using Agent", "role_id", roleID.Int)
+				} else {
+					roleName = name
+				}
+			case lookupErr == nil || errors.Is(lookupErr, sql.ErrNoRows):
+				u.lo.Warn("allowlisted SSO role unavailable during provisioning, using Agent", "role_id", roleID.Int, "error", lookupErr)
+			default:
+				u.lo.Error("error loading allowlisted SSO role during provisioning", "role_id", roleID.Int, "error", lookupErr)
+				return models.SSOAccessRequest{}, envelope.NewError(envelope.GeneralError, u.i18n.T("globals.messages.somethingWentWrong"), nil)
+			}
+		}
 		err = tx.Stmtx(u.q.InsertAgent).QueryRow(
-			email, firstName, lastName, hashedPassword, null.String{}, pq.Array([]string{rmodels.RoleAgent}), false,
+			email, firstName, lastName, hashedPassword, null.String{}, pq.Array([]string{roleName}), false,
 		).Scan(&userID)
 	case models.SSOAccessDecisionContact:
 		err = tx.Stmtx(u.q.InsertContact).QueryRow(

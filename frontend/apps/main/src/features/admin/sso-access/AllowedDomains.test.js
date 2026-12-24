@@ -5,6 +5,7 @@ import { createI18n } from 'vue-i18n'
 
 const { api, emitter } = vi.hoisted(() => ({
   api: {
+    getRoles: vi.fn(),
     createSSOAccessAllowedDomain: vi.fn(),
     updateSSOAccessAllowedDomain: vi.fn(),
     deleteSSOAccessAllowedDomain: vi.fn()
@@ -66,6 +67,67 @@ vi.mock('@shared-ui/components/ui/alert-dialog', async () => {
     }
   }
 })
+vi.mock('@shared-ui/components/ui/select', async () => {
+  const { h, inject, provide, reactive } = await import('vue')
+  const selectKey = Symbol('select')
+  return {
+    Select: {
+      props: { modelValue: { type: [String, Number], default: undefined } },
+      emits: ['update:modelValue'],
+      setup(props, { slots, emit }) {
+        provide(selectKey, { props, emit, triggerAttrs: reactive({}) })
+        return () => h('div', { 'data-select-root': 'true' }, slots.default?.())
+      }
+    },
+    SelectTrigger: {
+      setup(_, { slots, attrs }) {
+        const select = inject(selectKey)
+        Object.assign(select.triggerAttrs, attrs)
+        return () => h('div', { 'data-select-trigger': 'true' }, slots.default?.())
+      }
+    },
+    SelectValue: {
+      setup(_, { slots }) {
+        return () => h('span', { 'data-select-value': 'true' }, slots.default?.())
+      }
+    },
+    SelectContent: {
+      setup(_, { slots }) {
+        const select = inject(selectKey)
+        return () =>
+          h(
+            'select',
+            {
+              ...select.triggerAttrs,
+              value: select.props.modelValue,
+              onChange: (event) => select.emit('update:modelValue', event.target.value)
+            },
+            slots.default?.()
+          )
+      }
+    },
+    SelectGroup: {
+      setup(_, { slots }) {
+        return () => slots.default?.()
+      }
+    },
+    SelectItem: {
+      props: { value: { required: true } },
+      setup(props, { slots }) {
+        const select = inject(selectKey)
+        return () =>
+          h(
+            'option',
+            {
+              value: props.value,
+              selected: String(select.props.modelValue ?? '') === String(props.value)
+            },
+            slots.default?.()
+          )
+      }
+    }
+  }
+})
 
 import AllowedDomains from './AllowedDomains.vue'
 
@@ -76,6 +138,10 @@ const translations = {
   'globals.messages.cancel': 'Cancel',
   'ssoAccess.whitelistDescription': 'Allow exact verified domains.',
   'ssoAccess.domain': 'Domain',
+  'ssoAccess.agentRole': 'Agent role',
+  'ssoAccess.defaultAgentRole': 'Default (Agent)',
+  'ssoAccess.agentRoleHint':
+    'Agents auto-provisioned from this domain get this role. Customer portal contacts are not affected.',
   'ssoAccess.requireEmailVerified': 'Verify email',
   'ssoAccess.domainUpdated': 'Domain updated.',
   'ssoAccess.domainPlaceholder': 'example.com',
@@ -85,6 +151,8 @@ const translations = {
   'ssoAccess.deleteDomain': 'Delete domain',
   'ssoAccess.deleteDomainConfirm': 'Delete this domain?',
   'ssoAccess.whitelistEmpty': 'No domains whitelisted.',
+  'ssoAccess.invalidRole': 'Role not found.',
+  'ssoAccess.adminRoleNotAllowed': "The built-in Admin role can't be assigned automatically from a whitelist domain.",
   'ssoAccess.requestedAt': 'Requested'
 }
 
@@ -117,6 +185,15 @@ const buttonByText = (root, text) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  api.getRoles.mockResolvedValue({
+    data: {
+      data: [
+        { id: 1, name: 'Agent' },
+        { id: 7, name: '客服' },
+        { id: 2, name: 'Admin' }
+      ]
+    }
+  })
   api.createSSOAccessAllowedDomain.mockResolvedValue({})
   api.updateSSOAccessAllowedDomain.mockResolvedValue({})
   api.deleteSSOAccessAllowedDomain.mockResolvedValue({})
@@ -144,7 +221,7 @@ describe('SSO allowed domains', () => {
     host.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
     await settle()
 
-    expect(api.createSSOAccessAllowedDomain).toHaveBeenCalledWith('sub.example.com')
+    expect(api.createSSOAccessAllowedDomain).toHaveBeenCalledWith('sub.example.com', true, null)
     expect(input.value).toBe('')
     expect(onChanged).toHaveBeenCalledTimes(1)
     expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
@@ -164,7 +241,7 @@ describe('SSO allowed domains', () => {
 
     rowCheckboxes[0].click()
     await settle()
-    expect(api.updateSSOAccessAllowedDomain).toHaveBeenCalledWith(1, false)
+    expect(api.updateSSOAccessAllowedDomain).toHaveBeenCalledWith(1, false, null)
     expect(onChanged).toHaveBeenCalledTimes(1)
     expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
       description: 'Domain updated.'
@@ -180,7 +257,7 @@ describe('SSO allowed domains', () => {
     host.querySelector('tbody [role="checkbox"]').click()
     await settle()
 
-    expect(api.updateSSOAccessAllowedDomain).toHaveBeenCalledWith(1, true)
+    expect(api.updateSSOAccessAllowedDomain).toHaveBeenCalledWith(1, true, null)
     expect(onChanged).toHaveBeenCalledTimes(1)
     expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
       variant: 'destructive',
@@ -243,5 +320,124 @@ describe('SSO allowed domains', () => {
     await mountDomains()
 
     expect(host.querySelector('tbody').textContent).toContain('No domains whitelisted.')
+  })
+
+  it('submits the selected agent role and falls back to the default role', async () => {
+    await mountDomains()
+
+    const input = host.querySelector('input')
+    input.value = 'example.com'
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const select = host.querySelector('form select')
+    select.value = '7'
+    select.dispatchEvent(new Event('change'))
+    await nextTick()
+    host.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+
+    expect(api.createSSOAccessAllowedDomain).toHaveBeenCalledWith('example.com', true, 7)
+
+    api.createSSOAccessAllowedDomain.mockClear()
+    input.value = 'other.com'
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+    host.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+
+    expect(api.createSSOAccessAllowedDomain).toHaveBeenCalledWith('other.com', true, null)
+  })
+
+  it('updates the agent role inline for a row', async () => {
+    await mountDomains([
+      {
+        id: 3,
+        domain: 'example.com',
+        require_email_verified: true,
+        role_id: null,
+        created_at: '2026-12-16T08:00:00Z'
+      },
+      {
+        id: 4,
+        domain: 'other.com',
+        require_email_verified: false,
+        role_id: 7,
+        created_at: '2026-12-16T08:00:00Z'
+      }
+    ])
+
+    const [firstSelect, secondSelect] = [...host.querySelectorAll('tbody select')]
+    expect(firstSelect.value).toBe('default')
+    expect(secondSelect.value).toBe('7')
+
+    secondSelect.value = 'default'
+    secondSelect.dispatchEvent(new Event('change'))
+    await settle()
+    expect(api.updateSSOAccessAllowedDomain).toHaveBeenCalledWith(4, false, null)
+
+    api.updateSSOAccessAllowedDomain.mockClear()
+    firstSelect.value = '7'
+    firstSelect.dispatchEvent(new Event('change'))
+    await settle()
+    expect(api.updateSSOAccessAllowedDomain).toHaveBeenCalledWith(3, true, 7)
+  })
+
+  it('keeps the agent role when toggling require_email_verified', async () => {
+    await mountDomains([
+      {
+        id: 2,
+        domain: 'example.com',
+        require_email_verified: true,
+        role_id: 7,
+        created_at: '2026-12-16T08:00:00Z'
+      }
+    ])
+
+    host.querySelector('tbody [role="checkbox"]').click()
+    await settle()
+
+    expect(api.updateSSOAccessAllowedDomain).toHaveBeenCalledWith(2, false, 7)
+  })
+
+  it('does not offer the built-in Admin role', async () => {
+    await mountDomains()
+
+    const options = [...host.querySelector('form select').options].map((option) =>
+      option.textContent.trim()
+    )
+    expect(options).toEqual(['Default (Agent)', 'Agent', '客服'])
+  })
+
+  it('renders an existing null role as the default agent role', async () => {
+    await mountDomains([
+      {
+        id: 1,
+        domain: 'example.com',
+        require_email_verified: true,
+        role_id: null,
+        role_name: null,
+        created_at: '2026-12-16T08:00:00Z'
+      }
+    ])
+
+    const select = host.querySelector('tbody select')
+    expect(select.value).toBe('default')
+    expect(select.querySelector('option[value="default"]').selected).toBe(true)
+    expect(select.querySelector('option[value="default"]').textContent).toContain('Default (Agent)')
+  })
+
+  it('falls back to the default role when loading roles fails', async () => {
+    api.getRoles.mockRejectedValue({ message: 'Roles failed.' })
+    await mountDomains()
+
+    const options = [...host.querySelector('form select').options].map((option) =>
+      option.textContent.trim()
+    )
+    expect(options).toEqual(['Default (Agent)'])
+    expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
+      variant: 'destructive',
+      description: 'Roles failed.'
+    })
   })
 })

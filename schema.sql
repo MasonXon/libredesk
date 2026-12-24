@@ -534,6 +534,7 @@ CREATE TABLE sso_access_allowed_domains (
 	id BIGSERIAL PRIMARY KEY,
 	domain TEXT NOT NULL UNIQUE,
 	require_email_verified BOOLEAN NOT NULL DEFAULT true,
+	role_id INTEGER NULL REFERENCES roles(id) ON DELETE SET NULL,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 	created_by BIGINT NULL REFERENCES users(id) ON DELETE SET NULL,
 	CONSTRAINT constraint_sso_access_allowed_domains_on_domain CHECK (LENGTH(domain) BETWEEN 1 AND 253)

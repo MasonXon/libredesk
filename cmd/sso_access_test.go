@@ -1020,6 +1020,227 @@ func TestSSOAccessAllowedDomainsAPI(t *testing.T) {
 	}
 }
 
+func TestSSOAccessAllowedDomainsRoleAPI(t *testing.T) {
+	f := newPortalAPIFixture(t, "sso_access_allowed_domains_role_api")
+	adminID := setupSSOAccessAPI(t, f)
+
+	var customRoleID, adminRoleID int
+	if err := f.db.Get(&customRoleID, `INSERT INTO roles (name, description, permissions) VALUES ('Support L2', '', ARRAY['conversations:read']) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Get(&adminRoleID, `SELECT id FROM roles WHERE name = 'Admin'`); err != nil {
+		t.Fatal(err)
+	}
+	customRole := strconv.Itoa(customRoleID)
+	adminRole := strconv.Itoa(adminRoleID)
+
+	create := func(actorID int, body string) *fastglue.Request {
+		r := f.request("POST", testAppBaseURL+"/api/v1/sso-access-allowed-domains", body, nil, "")
+		r.RequestCtx.SetUserValue("user", amodels.User{ID: actorID})
+		if err := handleCreateSSOAccessAllowedDomain(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	r := create(adminID, `{"domain":"role.example.com","role_id":`+customRole+`}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"role_id":`+customRole) ||
+		!strings.Contains(body, `"role_name":"Support L2"`) {
+		t.Fatalf("created domain with role body = %s", body)
+	}
+	var domainID int
+	if err := f.db.Get(&domainID, `SELECT id FROM sso_access_allowed_domains WHERE domain = 'role.example.com'`); err != nil {
+		t.Fatal(err)
+	}
+
+	updateWithID := func(body string) *fastglue.Request {
+		r := f.request("PUT", testAppBaseURL+"/api/v1/sso-access-allowed-domains/"+strconv.Itoa(domainID), body, nil, "")
+		r.RequestCtx.SetUserValue("id", strconv.Itoa(domainID))
+		r.RequestCtx.SetUserValue("user", amodels.User{ID: adminID})
+		if err := handleUpdateSSOAccessAllowedDomain(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	r = create(adminID, `{"domain":"default.example.com"}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"role_id":null`) ||
+		!strings.Contains(body, `"role_name":null`) {
+		t.Fatalf("created default role body = %s", body)
+	}
+	r = create(adminID, `{"domain":"null.example.com","role_id":null}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"role_id":null`) {
+		t.Fatalf("created null role body = %s", body)
+	}
+
+	for _, tc := range []struct {
+		body    string
+		message string
+	}{
+		{`{"domain":"zero.example.com","role_id":0}`, f.app.i18n.T("ssoAccess.invalidRole")},
+		{`{"domain":"negative.example.com","role_id":-1}`, f.app.i18n.T("ssoAccess.invalidRole")},
+		{`{"domain":"missing.example.com","role_id":999999}`, f.app.i18n.T("ssoAccess.invalidRole")},
+		{`{"domain":"admin.example.com","role_id":` + adminRole + `}`, f.app.i18n.T("ssoAccess.adminRoleNotAllowed")},
+	} {
+		r = create(adminID, tc.body)
+		requireStatus(t, r, fasthttp.StatusBadRequest)
+		if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, tc.message) {
+			t.Fatalf("create %s body = %s", tc.body, body)
+		}
+	}
+
+	r = updateWithID(`{"require_email_verified":false,"role_id":null}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"role_id":null`) ||
+		!strings.Contains(body, `"role_name":null`) || !strings.Contains(body, `"require_email_verified":false`) {
+		t.Fatalf("cleared role body = %s", body)
+	}
+	r = updateWithID(`{"require_email_verified":true,"role_id":` + customRole + `}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"role_id":`+customRole) ||
+		!strings.Contains(body, `"role_name":"Support L2"`) {
+		t.Fatalf("assigned role body = %s", body)
+	}
+	r = updateWithID(`{"require_email_verified":false}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"role_id":`+customRole) ||
+		!strings.Contains(body, `"role_name":"Support L2"`) {
+		t.Fatalf("legacy update body = %s", body)
+	}
+	var storedRoleID int
+	if err := f.db.Get(&storedRoleID, `SELECT role_id FROM sso_access_allowed_domains WHERE id = $1`, domainID); err != nil || storedRoleID != customRoleID {
+		t.Fatalf("legacy update stored role_id = %d, %v; want %d", storedRoleID, err, customRoleID)
+	}
+
+	for _, tc := range []struct {
+		body    string
+		message string
+	}{
+		{`{"require_email_verified":true,"role_id":0}`, f.app.i18n.T("ssoAccess.invalidRole")},
+		{`{"require_email_verified":true,"role_id":-1}`, f.app.i18n.T("ssoAccess.invalidRole")},
+		{`{"require_email_verified":true,"role_id":999999}`, f.app.i18n.T("ssoAccess.invalidRole")},
+		{`{"require_email_verified":true,"role_id":` + adminRole + `}`, f.app.i18n.T("ssoAccess.adminRoleNotAllowed")},
+	} {
+		r = updateWithID(tc.body)
+		requireStatus(t, r, fasthttp.StatusBadRequest)
+		if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, tc.message) {
+			t.Fatalf("update %s body = %s", tc.body, body)
+		}
+	}
+
+	if _, err := f.db.Exec(`INSERT INTO roles (name, description, permissions) VALUES ('SSO Domain Manager', '', ARRAY['users:manage'])`); err != nil {
+		t.Fatal(err)
+	}
+	var elevatedRoleID int
+	if err := f.db.Get(&elevatedRoleID, `INSERT INTO roles (name, description, permissions) VALUES ('Elevated Support', '', ARRAY['users:manage','contacts:delete']) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	managerID := f.newUser(t, "agent", "domain-role-manager@example.com", true, "")
+	f.db.MustExec(`INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE name = 'SSO Domain Manager'`, managerID)
+	r = create(managerID, `{"domain":"forbidden.example.com","role_id":`+strconv.Itoa(elevatedRoleID)+`}`)
+	requireStatus(t, r, fasthttp.StatusForbidden)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, f.app.i18n.T("status.deniedPermission")) {
+		t.Fatalf("forbidden role grant body = %s", body)
+	}
+}
+
+func TestSSOAccessAllowedDomainsLegacyUpdateRolePermissions(t *testing.T) {
+	f := newPortalAPIFixture(t, "sso_access_allowed_domains_legacy_update")
+	adminID := setupSSOAccessAPI(t, f)
+
+	var customRoleID int
+	if err := f.db.Get(&customRoleID, `INSERT INTO roles (name, description, permissions) VALUES ('Support L2', '', ARRAY['contacts:delete']) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	customRole := strconv.Itoa(customRoleID)
+
+	r := f.request("POST", testAppBaseURL+"/api/v1/sso-access-allowed-domains", `{"domain":"support.example.com","role_id":`+customRole+`}`, nil, "")
+	r.RequestCtx.SetUserValue("user", amodels.User{ID: adminID})
+	if err := handleCreateSSOAccessAllowedDomain(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+	var domainID int
+	if err := f.db.Get(&domainID, `SELECT id FROM sso_access_allowed_domains WHERE domain = 'support.example.com'`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.db.Exec(`INSERT INTO roles (name, description, permissions) VALUES ('SSO Domain Manager', '', ARRAY['users:manage','contacts:delete'])`); err != nil {
+		t.Fatal(err)
+	}
+	managerID := f.newUser(t, "agent", "legacy-domain-manager@example.com", true, "")
+	f.db.MustExec(`INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE name = 'SSO Domain Manager'`, managerID)
+
+	var agentManagerRoleID int
+	if err := f.db.Get(&agentManagerRoleID, `
+		INSERT INTO roles (name, description, permissions)
+		SELECT 'SSO Agent Manager', '', array_append(permissions, 'users:manage')
+		FROM roles WHERE name = 'Agent'
+		RETURNING id
+	`); err != nil {
+		t.Fatal(err)
+	}
+	agentManagerID := f.newUser(t, "agent", "legacy-agent-manager@example.com", true, "")
+	f.db.MustExec(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)`, agentManagerID, agentManagerRoleID)
+
+	update := func(actorID, id int, body string) *fastglue.Request {
+		r := f.request("PUT", testAppBaseURL+"/api/v1/sso-access-allowed-domains/"+strconv.Itoa(id), body, nil, "")
+		r.RequestCtx.SetUserValue("id", strconv.Itoa(id))
+		r.RequestCtx.SetUserValue("user", amodels.User{ID: actorID})
+		if err := handleUpdateSSOAccessAllowedDomain(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	r = update(managerID, domainID, `{"require_email_verified":false}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"role_id":`+customRole) ||
+		!strings.Contains(body, `"require_email_verified":false`) {
+		t.Fatalf("in-scope legacy update body = %s", body)
+	}
+
+	r = update(agentManagerID, domainID, `{"require_email_verified":true}`)
+	requireStatus(t, r, fasthttp.StatusForbidden)
+	var requireVerified bool
+	if err := f.db.Get(&requireVerified, `SELECT require_email_verified FROM sso_access_allowed_domains WHERE id = $1`, domainID); err != nil || requireVerified {
+		t.Fatalf("forbidden legacy update changed require_email_verified = %v, %v; want false", requireVerified, err)
+	}
+
+	r = update(agentManagerID, domainID, `{"require_email_verified":true,"role_id":`+customRole+`}`)
+	requireStatus(t, r, fasthttp.StatusForbidden)
+
+	r = update(adminID, 999999, `{"require_email_verified":true}`)
+	requireStatus(t, r, fasthttp.StatusNotFound)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, f.app.i18n.T("ssoAccess.domainNotFound")) {
+		t.Fatalf("missing domain legacy update body = %s", body)
+	}
+
+	r = f.request("POST", testAppBaseURL+"/api/v1/sso-access-allowed-domains", `{"domain":"default.example.com"}`, nil, "")
+	r.RequestCtx.SetUserValue("user", amodels.User{ID: adminID})
+	if err := handleCreateSSOAccessAllowedDomain(r); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, fasthttp.StatusOK)
+	var defaultDomainID int
+	if err := f.db.Get(&defaultDomainID, `SELECT id FROM sso_access_allowed_domains WHERE domain = 'default.example.com'`); err != nil {
+		t.Fatal(err)
+	}
+
+	r = update(managerID, defaultDomainID, `{"require_email_verified":false}`)
+	requireStatus(t, r, fasthttp.StatusForbidden)
+
+	r = update(managerID, defaultDomainID, `{"require_email_verified":true,"role_id":`+customRole+`}`)
+	requireStatus(t, r, fasthttp.StatusOK)
+	if body := string(r.RequestCtx.Response.Body()); !strings.Contains(body, `"role_id":`+customRole) ||
+		!strings.Contains(body, `"role_name":"Support L2"`) {
+		t.Fatalf("in-scope explicit role update body = %s", body)
+	}
+}
+
 func TestSSOAccessAllowedDomainCreationRequiresAgentRoleGrant(t *testing.T) {
 	f := newPortalAPIFixture(t, "sso_access_allowed_domains_permission")
 	setupSSOAccessAPI(t, f)
@@ -1042,8 +1263,12 @@ func TestSSOAccessAllowedDomainCreationRequiresAgentRoleGrant(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("denied actor created %d domains", count)
 	}
-	r = f.request("PUT", testAppBaseURL+"/api/v1/sso-access-allowed-domains/1", `{"require_email_verified":false}`, nil, "")
-	r.RequestCtx.SetUserValue("id", "1")
+	var domainID int
+	if err := f.db.Get(&domainID, `INSERT INTO sso_access_allowed_domains (domain) VALUES ('agent.example.com') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	r = f.request("PUT", testAppBaseURL+"/api/v1/sso-access-allowed-domains/"+strconv.Itoa(domainID), `{"require_email_verified":false}`, nil, "")
+	r.RequestCtx.SetUserValue("id", strconv.Itoa(domainID))
 	r.RequestCtx.SetUserValue("user", amodels.User{ID: managerID})
 	if err := handleUpdateSSOAccessAllowedDomain(r); err != nil {
 		t.Fatal(err)
@@ -1053,7 +1278,13 @@ func TestSSOAccessAllowedDomainCreationRequiresAgentRoleGrant(t *testing.T) {
 
 func TestAgentOIDCLoginProvisionsAllowlistedVerifiedEmail(t *testing.T) {
 	f := newPortalOIDCFixture(t, "agent_oidc_allowlist")
-	f.db.MustExec(`INSERT INTO sso_access_allowed_domains (domain) VALUES ('example.com')`)
+	var roleID int
+	if err := f.db.Get(&roleID, `INSERT INTO roles (name, permissions) VALUES ('Support L2', ARRAY['conversations:read']) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO sso_access_allowed_domains (domain, role_id) VALUES ('example.com', $1)`, roleID); err != nil {
+		t.Fatal(err)
+	}
 	activities, err := activitylog.New(activitylog.Opts{DB: f.db, Lo: f.app.lo, I18n: f.app.i18n})
 	if err != nil {
 		t.Fatal(err)
@@ -1083,7 +1314,7 @@ func TestAgentOIDCLoginProvisionsAllowlistedVerifiedEmail(t *testing.T) {
 	`, agent.ID); err != nil {
 		t.Fatal(err)
 	}
-	if len(roles) != 1 || roles[0] != "Agent" {
+	if len(roles) != 1 || roles[0] != "Support L2" {
 		t.Fatalf("provisioned agent roles = %v", roles)
 	}
 	var request struct {

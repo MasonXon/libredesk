@@ -11,6 +11,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	"github.com/abhinavxd/libredesk/internal/user/models"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
 
@@ -398,14 +399,14 @@ func TestSSOAllowedDomainsCRUDAndLookup(t *testing.T) {
 	}
 	actorID := insertForce2FAUser(t, db, models.UserTypeAgent, "admin@example.com", true, false, false, "Admin")
 
-	first, err := manager.CreateSSOAllowedDomain(" @Example.com ", true, actorID)
+	first, err := manager.CreateSSOAllowedDomain(" @Example.com ", true, null.Int{}, actorID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Domain != "example.com" || !first.RequireEmailVerified || first.CreatedBy.Int != actorID || !first.CreatedBy.Valid {
 		t.Fatalf("created domain = %+v", first)
 	}
-	if _, err := manager.CreateSSOAllowedDomain("sub.example.com", false, actorID); err != nil {
+	if _, err := manager.CreateSSOAllowedDomain("sub.example.com", false, null.Int{}, actorID); err != nil {
 		t.Fatal(err)
 	}
 	domains, err := manager.ListSSOAllowedDomains()
@@ -417,12 +418,12 @@ func TestSSOAllowedDomainsCRUDAndLookup(t *testing.T) {
 		t.Fatalf("allowed domains = %+v", domains)
 	}
 
-	_, existsErr := manager.CreateSSOAllowedDomain("EXAMPLE.COM", true, actorID)
+	_, existsErr := manager.CreateSSOAllowedDomain("EXAMPLE.COM", true, null.Int{}, actorID)
 	var envErr envelope.Error
 	if !errors.As(existsErr, &envErr) || envErr.ErrorType != envelope.ConflictError {
 		t.Fatalf("duplicate domain error = %v, want conflict", existsErr)
 	}
-	_, invalidErr := manager.CreateSSOAllowedDomain("user@example.com", true, actorID)
+	_, invalidErr := manager.CreateSSOAllowedDomain("user@example.com", true, null.Int{}, actorID)
 	if !errors.As(invalidErr, &envErr) || envErr.ErrorType != envelope.InputError {
 		t.Fatalf("invalid domain error = %v, want input", invalidErr)
 	}
@@ -447,7 +448,7 @@ func TestSSOAllowedDomainsCRUDAndLookup(t *testing.T) {
 		}
 	}
 
-	updated, err := manager.UpdateSSOAllowedDomain(first.ID, false)
+	updated, err := manager.UpdateSSOAllowedDomain(first.ID, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,11 +459,11 @@ func TestSSOAllowedDomainsCRUDAndLookup(t *testing.T) {
 	if err != nil || !allowed || entry.RequireEmailVerified {
 		t.Fatalf("lookup after update = %+v, %v, %v", entry, allowed, err)
 	}
-	updated, err = manager.UpdateSSOAllowedDomain(first.ID, true)
+	updated, err = manager.UpdateSSOAllowedDomain(first.ID, true, nil)
 	if err != nil || !updated.RequireEmailVerified {
 		t.Fatalf("updating flag back to true = %+v, %v", updated, err)
 	}
-	if _, err := manager.UpdateSSOAllowedDomain(999999, false); !errors.As(err, &envErr) || envErr.ErrorType != envelope.NotFoundError {
+	if _, err := manager.UpdateSSOAllowedDomain(999999, false, nil); !errors.As(err, &envErr) || envErr.ErrorType != envelope.NotFoundError {
 		t.Fatalf("updating missing domain error = %v, want not found", err)
 	}
 
@@ -478,6 +479,71 @@ func TestSSOAllowedDomainsCRUDAndLookup(t *testing.T) {
 	}
 	if len(domains) != 1 || domains[0].Domain != "sub.example.com" {
 		t.Fatalf("allowed domains after delete = %+v", domains)
+	}
+}
+
+func TestSSOAllowedDomainsRoleAssignment(t *testing.T) {
+	db := testutil.NewDB(t, "sso_allowed_domains_role")
+	lo := logf.New(logf.Opts{})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actorID := insertForce2FAUser(t, db, models.UserTypeAgent, "admin@example.com", true, false, false, "Admin")
+	var roleID int
+	if err := db.Get(&roleID, `INSERT INTO roles (name, permissions) VALUES ('Support L2', ARRAY['conversations:read']) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := manager.CreateSSOAllowedDomain("role.example.com", true, null.NewInt(roleID, true), actorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created.RoleID.Valid || created.RoleID.Int != roleID || !created.RoleName.Valid || created.RoleName.String != "Support L2" {
+		t.Fatalf("created domain role = %+v", created)
+	}
+	domains, err := manager.ListSSOAllowedDomains()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(domains) != 1 || !domains[0].RoleID.Valid || domains[0].RoleID.Int != roleID || domains[0].RoleName.String != "Support L2" {
+		t.Fatalf("listed domains = %+v", domains)
+	}
+	entry, allowed, err := manager.LookupSSOAllowedDomain("role.example.com")
+	if err != nil || !allowed || !entry.RoleID.Valid || entry.RoleID.Int != roleID || entry.RoleName.String != "Support L2" {
+		t.Fatalf("lookup = %+v, %v, %v", entry, allowed, err)
+	}
+
+	updated, err := manager.UpdateSSOAllowedDomain(created.ID, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !updated.RoleID.Valid || updated.RoleID.Int != roleID || updated.RoleName.String != "Support L2" || updated.RequireEmailVerified {
+		t.Fatalf("update without role = %+v", updated)
+	}
+	cleared, err := manager.UpdateSSOAllowedDomain(created.ID, false, &null.Int{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.RoleID.Valid || cleared.RoleName.Valid {
+		t.Fatalf("cleared role = %+v", cleared)
+	}
+	reassigned, err := manager.UpdateSSOAllowedDomain(created.ID, true, &null.Int{Int: roleID, Valid: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reassigned.RoleID.Valid || reassigned.RoleID.Int != roleID || reassigned.RoleName.String != "Support L2" || !reassigned.RequireEmailVerified {
+		t.Fatalf("reassigned role = %+v", reassigned)
+	}
+
+	var envErr envelope.Error
+	_, missingRoleErr := manager.CreateSSOAllowedDomain("missing.example.com", true, null.NewInt(999999, true), actorID)
+	if !errors.As(missingRoleErr, &envErr) || envErr.ErrorType != envelope.InputError {
+		t.Fatalf("creating domain with missing role error = %v, want input", missingRoleErr)
+	}
+	_, invalidRoleErr := manager.UpdateSSOAllowedDomain(created.ID, true, &null.Int{Int: 999999, Valid: true})
+	if !errors.As(invalidRoleErr, &envErr) || envErr.ErrorType != envelope.InputError {
+		t.Fatalf("updating domain with missing role error = %v, want input", invalidRoleErr)
 	}
 }
 
@@ -497,7 +563,7 @@ func TestProvisionSSOAccountFromAllowlistAgent(t *testing.T) {
 	}
 
 	provisioned, err := manager.ProvisionSSOAccountFromAllowlist(
-		"agent-auto@example.com", "New", "Name", models.SSOAccessSourceAgent, 0, "OtherProvider", true,
+		"agent-auto@example.com", "New", "Name", models.SSOAccessSourceAgent, 0, "OtherProvider", true, null.Int{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -538,7 +604,7 @@ func TestProvisionSSOAccountFromAllowlistAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	overwritten, err := manager.ProvisionSSOAccountFromAllowlist(
-		"rejected-auto@example.com", "Rejected", "", models.SSOAccessSourceAgent, 0, "", false,
+		"rejected-auto@example.com", "Rejected", "", models.SSOAccessSourceAgent, 0, "", false, null.Int{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -561,13 +627,123 @@ func TestProvisionSSOAccountFromAllowlistAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	reprovisioned, err := manager.ProvisionSSOAccountFromAllowlist(
-		"deleted-auto@example.com", "Deleted", "", models.SSOAccessSourceAgent, 0, "", true,
+		"deleted-auto@example.com", "Deleted", "", models.SSOAccessSourceAgent, 0, "", true, null.Int{},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if reprovisioned.CreatedUserID.Int == approved.CreatedUserID.Int {
 		t.Fatalf("deleted account was reused: %+v", reprovisioned)
+	}
+}
+
+func TestProvisionSSOAccountFromAllowlistAssignedRole(t *testing.T) {
+	db := testutil.NewDB(t, "sso_allowlist_provision_role")
+	lo := logf.New(logf.Opts{})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roleID int
+	if err := db.Get(&roleID, `INSERT INTO roles (name, permissions) VALUES ('Support L2', ARRAY['conversations:read']) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+
+	custom, err := manager.ProvisionSSOAccountFromAllowlist(
+		"custom-role@example.com", "Custom", "Role", models.SSOAccessSourceAgent, 0, "Provider", true, null.NewInt(roleID, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := manager.Get(custom.CreatedUserID.Int, "", []string{models.UserTypeAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agent.Roles) != 1 || agent.Roles[0] != "Support L2" {
+		t.Fatalf("custom role agent roles = %v", agent.Roles)
+	}
+
+	defaultRole, err := manager.ProvisionSSOAccountFromAllowlist(
+		"default-role@example.com", "Default", "Role", models.SSOAccessSourceAgent, 0, "Provider", true, null.Int{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err = manager.Get(defaultRole.CreatedUserID.Int, "", []string{models.UserTypeAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agent.Roles) != 1 || agent.Roles[0] != "Agent" {
+		t.Fatalf("default role agent roles = %v", agent.Roles)
+	}
+
+	var deletedRoleID int
+	if err := db.Get(&deletedRoleID, `INSERT INTO roles (name, permissions) VALUES ('Temporary Role', ARRAY['conversations:read']) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM roles WHERE id = $1`, deletedRoleID); err != nil {
+		t.Fatal(err)
+	}
+	fallback, err := manager.ProvisionSSOAccountFromAllowlist(
+		"deleted-role@example.com", "Deleted", "Role", models.SSOAccessSourceAgent, 0, "Provider", true, null.NewInt(deletedRoleID, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err = manager.Get(fallback.CreatedUserID.Int, "", []string{models.UserTypeAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agent.Roles) != 1 || agent.Roles[0] != "Agent" {
+		t.Fatalf("deleted role agent roles = %v", agent.Roles)
+	}
+
+	contactProvisioned, err := manager.ProvisionSSOAccountFromAllowlist(
+		"portal-role@example.com", "Portal", "Role", models.SSOAccessSourcePortal, 0, "Provider", true, null.NewInt(roleID, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact, err := manager.Get(contactProvisioned.CreatedUserID.Int, "", []string{models.UserTypeContact})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contact.Type != models.UserTypeContact {
+		t.Fatalf("portal account type = %q, want contact", contact.Type)
+	}
+	var roleCount int
+	if err := db.Get(&roleCount, `SELECT COUNT(*) FROM user_roles WHERE user_id = $1`, contact.ID); err != nil {
+		t.Fatal(err)
+	}
+	if roleCount != 0 {
+		t.Fatalf("portal contact has %d roles, want 0", roleCount)
+	}
+}
+
+func TestProvisionSSOAccountFromAllowlistFallsBackFromAdminRole(t *testing.T) {
+	db := testutil.NewDB(t, "sso_allowlist_provision_admin_role")
+	lo := logf.New(logf.Opts{})
+	manager, err := New(testutil.NewI18n(t), Opts{DB: db, Lo: &lo, EncryptionKey: testEncryptionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var adminRoleID int
+	if err := db.Get(&adminRoleID, `SELECT id FROM roles WHERE name = 'Admin'`); err != nil {
+		t.Fatal(err)
+	}
+
+	provisioned, err := manager.ProvisionSSOAccountFromAllowlist(
+		"admin-role@example.com", "Admin", "Role", models.SSOAccessSourceAgent, 0, "Provider", true, null.NewInt(adminRoleID, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := manager.Get(provisioned.CreatedUserID.Int, "", []string{models.UserTypeAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agent.Roles) != 1 || agent.Roles[0] != "Agent" {
+		t.Fatalf("admin role fallback agent roles = %v", agent.Roles)
 	}
 }
 
@@ -579,7 +755,7 @@ func TestProvisionSSOAccountFromAllowlistContactAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	provisioned, err := manager.ProvisionSSOAccountFromAllowlist(
-		"contact-auto@example.com", "Contact", "Person", models.SSOAccessSourcePortal, 0, "Provider", false,
+		"contact-auto@example.com", "Contact", "Person", models.SSOAccessSourcePortal, 0, "Provider", false, null.Int{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -605,7 +781,7 @@ func TestProvisionSSOAccountFromAllowlistContactAndConflict(t *testing.T) {
 
 	existingID := insertForce2FAUser(t, db, models.UserTypeContact, "taken@example.com", true, false, false)
 	_, err = manager.ProvisionSSOAccountFromAllowlist(
-		" TAKEN@Example.com ", "Taken", "", models.SSOAccessSourceAgent, 0, "", true,
+		" TAKEN@Example.com ", "Taken", "", models.SSOAccessSourceAgent, 0, "", true, null.Int{},
 	)
 	var envErr envelope.Error
 	if !errors.As(err, &envErr) || envErr.ErrorType != envelope.ConflictError {
@@ -631,7 +807,7 @@ func TestProvisionSSOAccountFromAllowlistNormalizesEmail(t *testing.T) {
 		t.Fatal(err)
 	}
 	provisioned, err := manager.ProvisionSSOAccountFromAllowlist(
-		"  Mixed@Example.com ", "Mixed", "", models.SSOAccessSourceAgent, 0, "", true,
+		"  Mixed@Example.com ", "Mixed", "", models.SSOAccessSourceAgent, 0, "", true, null.Int{},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -647,7 +823,7 @@ func TestProvisionSSOAccountFromAllowlistNormalizesEmail(t *testing.T) {
 		t.Fatalf("provisioned agent email = %q", agent.Email.String)
 	}
 
-	_, err = manager.ProvisionSSOAccountFromAllowlist(" ", "Empty", "", models.SSOAccessSourceAgent, 0, "", true)
+	_, err = manager.ProvisionSSOAccountFromAllowlist(" ", "Empty", "", models.SSOAccessSourceAgent, 0, "", true, null.Int{})
 	var envErr envelope.Error
 	if !errors.As(err, &envErr) || envErr.ErrorType != envelope.InputError {
 		t.Fatalf("empty email error = %v, want input", err)
@@ -675,7 +851,7 @@ func TestProvisionSSOAccountFromAllowlistSerializesConcurrentSources(t *testing.
 		go func(source string) {
 			defer wg.Done()
 			<-start
-			request, err := manager.ProvisionSSOAccountFromAllowlist(email, "Race", "User", source, 0, "Provider", true)
+			request, err := manager.ProvisionSSOAccountFromAllowlist(email, "Race", "User", source, 0, "Provider", true, null.Int{})
 			results <- result{source: source, request: request, err: err}
 		}(source)
 	}

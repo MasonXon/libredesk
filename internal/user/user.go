@@ -160,6 +160,8 @@ type queries struct {
 	UpdateSSOAllowedDomain            *sqlx.Stmt `query:"update-sso-access-allowed-domain"`
 	DeleteSSOAllowedDomain            *sqlx.Stmt `query:"delete-sso-access-allowed-domain"`
 	GetSSOAllowedDomain               *sqlx.Stmt `query:"get-sso-access-allowed-domain"`
+	GetSSOAllowedDomainByID           *sqlx.Stmt `query:"get-sso-access-allowed-domain-by-id"`
+	LockRoleNameByID                  *sqlx.Stmt `query:"lock-role-name-by-id"`
 
 	// API key queries
 	GetUserByAPIKey      *sqlx.Stmt `query:"get-user-by-api-key"`

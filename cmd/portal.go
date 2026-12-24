@@ -849,6 +849,7 @@ func handlePortalOIDCCallback(r *fastglue.Request) error {
 	if allowed && (!entry.RequireEmailVerified || verified) {
 		request, provisionErr := app.user.ProvisionSSOAccountFromAllowlist(
 			email, firstName, lastName, umodels.SSOAccessSourcePortal, providerID, ssoAccessProviderName(app, providerID), verified,
+			null.Int{}, // Contacts have no roles; whitelist roles apply only to agent accounts.
 		)
 		switch {
 		case provisionErr == nil:

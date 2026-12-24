@@ -763,14 +763,17 @@ SET status = 'approved',
 RETURNING id, created_at, updated_at, email, first_name, last_name, source, provider_id, provider_name, email_verified, status, decision, decided_by, decided_at, created_user_id;
 
 -- name: list-sso-access-allowed-domains
-SELECT id, domain, require_email_verified, created_at, created_by
-FROM sso_access_allowed_domains
-ORDER BY domain ASC;
+SELECT a.id, a.domain, a.require_email_verified, a.role_id, r.name AS role_name, a.created_at, a.created_by
+FROM sso_access_allowed_domains a
+LEFT JOIN roles r ON r.id = a.role_id
+ORDER BY a.domain ASC;
 
 -- name: create-sso-access-allowed-domain
-INSERT INTO sso_access_allowed_domains (domain, require_email_verified, created_by)
-VALUES ($1, $2, $3)
-RETURNING id, domain, require_email_verified, created_at, created_by;
+INSERT INTO sso_access_allowed_domains AS a (domain, require_email_verified, role_id, created_by)
+VALUES ($1, $2, $3, $4)
+RETURNING id, domain, require_email_verified, role_id,
+	(SELECT name FROM roles WHERE roles.id = a.role_id) AS role_name,
+	created_at, created_by;
 
 -- name: delete-sso-access-allowed-domain
 DELETE FROM sso_access_allowed_domains
@@ -778,15 +781,28 @@ WHERE id = $1
 RETURNING id;
 
 -- name: get-sso-access-allowed-domain
-SELECT id, domain, require_email_verified, created_at, created_by
-FROM sso_access_allowed_domains
-WHERE domain = $1;
+SELECT a.id, a.domain, a.require_email_verified, a.role_id, r.name AS role_name, a.created_at, a.created_by
+FROM sso_access_allowed_domains a
+LEFT JOIN roles r ON r.id = a.role_id
+WHERE a.domain = $1;
+
+-- name: get-sso-access-allowed-domain-by-id
+SELECT a.id, a.domain, a.require_email_verified, a.role_id, r.name AS role_name, a.created_at, a.created_by
+FROM sso_access_allowed_domains a
+LEFT JOIN roles r ON r.id = a.role_id
+WHERE a.id = $1;
 
 -- name: update-sso-access-allowed-domain
-UPDATE sso_access_allowed_domains
-SET require_email_verified = $2
-WHERE id = $1
-RETURNING id, domain, require_email_verified, created_at, created_by;
+UPDATE sso_access_allowed_domains AS a
+SET require_email_verified = $2,
+	role_id = CASE WHEN $3 THEN $4::int ELSE a.role_id END
+WHERE a.id = $1
+RETURNING id, domain, require_email_verified, role_id,
+	(SELECT name FROM roles WHERE roles.id = a.role_id) AS role_name,
+	created_at, created_by;
+
+-- name: lock-role-name-by-id
+SELECT name FROM roles WHERE id = $1 FOR KEY SHARE;
 
 -- name: delete-contact
 DELETE FROM users

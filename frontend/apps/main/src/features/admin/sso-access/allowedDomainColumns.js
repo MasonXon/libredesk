@@ -2,12 +2,29 @@ import { h } from 'vue'
 import { Button } from '@shared-ui/components/ui/button'
 import { Checkbox } from '@shared-ui/components/ui/checkbox'
 import TableDate from '@main/components/table/TableDate.vue'
+import AgentRoleSelect from '@main/features/admin/sso-access/AgentRoleSelect.vue'
 
-export const createColumns = (t, { onDelete, onToggleRequireEmailVerified }) => [
+export const createColumns = (
+  t,
+  { roles, onDelete, onToggleRequireEmailVerified, onChangeRole }
+) => [
   {
     accessorKey: 'domain',
     header: () => h('div', null, t('ssoAccess.domain')),
     cell: ({ row }) => h('div', null, row.getValue('domain'))
+  },
+  {
+    id: 'role_id',
+    meta: { compact: true },
+    enableGlobalFilter: false,
+    header: () => h('div', null, t('ssoAccess.agentRole')),
+    cell: ({ row }) =>
+      h(AgentRoleSelect, {
+        modelValue: row.original.role_id ?? null,
+        roles: roles.value,
+        ariaLabel: t('ssoAccess.agentRole') + ': ' + row.original.domain,
+        'onUpdate:modelValue': (roleId) => onChangeRole(row.original, roleId)
+      })
   },
   {
     accessorKey: 'require_email_verified',

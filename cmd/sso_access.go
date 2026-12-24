@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -15,6 +17,7 @@ import (
 	tmpl "github.com/abhinavxd/libredesk/internal/template"
 	"github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/valyala/fasthttp"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/fastglue"
 )
 
@@ -26,8 +29,9 @@ type ssoAccessDecisionRequest struct {
 }
 
 type ssoAccessAllowedDomainRequest struct {
-	Domain               string `json:"domain"`
-	RequireEmailVerified *bool  `json:"require_email_verified"`
+	Domain               string          `json:"domain"`
+	RequireEmailVerified *bool           `json:"require_email_verified"`
+	RoleID               json.RawMessage `json:"role_id"`
 }
 
 func handleGetSSOAccessRequests(r *fastglue.Request) error {
@@ -63,18 +67,30 @@ func handleListSSOAccessAllowedDomains(r *fastglue.Request) error {
 func handleCreateSSOAccessAllowedDomain(r *fastglue.Request) error {
 	app := r.Context.(*App)
 	actorID := r.RequestCtx.UserValue("user").(amodels.User).ID
-	if err := ensureRoleGrantAllowed(app, actorID, []string{rmodels.RoleAgent}); err != nil {
-		return sendErrorEnvelope(r, err)
-	}
 	var req ssoAccessAllowedDomainRequest
 	if err := r.Decode(&req, "json"); err != nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
+	}
+	requestedRole, err := ssoAccessAllowedDomainRoleID(app, req.RoleID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	roleID := null.Int{}
+	if requestedRole != nil {
+		roleID = *requestedRole
+	}
+	roleName, err := resolveSSOAllowedDomainRole(app, roleID)
+	if err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	if err := ensureRoleGrantAllowed(app, actorID, []string{roleName}); err != nil {
+		return sendErrorEnvelope(r, err)
 	}
 	requireEmailVerified := true
 	if req.RequireEmailVerified != nil {
 		requireEmailVerified = *req.RequireEmailVerified
 	}
-	domain, err := app.user.CreateSSOAllowedDomain(req.Domain, requireEmailVerified, actorID)
+	domain, err := app.user.CreateSSOAllowedDomain(req.Domain, requireEmailVerified, roleID, actorID)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
@@ -91,15 +107,70 @@ func handleUpdateSSOAccessAllowedDomain(r *fastglue.Request) error {
 	if err := r.Decode(&req, "json"); err != nil || req.RequireEmailVerified == nil {
 		return sendErrorEnvelope(r, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil))
 	}
-	actorID := r.RequestCtx.UserValue("user").(amodels.User).ID
-	if err := ensureRoleGrantAllowed(app, actorID, []string{rmodels.RoleAgent}); err != nil {
+	requestedRole, err := ssoAccessAllowedDomainRoleID(app, req.RoleID)
+	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	domain, err := app.user.UpdateSSOAllowedDomain(id, *req.RequireEmailVerified)
+	roleName := rmodels.RoleAgent
+	if requestedRole == nil {
+		existing, err := app.user.GetSSOAllowedDomainByID(id)
+		if err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+		if existing.RoleName.Valid && existing.RoleName.String != "" {
+			roleName = existing.RoleName.String
+		}
+	} else {
+		roleName, err = resolveSSOAllowedDomainRole(app, *requestedRole)
+		if err != nil {
+			return sendErrorEnvelope(r, err)
+		}
+	}
+	actorID := r.RequestCtx.UserValue("user").(amodels.User).ID
+	if err := ensureRoleGrantAllowed(app, actorID, []string{roleName}); err != nil {
+		return sendErrorEnvelope(r, err)
+	}
+	domain, err := app.user.UpdateSSOAllowedDomain(id, *req.RequireEmailVerified, requestedRole)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
 	return r.SendEnvelope(domain)
+}
+
+func ssoAccessAllowedDomainRoleID(app *App, raw json.RawMessage) (*null.Int, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return &null.Int{}, nil
+	}
+	var id int
+	if err := json.Unmarshal(raw, &id); err != nil {
+		return nil, envelope.NewError(envelope.InputError, app.i18n.T("errors.parsingRequest"), nil)
+	}
+	if id <= 0 {
+		return nil, envelope.NewError(envelope.InputError, app.i18n.T("ssoAccess.invalidRole"), nil)
+	}
+	roleID := null.NewInt(id, true)
+	return &roleID, nil
+}
+
+func resolveSSOAllowedDomainRole(app *App, roleID null.Int) (string, error) {
+	if !roleID.Valid {
+		return rmodels.RoleAgent, nil
+	}
+	role, err := app.role.Get(roleID.Int)
+	if err != nil {
+		var envErr envelope.Error
+		if errors.As(err, &envErr) && envErr.ErrorType == envelope.NotFoundError {
+			return "", envelope.NewError(envelope.InputError, app.i18n.T("ssoAccess.invalidRole"), nil)
+		}
+		return "", err
+	}
+	if role.Name == rmodels.RoleAdmin {
+		return "", envelope.NewError(envelope.InputError, app.i18n.T("ssoAccess.adminRoleNotAllowed"), nil)
+	}
+	return role.Name, nil
 }
 
 func handleDeleteSSOAccessAllowedDomain(r *fastglue.Request) error {

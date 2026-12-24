@@ -218,7 +218,7 @@ func handleOIDCCallback(r *fastglue.Request) error {
 		if allowed && (!entry.RequireEmailVerified || verified) {
 			request, provisionErr := app.user.ProvisionSSOAccountFromAllowlist(
 				email, firstName, lastName, models.SSOAccessSourceAgent, providerID, ssoAccessProviderName(app, providerID),
-				verified,
+				verified, entry.RoleID,
 			)
 			switch {
 			case provisionErr == nil:

@@ -136,6 +136,75 @@
 
     <fieldset class="min-w-0">
       <legend class="ui-heading mb-4">
+        {{ t('admin.ai.tool.redaction') }}
+      </legend>
+      <div class="space-y-5">
+        <FormField v-slot="{ componentField, handleChange }" name="redaction_enabled">
+          <FormItem>
+            <SwitchField
+              :title="t('admin.ai.tool.redactionEnabled')"
+              :description="t('admin.ai.tool.redactionEnabledHint')"
+              :checked="componentField.modelValue"
+              @update:checked="handleChange"
+            />
+          </FormItem>
+        </FormField>
+
+        <template v-if="form.values.redaction_enabled">
+          <FormField v-slot="{ componentField }" name="redaction_preset">
+            <FormItem>
+              <FormLabel>{{ t('admin.ai.tool.redactionPreset') }}</FormLabel>
+              <FormControl>
+                <Select v-bind="componentField">
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="default">
+                        {{ t('admin.ai.tool.redactionPresetDefault') }}
+                      </SelectItem>
+                      <SelectItem value="credentials_only">
+                        {{ t('admin.ai.tool.redactionPresetCredentialsOnly') }}
+                      </SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </FormControl>
+              <FormDescription>{{ t('admin.ai.tool.redactionPresetHint') }}</FormDescription>
+              <FormMessage />
+            </FormItem>
+          </FormField>
+
+          <FormField v-slot="{ componentField, handleChange }" name="redaction_terms">
+            <FormItem>
+              <FormLabel>{{ t('admin.ai.tool.redactionTerms') }}</FormLabel>
+              <FormControl>
+                <TagsInput
+                  :modelValue="componentField.modelValue || []"
+                  @update:modelValue="handleChange"
+                >
+                  <TagsInputItem
+                    v-for="item in componentField.modelValue || []"
+                    :key="item"
+                    :value="item"
+                  >
+                    <TagsInputItemText />
+                    <TagsInputItemDelete />
+                  </TagsInputItem>
+                  <TagsInputInput :placeholder="t('admin.ai.tool.redactionTermsPlaceholder')" />
+                </TagsInput>
+              </FormControl>
+              <FormDescription>{{ t('admin.ai.tool.redactionTermsHint') }}</FormDescription>
+              <FormMessage />
+            </FormItem>
+          </FormField>
+        </template>
+      </div>
+    </fieldset>
+
+    <fieldset class="min-w-0">
+      <legend class="ui-heading mb-4">
         {{ t('globals.terms.agentAccess') }}
       </legend>
       <div class="space-y-5">
@@ -229,6 +298,13 @@ import {
   SelectValue
 } from '@shared-ui/components/ui/select/index.js'
 import {
+  TagsInput,
+  TagsInputInput,
+  TagsInputItem,
+  TagsInputItemDelete,
+  TagsInputItemText
+} from '@shared-ui/components/ui/tags-input'
+import {
   FormControl,
   FormDescription,
   FormField,
@@ -268,6 +344,7 @@ const { t } = useI18n()
 const formLoading = ref(false)
 
 const form = useForm({
+  keepValuesOnUnmount: true,
   validationSchema: toTypedSchema(
     z.object({
       display_name: z
@@ -296,7 +373,10 @@ const form = useForm({
       requires_verification: z.boolean(),
       copilot_enabled: z.boolean(),
       generate_reply_enabled: z.boolean(),
-      requires_agent_approval: z.boolean()
+      requires_agent_approval: z.boolean(),
+      redaction_enabled: z.boolean().default(true),
+      redaction_preset: z.enum(['default', 'credentials_only']).default('default'),
+      redaction_terms: z.array(z.string()).default([])
     })
   ),
   initialValues: {
@@ -311,7 +391,10 @@ const form = useForm({
     requires_verification: true,
     copilot_enabled: false,
     generate_reply_enabled: false,
-    requires_agent_approval: true
+    requires_agent_approval: true,
+    redaction_enabled: true,
+    redaction_preset: 'default',
+    redaction_terms: []
   }
 })
 
@@ -362,6 +445,11 @@ const onConfirmDialogOpenChange = (open) => {
 watch(
   () => props.initialValues,
   (values) => {
+    const redaction = values.redaction || {}
+    const redactionPreset = ['default', 'credentials_only'].includes(redaction.preset)
+      ? redaction.preset
+      : 'default'
+    const redactionTerms = Array.isArray(redaction.terms) ? redaction.terms : []
     form.setValues(
       {
         display_name: values.display_name || '',
@@ -378,7 +466,10 @@ watch(
         requires_verification: values.requires_verification ?? true,
         copilot_enabled: values.copilot_enabled ?? false,
         generate_reply_enabled: values.generate_reply_enabled ?? false,
-        requires_agent_approval: values.requires_agent_approval ?? true
+        requires_agent_approval: values.requires_agent_approval ?? true,
+        redaction_enabled: redaction.enabled ?? true,
+        redaction_preset: redactionPreset,
+        redaction_terms: redactionTerms
       },
       false
     )
@@ -415,6 +506,11 @@ const onSubmit = form.handleSubmit(async (values) => {
       copilot_enabled: !!values.copilot_enabled,
       generate_reply_enabled: !!values.generate_reply_enabled,
       requires_agent_approval: values.requires_agent_approval !== false,
+      redaction: {
+        enabled: values.redaction_enabled !== false,
+        preset: values.redaction_preset || 'default',
+        terms: (values.redaction_terms || []).map((t) => t.trim()).filter(Boolean)
+      },
       auth: { headers },
       parameters
     })

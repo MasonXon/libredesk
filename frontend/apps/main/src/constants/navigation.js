@@ -324,3 +324,22 @@ export const accountNavItems = [
     icon: 'Bell'
   }
 ]
+
+export const portalAccountNavItems = [
+  {
+    titleKey: 'globals.terms.profile',
+    href: '/portal/account/profile',
+    icon: 'CircleUser'
+  },
+  {
+    titleKey: 'globals.terms.preferences',
+    href: '/portal/account/preferences',
+    icon: 'Palette'
+  }
+]
+
+export const isPortalAccountPath = (path) =>
+  path === '/portal/account' || path.startsWith('/portal/account/')
+
+export const isAccountPath = (path) =>
+  path === '/account' || path.startsWith('/account/') || isPortalAccountPath(path)

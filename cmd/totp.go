@@ -349,17 +349,19 @@ func invalidTOTPCodeResponse(app *App, r *fastglue.Request) error {
 	return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("account.invalid2FACode"), nil, envelope.InputError)
 }
 
-// handleAgentTOTPSetup returns a new secret and QR code for the signed-in agent.
+// handleAgentTOTPSetup returns the pending secret and QR code for the signed-in agent.
+// The pending secret is reused unless reset is set, so reloading the page does not rotate it.
 func handleAgentTOTPSetup(r *fastglue.Request) error {
 	var (
 		app   = r.Context.(*App)
 		auser = r.RequestCtx.UserValue("user").(amodels.User)
 	)
+	reset, _ := strconv.ParseBool(string(r.RequestCtx.QueryArgs().Peek("reset")))
 	agent, err := app.user.GetAgentCachedOrLoad(auser.ID)
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	setup, err := app.user.SetupTOTP(auser.ID, totpIssuer(app), agent.Email.String)
+	setup, err := app.user.SetupTOTP(auser.ID, totpIssuer(app), agent.Email.String, reset)
 	if err != nil {
 		if errors.Is(err, userpkg.ErrTOTPAlreadyEnabled) {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("account.twoFactorAlreadyEnabled"), nil, envelope.InputError)
@@ -429,17 +431,19 @@ func handleAgentTOTPDisable(r *fastglue.Request) error {
 	return r.SendEnvelope(map[string]any{"enabled": false})
 }
 
-// handlePortalTOTPSetup returns a new secret and QR code for the signed-in contact.
+// handlePortalTOTPSetup returns the pending secret and QR code for the signed-in contact.
+// The pending secret is reused unless reset is set, so reloading the page does not rotate it.
 func handlePortalTOTPSetup(r *fastglue.Request) error {
 	var (
 		app       = r.Context.(*App)
 		contactID = r.RequestCtx.UserValue(ctxPortalContactID).(int)
 	)
+	reset, _ := strconv.ParseBool(string(r.RequestCtx.QueryArgs().Peek("reset")))
 	contact, err := app.user.Get(contactID, "", []string{umodels.UserTypeContact})
 	if err != nil {
 		return sendErrorEnvelope(r, err)
 	}
-	setup, err := app.user.SetupTOTP(contactID, totpIssuer(app), contact.Email.String)
+	setup, err := app.user.SetupTOTP(contactID, totpIssuer(app), contact.Email.String, reset)
 	if err != nil {
 		if errors.Is(err, userpkg.ErrTOTPAlreadyEnabled) {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("account.twoFactorAlreadyEnabled"), nil, envelope.InputError)

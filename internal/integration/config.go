@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/abhinavxd/libredesk/internal/integration/models"
+	"github.com/abhinavxd/libredesk/internal/redact"
 	"github.com/abhinavxd/libredesk/internal/ssrf"
 )
 
@@ -143,11 +144,7 @@ type statusRule struct {
 
 // RedactionRule is one ordered redaction rule. The replacement is a Go
 // ReplaceAllString template and may be empty to delete the match.
-type RedactionRule struct {
-	Pattern     string `json:"pattern"`
-	Replacement string `json:"replacement"`
-	Enabled     bool   `json:"enabled"`
-}
+type RedactionRule = redact.Rule
 
 // gitlabConfig is the provider-specific part of a GitLab instance.
 type gitlabConfig struct {

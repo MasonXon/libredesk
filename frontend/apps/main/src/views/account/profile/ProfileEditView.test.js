@@ -95,6 +95,8 @@ beforeEach(() => {
   mocks.portalStore.isContact = true
   mocks.portalStore.user.totp_enabled = false
   mocks.userStore.user.totp_enabled = false
+  mocks.setupPortal2FA.mockReset()
+  mocks.setupAgent2FA.mockReset()
 })
 
 const mount = async () => {
@@ -103,6 +105,20 @@ const mount = async () => {
   app = createApp(ProfileEditView)
   app.config.globalProperties.$t = (key) => key
   app.mount(root)
+  await settle()
+}
+
+const setupPayload = (secret, qrCode = `data:image/png;base64,${secret}`) => ({
+  data: { data: { secret, uri: `otpauth://totp/${secret}`, qr_code: qrCode } }
+})
+
+const findButton = (label) =>
+  [...root.querySelectorAll('button')].find((button) => button.textContent.includes(label))
+
+const clickButton = async (label) => {
+  const button = findButton(label)
+  expect(button).toBeDefined()
+  button.click()
   await settle()
 }
 
@@ -273,5 +289,123 @@ describe('profile forced 2FA setup', () => {
     expect(mocks.userStore.getCurrentUser).toHaveBeenCalled()
     expect(mocks.portalStore.fetchSession).toHaveBeenCalledWith(true)
     expect(mocks.push).toHaveBeenCalledWith('/inboxes/assigned')
+  })
+})
+
+describe('profile 2FA setup reset', () => {
+  it('replaces the portal QR code and clears the entered code', async () => {
+    mocks.route.query = { setup2fa: '1' }
+    mocks.setupPortal2FA
+      .mockResolvedValueOnce(setupPayload('FIRST', 'data:image/png;base64,first'))
+      .mockResolvedValueOnce(setupPayload('SECOND', 'data:image/png;base64,second'))
+
+    await mount()
+
+    const code = root.querySelector('#totp-enable-code')
+    code.value = '123456'
+    code.dispatchEvent(new Event('input'))
+    await nextTick()
+    expect(root.querySelector('img').getAttribute('src')).toBe('data:image/png;base64,first')
+    expect(root.textContent).toContain('FIRST')
+
+    await clickButton('account.twoFactorResetSetup')
+
+    expect(mocks.setupPortal2FA).toHaveBeenLastCalledWith({ reset: true })
+    expect(root.querySelector('img').getAttribute('src')).toBe('data:image/png;base64,second')
+    expect(root.textContent).toContain('SECOND')
+    expect(root.querySelector('#totp-enable-code').value).toBe('')
+  })
+
+  it('resets agent setup through the agent API', async () => {
+    mocks.route.path = '/account/profile'
+    mocks.route.query = { setup2fa: '1' }
+    mocks.portalStore.isContact = false
+    mocks.setupAgent2FA
+      .mockResolvedValueOnce(setupPayload('AGENT1'))
+      .mockResolvedValueOnce(setupPayload('AGENT2'))
+
+    await mount()
+    expect(mocks.setupAgent2FA).toHaveBeenCalledTimes(1)
+
+    await clickButton('account.twoFactorResetSetup')
+
+    expect(mocks.setupAgent2FA).toHaveBeenLastCalledWith({ reset: true })
+    expect(root.textContent).toContain('AGENT2')
+    expect(mocks.setupPortal2FA).not.toHaveBeenCalled()
+  })
+
+  it('keeps the current QR code and shows an error when reset fails', async () => {
+    mocks.route.query = { setup2fa: '1' }
+    mocks.setupPortal2FA
+      .mockResolvedValueOnce(setupPayload('FIRST', 'data:image/png;base64,first'))
+      .mockRejectedValueOnce(new Error('reset failed'))
+
+    await mount()
+    await clickButton('account.twoFactorResetSetup')
+
+    expect(root.querySelector('img').getAttribute('src')).toBe('data:image/png;base64,first')
+    expect(root.textContent).toContain('FIRST')
+    expect(mocks.emit).toHaveBeenCalledWith('show-toast', expect.objectContaining({
+      variant: 'destructive',
+      description: 'reset failed'
+    }))
+  })
+
+  it('starts setup on demand outside forced setup and supports reset and cancel', async () => {
+    mocks.setupPortal2FA
+      .mockResolvedValueOnce(setupPayload('FIRST', 'data:image/png;base64,first'))
+      .mockResolvedValueOnce(setupPayload('SECOND', 'data:image/png;base64,second'))
+
+    await mount()
+
+    expect(mocks.setupPortal2FA).not.toHaveBeenCalled()
+    expect(findButton('account.twoFactorResetSetup')).toBeUndefined()
+
+    await clickButton('account.twoFactorEnable')
+    expect(mocks.setupPortal2FA).toHaveBeenCalledTimes(1)
+    expect(root.textContent).toContain('FIRST')
+    expect(findButton('account.twoFactorResetSetup')).toBeDefined()
+    expect(findButton('globals.messages.cancel')).toBeDefined()
+
+    await clickButton('account.twoFactorResetSetup')
+    expect(mocks.setupPortal2FA).toHaveBeenLastCalledWith({ reset: true })
+    expect(root.textContent).toContain('SECOND')
+
+    await clickButton('globals.messages.cancel')
+    expect(root.querySelector('img')).toBeNull()
+    expect(findButton('account.twoFactorResetSetup')).toBeUndefined()
+    expect(findButton('account.twoFactorEnable')).toBeDefined()
+  })
+
+  it('does not start a second setup request while one is in flight', async () => {
+    let resolveFirst
+    mocks.setupPortal2FA.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveFirst = resolve
+    }))
+
+    await mount()
+    const enableButton = findButton('account.twoFactorEnable')
+    enableButton.click()
+    enableButton.click()
+    await nextTick()
+
+    expect(mocks.setupPortal2FA).toHaveBeenCalledTimes(1)
+    resolveFirst(setupPayload('FIRST'))
+    await settle()
+    expect(root.textContent).toContain('FIRST')
+
+    let resolveReset
+    mocks.setupPortal2FA.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveReset = resolve
+    }))
+    const resetButton = findButton('account.twoFactorResetSetup')
+    resetButton.click()
+    resetButton.click()
+    await nextTick()
+
+    expect(mocks.setupPortal2FA).toHaveBeenCalledTimes(2)
+    resolveReset(setupPayload('SECOND'))
+    await settle()
+    expect(root.textContent).toContain('SECOND')
   })
 })

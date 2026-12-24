@@ -9,6 +9,7 @@ import (
 	activitylog "github.com/abhinavxd/libredesk/internal/activity_log"
 	authpkg "github.com/abhinavxd/libredesk/internal/auth"
 	amodels "github.com/abhinavxd/libredesk/internal/auth/models"
+	"github.com/abhinavxd/libredesk/internal/crypto"
 	"github.com/abhinavxd/libredesk/internal/testutil"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 	"github.com/alicebob/miniredis/v2"
@@ -336,6 +337,242 @@ func TestAgentTOTPEnableClearsPending(t *testing.T) {
 	if err != nil || sessionBoolValue(pending) {
 		t.Fatalf("pending after enable = %v, %v", pending, err)
 	}
+}
+
+type totpSetupResponse struct {
+	Secret string
+	URI    string
+	QRCode string
+}
+
+func decodeTOTPSetup(t *testing.T, r *fastglue.Request) totpSetupResponse {
+	t.Helper()
+	var body struct {
+		Data struct {
+			Secret string `json:"secret"`
+			URI    string `json:"uri"`
+			QRCode string `json:"qr_code"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+		t.Fatal(err)
+	}
+	return totpSetupResponse{Secret: body.Data.Secret, URI: body.Data.URI, QRCode: body.Data.QRCode}
+}
+
+func loginSessionCookies(t *testing.T, f portalAPIFixture, email string) map[string]string {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte("Aa1!aaaaaa"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE users SET "password" = $1, "password_set" = true WHERE email = $2`, string(hash), email); err != nil {
+		t.Fatal(err)
+	}
+	login := f.request("POST", testAppBaseURL+"/api/v1/auth/login",
+		`{"email":"`+email+`","password":"Aa1!aaaaaa"}`, nil, "")
+	if err := sessionLogin(handleLogin)(login); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, login, fasthttp.StatusOK)
+	return map[string]string{"libredesk_session": responseCookie(t, login, "libredesk_session")}
+}
+
+func totpCodeForSecret(t *testing.T, secret string) string {
+	t.Helper()
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+func TestAgentTOTPSetupReusesPendingSecret(t *testing.T) {
+	f := newPortalAPIFixture(t, "agent_totp_setup_reuse")
+	f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL})
+	email := "agent-setup-reuse@example.com"
+	agentID := f.newUser(t, "agent", email, true, "")
+	cookies := loginSessionCookies(t, f, email)
+	setupURI := testAppBaseURL + "/api/v1/agents/me/2fa/setup"
+	setupHandler := auth(handleAgentTOTPSetup)
+
+	firstReq := f.request("POST", setupURI, "", cookies, "csrf")
+	if err := setupHandler(firstReq); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, firstReq, fasthttp.StatusOK)
+	first := decodeTOTPSetup(t, firstReq)
+
+	secondReq := f.request("POST", setupURI, "", cookies, "csrf")
+	if err := setupHandler(secondReq); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, secondReq, fasthttp.StatusOK)
+	second := decodeTOTPSetup(t, secondReq)
+	if second != first {
+		t.Fatalf("second setup = %+v, want %+v", second, first)
+	}
+
+	enable := f.request("POST", testAppBaseURL+"/api/v1/agents/me/2fa/enable",
+		`{"code":"`+totpCodeForSecret(t, first.Secret)+`"}`, cookies, "csrf")
+	if err := auth(handleAgentTOTPEnable)(enable); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, enable, fasthttp.StatusOK)
+	agent, err := f.app.user.Get(agentID, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !agent.TOTPEnabled {
+		t.Fatal("agent 2FA not enabled after setup and enable")
+	}
+}
+
+func TestPortalTOTPSetupReusesPendingSecret(t *testing.T) {
+	f := newPortalAPIFixture(t, "portal_totp_setup_reuse")
+	f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL})
+	email := "contact-setup-reuse@example.com"
+	contactID := f.newUser(t, "contact", email, true, "")
+	cookies := loginSessionCookies(t, f, email)
+	setupURI := testAppBaseURL + "/api/v1/portal/account/2fa/setup"
+	setupHandler := portalEnabled(portalCSRF(portalContactAuth(handlePortalTOTPSetup)))
+
+	firstReq := f.request("POST", setupURI, "", cookies, "csrf")
+	if err := setupHandler(firstReq); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, firstReq, fasthttp.StatusOK)
+	first := decodeTOTPSetup(t, firstReq)
+
+	secondReq := f.request("POST", setupURI, "", cookies, "csrf")
+	if err := setupHandler(secondReq); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, secondReq, fasthttp.StatusOK)
+	second := decodeTOTPSetup(t, secondReq)
+	if second != first {
+		t.Fatalf("second setup = %+v, want %+v", second, first)
+	}
+
+	enable := f.request("POST", testAppBaseURL+"/api/v1/portal/account/2fa/enable",
+		`{"code":"`+totpCodeForSecret(t, first.Secret)+`"}`, cookies, "csrf")
+	if err := portalEnabled(portalCSRF(portalContactAuth(handlePortalTOTPEnable)))(enable); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, enable, fasthttp.StatusOK)
+	contact, err := f.app.user.Get(contactID, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contact.TOTPEnabled {
+		t.Fatal("contact 2FA not enabled after setup and enable")
+	}
+}
+
+func TestTOTPSetupResetQueryRotatesSecret(t *testing.T) {
+	f := newPortalAPIFixture(t, "totp_setup_reset_query")
+	f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL})
+	email := "agent-setup-reset@example.com"
+	f.newUser(t, "agent", email, true, "")
+	cookies := loginSessionCookies(t, f, email)
+	setupURI := testAppBaseURL + "/api/v1/agents/me/2fa/setup"
+	setupHandler := auth(handleAgentTOTPSetup)
+
+	firstReq := f.request("POST", setupURI, "", cookies, "csrf")
+	if err := setupHandler(firstReq); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, firstReq, fasthttp.StatusOK)
+	first := decodeTOTPSetup(t, firstReq)
+
+	resetReq := f.request("POST", setupURI+"?reset=1", "", cookies, "csrf")
+	if err := setupHandler(resetReq); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, resetReq, fasthttp.StatusOK)
+	second := decodeTOTPSetup(t, resetReq)
+	if second.Secret == first.Secret {
+		t.Fatal("reset=1 returned the same secret")
+	}
+
+	oldEnable := f.request("POST", testAppBaseURL+"/api/v1/agents/me/2fa/enable",
+		`{"code":"`+totpCodeForSecret(t, first.Secret)+`"}`, cookies, "csrf")
+	if err := auth(handleAgentTOTPEnable)(oldEnable); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, oldEnable, fasthttp.StatusBadRequest)
+	var oldEnableBody struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(oldEnable.RequestCtx.Response.Body(), &oldEnableBody); err != nil {
+		t.Fatal(err)
+	}
+	if want := f.app.i18n.T("account.invalid2FACode"); oldEnableBody.Message != want {
+		t.Fatalf("old code enable message = %q, want %q", oldEnableBody.Message, want)
+	}
+
+	newEnable := f.request("POST", testAppBaseURL+"/api/v1/agents/me/2fa/enable",
+		`{"code":"`+totpCodeForSecret(t, second.Secret)+`"}`, cookies, "csrf")
+	if err := auth(handleAgentTOTPEnable)(newEnable); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, newEnable, fasthttp.StatusOK)
+}
+
+func TestTOTPSetupRejectsEnabledUser(t *testing.T) {
+	f := newPortalAPIFixture(t, "totp_setup_enabled_user")
+	f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL})
+	email := "agent-setup-enabled@example.com"
+	agentID := f.newUser(t, "agent", email, true, "")
+	cookies := loginSessionCookies(t, f, email)
+	f.enableTOTP(t, agentID)
+	setupURI := testAppBaseURL + "/api/v1/agents/me/2fa/setup"
+	setupHandler := auth(handleAgentTOTPSetup)
+
+	for _, uri := range []string{setupURI, setupURI + "?reset=1"} {
+		r := f.request("POST", uri, "", cookies, "csrf")
+		if err := setupHandler(r); err != nil {
+			t.Fatal(err)
+		}
+		requireStatus(t, r, fasthttp.StatusBadRequest)
+		var body struct {
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(r.RequestCtx.Response.Body(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if want := f.app.i18n.T("account.twoFactorAlreadyEnabled"); body.Message != want {
+			t.Fatalf("message = %q, want %q", body.Message, want)
+		}
+	}
+}
+
+func TestTOTPSetupReplacesCorruptPendingSecret(t *testing.T) {
+	f := newPortalAPIFixture(t, "totp_setup_corrupt_pending")
+	f.app.consts.Store(&constants{PortalEnabled: true, AppBaseURL: testAppBaseURL})
+	email := "agent-setup-corrupt@example.com"
+	agentID := f.newUser(t, "agent", email, true, "")
+	if _, err := f.db.Exec(`UPDATE users SET totp_secret = $1 WHERE id = $2`, crypto.EncryptedPrefix+"not-ciphertext", agentID); err != nil {
+		t.Fatal(err)
+	}
+	cookies := loginSessionCookies(t, f, email)
+
+	setup := f.request("POST", testAppBaseURL+"/api/v1/agents/me/2fa/setup", "", cookies, "csrf")
+	if err := auth(handleAgentTOTPSetup)(setup); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, setup, fasthttp.StatusOK)
+	payload := decodeTOTPSetup(t, setup)
+	if payload.Secret == "" {
+		t.Fatal("setup returned an empty secret")
+	}
+
+	enable := f.request("POST", testAppBaseURL+"/api/v1/agents/me/2fa/enable",
+		`{"code":"`+totpCodeForSecret(t, payload.Secret)+`"}`, cookies, "csrf")
+	if err := auth(handleAgentTOTPEnable)(enable); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, enable, fasthttp.StatusOK)
 }
 
 func (f portalAPIFixture) enableTOTP(t *testing.T, userID int) {

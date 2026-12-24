@@ -132,7 +132,8 @@ type Tool struct {
 	GenerateReplyEnabled  bool           `db:"generate_reply_enabled" json:"generate_reply_enabled"`
 	RequiresAgentApproval bool           `db:"requires_agent_approval" json:"requires_agent_approval"`
 	// RequiresVerification fails closed: a flagged tool is blocked until the contact is verified for the conversation.
-	RequiresVerification bool `db:"requires_verification" json:"requires_verification"`
+	RequiresVerification bool           `db:"requires_verification" json:"requires_verification"`
+	Redaction            types.JSONText `db:"redaction" json:"redaction"`
 }
 
 type ToolApproval struct {

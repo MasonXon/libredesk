@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/integration/models"
@@ -38,6 +39,44 @@ func TestScionIssueUsesConfiguredBrand(t *testing.T) {
 				t.Fatalf("description still mentions libredesk:\n%s", description)
 			}
 		})
+	}
+}
+
+func TestIssueTitleFitsScionByteLimit(t *testing.T) {
+	conv := cmodels.Conversation{UUID: "8f7e7f0e-1111-2222-3333-444455556666", ReferenceNumber: "ABC123"}
+	prefix := "[CSGHub #ABC123] "
+	exact := prefix + strings.Repeat("a", maxIssueTitleBytes-len(prefix))
+	if got := issueTitle("CSGHub", conv, strings.Repeat("a", maxIssueTitleBytes-len(prefix))); got != exact {
+		t.Fatalf("exact-limit title changed: %q", got)
+	}
+
+	long := issueTitle("CSGHub", conv, strings.Repeat("a", 400))
+	if len(long) != maxIssueTitleBytes || !utf8.ValidString(long) || !strings.HasPrefix(long, prefix) || !strings.HasSuffix(long, "…") {
+		t.Fatalf("long ASCII title = %q (len %d)", long, len(long))
+	}
+
+	chinese := issueTitle("CSGHub", conv, strings.Repeat("退款申请", 100))
+	if len(chinese) > maxIssueTitleBytes || len(chinese) < maxIssueTitleBytes-utf8.UTFMax || !utf8.ValidString(chinese) || !strings.HasPrefix(chinese, prefix) || !strings.HasSuffix(chinese, "…") {
+		t.Fatalf("long Chinese title = %q (len %d)", chinese, len(chinese))
+	}
+
+	aligned := issueTitle("CSGHub", conv, "a"+strings.Repeat("退", 100))
+	if len(aligned) != maxIssueTitleBytes || !utf8.ValidString(aligned) || !strings.HasSuffix(aligned, "…") {
+		t.Fatalf("aligned multibyte title = %q (len %d)", aligned, len(aligned))
+	}
+
+	longBrand := issueTitle(strings.Repeat("B", 300), conv, "退款申请")
+	brandEnd := strings.Index(longBrand, " #ABC123] ")
+	if brandEnd < 0 || len(longBrand) > maxIssueTitleBytes || !utf8.ValidString(longBrand) || !strings.HasSuffix(longBrand, "退款申请") {
+		t.Fatalf("long brand title = %q (len %d)", longBrand, len(longBrand))
+	}
+	if brand := longBrand[1:brandEnd]; len(brand) != maxIssueBrandBytes || !strings.HasSuffix(brand, "…") {
+		t.Fatalf("truncated brand = %q (len %d)", brand, len(brand))
+	}
+
+	invalid := issueTitle("CSGHub", conv, string([]byte{0xff, 'a'}))
+	if !utf8.ValidString(invalid) {
+		t.Fatalf("invalid UTF-8 subject was not sanitized: %q", invalid)
 	}
 }
 

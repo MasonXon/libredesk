@@ -45,11 +45,14 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 		if _, ok := attrs[attrClassifiedAt]; ok {
 			return nil
 		}
-		// An earlier rule already routed this conversation: leave it alone,
-		// unless this assistant is configured to overwrite the existing
-		// routing. This deliberately also covers the fallback team assigned by
-		// a low-confidence classification.
-		if conv.AssignedTeamID.Valid && conv.AssignedTeamID.Int > 0 && !assistant.OverwriteExisting {
+		// An earlier rule or a manual assignment already routed this
+		// conversation: leave it alone, unless this assistant is configured to
+		// overwrite the existing routing. Checking the assignee as well as the
+		// team covers an assistant assigned without a team. This deliberately
+		// also covers the fallback team assigned by a low-confidence
+		// classification.
+		if !assistant.OverwriteExisting &&
+			((conv.AssignedTeamID.Valid && conv.AssignedTeamID.Int > 0) || conv.AssignedUserID.Valid) {
 			return nil
 		}
 	}
@@ -316,8 +319,8 @@ func routingSummary(workspace promptContext, result Result, tags []string) strin
 	if name := nameOf(workspace.teams, result.TeamID); name != "" {
 		parts = append(parts, "团队 "+name)
 	}
-	if name := agentName(workspace.agents, result.AssigneeID); name != "" {
-		parts = append(parts, "客服 "+name)
+	if label := assigneeLabel(workspace.agents, result.AssigneeID); label != "" {
+		parts = append(parts, label)
 	}
 	if name := nameOf(workspace.slaPolicies, result.SLAPolicyID); name != "" {
 		parts = append(parts, "SLA "+name)
@@ -332,6 +335,20 @@ func routingSummary(workspace promptContext, result Result, tags []string) strin
 		return "未做路由处理"
 	}
 	return strings.Join(parts, "；")
+}
+
+// assigneeLabel names the assignee with its role for the private note.
+func assigneeLabel(agents []routingAgent, id int) string {
+	for _, agent := range agents {
+		if agent.ID != id {
+			continue
+		}
+		if agent.UserType == umodels.UserTypeAIAssistant {
+			return "客服助手 " + agent.Name
+		}
+		return "客服 " + agent.Name
+	}
+	return ""
 }
 
 // applyLowConfidence records the attempt and, when configured, routes the

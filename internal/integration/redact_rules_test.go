@@ -30,6 +30,31 @@ func TestDefaultRedactionRules(t *testing.T) {
 	}
 }
 
+func TestDefaultRulesRedactJSONCredentialsAndBearerTokens(t *testing.T) {
+	m := &Manager{}
+	cfg := Config{RedactionEnabled: true}
+	for _, tt := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"json token", `{"token":"abc123"}`, `{"token":"[已脱敏]"}`},
+		{"json api key", `{"api_key": "abc123"}`, `{"api_key": "[已脱敏]"}`},
+		{"bearer header", "Authorization: Bearer abc123", "Authorization: [已脱敏]"},
+		{"basic header", "Authorization: Basic abc123", "Authorization: [已脱敏]"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out, findings := m.redactText(context.Background(), cfg, tt.in)
+			if out != tt.want {
+				t.Fatalf("redacted text = %q, want %q", out, tt.want)
+			}
+			if !contains(findings, "凭据") {
+				t.Fatalf("findings = %v, want 凭据", findings)
+			}
+		})
+	}
+}
+
 func TestRedactionRulesOverrideDefaults(t *testing.T) {
 	m := &Manager{}
 	cfg := Config{

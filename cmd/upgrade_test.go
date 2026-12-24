@@ -80,6 +80,9 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatalf("SSO login approval migration missing from pending migrations: %+v", pending)
 	}
 	if byVersion["v2.11.0-rc.29"] == nil {
+		t.Fatalf("AI tool redaction migration missing from pending migrations: %+v", pending)
+	}
+	if byVersion["v2.11.0-rc.30"] == nil {
 		t.Fatalf("Feishu notification migration missing from pending migrations: %+v", pending)
 	}
 	if err := portalMigration.fn(db, nil /** fs **/, nil /** ko **/); err != nil {
@@ -127,7 +130,7 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, pending, err = getPendingMigrations(db)
-	if err != nil || len(pending) != 13 || pending[0].version != "v2.11.0-rc.17" || pending[1].version != "v2.11.0-rc.18" || pending[2].version != "v2.11.0-rc.19" || pending[3].version != "v2.11.0-rc.20" || pending[4].version != "v2.11.0-rc.21" || pending[5].version != "v2.11.0-rc.22" || pending[6].version != "v2.11.0-rc.23" || pending[7].version != "v2.11.0-rc.24" || pending[8].version != "v2.11.0-rc.25" || pending[9].version != "v2.11.0-rc.26" || pending[10].version != "v2.11.0-rc.27" || pending[11].version != "v2.11.0-rc.28" || pending[12].version != "v2.11.0-rc.29" {
+	if err != nil || len(pending) != 14 || pending[0].version != "v2.11.0-rc.17" || pending[1].version != "v2.11.0-rc.18" || pending[2].version != "v2.11.0-rc.19" || pending[3].version != "v2.11.0-rc.20" || pending[4].version != "v2.11.0-rc.21" || pending[5].version != "v2.11.0-rc.22" || pending[6].version != "v2.11.0-rc.23" || pending[7].version != "v2.11.0-rc.24" || pending[8].version != "v2.11.0-rc.25" || pending[9].version != "v2.11.0-rc.26" || pending[10].version != "v2.11.0-rc.27" || pending[11].version != "v2.11.0-rc.28" || pending[12].version != "v2.11.0-rc.29" || pending[13].version != "v2.11.0-rc.30" {
 		t.Fatalf("completed portal upgrade remains pending: %+v, %v", pending, err)
 	}
 	if err := recordMigrationVersion("v2.11.0-rc.17", db); err != nil {
@@ -167,6 +170,9 @@ func TestPortalMigrationRunsAfterReleasedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := recordMigrationVersion("v2.11.0-rc.29", db); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordMigrationVersion("v2.11.0-rc.30", db); err != nil {
 		t.Fatal(err)
 	}
 	_, pending, err = getPendingMigrations(db)

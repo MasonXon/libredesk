@@ -1,18 +1,18 @@
 package migrations
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/abhinavxd/libredesk/internal/testutil"
 )
 
-func TestV2_11_0_RC29FeishuTables(t *testing.T) {
+func TestV2_11_0_RC29ToolRedaction(t *testing.T) {
 	db := testutil.NewDB(t, "migration_v2_11_0_rc29")
-	if _, err := db.Exec(`
-		DROP TABLE IF EXISTS feishu_notification_queue;
-		DROP TABLE IF EXISTS feishu_user_bindings;
-		DROP TABLE IF EXISTS feishu_apps;
-	`); err != nil {
+	if _, err := db.Exec(`ALTER TABLE ai_tools DROP COLUMN IF EXISTS redaction`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ai_tools (name, url) VALUES ('existing', 'https://api.example.com/orders')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -22,111 +22,36 @@ func TestV2_11_0_RC29FeishuTables(t *testing.T) {
 		}
 	}
 
-	var enumCount int
-	if err := db.Get(&enumCount, `
-		SELECT COUNT(*)
-		FROM pg_enum e
-		JOIN pg_type t ON t.oid = e.enumtypid
-		WHERE t.typname = 'notification_channel' AND e.enumlabel = 'feishu'
-	`); err != nil {
+	type redactionConfig struct {
+		Enabled bool     `json:"enabled"`
+		Preset  string   `json:"preset"`
+		Terms   []string `json:"terms"`
+	}
+	var raw string
+	if err := db.Get(&raw, `SELECT redaction::text FROM ai_tools WHERE name = 'existing'`); err != nil {
 		t.Fatal(err)
 	}
-	if enumCount != 1 {
-		t.Fatalf("notification_channel enum feishu values = %d, want 1", enumCount)
+	var got redactionConfig
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("unmarshal redaction: %v", err)
+	}
+	if !got.Enabled || got.Preset != "default" || got.Terms == nil || len(got.Terms) != 0 {
+		t.Fatalf("existing row redaction = %+v, want default enabled", got)
 	}
 
-	for _, table := range []string{"feishu_apps", "feishu_user_bindings", "feishu_notification_queue"} {
-		var exists bool
-		if err := db.Get(&exists, `
-			SELECT EXISTS (
-				SELECT 1 FROM information_schema.tables
-				WHERE table_schema = 'public' AND table_name = $1
-			)
-		`, table); err != nil {
-			t.Fatal(err)
-		}
-		if !exists {
-			t.Fatalf("table %q was not created", table)
-		}
-	}
-
-	for _, constraint := range []string{
-		"constraint_feishu_apps_on_name",
-		"constraint_feishu_apps_on_app_id",
-		"constraint_feishu_apps_on_secret",
-		"constraint_uniq_feishu_user_bindings_user_app",
-		"constraint_uniq_feishu_user_bindings_app_open",
-	} {
-		var count int
-		if err := db.Get(&count, `SELECT COUNT(*) FROM pg_constraint WHERE conname = $1`, constraint); err != nil {
-			t.Fatal(err)
-		}
-		if count != 1 {
-			t.Fatalf("constraint %q count = %d, want 1", constraint, count)
-		}
-	}
-
-	var indexCount int
-	if err := db.Get(&indexCount, `
-		SELECT COUNT(*) FROM pg_indexes
-		WHERE schemaname = 'public'
-		  AND indexname IN (
-			'index_feishu_user_bindings_on_user_id',
-			'index_feishu_notification_queue_on_send_at'
-		  )
-	`); err != nil {
+	if _, err := db.Exec(`UPDATE ai_tools SET redaction = '{"enabled":false,"preset":"credentials_only","terms":["secret"]}'::jsonb WHERE name = 'existing'`); err != nil {
 		t.Fatal(err)
 	}
-	if indexCount != 2 {
-		t.Fatalf("feishu indexes = %d, want 2", indexCount)
-	}
-
-	var app struct {
-		BaseURL   string `db:"base_url"`
-		Enabled   bool   `db:"enabled"`
-		IsDefault bool   `db:"is_default"`
-	}
-	if err := db.Get(&app, `
-		INSERT INTO feishu_apps (app_id) VALUES ('cli_migration')
-		RETURNING base_url, enabled, is_default
-	`); err != nil {
-		t.Fatal(err)
-	}
-	if app.BaseURL != "https://open.feishu.cn" || app.Enabled || !app.IsDefault {
-		t.Fatalf("default feishu app = %#v", app)
-	}
-
-	var appID int
-	if err := db.Get(&appID, `SELECT id FROM feishu_apps WHERE app_id = 'cli_migration'`); err != nil {
-		t.Fatal(err)
-	}
-	var user1, user2 int
-	if err := db.Get(&user1, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'migration1@example.com', 'One', '') RETURNING id`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Get(&user2, `INSERT INTO users (type, email, first_name, last_name) VALUES ('agent', 'migration2@example.com', 'Two', '') RETURNING id`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`
-		INSERT INTO feishu_user_bindings (user_id, app_id, open_id)
-		VALUES ($1, $2, 'ou_migration')
-	`, user1, appID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`
-		INSERT INTO feishu_user_bindings (user_id, app_id, open_id)
-		VALUES ($1, $2, 'ou_migration')
-	`, user2, appID); err == nil {
-		t.Fatal("duplicate (app_id, open_id) binding was accepted")
-	}
-	if _, err := db.Exec(`
-		INSERT INTO feishu_user_bindings (user_id, app_id, open_id)
-		VALUES ($1, $2, 'ou_other')
-	`, user1, appID); err == nil {
-		t.Fatal("duplicate (user_id, app_id) binding was accepted")
-	}
-
 	if err := V2_11_0_RC29(db, nil, nil); err != nil {
-		t.Fatalf("migration rerun with existing data: %v", err)
+		t.Fatalf("repeated migration: %v", err)
+	}
+	if err := db.Get(&raw, `SELECT redaction::text FROM ai_tools WHERE name = 'existing'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("unmarshal redaction: %v", err)
+	}
+	if got.Enabled || got.Preset != "credentials_only" || len(got.Terms) != 1 || got.Terms[0] != "secret" {
+		t.Fatalf("explicit redaction overwritten: %+v", got)
 	}
 }

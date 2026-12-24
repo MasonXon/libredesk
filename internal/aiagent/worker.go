@@ -216,6 +216,9 @@ func (m *Manager) handle(ctx context.Context, convID int) {
 		return
 	}
 	m.lo.Debug("ai agent handling conversation", "conversation_id", convID, "conversation_uuid", conv.UUID, "assistant_id", assistant.ID, "assistant", assistant.Name, "status", conv.Status.String, "enabled", assistant.Enabled)
+	if assistant.Type != models.AssistantTypeSupport {
+		return
+	}
 	if !assistant.Enabled {
 		return
 	}
@@ -448,12 +451,20 @@ func (m *Manager) keepTyping(conversationUUID string) func() {
 }
 
 func (m *Manager) postReply(conv cmodels.Conversation, assistant models.Assistant, text string, meta map[string]any) error {
+	text = redactAssistantReply(text)
 	var to []string
 	if conv.InboxChannel == channelEmail && conv.Contact.Email.String != "" {
 		to = []string{conv.Contact.Email.String}
 	}
 	if meta == nil {
 		meta = map[string]any{}
+	}
+	if suggestions, ok := meta["suggested_replies"].([]string); ok {
+		redacted := make([]string, len(suggestions))
+		for index, suggestion := range suggestions {
+			redacted[index] = redactAssistantReply(suggestion)
+		}
+		meta["suggested_replies"] = redacted
 	}
 	meta["ai_assistant_id"] = assistant.ID
 	articleIDs, _ := meta["ai_article_ids"].([]int)
@@ -601,6 +612,7 @@ func (m *Manager) PreviewReply(ctx context.Context, assistantID int, message str
 			resolvedIDs = append(resolvedIDs, id)
 		}
 	}
+	main = redactAssistantReply(main)
 	return numberedCitationText(main, resolvedIDs), sources, nil
 }
 

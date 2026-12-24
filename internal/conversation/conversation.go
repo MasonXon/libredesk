@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	aiagentmodels "github.com/abhinavxd/libredesk/internal/aiagent/models"
 	"github.com/abhinavxd/libredesk/internal/authz"
 	authzmodels "github.com/abhinavxd/libredesk/internal/authz/models"
 	"github.com/abhinavxd/libredesk/internal/automation"
@@ -474,7 +475,7 @@ type queries struct {
 	FilterAuthorizedListUUIDs          *sqlx.Stmt `query:"filter-authorized-list-uuids"`
 	GetConversationUUIDsByContact      *sqlx.Stmt `query:"get-conversation-uuids-by-contact"`
 	GetConversationUUIDsByContactInbox *sqlx.Stmt `query:"get-conversation-uuids-by-contact-inbox"`
-	IsClassificationAssistant          *sqlx.Stmt `query:"is-classification-assistant"`
+	AssistantAssigneeState             *sqlx.Stmt `query:"assistant-assignee-state"`
 }
 
 // CreateConversation atomically enforces the contact's conversation cap when maxConversations is positive.
@@ -1040,20 +1041,27 @@ func (c *Manager) UpdateConversationUserAssignee(uuid string, assigneeID int, ac
 	return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 }
 
-// ValidateUserAssignee rejects classification assistants, agents who are disabled, or away and reassigning while the general setting blocks them.
+// ValidateUserAssignee rejects classification or disabled assistants, agents who are disabled, or away and reassigning while the general setting blocks them.
 func (c *Manager) ValidateUserAssignee(assigneeID int) error {
 	assignee, err := c.userStore.GetAgentCachedOrLoad(assigneeID)
 	if err != nil {
 		return err
 	}
 	if assignee.Type == umodels.UserTypeAIAssistant {
-		var isClassification bool
-		if err := c.q.IsClassificationAssistant.QueryRow(assigneeID).Scan(&isClassification); err != nil {
-			c.lo.Error("error checking assistant type for assignee", "assignee_id", assigneeID, "error", err)
-			return err
+		var assistantType string
+		var assistantEnabled bool
+		if err := c.q.AssistantAssigneeState.QueryRow(assigneeID).Scan(&assistantType, &assistantEnabled); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return envelope.NewError(envelope.InputError, c.i18n.T("conversation.assigneeDisabled"), nil)
+			}
+			c.lo.Error("error checking assistant state for assignee", "assignee_id", assigneeID, "error", err)
+			return envelope.NewError(envelope.GeneralError, c.i18n.T("globals.messages.somethingWentWrong"), nil)
 		}
-		if isClassification {
+		if assistantType == aiagentmodels.AssistantTypeClassification {
 			return envelope.NewError(envelope.InputError, c.i18n.T("conversation.error.classificationAssistantAssignee"), nil)
+		}
+		if !assistantEnabled {
+			return envelope.NewError(envelope.InputError, c.i18n.T("conversation.assigneeDisabled"), nil)
 		}
 	}
 	if !assignee.Enabled {

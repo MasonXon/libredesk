@@ -3,6 +3,7 @@ package conversation
 import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/csat"
 	"github.com/abhinavxd/libredesk/internal/dbutil"
+	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	tmodels "github.com/abhinavxd/libredesk/internal/team/models"
 	"github.com/abhinavxd/libredesk/internal/testutil"
@@ -422,27 +424,139 @@ func TestValidateUserAssigneeAssistantTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var supportID, classificationID int
-	for id, name := range map[*int]string{&supportID: "Support", &classificationID: "Classifier"} {
+	var supportID, classificationID, disabledSupportID, disabledUserSupportID, missingRowID int
+	for id, name := range map[*int]string{
+		&supportID:         "Support",
+		&classificationID:  "Classifier",
+		&disabledSupportID: "Disabled Support",
+		&missingRowID:      "Missing Row",
+	} {
 		if err := db.Get(id, `INSERT INTO users (type, first_name, last_name, enabled) VALUES ('ai_assistant', $1, '', true) RETURNING id`, name); err != nil {
 			t.Fatalf("inserting %s assistant user: %v", name, err)
 		}
 	}
-	db.MustExec(`INSERT INTO ai_assistants (user_id, type) VALUES ($1, 'support'), ($2, 'classification')`, supportID, classificationID)
+	db.MustExec(`INSERT INTO ai_assistants (user_id, type, enabled) VALUES
+		($1, 'support', true),
+		($2, 'classification', true),
+		($3, 'support', false)`, supportID, classificationID, disabledSupportID)
+	if err := db.Get(&disabledUserSupportID, `INSERT INTO users (type, first_name, last_name, enabled) VALUES ('ai_assistant', 'Disabled User Support', '', false) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO ai_assistants (user_id, type, enabled) VALUES ($1, 'support', true)`, disabledUserSupportID)
 
 	for name, tt := range map[string]struct {
-		id      int
-		wantErr bool
+		id          int
+		userEnabled bool
+		wantErr     bool
 	}{
-		"support assistant is assignable":      {supportID, false},
-		"classification assistant is rejected": {classificationID, true},
+		"enabled support assistant is assignable":         {supportID, true, false},
+		"classification assistant is rejected":            {classificationID, true, true},
+		"disabled support assistant is rejected":          {disabledSupportID, true, true},
+		"disabled support assistant user is rejected":     {disabledUserSupportID, false, true},
+		"assistant without ai_assistants row is rejected": {missingRowID, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m.userStore = replyUserStore{agent: umodels.User{ID: tt.id, Type: umodels.UserTypeAIAssistant, Enabled: true}}
-			if err := m.ValidateUserAssignee(tt.id); (err != nil) != tt.wantErr {
+			m.userStore = replyUserStore{agent: umodels.User{ID: tt.id, Type: umodels.UserTypeAIAssistant, Enabled: tt.userEnabled}}
+			err := m.ValidateUserAssignee(tt.id)
+			if (err != nil) != tt.wantErr {
 				t.Fatalf("ValidateUserAssignee() error = %v, wantErr %v", err, tt.wantErr)
 			}
+			if tt.wantErr {
+				var appErr envelope.Error
+				if !errors.As(err, &appErr) || appErr.ErrorType != envelope.InputError {
+					t.Fatalf("ValidateUserAssignee() error = %v, want InputError", err)
+				}
+			}
 		})
+	}
+}
+
+func TestValidateUserAssigneeAssistantStateQueryError(t *testing.T) {
+	db := testutil.NewDB(t, "classification_assignee_query_error")
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	m := &Manager{db: db, lo: &lo, i18n: testutil.NewI18n(t)}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+	m.userStore = replyUserStore{agent: umodels.User{ID: 1, Type: umodels.UserTypeAIAssistant, Enabled: true}}
+	db.Close()
+
+	err := m.ValidateUserAssignee(1)
+	var appErr envelope.Error
+	if !errors.As(err, &appErr) || appErr.ErrorType != envelope.GeneralError {
+		t.Fatalf("ValidateUserAssignee() error = %v, want GeneralError", err)
+	}
+}
+
+type recordingAIAgent struct {
+	AIAgentEngine
+	calls []struct {
+		conversationID int
+		assigneeUserID int
+	}
+}
+
+func (a *recordingAIAgent) HandleConversationEvent(conversationID, assigneeUserID int) {
+	a.calls = append(a.calls, struct {
+		conversationID int
+		assigneeUserID int
+	}{conversationID, assigneeUserID})
+}
+
+func (a *recordingAIAgent) AssistantExpectation(int) string { return "" }
+
+func TestUpdateConversationUserAssigneeNotifiesAIAgent(t *testing.T) {
+	db := testutil.NewDB(t, "assign_support_assistant_hook")
+	lo := logf.New(logf.Opts{Level: logf.FatalLevel})
+	lang := testutil.NewI18n(t)
+	engine, err := automation.New(automation.Opts{DB: db, Lo: &lo, I18n: lang})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{
+		db:           db,
+		lo:           &lo,
+		i18n:         lang,
+		mediaStore:   nilMetaMediaStore{},
+		webhookStore: nilMetaWebhookStore{},
+		wsHub:        ws.NewHub(&lo, nil),
+		inboxStore:   assigneeInboxStore{},
+		automation:   engine,
+	}
+	if err := dbutil.ScanSQLFile("queries.sql", &m.q, db, efs); err != nil {
+		t.Fatal(err)
+	}
+
+	var contactID, inboxID, supportID int
+	if err := db.Get(&contactID, `INSERT INTO users (type, first_name, last_name) VALUES ('contact', 'Customer', '') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&inboxID, `INSERT INTO inboxes (name, channel) VALUES ('Inbox', 'email') RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Get(&supportID, `INSERT INTO users (type, first_name, last_name, enabled) VALUES ('ai_assistant', 'Helper', '', true) RETURNING id`); err != nil {
+		t.Fatal(err)
+	}
+	db.MustExec(`INSERT INTO ai_assistants (user_id, type, enabled) VALUES ($1, 'support', true)`, supportID)
+
+	var conv struct {
+		ID   int    `db:"id"`
+		UUID string `db:"uuid"`
+	}
+	if err := db.Get(&conv, `INSERT INTO conversations (contact_id, inbox_id, status_id)
+		VALUES ($1, $2, (SELECT id FROM conversation_statuses WHERE name = 'Open')) RETURNING id, uuid`, contactID, inboxID); err != nil {
+		t.Fatal(err)
+	}
+
+	ai := &recordingAIAgent{}
+	m.SetAIAgent(ai)
+	m.userStore = replyUserStore{agent: umodels.User{ID: supportID, Type: umodels.UserTypeAIAssistant, Enabled: true}}
+
+	if err := m.UpdateConversationUserAssignee(conv.UUID, supportID, umodels.User{ID: supportID}); err != nil {
+		t.Fatalf("UpdateConversationUserAssignee: %v", err)
+	}
+	if len(ai.calls) != 1 || ai.calls[0].conversationID != conv.ID || ai.calls[0].assigneeUserID != supportID {
+		t.Fatalf("AI agent calls = %+v, want HandleConversationEvent(%d, %d)", ai.calls, conv.ID, supportID)
 	}
 }
 

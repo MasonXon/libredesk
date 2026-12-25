@@ -462,6 +462,25 @@ func TestAuthorizeURL(t *testing.T) {
 	}
 }
 
+func TestBuildCardRendersDividerBetweenSections(t *testing.T) {
+	body := "**Customer**\nAlice\n\n---\n\n**Customer reply**\nPlease help"
+	card := BuildCard("New reply on #215", body, "https://desk.example.com/inboxes/assigned/conversation/1", "Open conversation", nmodels.NotificationTypeNewReply)
+	if len(card.Elements) != 4 {
+		t.Fatalf("elements = %d, want 4", len(card.Elements))
+	}
+	if tag := card.Elements[1].(map[string]any)["tag"]; tag != "hr" {
+		t.Fatalf("divider tag = %v, want hr", tag)
+	}
+	first := card.Elements[0].(map[string]any)["text"].(map[string]any)["content"]
+	if first != "**Customer**\nAlice" {
+		t.Fatalf("first section = %q", first)
+	}
+	reply := card.Elements[2].(map[string]any)["text"].(map[string]any)["content"]
+	if reply != "**Customer reply**\nPlease help" {
+		t.Fatalf("reply section = %q", reply)
+	}
+}
+
 func TestBuildCardTruncatesBodyAndUsesTemplate(t *testing.T) {
 	longBody := strings.Repeat("中", cardBodyRunes+1)
 	card := BuildCard("SLA breached", longBody, "https://desk.example.com/inboxes/assigned/conversation/1", "打开会话", nmodels.NotificationTypeSLAFirstResponseBreach)

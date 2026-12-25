@@ -15,6 +15,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/feishu/models"
 	notificationchannels "github.com/abhinavxd/libredesk/internal/notification/channels"
+	nmodels "github.com/abhinavxd/libredesk/internal/notification/models"
 	"github.com/abhinavxd/libredesk/internal/ssrf"
 	"github.com/abhinavxd/libredesk/internal/stringutil"
 	"github.com/jmoiron/sqlx"
@@ -506,10 +507,29 @@ func (m *Manager) notificationBody(payload notificationchannels.FeishuPayload) s
 		sections = append(sections, "**"+m.i18n.T("notification.feishu.contactLabel")+"**\n"+contact)
 	}
 	body := strings.TrimSpace(payload.Body)
-	if body != "" && body != subject {
-		sections = append(sections, body)
+	if body == "" || body == subject {
+		return strings.Join(sections, "\n\n")
 	}
+	if isCustomerReply(payload.NotificationType) {
+		reply := "**" + m.i18n.T("notification.feishu.customerReplyLabel") + "**\n" + body
+		if len(sections) == 0 {
+			return reply
+		}
+		return strings.Join(sections, "\n\n") + cardDivider + reply
+	}
+	sections = append(sections, body)
 	return strings.Join(sections, "\n\n")
+}
+
+func isCustomerReply(notificationType nmodels.NotificationType) bool {
+	switch notificationType {
+	case nmodels.NotificationTypeNewReply,
+		nmodels.NotificationTypeNewReplyParticipating,
+		nmodels.NotificationTypeConversationReopened:
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *Manager) Run(ctx context.Context) {

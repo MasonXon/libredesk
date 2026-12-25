@@ -55,6 +55,7 @@ import api from '@/api'
 import IntegrationForm from '@/features/admin/integrations/IntegrationForm.vue'
 import WebhookSetupDialog from '@/views/admin/integrations/WebhookSetupDialog.vue'
 import {
+  DEFAULT_DIGEST,
   buildIntegrationPayload,
   createFormSchema
 } from '@/features/admin/integrations/formSchema.js'
@@ -100,6 +101,8 @@ const initialValues = {
   inbox_id: 0,
   sync_direction: provider.value === 'github' ? 'inbound' : 'outbound',
   mail_customer: true,
+  reply_mode: 'immediate',
+  digest: { ...DEFAULT_DIGEST, flush_labels: [] },
   close_on_close: false,
   closed_status: 'Closed',
   sla_warn_before: '30m',
@@ -258,6 +261,12 @@ onMounted(async () => {
     form.setValues(
       {
         ...integration,
+        reply_mode: integration.reply_mode || 'immediate',
+        digest: {
+          ...DEFAULT_DIGEST,
+          ...(integration.digest || {}),
+          flush_labels: [...(integration.digest?.flush_labels || [])]
+        },
         api_token: '',
         outbound_rules: integration.outbound_rules.map((rule) => ({
           ...rule,

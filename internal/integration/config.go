@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/abhinavxd/libredesk/internal/integration/models"
 	"github.com/abhinavxd/libredesk/internal/redact"
@@ -25,11 +26,42 @@ const (
 	defaultSyncComments       = true
 	defaultSyncReplies        = false
 
+	replyModeImmediate = "immediate"
+	replyModeManual    = "manual"
+	replyModeDigest    = "digest"
+
+	summaryModeTemplate = "template"
+	summaryModeAI       = "ai"
+
+	defaultDigestSilenceMinutes = 30
+	defaultDigestMaxWaitMinutes = 240
+	defaultDigestMaxComments    = 10
+
+	MaxDigestMinutes     = 10080 // 7 days
+	MaxDigestComments    = 200
+	MaxDigestTemplateLen = 10000
+	MaxDigestFlushLabels = 50
+
 	// slaWarnModeFixed uses the instance's own lead time, slaWarnModeAuto takes
 	// it from the ticket's SLA policy.
 	slaWarnModeFixed = "fixed"
 	slaWarnModeAuto  = "auto"
 )
+
+// DigestConfig controls when pending Scion comments are combined into one
+// customer email. Zero disables a time or count trigger; FlushOnClose defaults
+// to true when read from storage.
+type DigestConfig struct {
+	SilenceMinutes     int
+	MaxWaitMinutes     int
+	MaxComments        int
+	FlushOnClose       bool
+	FlushOnStateChange bool
+	FlushLabels        []string
+	SummaryMode        string
+	AIProviderID       int
+	Template           string
+}
 
 // Config is the runtime configuration of one integration instance.
 type Config struct {
@@ -105,6 +137,8 @@ type Config struct {
 	ScionTLSInsecure        bool
 	ScionCACert             string
 	ScionWebhookSecret      string
+	ScionReplyMode          string
+	ScionDigest             DigestConfig
 
 	OpenedStatus       string
 	RedactionEnabled   bool
@@ -220,11 +254,28 @@ type scionConfig struct {
 	SyncReplies        *bool           `json:"sync_replies,omitempty"`
 	Tags               []string        `json:"tags,omitempty"`
 
-	InboundEnabled  *bool     `json:"inbound_enabled,omitempty"`
-	OutboundEnabled *bool     `json:"outbound_enabled,omitempty"`
-	TriggerTag      string    `json:"trigger_tag,omitempty"`
-	Labels          []string  `json:"labels,omitempty"`
-	InboundSince    time.Time `json:"inbound_since"`
+	InboundEnabled  *bool              `json:"inbound_enabled,omitempty"`
+	OutboundEnabled *bool              `json:"outbound_enabled,omitempty"`
+	TriggerTag      string             `json:"trigger_tag,omitempty"`
+	Labels          []string           `json:"labels,omitempty"`
+	InboundSince    time.Time          `json:"inbound_since"`
+	ReplyMode       string             `json:"reply_mode,omitempty"`
+	Digest          *scionDigestConfig `json:"digest,omitempty"`
+}
+
+// scionDigestConfig is the stored form of the digest settings. Pointers
+// distinguish an omitted value (use the default) from an explicit zero (turn
+// the trigger off).
+type scionDigestConfig struct {
+	SilenceMinutes     *int     `json:"silence_minutes,omitempty"`
+	MaxWaitMinutes     *int     `json:"max_wait_minutes,omitempty"`
+	MaxComments        *int     `json:"max_comments,omitempty"`
+	FlushOnClose       *bool    `json:"flush_on_close,omitempty"`
+	FlushOnStateChange *bool    `json:"flush_on_state_change,omitempty"`
+	FlushLabels        []string `json:"flush_labels,omitempty"`
+	SummaryMode        string   `json:"summary_mode,omitempty"`
+	AIProviderID       int      `json:"ai_provider_id,omitempty"`
+	Template           string   `json:"template,omitempty"`
 }
 
 // loadIntegrations reads every instance and turns it into a runtime config.
@@ -373,6 +424,11 @@ func (m *Manager) configFromModel(row models.Integration) (Config, error) {
 		cfg.ScionTLSInsecure = providerCfg.TLSInsecure
 		cfg.ScionCACert = providerCfg.CACert
 		cfg.ScionWebhookSecret = row.WebhookSecret
+		cfg.ScionReplyMode = providerCfg.ReplyMode
+		if cfg.ScionReplyMode != replyModeImmediate && cfg.ScionReplyMode != replyModeManual && cfg.ScionReplyMode != replyModeDigest {
+			cfg.ScionReplyMode = ""
+		}
+		cfg.ScionDigest = digestConfigFrom(providerCfg.Digest)
 		cfg.OpenedStatus = providerCfg.OpenedStatus
 		cfg.StatusMap = providerCfg.StatusMap
 		cfg.Trigger = triggerFromConfig(providerCfg.Trigger, providerCfg.TriggerTag)
@@ -572,4 +628,100 @@ func boolValue(value *bool, fallback bool) bool {
 		return fallback
 	}
 	return *value
+}
+
+// scionReplyMode returns the effective reply policy. Instances stored before
+// reply_mode existed fall back to mail_customer so their behaviour is kept.
+func (cfg Config) scionReplyMode() string {
+	return EffectiveScionReplyMode(cfg.ScionReplyMode, cfg.MailCustomer)
+}
+
+// EffectiveScionReplyMode resolves a stored reply mode, falling back to the
+// legacy mail_customer flag when the mode is empty or unknown.
+func EffectiveScionReplyMode(replyMode string, mailCustomer bool) string {
+	switch replyMode {
+	case replyModeImmediate, replyModeManual, replyModeDigest:
+		return replyMode
+	}
+	if mailCustomer {
+		return replyModeImmediate
+	}
+	return replyModeManual
+}
+
+// EffectiveScionDigestConfig decodes the digest settings from a stored Scion
+// provider config and applies the runtime defaults.
+func EffectiveScionDigestConfig(raw json.RawMessage) DigestConfig {
+	var providerCfg struct {
+		Digest *scionDigestConfig `json:"digest,omitempty"`
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &providerCfg)
+	}
+	return digestConfigFrom(providerCfg.Digest)
+}
+
+// digestConfigFrom fills the runtime defaults and falls back on out-of-range
+// values so a damaged stored config cannot break the sync loop.
+func digestConfigFrom(cfg *scionDigestConfig) DigestConfig {
+	out := DigestConfig{
+		SilenceMinutes:     defaultDigestSilenceMinutes,
+		MaxWaitMinutes:     defaultDigestMaxWaitMinutes,
+		MaxComments:        defaultDigestMaxComments,
+		FlushOnClose:       true,
+		FlushOnStateChange: false,
+		FlushLabels:        []string{},
+		SummaryMode:        summaryModeTemplate,
+	}
+	if cfg == nil {
+		return out
+	}
+	out.SilenceMinutes = digestIntOrDefault(cfg.SilenceMinutes, defaultDigestSilenceMinutes, MaxDigestMinutes)
+	out.MaxWaitMinutes = digestIntOrDefault(cfg.MaxWaitMinutes, defaultDigestMaxWaitMinutes, MaxDigestMinutes)
+	out.MaxComments = digestIntOrDefault(cfg.MaxComments, defaultDigestMaxComments, MaxDigestComments)
+	out.FlushOnClose = boolValue(cfg.FlushOnClose, true)
+	out.FlushOnStateChange = boolValue(cfg.FlushOnStateChange, false)
+	out.FlushLabels = normalizeDigestLabels(cfg.FlushLabels)
+	if cfg.SummaryMode == summaryModeAI {
+		out.SummaryMode = summaryModeAI
+	}
+	if cfg.AIProviderID > 0 {
+		out.AIProviderID = cfg.AIProviderID
+	}
+	// Count runes so multibyte templates are limited consistently with the API
+	// and the admin form.
+	if utf8.RuneCountInString(cfg.Template) <= MaxDigestTemplateLen {
+		out.Template = cfg.Template
+	}
+	return out
+}
+
+func digestIntOrDefault(value *int, fallback, max int) int {
+	if value == nil {
+		return fallback
+	}
+	if *value == 0 {
+		return 0
+	}
+	if *value < 0 || *value > max {
+		return fallback
+	}
+	return *value
+}
+
+func normalizeDigestLabels(labels []string) []string {
+	out := make([]string, 0, len(labels))
+	seen := make(map[string]bool, len(labels))
+	for _, label := range labels {
+		label = strings.TrimSpace(label)
+		if label == "" || seen[label] {
+			continue
+		}
+		seen[label] = true
+		out = append(out, label)
+		if len(out) == MaxDigestFlushLabels {
+			break
+		}
+	}
+	return out
 }

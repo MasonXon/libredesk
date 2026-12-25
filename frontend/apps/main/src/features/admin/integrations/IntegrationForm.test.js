@@ -556,3 +556,87 @@ describe('IntegrationForm redaction rules', () => {
     expect(root.textContent).toContain('admin.integrations.redaction.rules.empty')
   })
 })
+
+describe('IntegrationForm Scion reply strategy', () => {
+  const digestValues = {
+    silence_minutes: 30,
+    max_wait_minutes: 240,
+    max_comments: 10,
+    flush_on_close: true,
+    flush_on_state_change: false,
+    flush_labels: [],
+    summary_mode: 'template',
+    ai_provider_id: 0,
+    template: ''
+  }
+
+  const scionValues = (overrides = {}) => ({
+    sync_direction: 'inbound',
+    redaction_enabled: false,
+    close_on_close: false,
+    sla_warn_mode: 'fixed',
+    sync_replies: false,
+    reply_mode: 'immediate',
+    digest: { ...digestValues },
+    ...overrides
+  })
+
+  it('renders the reply mode instead of the mail-customer switch for Scion', () => {
+    const root = mountForm(createForm(scionValues()), { provider: 'scion' })
+    expect(root.textContent).toContain('admin.integrations.scion.replyMode')
+    expect(root.textContent).toContain('admin.integrations.scion.replyMode.immediate')
+    expect(root.textContent).toContain('admin.integrations.scion.replyMode.manual')
+    expect(root.textContent).toContain('admin.integrations.scion.replyMode.digest')
+    expect(root.textContent).not.toContain('admin.integrations.mailCustomer')
+    expect(root.querySelector('[data-testid="scion-digest-config"]')).toBeNull()
+  })
+
+  it('keeps the mail-customer switch for GitLab and GitHub', () => {
+    const gitlabRoot = mountForm(createForm(scionValues()), { provider: 'gitlab' })
+    expect(gitlabRoot.textContent).toContain('admin.integrations.mailCustomer')
+    expect(gitlabRoot.textContent).not.toContain('admin.integrations.scion.replyMode')
+    app.unmount()
+
+    const githubRoot = mountForm(createForm(scionValues()), { provider: 'github' })
+    expect(githubRoot.textContent).toContain('admin.integrations.mailCustomer')
+    expect(githubRoot.textContent).not.toContain('admin.integrations.scion.replyMode')
+  })
+
+  it('shows digest settings only in digest mode', async () => {
+    const form = createForm(scionValues({ reply_mode: 'digest' }))
+    const root = mountForm(form, { provider: 'scion' })
+
+    expect(root.querySelector('[data-testid="scion-digest-config"]')).not.toBeNull()
+    expect(root.textContent).toContain('admin.integrations.scion.digest.title')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.silenceMinutes')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.maxWaitMinutes')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.maxComments')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.flushOnClose')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.flushOnStateChange')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.flushLabels')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.summaryMode')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.template')
+    expect(root.textContent).not.toContain('admin.integrations.scion.digest.aiProvider')
+
+    form.values.reply_mode = 'manual'
+    await settle()
+    expect(root.querySelector('[data-testid="scion-digest-config"]')).toBeNull()
+  })
+
+  it('shows the AI provider select only when AI summary is selected', async () => {
+    const form = createForm(
+      scionValues({ reply_mode: 'digest', digest: { ...digestValues, summary_mode: 'ai' } })
+    )
+    const root = mountForm(form, {
+      provider: 'scion',
+      aiProviders: [{ id: 9, name: 'Summary provider' }]
+    })
+
+    expect(root.textContent).toContain('admin.integrations.scion.digest.aiProvider')
+    expect(root.textContent).toContain('Summary provider')
+
+    form.values.digest.summary_mode = 'template'
+    await settle()
+    expect(root.textContent).not.toContain('admin.integrations.scion.digest.aiProvider')
+  })
+})

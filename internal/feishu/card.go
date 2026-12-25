@@ -1,8 +1,15 @@
 package feishu
 
-import nmodels "github.com/abhinavxd/libredesk/internal/notification/models"
+import (
+	"strings"
 
-const cardBodyRunes = 400
+	nmodels "github.com/abhinavxd/libredesk/internal/notification/models"
+)
+
+const (
+	cardBodyRunes = 400
+	cardDivider   = "\n\n---\n\n"
+)
 
 type Card struct {
 	Config   CardConfig `json:"config"`
@@ -26,13 +33,19 @@ type CardText struct {
 
 // BuildCard renders the interactive card sent to an agent's Feishu bot chat.
 func BuildCard(title, body, linkURL, buttonText string, notificationType nmodels.NotificationType) Card {
-	elements := make([]any, 0, 2)
-	if body != "" {
+	elements := make([]any, 0, 4)
+	for i, part := range strings.Split(body, cardDivider) {
+		if part == "" {
+			continue
+		}
+		if i > 0 && len(elements) > 0 {
+			elements = append(elements, map[string]any{"tag": "hr"})
+		}
 		elements = append(elements, map[string]any{
 			"tag": "div",
 			"text": map[string]any{
 				"tag":     "lark_md",
-				"content": truncateRunes(body, cardBodyRunes),
+				"content": truncateRunes(part, cardBodyRunes),
 			},
 		})
 	}

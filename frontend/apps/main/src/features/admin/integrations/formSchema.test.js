@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test } from 'vitest'
-import { buildIntegrationPayload, createFormSchema } from './formSchema'
+import { DEFAULT_DIGEST, buildIntegrationPayload, createFormSchema } from './formSchema'
 
 const mockT = (key) => key
 
@@ -611,5 +611,198 @@ describe('Integrations redaction rules', () => {
         'gitlab'
       ).redaction_rules
     ).toEqual([])
+  })
+})
+
+describe('Integrations Scion reply strategy', () => {
+  const scionForm = {
+    ...baseForm,
+    repositories: ['team/project'],
+    api_token: 'token',
+    base_url: 'https://scion.example.com'
+  }
+
+  test('defaults Scion to immediate replies with default digest settings', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const parsed = schema.parse(scionForm)
+    expect(parsed.reply_mode).toBe('immediate')
+    expect(parsed.digest).toEqual(DEFAULT_DIGEST)
+    const payload = buildIntegrationPayload(parsed, 'scion')
+    expect(payload.reply_mode).toBe('immediate')
+    expect(payload.digest).toEqual(DEFAULT_DIGEST)
+  })
+
+  test('does not send Scion reply fields for GitLab or GitHub', () => {
+    const gitlabSchema = createFormSchema(mockT, { provider: 'gitlab', isNew: true })
+    const gitlab = gitlabSchema.parse({
+      ...baseForm,
+      projects: ['group/project'],
+      api_token: 'token',
+      trigger: { tags: ['support'], statuses: [], priorities: [] },
+      outbound_project: 'group/project'
+    })
+    const gitlabPayload = buildIntegrationPayload(gitlab, 'gitlab')
+    expect(gitlabPayload).not.toHaveProperty('reply_mode')
+    expect(gitlabPayload).not.toHaveProperty('digest')
+
+    const githubSchema = createFormSchema(mockT, { provider: 'github', isNew: true })
+    const github = githubSchema.parse({
+      ...baseForm,
+      sync_direction: 'inbound',
+      repositories: ['owner/repo'],
+      api_token: 'token',
+      inbox_id: 1
+    })
+    const githubPayload = buildIntegrationPayload(github, 'github')
+    expect(githubPayload).not.toHaveProperty('reply_mode')
+    expect(githubPayload).not.toHaveProperty('digest')
+  })
+
+  test('requires at least one digest trigger in digest mode', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const result = schema.safeParse({
+      ...scionForm,
+      reply_mode: 'digest',
+      digest: {
+        ...DEFAULT_DIGEST,
+        silence_minutes: 0,
+        max_wait_minutes: 0,
+        max_comments: 0,
+        flush_on_close: false,
+        flush_on_state_change: false,
+        flush_labels: []
+      }
+    })
+    expect(result.success).toBe(false)
+    expect(result.error.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: ['digest'],
+          message: 'admin.integrations.scion.digest.triggerRequired'
+        })
+      ])
+    )
+  })
+
+  test('requires an AI provider when the digest summary uses AI', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const result = schema.safeParse({
+      ...scionForm,
+      reply_mode: 'digest',
+      digest: { ...DEFAULT_DIGEST, summary_mode: 'ai', ai_provider_id: 0 }
+    })
+    expect(result.success).toBe(false)
+    expect(result.error.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: ['digest', 'ai_provider_id'],
+          message: 'admin.integrations.scion.digest.aiProvider.required'
+        })
+      ])
+    )
+  })
+
+  test('allows hidden digest settings in non-digest modes', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    for (const replyMode of ['immediate', 'manual']) {
+      const parsed = schema.parse({
+        ...scionForm,
+        reply_mode: replyMode,
+        digest: {
+          ...DEFAULT_DIGEST,
+          silence_minutes: 0,
+          max_wait_minutes: 0,
+          max_comments: 0,
+          flush_on_close: false,
+          flush_on_state_change: false,
+          flush_labels: [' '],
+          summary_mode: 'ai',
+          ai_provider_id: 0
+        }
+      })
+      expect(parsed.reply_mode).toBe(replyMode)
+      expect(parsed.digest.summary_mode).toBe('ai')
+      expect(parsed.digest.ai_provider_id).toBe(0)
+    }
+  })
+
+  test('preserves valid digest values and accepts label-only triggers', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const digest = {
+      silence_minutes: 0,
+      max_wait_minutes: 120,
+      max_comments: 25,
+      flush_on_close: false,
+      flush_on_state_change: true,
+      flush_labels: ['customer-reply'],
+      summary_mode: 'ai',
+      ai_provider_id: 7,
+      template: '<p>{{.Subject}}</p>'
+    }
+    const parsed = schema.parse({ ...scionForm, reply_mode: 'digest', digest })
+    expect(parsed.digest).toEqual(digest)
+    const payload = buildIntegrationPayload(parsed, 'scion')
+    expect(payload.reply_mode).toBe('digest')
+    expect(payload.digest).toEqual(digest)
+  })
+
+  test('counts the digest template length in runes', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const accepted = schema.safeParse({
+      ...scionForm,
+      reply_mode: 'digest',
+      digest: { ...DEFAULT_DIGEST, template: '中'.repeat(10000) }
+    })
+    expect(accepted.success).toBe(true)
+
+    const rejected = schema.safeParse({
+      ...scionForm,
+      reply_mode: 'digest',
+      digest: { ...DEFAULT_DIGEST, template: '中'.repeat(10001) }
+    })
+    expect(rejected.success).toBe(false)
+    expect(rejected.error.issues.map((issue) => issue.path)).toContainEqual([
+      'digest',
+      'template'
+    ])
+  })
+
+  test('rejects out-of-range digest numbers and invalid flush labels', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const tooLong = schema.safeParse({
+      ...scionForm,
+      reply_mode: 'digest',
+      digest: { ...DEFAULT_DIGEST, silence_minutes: 10081 }
+    })
+    expect(tooLong.success).toBe(false)
+    expect(tooLong.error.issues.map((issue) => issue.path)).toContainEqual([
+      'digest',
+      'silence_minutes'
+    ])
+
+    const emptyLabel = schema.safeParse({
+      ...scionForm,
+      reply_mode: 'digest',
+      digest: { ...DEFAULT_DIGEST, flush_labels: ['customer-reply', '  '] }
+    })
+    expect(emptyLabel.success).toBe(false)
+    expect(emptyLabel.error.issues.map((issue) => issue.path)).toContainEqual([
+      'digest',
+      'flush_labels'
+    ])
+
+    const tooManyLabels = schema.safeParse({
+      ...scionForm,
+      reply_mode: 'digest',
+      digest: {
+        ...DEFAULT_DIGEST,
+        flush_labels: Array.from({ length: 51 }, (_, index) => `label-${index}`)
+      }
+    })
+    expect(tooManyLabels.success).toBe(false)
+    expect(tooManyLabels.error.issues.map((issue) => issue.path)).toContainEqual([
+      'digest',
+      'flush_labels'
+    ])
   })
 })

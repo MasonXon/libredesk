@@ -1771,6 +1771,45 @@ func TestHoursSinceFirstAndLastReply(t *testing.T) {
 	assert.Equal(t, 0, last, "3 hours since last reply > 5 should not match")
 }
 
+func TestHoursSinceLastIncoming(t *testing.T) {
+	engine := createTestEngine(new(mockConversationStore))
+	twoHoursAgo := null.TimeFrom(time.Now().Add(-2 * time.Hour))
+	previousValues := map[string]string{}
+	tests := []struct {
+		name           string
+		operator       string
+		value          string
+		lastIncomingAt null.Time
+		want           bool
+	}{
+		{"customer message older than threshold", models.RuleOperatorGreaterThan, "5", null.TimeFrom(time.Now().Add(-10 * time.Hour)), true},
+		{"recent customer message below threshold", models.RuleOperatorGreaterThan, "5", null.TimeFrom(time.Now().Add(-3 * time.Hour)), false},
+		{"greater than excludes equality", models.RuleOperatorGreaterThan, "2", twoHoursAgo, false},
+		{"less than excludes equality", models.RuleOperatorLessThan, "2", twoHoursAgo, false},
+		{"elapsed hours", models.RuleOperatorEquals, "2", twoHoursAgo, true},
+		{"customer message is set", models.RuleOperatorSet, "", twoHoursAgo, true},
+		{"customer message is not missing", models.RuleOperatorNotSet, "", twoHoursAgo, false},
+		{"missing customer message is not set", models.RuleOperatorNotSet, "", null.Time{}, true},
+		{"missing customer message cannot be set", models.RuleOperatorSet, "", null.Time{}, false},
+		{"missing customer message is not greater than negative hours", models.RuleOperatorGreaterThan, "-1", null.Time{}, false},
+		{"missing customer message is not less than threshold", models.RuleOperatorLessThan, "24", null.Time{}, false},
+		{"missing customer message is not zero hours", models.RuleOperatorEquals, "0", null.Time{}, false},
+		{"missing customer message cannot match inequality", models.RuleOperatorNotEqual, "24", null.Time{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conv := cmodels.Conversation{LastIncomingMessageAt: tt.lastIncomingAt}
+			rule := models.RuleDetail{
+				Field: models.ConversationHoursSinceLastIncoming, FieldType: models.FieldTypeConversationField,
+				Operator: tt.operator, Value: tt.value,
+			}
+			if got := engine.evaluateRule(rule, conv, previousValues); got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestUnknownField_NoMatch(t *testing.T) {
 	got := runSingleRule(t, createTestConversation(), models.RuleDetail{
 		Field: "nonexistent_field", Operator: models.RuleOperatorEquals, Value: "x", FieldType: models.FieldTypeConversationField,

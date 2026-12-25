@@ -201,6 +201,7 @@ type Conversation struct {
 	StatusID                  null.Int               `db:"status_id" json:"status_id"`
 	FirstReplyAt              null.Time              `db:"first_reply_at" json:"first_reply_at"`
 	LastReplyAt               null.Time              `db:"last_reply_at" json:"last_reply_at"`
+	LastIncomingMessageAt     null.Time              `db:"last_incoming_message_at" json:"last_incoming_message_at"`
 	AssignedUserID            null.Int               `db:"assigned_user_id" json:"assigned_user_id"`
 	AssignedTeamID            null.Int               `db:"assigned_team_id" json:"assigned_team_id"`
 	Assignee                  json.RawMessage        `db:"assignee" json:"assignee"`

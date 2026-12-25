@@ -1485,6 +1485,7 @@
   "globals.messages.hoursSinceCreated": "Hours since created",
   "globals.messages.hoursSinceFirstReply": "Hours since first reply",
   "globals.messages.hoursSinceLastReply": "Hours since last reply",
+  "globals.messages.hoursSinceLastIncoming": "Hours since last customer message",
   "globals.messages.hoursSinceLastResolved": "Hours since last resolved",
   "globals.messages.hoursSinceResolved": "Hours since resolved",
   "globals.messages.import": "Import",

@@ -166,6 +166,12 @@ func (e *Engine) evaluateRule(rule models.RuleDetail, conversation cmodels.Conve
 			} else if rule.Operator != models.RuleOperatorSet && rule.Operator != models.RuleOperatorNotSet {
 				return false
 			}
+		case models.ConversationHoursSinceLastIncoming:
+			if !conversation.LastIncomingMessageAt.IsZero() {
+				valueToCompare = fmt.Sprintf("%.0f", time.Since(conversation.LastIncomingMessageAt.Time).Hours())
+			} else if rule.Operator != models.RuleOperatorSet && rule.Operator != models.RuleOperatorNotSet {
+				return false
+			}
 		case models.ConversationInbox:
 			valueToCompare = strconv.Itoa(conversation.InboxID)
 		case models.ConversationPreviousStatus, models.ConversationPreviousPriority,

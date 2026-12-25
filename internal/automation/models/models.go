@@ -57,6 +57,7 @@ const (
 	ConversationHoursSinceLastReply    = "hours_since_last_reply"
 	ConversationHoursSinceResolved     = "hours_since_resolved"
 	ConversationHoursSinceLastResolved = "hours_since_last_resolved"
+	ConversationHoursSinceLastIncoming = "hours_since_last_incoming"
 	ConversationInbox                  = "inbox"
 	ConversationIncomingTo             = "to"
 	ContactEmail                       = "contact_email"

@@ -274,6 +274,13 @@ SELECT
    c.reference_number,
    c.first_reply_at,
    c.last_reply_at,
+   (SELECT MAX(m.created_at)
+    FROM conversation_messages m
+    WHERE m.conversation_id = c.id
+      AND m.type = 'incoming'
+      AND m.sender_type = 'contact'
+      AND m.private = false
+      AND NOT COALESCE((m.meta->>'continuity_email')::boolean, false)) AS last_incoming_message_at,
    c.waiting_since,
    c.snoozed_until,
    c.assigned_user_id,

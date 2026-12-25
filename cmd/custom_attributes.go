@@ -27,6 +27,7 @@ var (
 		"hours_since_first_reply",
 		"hours_since_last_reply",
 		"hours_since_resolved",
+		"hours_since_last_incoming",
 		"inbox",
 		"previous_status",
 		"previous_priority",

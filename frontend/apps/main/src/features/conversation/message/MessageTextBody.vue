@@ -46,6 +46,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { imageProxyURL, parseTextBody } from '@shared-ui/utils/messageBody.js'
+import { trimTextEdges } from '@shared-ui/utils/messageTrim.js'
 
 const props = defineProps({
   content: {
@@ -60,7 +61,7 @@ const props = defineProps({
 })
 
 const failedImages = ref(new Set())
-const segments = computed(() => parseTextBody(props.content))
+const segments = computed(() => parseTextBody(trimTextEdges(props.content)))
 const imageProxyPath = computed(() => {
   if (props.surface === 'agent') return '/api/v1/link-previews/image'
   if (props.surface === 'portal') return '/api/v1/portal/link-previews/image'

@@ -252,6 +252,11 @@ export function useConversationFilters () {
             type: FIELD_TYPE.NUMBER,
             operators: FIELD_OPERATORS.NUMBER
         },
+        hours_since_last_incoming: {
+            label: t('globals.messages.hoursSinceLastIncoming'),
+            type: FIELD_TYPE.NUMBER,
+            operators: FIELD_OPERATORS.NUMBER
+        },
         hours_since_resolved: {
             label: t('globals.messages.hoursSinceResolved'),
             type: FIELD_TYPE.NUMBER,

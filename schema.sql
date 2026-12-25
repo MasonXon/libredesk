@@ -1340,6 +1340,9 @@ CREATE TABLE integration_scion_issues (
 	last_comment_id BIGINT NOT NULL DEFAULT 0,
 	last_outgoing_message_id BIGINT NOT NULL DEFAULT 0,
 	last_incoming_message_id BIGINT NOT NULL DEFAULT 0,
+	close_summary_key TEXT NOT NULL DEFAULT '',
+	reopen_summary_key TEXT NOT NULL DEFAULT '',
+	label_summary_key TEXT NOT NULL DEFAULT '',
 	claim_token TEXT,
 	claimed_at TIMESTAMPTZ
 );
@@ -1374,7 +1377,8 @@ CREATE TABLE integration_scion_digest_batches (
 	next_attempt_at TIMESTAMPTZ NULL,
 	claimed_at TIMESTAMPTZ NULL,
 	last_error TEXT NOT NULL DEFAULT '',
-	summary TEXT NOT NULL DEFAULT ''
+	summary TEXT NOT NULL DEFAULT '',
+	snapshot JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 -- At most one unfinished batch per issue, so concurrent flushes cannot send
 -- two emails for the same comments.

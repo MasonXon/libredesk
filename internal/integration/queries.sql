@@ -538,6 +538,7 @@ RETURNING
 
 -- name: get-scion-issue-by-conversation
 SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id, last_incoming_message_id,
+       close_summary_key, reopen_summary_key, label_summary_key,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_scion_issues
 WHERE conversation_uuid = $1
@@ -546,6 +547,7 @@ WHERE conversation_uuid = $1
 
 -- name: list-scion-issues-by-conversation
 SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id, last_incoming_message_id,
+       close_summary_key, reopen_summary_key, label_summary_key,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_scion_issues
 WHERE conversation_uuid = $1
@@ -553,12 +555,14 @@ ORDER BY id;
 
 -- name: list-scion-issues
 SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id, last_incoming_message_id,
+       close_summary_key, reopen_summary_key, label_summary_key,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_scion_issues
 ORDER BY id;
 
 -- name: get-scion-issue-by-repo-number
 SELECT id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id, last_incoming_message_id,
+       close_summary_key, reopen_summary_key, label_summary_key,
        COALESCE(claim_token, '') AS claim_token, claimed_at
 FROM integration_scion_issues
 WHERE repo = $1 AND issue_number = $2;
@@ -569,13 +573,14 @@ WHERE repo = $1 AND issue_number = $2;
 -- claim token fences the write: only the attempt that owns the pending claim
 -- ($11) may turn it into a mapping.
 INSERT INTO integration_scion_issues
-    (integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, last_comment_id, last_outgoing_message_id, last_incoming_message_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    (integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, last_comment_id, last_outgoing_message_id, last_incoming_message_id, close_summary_key)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CASE WHEN $7 = 'closed' THEN 'legacy' ELSE '' END)
 ON CONFLICT (integration_id, conversation_uuid, rule_id) DO UPDATE SET
     repo = EXCLUDED.repo,
     issue_number = EXCLUDED.issue_number,
     issue_url = EXCLUDED.issue_url,
     issue_state = EXCLUDED.issue_state,
+    close_summary_key = EXCLUDED.close_summary_key,
     last_comment_id = GREATEST(integration_scion_issues.last_comment_id, EXCLUDED.last_comment_id),
     last_outgoing_message_id = GREATEST(integration_scion_issues.last_outgoing_message_id, EXCLUDED.last_outgoing_message_id),
     last_incoming_message_id = GREATEST(integration_scion_issues.last_incoming_message_id, EXCLUDED.last_incoming_message_id),
@@ -585,6 +590,7 @@ ON CONFLICT (integration_id, conversation_uuid, rule_id) DO UPDATE SET
 WHERE integration_scion_issues.issue_number = 0
   AND integration_scion_issues.claim_token IS NOT DISTINCT FROM NULLIF($11, '')
 RETURNING id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id, last_incoming_message_id,
+          close_summary_key, reopen_summary_key, label_summary_key,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: claim-scion-issue
@@ -593,6 +599,7 @@ INSERT INTO integration_scion_issues
 VALUES ($1, $2, $3, $4, 0, '', 'open', 0, $5, NOW())
 ON CONFLICT (integration_id, conversation_uuid, rule_id) DO NOTHING
 RETURNING id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id, last_incoming_message_id,
+          close_summary_key, reopen_summary_key, label_summary_key,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: take-scion-claim
@@ -600,6 +607,7 @@ UPDATE integration_scion_issues
 SET claim_token = $4, claimed_at = NOW(), updated_at = NOW(), repo = $6
 WHERE integration_id = $1 AND conversation_uuid = $2 AND rule_id = $3 AND issue_number = 0 AND claim_token = $5
 RETURNING id, created_at, updated_at, integration_id, rule_id, conversation_uuid, repo, issue_number, issue_url, issue_state, mapped_status, last_comment_id, last_outgoing_message_id, last_incoming_message_id,
+          close_summary_key, reopen_summary_key, label_summary_key,
           COALESCE(claim_token, '') AS claim_token, claimed_at;
 
 -- name: delete-scion-claim
@@ -616,6 +624,8 @@ SET last_comment_id = GREATEST(last_comment_id, $2),
     last_outgoing_message_id = GREATEST(last_outgoing_message_id, $3),
     last_incoming_message_id = GREATEST(last_incoming_message_id, $4),
     issue_state = $5,
+    close_summary_key = CASE WHEN $5 <> 'closed' AND issue_state = 'closed' THEN '' ELSE close_summary_key END,
+    reopen_summary_key = CASE WHEN $5 = 'closed' AND issue_state <> 'closed' THEN '' ELSE reopen_summary_key END,
     updated_at = NOW()
 WHERE id = $1;
 
@@ -623,6 +633,29 @@ WHERE id = $1;
 UPDATE integration_scion_issues
 SET mapped_status = $2, updated_at = NOW()
 WHERE id = $1;
+
+-- name: mark-scion-close-summary-handled
+UPDATE integration_scion_issues
+SET close_summary_key = 'handled', updated_at = NOW()
+WHERE id = $1 AND close_summary_key = ''
+RETURNING id;
+
+-- name: mark-scion-reopen-summary-handled
+UPDATE integration_scion_issues
+SET reopen_summary_key = 'handled', updated_at = NOW()
+WHERE id = $1 AND reopen_summary_key = ''
+RETURNING id;
+
+-- name: set-scion-label-summary-key
+UPDATE integration_scion_issues
+SET label_summary_key = $2, updated_at = NOW()
+WHERE id = $1 AND label_summary_key <> $2
+RETURNING id;
+
+-- name: clear-scion-label-summary-key
+UPDATE integration_scion_issues
+SET label_summary_key = '', updated_at = NOW()
+WHERE id = $1 AND label_summary_key <> '';
 
 -- name: insert-scion-digest-item
 -- A replayed comment is ignored by the (mapping_id, comment_id) unique key so
@@ -642,6 +675,12 @@ SELECT COUNT(*) AS count,
 FROM integration_scion_digest_items
 WHERE mapping_id = $1 AND status = 'pending';
 
+-- name: list-scion-digest-pending-items
+SELECT id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, repo, issue_number, comment_id, author, comment_created_at, body_html, body_text, media, status, batch_id, skip_reason
+FROM integration_scion_digest_items
+WHERE mapping_id = $1 AND status = 'pending'
+ORDER BY comment_id, id;
+
 -- name: insert-scion-digest-batch
 -- The partial unique index on active batches and the idempotency key both
 -- reject a duplicate batch; a conflict returns no row so the caller stops.
@@ -649,7 +688,16 @@ INSERT INTO integration_scion_digest_batches
     (integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, idempotency_key, first_comment_at, last_comment_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT DO NOTHING
-RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary;
+RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary, snapshot;
+
+-- name: insert-scion-summary-batch
+-- The active-batch index and the idempotency key both reject a duplicate
+-- summary; a conflict returns no row so the caller can inspect the key.
+INSERT INTO integration_scion_digest_batches
+    (integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, idempotency_key, comment_count, first_comment_at, last_comment_at, snapshot)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+ON CONFLICT DO NOTHING
+RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary, snapshot;
 
 -- name: attach-scion-digest-items
 UPDATE integration_scion_digest_items
@@ -665,17 +713,28 @@ WHERE mapping_id = $1
   )
 RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, repo, issue_number, comment_id, author, comment_created_at, body_html, body_text, media, status, batch_id, skip_reason;
 
+-- name: attach-scion-digest-items-all
+UPDATE integration_scion_digest_items
+SET status = 'batched', batch_id = $2, updated_at = NOW()
+WHERE mapping_id = $1 AND status = 'pending'
+RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, repo, issue_number, comment_id, author, comment_created_at, body_html, body_text, media, status, batch_id, skip_reason;
+
 -- name: update-scion-digest-batch-count
 UPDATE integration_scion_digest_batches
 SET comment_count = $2, updated_at = NOW()
 WHERE id = $1;
 
 -- name: get-scion-digest-active-batch
-SELECT id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary
+SELECT id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary, snapshot
 FROM integration_scion_digest_batches
 WHERE mapping_id = $1 AND status IN ('pending', 'queued')
 ORDER BY id DESC
 LIMIT 1;
+
+-- name: get-scion-digest-batch-by-idempotency-key
+SELECT id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary, snapshot
+FROM integration_scion_digest_batches
+WHERE idempotency_key = $1;
 
 -- name: claim-scion-digest-batch
 -- Leases a pending batch to one worker. An expired claim or an elapsed retry
@@ -686,7 +745,7 @@ WHERE id = $1
   AND status = 'pending'
   AND (claimed_at IS NULL OR claimed_at < NOW() - interval '5 minutes')
   AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
-RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary;
+RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary, snapshot;
 
 -- name: get-scion-digest-batch-items
 SELECT id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, repo, issue_number, comment_id, author, comment_created_at, body_html, body_text, media, status, batch_id, skip_reason
@@ -729,7 +788,7 @@ SET status = $2,
     summary = $7,
     updated_at = NOW()
 WHERE id = $1
-RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary;
+RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary, snapshot;
 
 -- name: update-scion-digest-items-status
 UPDATE integration_scion_digest_items

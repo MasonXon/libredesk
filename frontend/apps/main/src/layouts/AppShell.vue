@@ -1,8 +1,8 @@
 <template>
   <SidebarProvider
-    :default-open="sidebarOpen"
+    :open="sidebarOpen"
     class="flex h-dvh w-full flex-col gap-0 bg-surface"
-    @update:open="sidebarOpen = $event"
+    @update:open="setSidebarOpen"
   >
     <AppTopbar :brand-name="brandName" />
 
@@ -55,7 +55,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
-import { useDocumentVisibility, useIntervalFn, useStorage } from '@vueuse/core'
+import { useDocumentVisibility, useIntervalFn } from '@vueuse/core'
 import { useIsMobile } from '@shared-ui/composables'
 import {
   Sidebar,
@@ -79,6 +79,7 @@ import { useViewStore } from '@main/stores/view'
 import { usePortalStore } from '@main/stores/portal'
 import { useConversationStore } from '@main/stores/conversation'
 import { useEmitter } from '@main/composables/useEmitter'
+import { useAutoCollapseSidebar } from '@main/composables/useAutoCollapseSidebar'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents'
 import { CONVERSATION_LIST_TYPE } from '@main/constants/conversation'
 import { isPortalAccountPath } from '@main/constants/navigation'
@@ -86,7 +87,7 @@ import { resolveBrandName } from '@shared-ui/utils/brand'
 
 const route = useRoute()
 const isMobile = useIsMobile()
-const sidebarOpen = useStorage('mainSidebarOpen', false)
+const { open: sidebarOpen, setOpen: setSidebarOpen } = useAutoCollapseSidebar()
 const portalStore = usePortalStore()
 const isPortal = computed(() => portalStore.isContact)
 const isPortalAccountRoute = computed(() => isPortalAccountPath(route.path))

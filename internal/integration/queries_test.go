@@ -119,3 +119,9 @@ func TestGitHubMappingWritesAreFencedByClaimToken(t *testing.T) {
 	requireContains(t, refresh, "conversation_uuid IS NULL")
 	requireContains(t, refresh, "claim_token = $4")
 }
+
+func TestScionCursorClearsSummaryKeysOnlyOnStateEdges(t *testing.T) {
+	stmt := sqlStatement(t, "update-scion-issue-cursor")
+	requireContains(t, stmt, "close_summary_key = CASE WHEN $5 <> 'closed' AND issue_state = 'closed' THEN '' ELSE close_summary_key END")
+	requireContains(t, stmt, "reopen_summary_key = CASE WHEN $5 = 'closed' AND issue_state <> 'closed' THEN '' ELSE reopen_summary_key END")
+}

@@ -2082,6 +2082,8 @@
   "notification.feishu.accountAlreadyBound": "This Feishu account is already bound to another agent. Unbind it first or contact an administrator.",
   "notification.feishu.testFailed": "Could not connect to Feishu: {error}",
   "notification.feishu.openConversation": "Open conversation",
+  "notification.feishu.subjectLabel": "Ticket title",
+  "notification.feishu.contactLabel": "Customer",
   "notification.invalidPushSubscription": "This browser subscription is invalid. Disable and enable browser notifications, then try again.",
   "notification.mentionedInConversation": "{author} mentioned you in #{referenceNumber}",
   "notification.newReply": "New reply on #{referenceNumber}",

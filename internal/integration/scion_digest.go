@@ -25,14 +25,23 @@ const (
 	digestTranscriptTotalLimit = 12000
 )
 
-const defaultScionDigestTemplate = `<div>
+const defaultScionDigestTemplate = `{{if .IsIssueSummary}}<div>
+  <p>{{.CustomerName}}，您好：</p>
+  <p>以下是您反馈的问题「{{.IssueTitle}}」（工单号 {{.Reference}}）的总结，共 {{.CommentCount}} 条评论。</p>
+  {{if .IssueBody}}<p><strong>问题描述</strong></p><p>{{.IssueBody}}</p>{{end}}
+  {{if .HasSummary}}<p><strong>摘要</strong></p><p>{{.Summary}}</p>{{end}}
+  {{if .OmittedComments}}<p>（较早的 {{.OmittedComments}} 条评论已省略）</p>{{end}}
+  {{range .Comments}}<p><strong>{{.Author}}</strong></p><p>{{.Body}}</p>{{end}}
+  <p>如有其他问题，请直接回复本邮件。</p>
+  <p>{{.Brand}}</p>
+</div>{{else}}<div>
   <p>{{.CustomerName}}，您好：</p>
   <p>以下是您反馈的问题「{{.Subject}}」（工单号 {{.Reference}}）的进展汇总，共 {{.CommentCount}} 条评论。</p>
   {{if .HasSummary}}<p><strong>摘要</strong></p><p>{{.Summary}}</p>{{end}}
   {{range .Comments}}<p><strong>{{.Author}}</strong></p><p>{{.Body}}</p>{{end}}
   <p>如有其他问题，请直接回复本邮件。</p>
   <p>{{.Brand}}</p>
-</div>`
+</div>{{end}}`
 
 // DigestSummarizer optionally summarizes a digest transcript through a
 // completion provider. When it is not implemented, the digest falls back to
@@ -42,15 +51,19 @@ type DigestSummarizer interface {
 }
 
 type scionDigestTemplateData struct {
-	Brand        string
-	Reference    string
-	Subject      string
-	CustomerName string
-	IssueURL     string
-	CommentCount int
-	Summary      template.HTML
-	HasSummary   bool
-	Comments     []scionDigestTemplateComment
+	Brand           string
+	Reference       string
+	Subject         string
+	CustomerName    string
+	IssueURL        string
+	CommentCount    int
+	Summary         template.HTML
+	HasSummary      bool
+	Comments        []scionDigestTemplateComment
+	IssueTitle      string
+	IssueBody       template.HTML
+	IsIssueSummary  bool
+	OmittedComments int
 }
 
 type scionDigestTemplateComment struct {
@@ -116,31 +129,22 @@ func (m *Manager) handleScionDigest(ctx context.Context, cfg Config, sc *scionCl
 	if err != nil {
 		return err
 	}
-	if stats.Count == 0 {
-		return nil
-	}
 
-	conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, "")
-	if err != nil {
-		return err
+	now := time.Now().UTC()
+	reason, labelSig := scionSummaryTriggerReason(cfg.ScionDigest, mapping, issue, issueFetched, stats, now)
+	if !issueFetched && reason != "" {
+		fetched, err := sc.getIssue(ctx, mapping.IssueNumber)
+		if err != nil {
+			return fmt.Errorf("fetching the Scion issue for the summary: %w", err)
+		}
+		issue = fetched
+		issueFetched = true
+		reason, labelSig = scionSummaryTriggerReason(cfg.ScionDigest, mapping, issue, issueFetched, stats, now)
 	}
-	if !scionContactMailable(conv) {
-		m.lo.Warn("skipping Scion digest for a contact without a mailable email",
-			"conversation_uuid", mapping.ConversationUUID,
-			"repo", mapping.Repo,
-			"issue_number", mapping.IssueNumber)
-		return m.skipScionDigestPending(mapping.ID, "email_invalid")
-	}
-
-	reason := digestTriggerReason(cfg.ScionDigest, mapping, issue, issueFetched, stats, time.Now().UTC())
 	if reason == "" {
-		return nil
+		return m.reconcileScionLabelSummaryKey(cfg, mapping, issue, issueFetched)
 	}
-	batch, err := m.createScionDigestBatch(cfg, mapping, stats, reason)
-	if err != nil || batch == nil {
-		return err
-	}
-	return m.sendScionDigestBatch(ctx, cfg, mapping, issueURL, batch)
+	return m.handleScionSummary(ctx, cfg, sc, mapping, issue, stats, reason, labelSig)
 }
 
 // reconcileActiveScionDigestBatch finishes a queued batch or retries a pending
@@ -238,6 +242,10 @@ func (m *Manager) sendScionDigestBatch(ctx context.Context, cfg Config, mapping 
 			return err
 		}
 		return m.reconcileQueuedScionDigestBatch(queued)
+	}
+
+	if !scionDigestSnapshotEmpty(claimed.Snapshot) {
+		return m.sendScionSummaryBatch(ctx, cfg, mapping, issueURL, claimed)
 	}
 
 	items, err := m.getScionDigestBatchItems(claimed.ID)
@@ -352,34 +360,6 @@ func (m *Manager) cancelScionDigestBatch(batch *models.ScionDigestBatch, itemSta
 	return err
 }
 
-// digestTriggerReason returns the first trigger that matches, in priority
-// order. An empty result means the comments keep waiting.
-func digestTriggerReason(digest DigestConfig, mapping models.ScionIssue, issue scionIssue, issueFetched bool, stats models.ScionDigestPendingStats, now time.Time) string {
-	if issueFetched {
-		// Close is a level trigger so a failed flush is retried even after the
-		// mapping state advances; reopen is an edge from the previous state.
-		if digest.FlushOnClose && issue.State == "closed" {
-			return "close"
-		}
-		if digest.FlushOnReopen && mapping.IssueState == "closed" && issue.State == "open" {
-			return "state_change"
-		}
-		if digestLabelsMatch(digest.FlushLabels, issue.Labels) {
-			return "label"
-		}
-	}
-	if digest.MaxComments > 0 && stats.Count >= int64(digest.MaxComments) {
-		return "count"
-	}
-	if digest.MaxWaitMinutes > 0 && stats.FirstAt.Valid && now.Sub(stats.FirstAt.Time) >= time.Duration(digest.MaxWaitMinutes)*time.Minute {
-		return "max_wait"
-	}
-	if digest.SilenceMinutes > 0 && stats.LastAt.Valid && now.Sub(stats.LastAt.Time) >= time.Duration(digest.SilenceMinutes)*time.Minute {
-		return "silence"
-	}
-	return ""
-}
-
 func digestLabelsMatch(configured, labels []string) bool {
 	for _, want := range configured {
 		want = strings.TrimSpace(want)
@@ -396,12 +376,15 @@ func digestLabelsMatch(configured, labels []string) bool {
 }
 
 func (m *Manager) summarizeScionDigest(ctx context.Context, providerID int, items []models.ScionDigestItem) string {
+	return m.summarizeScionDigestTranscript(ctx, providerID, digestTranscript(items))
+}
+
+func (m *Manager) summarizeScionDigestTranscript(ctx context.Context, providerID int, transcript string) string {
 	summarizer, ok := m.ai.(DigestSummarizer)
 	if !ok {
 		m.lo.Warn("AI digest summary requested but no summarizer is configured, falling back to the template")
 		return ""
 	}
-	transcript := digestTranscript(items)
 	if transcript == "" {
 		return ""
 	}
@@ -420,13 +403,21 @@ func (m *Manager) summarizeScionDigest(ctx context.Context, providerID int, item
 }
 
 func digestTranscript(items []models.ScionDigestItem) string {
-	parts := make([]string, 0, len(items))
-	total := 0
+	lines := make([]string, 0, len(items))
 	for _, item := range items {
+		line := strings.TrimSpace(item.Author) + ": " + truncateDigestRunes(strings.TrimSpace(item.BodyText), digestTranscriptItemLimit)
+		lines = append(lines, line)
+	}
+	return truncateDigestTranscript(lines)
+}
+
+func truncateDigestTranscript(lines []string) string {
+	parts := make([]string, 0, len(lines))
+	total := 0
+	for _, line := range lines {
 		if total >= digestTranscriptTotalLimit {
 			break
 		}
-		line := strings.TrimSpace(item.Author) + ": " + truncateDigestRunes(strings.TrimSpace(item.BodyText), digestTranscriptItemLimit)
 		lineRunes := len([]rune(line))
 		if total+lineRunes > digestTranscriptTotalLimit {
 			line = truncateDigestRunes(line, digestTranscriptTotalLimit-total)
@@ -467,6 +458,10 @@ func (m *Manager) renderScionDigest(cfg Config, conv cmodels.Conversation, issue
 			Body:   template.HTML(item.BodyHTML),
 		})
 	}
+	return m.renderScionDigestTemplate(cfg, data)
+}
+
+func (m *Manager) renderScionDigestTemplate(cfg Config, data scionDigestTemplateData) string {
 	source := cfg.ScionDigest.Template
 	if strings.TrimSpace(source) == "" {
 		source = defaultScionDigestTemplate

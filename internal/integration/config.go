@@ -52,15 +52,15 @@ const (
 // customer email. Zero disables a time or count trigger; FlushOnClose defaults
 // to true when read from storage.
 type DigestConfig struct {
-	SilenceMinutes     int
-	MaxWaitMinutes     int
-	MaxComments        int
-	FlushOnClose       bool
-	FlushOnStateChange bool
-	FlushLabels        []string
-	SummaryMode        string
-	AIProviderID       int
-	Template           string
+	SilenceMinutes int
+	MaxWaitMinutes int
+	MaxComments    int
+	FlushOnClose   bool
+	FlushOnReopen  bool
+	FlushLabels    []string
+	SummaryMode    string
+	AIProviderID   int
+	Template       string
 }
 
 // Config is the runtime configuration of one integration instance.
@@ -271,7 +271,8 @@ type scionDigestConfig struct {
 	MaxWaitMinutes     *int     `json:"max_wait_minutes,omitempty"`
 	MaxComments        *int     `json:"max_comments,omitempty"`
 	FlushOnClose       *bool    `json:"flush_on_close,omitempty"`
-	FlushOnStateChange *bool    `json:"flush_on_state_change,omitempty"`
+	FlushOnStateChange *bool    `json:"flush_on_state_change,omitempty"` // legacy
+	FlushOnReopen      *bool    `json:"flush_on_reopen,omitempty"`
 	FlushLabels        []string `json:"flush_labels,omitempty"`
 	SummaryMode        string   `json:"summary_mode,omitempty"`
 	AIProviderID       int      `json:"ai_provider_id,omitempty"`
@@ -665,13 +666,13 @@ func EffectiveScionDigestConfig(raw json.RawMessage) DigestConfig {
 // values so a damaged stored config cannot break the sync loop.
 func digestConfigFrom(cfg *scionDigestConfig) DigestConfig {
 	out := DigestConfig{
-		SilenceMinutes:     defaultDigestSilenceMinutes,
-		MaxWaitMinutes:     defaultDigestMaxWaitMinutes,
-		MaxComments:        defaultDigestMaxComments,
-		FlushOnClose:       true,
-		FlushOnStateChange: false,
-		FlushLabels:        []string{},
-		SummaryMode:        summaryModeTemplate,
+		SilenceMinutes: defaultDigestSilenceMinutes,
+		MaxWaitMinutes: defaultDigestMaxWaitMinutes,
+		MaxComments:    defaultDigestMaxComments,
+		FlushOnClose:   true,
+		FlushOnReopen:  false,
+		FlushLabels:    []string{},
+		SummaryMode:    summaryModeTemplate,
 	}
 	if cfg == nil {
 		return out
@@ -679,8 +680,17 @@ func digestConfigFrom(cfg *scionDigestConfig) DigestConfig {
 	out.SilenceMinutes = digestIntOrDefault(cfg.SilenceMinutes, defaultDigestSilenceMinutes, MaxDigestMinutes)
 	out.MaxWaitMinutes = digestIntOrDefault(cfg.MaxWaitMinutes, defaultDigestMaxWaitMinutes, MaxDigestMinutes)
 	out.MaxComments = digestIntOrDefault(cfg.MaxComments, defaultDigestMaxComments, MaxDigestComments)
-	out.FlushOnClose = boolValue(cfg.FlushOnClose, true)
-	out.FlushOnStateChange = boolValue(cfg.FlushOnStateChange, false)
+	switch {
+	case cfg.FlushOnReopen != nil:
+		out.FlushOnReopen = *cfg.FlushOnReopen
+		out.FlushOnClose = boolValue(cfg.FlushOnClose, true)
+	case cfg.FlushOnStateChange != nil && *cfg.FlushOnStateChange:
+		// Legacy state_change covered both closing and reopening.
+		out.FlushOnReopen = true
+		out.FlushOnClose = true
+	default:
+		out.FlushOnClose = boolValue(cfg.FlushOnClose, true)
+	}
 	out.FlushLabels = normalizeDigestLabels(cfg.FlushLabels)
 	if cfg.SummaryMode == summaryModeAI {
 		out.SummaryMode = summaryModeAI

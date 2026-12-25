@@ -87,7 +87,7 @@ export const DEFAULT_DIGEST = {
   max_wait_minutes: 240,
   max_comments: 10,
   flush_on_close: true,
-  flush_on_state_change: false,
+  flush_on_reopen: false,
   flush_labels: [],
   summary_mode: 'template',
   ai_provider_id: 0,
@@ -146,7 +146,7 @@ const digestSchema = (t) =>
       .max(MAX_DIGEST_COMMENTS, { message: t('admin.integrations.scion.digest.numberRange') })
       .default(DEFAULT_DIGEST.max_comments),
     flush_on_close: z.boolean().default(DEFAULT_DIGEST.flush_on_close),
-    flush_on_state_change: z.boolean().default(DEFAULT_DIGEST.flush_on_state_change),
+    flush_on_reopen: z.boolean().default(DEFAULT_DIGEST.flush_on_reopen),
     flush_labels: z.array(z.string()).default([]),
     summary_mode: z.enum(['template', 'ai']).default(DEFAULT_DIGEST.summary_mode),
     ai_provider_id: z.coerce.number().int().nonnegative().default(DEFAULT_DIGEST.ai_provider_id),
@@ -441,7 +441,7 @@ const validateScionDigest = (digest, ctx, t) => {
     digest.max_wait_minutes > 0 ||
     digest.max_comments > 0 ||
     digest.flush_on_close ||
-    digest.flush_on_state_change ||
+    digest.flush_on_reopen ||
     labels.some(Boolean)
   if (!hasTrigger) {
     ctx.addIssue({
@@ -511,6 +511,12 @@ export const buildIntegrationPayload = (values, provider) => {
   const payload = { provider }
   for (const field of [...SHARED_FIELDS, ...DIRECTION_FIELDS, ...PROVIDER_FIELDS[provider]]) {
     payload[field] = values[field] ?? (ARRAY_FIELDS.has(field) ? [] : null)
+  }
+  if (provider === 'scion' && payload.digest) {
+    payload.digest = {
+      ...payload.digest,
+      flush_on_state_change: payload.digest.flush_on_reopen
+    }
   }
   const submittedRules = values.outbound_rules || []
   payload.outbound_rules = submittedRules.map((rule) => ({

@@ -430,7 +430,8 @@ type integrationDigest struct {
 	MaxWaitMinutes     int      `json:"max_wait_minutes"`
 	MaxComments        int      `json:"max_comments"`
 	FlushOnClose       bool     `json:"flush_on_close"`
-	FlushOnStateChange bool     `json:"flush_on_state_change"`
+	FlushOnReopen      *bool    `json:"flush_on_reopen"`
+	FlushOnStateChange *bool    `json:"flush_on_state_change"`
 	FlushLabels        []string `json:"flush_labels"`
 	SummaryMode        string   `json:"summary_mode"`
 	AIProviderID       int      `json:"ai_provider_id"`
@@ -701,12 +702,23 @@ func normalizeDigestRequest(digest *integrationDigest, requireRules bool) (map[s
 	if requireRules && summaryMode == "ai" && digest.AIProviderID <= 0 {
 		return nil, errMissingDigestAIProvider
 	}
+	flushOnReopen := false
+	flushOnClose := digest.FlushOnClose
+	switch {
+	case digest.FlushOnReopen != nil:
+		flushOnReopen = *digest.FlushOnReopen
+	case digest.FlushOnStateChange != nil && *digest.FlushOnStateChange:
+		// Legacy state_change covered both closing and reopening.
+		flushOnReopen = true
+		flushOnClose = true
+	}
 	return map[string]any{
 		"silence_minutes":       digest.SilenceMinutes,
 		"max_wait_minutes":      digest.MaxWaitMinutes,
 		"max_comments":          digest.MaxComments,
-		"flush_on_close":        digest.FlushOnClose,
-		"flush_on_state_change": digest.FlushOnStateChange,
+		"flush_on_close":        flushOnClose,
+		"flush_on_reopen":       flushOnReopen,
+		"flush_on_state_change": flushOnReopen,
 		"flush_labels":          labels,
 		"summary_mode":          summaryMode,
 		"ai_provider_id":        digest.AIProviderID,
@@ -716,7 +728,7 @@ func normalizeDigestRequest(digest *integrationDigest, requireRules bool) (map[s
 
 func digestConfigHasTrigger(digest integration.DigestConfig) bool {
 	return digest.SilenceMinutes > 0 || digest.MaxWaitMinutes > 0 || digest.MaxComments > 0 ||
-		digest.FlushOnClose || digest.FlushOnStateChange || len(digest.FlushLabels) > 0
+		digest.FlushOnClose || digest.FlushOnReopen || len(digest.FlushLabels) > 0
 }
 
 // validateScionDigestAIProvider rejects a digest AI summary whose provider is
@@ -939,12 +951,14 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	if row.Provider == "scion" {
 		replyMode = integration.EffectiveScionReplyMode(cfg.ReplyMode, row.MailCustomer)
 		effective := integration.EffectiveScionDigestConfig(row.Config)
+		flushOnReopen := effective.FlushOnReopen
 		digest = &integrationDigest{
 			SilenceMinutes:     effective.SilenceMinutes,
 			MaxWaitMinutes:     effective.MaxWaitMinutes,
 			MaxComments:        effective.MaxComments,
 			FlushOnClose:       effective.FlushOnClose,
-			FlushOnStateChange: effective.FlushOnStateChange,
+			FlushOnReopen:      &flushOnReopen,
+			FlushOnStateChange: &flushOnReopen,
 			FlushLabels:        effective.FlushLabels,
 			SummaryMode:        effective.SummaryMode,
 			AIProviderID:       effective.AIProviderID,

@@ -503,11 +503,6 @@ func (m *Manager) syncScionIssue(ctx context.Context, cfg Config, sc *scionClien
 	if err := m.handleScionDigest(ctx, cfg, sc, mapping, issue, issueFetched); err != nil {
 		m.lo.Error("error handling Scion digest", "conversation_uuid", conv.UUID, "issue_number", mapping.IssueNumber, "error", err)
 		recordErr(fmt.Errorf("handling the Scion digest: %w", err))
-		// The reopen half of flush_on_state_change is edge-triggered; keep the
-		// old state when the digest fails so the next sync retries the flush.
-		if issueFetched && mapping.IssueState == "closed" && issue.State == "open" {
-			cursorState = mapping.IssueState
-		}
 	}
 
 	if issueFetched && issue.State == "closed" && mapping.IssueState != "closed" {
@@ -532,6 +527,11 @@ func (m *Manager) syncScionIssue(ctx context.Context, cfg Config, sc *scionClien
 		}
 	}
 	m.syncScionOutbound(ctx, cfg.ruleConfigForMapping(mapping.RuleID), sc, mapping)
+	// Reopen is edge-triggered; keep the old state when this sync failed so the
+	// next sync retries the comment import and the reopen flush.
+	if firstErr != nil && issueFetched && mapping.IssueState == "closed" && issue.State == "open" {
+		cursorState = mapping.IssueState
+	}
 	if err := m.updateScionCursor(mapping.ID, lastCommentID, mapping.LastOutgoingMessageID, mapping.LastIncomingMessageID, cursorState); err != nil {
 		m.lo.Error("error updating Scion issue cursor", "issue_number", mapping.IssueNumber, "error", err)
 		recordErr(fmt.Errorf("updating the issue cursor: %w", err))

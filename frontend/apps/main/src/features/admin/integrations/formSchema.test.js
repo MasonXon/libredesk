@@ -629,7 +629,10 @@ describe('Integrations Scion reply strategy', () => {
     expect(parsed.digest).toEqual(DEFAULT_DIGEST)
     const payload = buildIntegrationPayload(parsed, 'scion')
     expect(payload.reply_mode).toBe('immediate')
-    expect(payload.digest).toEqual(DEFAULT_DIGEST)
+    expect(payload.digest).toEqual({
+      ...DEFAULT_DIGEST,
+      flush_on_state_change: DEFAULT_DIGEST.flush_on_reopen
+    })
   })
 
   test('does not send Scion reply fields for GitLab or GitHub', () => {
@@ -669,7 +672,7 @@ describe('Integrations Scion reply strategy', () => {
         max_wait_minutes: 0,
         max_comments: 0,
         flush_on_close: false,
-        flush_on_state_change: false,
+        flush_on_reopen: false,
         flush_labels: []
       }
     })
@@ -682,6 +685,24 @@ describe('Integrations Scion reply strategy', () => {
         })
       ])
     )
+  })
+
+  test('accepts a reopen-only digest trigger', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const result = schema.safeParse({
+      ...scionForm,
+      reply_mode: 'digest',
+      digest: {
+        ...DEFAULT_DIGEST,
+        silence_minutes: 0,
+        max_wait_minutes: 0,
+        max_comments: 0,
+        flush_on_close: false,
+        flush_on_reopen: true,
+        flush_labels: []
+      }
+    })
+    expect(result.success).toBe(true)
   })
 
   test('requires an AI provider when the digest summary uses AI', () => {
@@ -714,7 +735,7 @@ describe('Integrations Scion reply strategy', () => {
           max_wait_minutes: 0,
           max_comments: 0,
           flush_on_close: false,
-          flush_on_state_change: false,
+          flush_on_reopen: false,
           flush_labels: [' '],
           summary_mode: 'ai',
           ai_provider_id: 0
@@ -723,6 +744,9 @@ describe('Integrations Scion reply strategy', () => {
       expect(parsed.reply_mode).toBe(replyMode)
       expect(parsed.digest.summary_mode).toBe('ai')
       expect(parsed.digest.ai_provider_id).toBe(0)
+      const payload = buildIntegrationPayload(parsed, 'scion')
+      expect(payload.digest.flush_on_reopen).toBe(false)
+      expect(payload.digest.flush_on_state_change).toBe(false)
     }
   })
 
@@ -733,7 +757,7 @@ describe('Integrations Scion reply strategy', () => {
       max_wait_minutes: 120,
       max_comments: 25,
       flush_on_close: false,
-      flush_on_state_change: true,
+      flush_on_reopen: true,
       flush_labels: ['customer-reply'],
       summary_mode: 'ai',
       ai_provider_id: 7,
@@ -743,7 +767,9 @@ describe('Integrations Scion reply strategy', () => {
     expect(parsed.digest).toEqual(digest)
     const payload = buildIntegrationPayload(parsed, 'scion')
     expect(payload.reply_mode).toBe('digest')
-    expect(payload.digest).toEqual(digest)
+    expect(payload.digest).toEqual({ ...digest, flush_on_state_change: true })
+    expect(payload.digest.flush_on_reopen).toBe(true)
+    expect(payload.digest.flush_on_state_change).toBe(true)
   })
 
   test('counts the digest template length in runes', () => {

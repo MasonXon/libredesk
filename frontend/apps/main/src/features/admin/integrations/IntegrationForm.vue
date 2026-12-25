@@ -321,216 +321,447 @@
         >
           <div class="border-b border-border bg-muted/30 px-4 py-3">
             <h5 class="ui-subheading">{{ $t('admin.integrations.scion.digest.title') }}</h5>
-            <p class="mt-1 text-sm text-muted-foreground">
-              {{ $t('admin.integrations.scion.digest.description') }}
-            </p>
           </div>
           <div class="space-y-5 p-4">
             <FormField v-slot="{ errorMessage }" name="digest">
               <p v-if="errorMessage" class="text-sm text-destructive">{{ errorMessage }}</p>
             </FormField>
 
-            <FormGrid class="settings-grid">
-              <FormField v-slot="{ componentField }" name="digest.silence_minutes">
-                <FormItem>
-                  <FormLabel>
-                    {{ $t('admin.integrations.scion.digest.silenceMinutes') }}
-                  </FormLabel>
-                  <FormControl>
-                    <Input type="number" min="0" v-bind="componentField" />
-                  </FormControl>
-                  <FormDescription>
-                    {{ $t('admin.integrations.scion.digest.silenceMinutes.description') }}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
-
-              <FormField v-slot="{ componentField }" name="digest.max_wait_minutes">
-                <FormItem>
-                  <FormLabel>
-                    {{ $t('admin.integrations.scion.digest.maxWaitMinutes') }}
-                  </FormLabel>
-                  <FormControl>
-                    <Input type="number" min="0" v-bind="componentField" />
-                  </FormControl>
-                  <FormDescription>
-                    {{ $t('admin.integrations.scion.digest.maxWaitMinutes.description') }}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
-
-              <FormField v-slot="{ componentField }" name="digest.max_comments">
-                <FormItem>
-                  <FormLabel>
-                    {{ $t('admin.integrations.scion.digest.maxComments') }}
-                  </FormLabel>
-                  <FormControl>
-                    <Input type="number" min="0" v-bind="componentField" />
-                  </FormControl>
-                  <FormDescription>
-                    {{ $t('admin.integrations.scion.digest.maxComments.description') }}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
-
-              <FormField
-                v-slot="{ componentField, handleChange }"
-                name="digest.flush_on_close"
+            <div
+              class="flex items-start gap-2 rounded-md border border-warning/30 bg-warning-soft px-3 py-2.5 text-sm text-warning"
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="mt-0.5 shrink-0"
+                aria-hidden="true"
               >
-                <FormItem>
-                  <SwitchField
-                    :title="$t('admin.integrations.scion.digest.flushOnClose')"
-                    :description="$t('admin.integrations.scion.digest.flushOnClose.description')"
-                    :checked="Boolean(componentField.modelValue)"
-                    @update:checked="handleChange"
-                  />
-                  <FormMessage />
-                </FormItem>
-              </FormField>
+                <path
+                  d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"
+                />
+                <path d="M12 9v4" />
+                <path d="M12 17h.01" />
+              </svg>
+              <span>{{ $t('admin.integrations.scion.digest.description') }}</span>
+            </div>
 
-              <FormField
-                v-slot="{ componentField, handleChange }"
-                name="digest.flush_on_state_change"
+            <div class="space-y-2 rounded-md border border-primary-border bg-primary-soft px-4 py-3">
+              <div class="flex items-center gap-2 text-sm font-semibold">
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="shrink-0 text-primary"
+                  aria-hidden="true"
+                >
+                  <path d="M12 3v18" />
+                  <path d="M5 8h14" />
+                  <path d="M7 13h10" />
+                </svg>
+                <span>{{ $t('admin.integrations.scion.digest.anyTrigger') }}</span>
+              </div>
+              <p class="text-sm">
+                {{ $t('admin.integrations.scion.digest.anyTrigger.priority') }}
+              </p>
+              <p class="text-xs text-muted-foreground">
+                {{ $t('admin.integrations.scion.digest.anyTrigger.syncNote') }}
+              </p>
+            </div>
+
+            <div
+              class="rounded-md border p-3"
+              :class="
+                digestTriggerSummary.length
+                  ? 'border-border bg-surface-2'
+                  : 'border-destructive/40 bg-danger-soft'
+              "
+              data-testid="digest-trigger-summary"
+            >
+              <div class="mb-2 flex items-center justify-between gap-2">
+                <span
+                  class="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                >
+                  {{ $t('admin.integrations.scion.digest.currentSummary') }}
+                </span>
+                <span class="text-xs text-muted-foreground">
+                  {{ $t('admin.integrations.scion.digest.summaryAction') }}
+                </span>
+              </div>
+              <div
+                v-if="digestTriggerSummary.length"
+                class="flex flex-wrap items-center gap-2"
               >
-                <FormItem>
-                  <SwitchField
-                    :title="$t('admin.integrations.scion.digest.flushOnStateChange')"
-                    :description="
-                      $t('admin.integrations.scion.digest.flushOnStateChange.description')
-                    "
-                    :checked="Boolean(componentField.modelValue)"
-                    @update:checked="handleChange"
-                  />
-                  <FormMessage />
-                </FormItem>
-              </FormField>
-
-              <FormField
-                v-slot="{ componentField, handleChange }"
-                name="digest.flush_labels"
+                <template v-for="(trigger, index) in digestTriggerSummary" :key="trigger">
+                  <span
+                    v-if="index > 0"
+                    class="text-xs font-medium uppercase text-muted-foreground"
+                  >
+                    {{ $t('admin.integrations.scion.digest.or') }}
+                  </span>
+                  <span
+                    class="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium"
+                  >
+                    <span class="size-1.5 rounded-full bg-primary" />
+                    <span>{{ trigger }}</span>
+                  </span>
+                </template>
+                <span class="ml-auto text-xs text-muted-foreground">
+                  {{ $t('admin.integrations.scion.digest.summary.rule') }}
+                </span>
+              </div>
+              <p
+                v-else
+                class="flex items-start gap-2 text-sm text-destructive"
+                data-testid="digest-summary-error"
               >
-                <FormItem>
-                  <FormLabel>
-                    {{ $t('admin.integrations.scion.digest.flushLabels') }}
-                  </FormLabel>
-                  <FormControl>
-                    <TagsInput
-                      :modelValue="componentField.modelValue || []"
-                      @update:modelValue="handleChange"
-                    >
-                      <TagsInputItem
-                        v-for="item in componentField.modelValue || []"
-                        :key="item"
-                        :value="item"
-                      >
-                        <TagsInputItemText />
-                        <TagsInputItemDelete />
-                      </TagsInputItem>
-                      <TagsInputInput
-                        :placeholder="$t('admin.integrations.scion.digest.flushLabels.placeholder')"
-                      />
-                    </TagsInput>
-                  </FormControl>
-                  <FormDescription>
-                    {{ $t('admin.integrations.scion.digest.flushLabels.description') }}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="mt-0.5 shrink-0"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 8v4" />
+                  <path d="M12 16h.01" />
+                </svg>
+                <span>
+                  {{ $t('admin.integrations.scion.digest.summary.none') }} —
+                  {{ $t('admin.integrations.scion.digest.summary.noneHint') }}
+                </span>
+              </p>
+            </div>
 
-              <FormField v-slot="{ componentField }" name="digest.summary_mode">
-                <FormItem>
-                  <FormLabel>
-                    {{ $t('admin.integrations.scion.digest.summaryMode') }}
-                  </FormLabel>
-                  <FormControl>
-                    <Select v-bind="componentField">
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="template">
-                            {{
-                              $t('admin.integrations.scion.digest.summaryMode.template')
-                            }}
-                          </SelectItem>
-                          <SelectItem value="ai">
-                            {{ $t('admin.integrations.scion.digest.summaryMode.ai') }}
-                          </SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </FormControl>
-                  <FormDescription>
-                    {{ $t('admin.integrations.scion.digest.summaryMode.description') }}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
+            <div class="flex items-baseline justify-between gap-2">
+              <h5 class="text-sm font-semibold">
+                {{ $t('admin.integrations.scion.digest.triggers') }}
+              </h5>
+              <span class="text-xs text-muted-foreground">
+                {{ $t('admin.integrations.scion.digest.triggers.hint') }}
+              </span>
+            </div>
 
-              <FormField
-                v-if="form.values.digest && form.values.digest.summary_mode === 'ai'"
-                v-slot="{ componentField }"
-                name="digest.ai_provider_id"
+            <div
+              class="overflow-hidden rounded-md border border-border bg-background"
+              data-testid="digest-section-auto"
+            >
+              <div
+                class="flex flex-wrap items-baseline justify-between gap-2 border-b border-border bg-muted/30 px-3.5 py-2.5"
               >
-                <FormItem>
-                  <FormLabel>
-                    {{ $t('admin.integrations.scion.digest.aiProvider') }}
-                  </FormLabel>
-                  <FormControl>
-                    <Select v-bind="componentField">
-                      <SelectTrigger>
-                        <SelectValue :placeholder="$t('globals.terms.none')" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem :value="0">
-                            {{ $t('globals.terms.none') }}
-                          </SelectItem>
-                          <SelectItem
-                            v-for="aiProvider in aiProviders"
-                            :key="aiProvider.id"
-                            :value="aiProvider.id"
-                          >
-                            {{ aiProvider.name }}
-                          </SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </FormControl>
-                  <FormDescription>
-                    {{
-                      aiProviders.length
-                        ? $t('admin.integrations.scion.digest.aiProvider.description')
-                        : $t('admin.integrations.scion.digest.aiProvider.noProvider')
-                    }}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
+                <span class="text-xs font-semibold">
+                  {{ $t('admin.integrations.scion.digest.section.auto') }}
+                </span>
+                <span class="text-[11px] text-muted-foreground">
+                  {{ $t('admin.integrations.scion.digest.section.auto.hint') }}
+                </span>
+              </div>
+              <div class="p-3.5">
+                <FormGrid>
+                  <FormField v-slot="{ componentField }" name="digest.silence_minutes">
+                    <FormItem>
+                      <FormLabel>
+                        {{ $t('admin.integrations.scion.digest.silenceMinutes') }}
+                      </FormLabel>
+                      <div class="flex items-center gap-2">
+                        <FormControl>
+                          <Input type="number" min="0" v-bind="componentField" />
+                        </FormControl>
+                        <span class="shrink-0 text-sm text-muted-foreground">
+                          {{ $t('admin.integrations.scion.digest.minutes') }}
+                        </span>
+                        <Badge
+                          v-if="isDigestNumberOff(componentField.modelValue)"
+                          variant="secondary"
+                          class="shrink-0 text-xs"
+                          data-testid="digest-silence-off"
+                        >
+                          {{ $t('admin.integrations.scion.digest.off') }}
+                        </Badge>
+                      </div>
+                      <FormDescription>
+                        {{ $t('admin.integrations.scion.digest.silenceMinutes.description') }}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
 
-              <FormField v-slot="{ componentField }" name="digest.template">
-                <FormItem class="col-span-full">
-                  <FormLabel>{{ $t('admin.integrations.scion.digest.template') }}</FormLabel>
-                  <FormControl>
-                    <Textarea
-                      rows="5"
-                      class="font-mono text-xs"
-                      :placeholder="$t('admin.integrations.scion.digest.template.placeholder')"
-                      v-bind="componentField"
+                  <FormField v-slot="{ componentField }" name="digest.max_wait_minutes">
+                    <FormItem>
+                      <FormLabel>
+                        {{ $t('admin.integrations.scion.digest.maxWaitMinutes') }}
+                      </FormLabel>
+                      <div class="flex items-center gap-2">
+                        <FormControl>
+                          <Input type="number" min="0" v-bind="componentField" />
+                        </FormControl>
+                        <span class="shrink-0 text-sm text-muted-foreground">
+                          {{ $t('admin.integrations.scion.digest.minutes') }}
+                        </span>
+                        <Badge
+                          v-if="isDigestNumberOff(componentField.modelValue)"
+                          variant="secondary"
+                          class="shrink-0 text-xs"
+                          data-testid="digest-max-wait-off"
+                        >
+                          {{ $t('admin.integrations.scion.digest.off') }}
+                        </Badge>
+                      </div>
+                      <FormDescription>
+                        {{ $t('admin.integrations.scion.digest.maxWaitMinutes.description') }}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+
+                  <FormField v-slot="{ componentField }" name="digest.max_comments">
+                    <FormItem>
+                      <FormLabel>
+                        {{ $t('admin.integrations.scion.digest.maxComments') }}
+                      </FormLabel>
+                      <div class="flex items-center gap-2">
+                        <FormControl>
+                          <Input type="number" min="0" v-bind="componentField" />
+                        </FormControl>
+                        <span class="shrink-0 text-sm text-muted-foreground">
+                          {{ $t('admin.integrations.scion.digest.commentsUnit') }}
+                        </span>
+                        <Badge
+                          v-if="isDigestNumberOff(componentField.modelValue)"
+                          variant="secondary"
+                          class="shrink-0 text-xs"
+                          data-testid="digest-max-comments-off"
+                        >
+                          {{ $t('admin.integrations.scion.digest.off') }}
+                        </Badge>
+                      </div>
+                      <FormDescription>
+                        {{ $t('admin.integrations.scion.digest.maxComments.description') }}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+                </FormGrid>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-3">
+              <div class="h-px flex-1 bg-border" />
+              <span
+                class="rounded-full border border-border bg-muted px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+                data-testid="digest-or"
+              >
+                {{ $t('admin.integrations.scion.digest.or') }}
+              </span>
+              <div class="h-px flex-1 bg-border" />
+            </div>
+
+            <div
+              class="overflow-hidden rounded-md border border-border bg-background"
+              data-testid="digest-section-events"
+            >
+              <div
+                class="flex flex-wrap items-baseline justify-between gap-2 border-b border-border bg-muted/30 px-3.5 py-2.5"
+              >
+                <span class="text-xs font-semibold">
+                  {{ $t('admin.integrations.scion.digest.section.events') }}
+                </span>
+                <span class="text-[11px] text-muted-foreground">
+                  {{ $t('admin.integrations.scion.digest.section.events.hint') }}
+                </span>
+              </div>
+              <div class="grid gap-3 p-3.5">
+                <FormField
+                  v-slot="{ componentField, handleChange }"
+                  name="digest.flush_on_close"
+                >
+                  <FormItem data-testid="digest-flush-on-close">
+                    <SwitchField
+                      :title="$t('admin.integrations.scion.digest.flushOnClose')"
+                      :description="$t('admin.integrations.scion.digest.flushOnClose.description')"
+                      :checked="Boolean(componentField.modelValue)"
+                      @update:checked="handleChange"
                     />
-                  </FormControl>
-                  <FormDescription>
-                    {{ $t('admin.integrations.scion.digest.template.description') }}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              </FormField>
-            </FormGrid>
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField
+                  v-slot="{ componentField, handleChange }"
+                  name="digest.flush_on_reopen"
+                >
+                  <FormItem data-testid="digest-flush-on-reopen">
+                    <SwitchField
+                      :title="$t('admin.integrations.scion.digest.flushOnReopen')"
+                      :description="$t('admin.integrations.scion.digest.flushOnReopen.description')"
+                      :checked="Boolean(componentField.modelValue)"
+                      @update:checked="handleChange"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+
+                <FormField
+                  v-slot="{ componentField, handleChange }"
+                  name="digest.flush_labels"
+                >
+                  <FormItem>
+                    <FormLabel>
+                      {{ $t('admin.integrations.scion.digest.flushLabels') }}
+                    </FormLabel>
+                    <FormControl>
+                      <TagsInput
+                        :modelValue="componentField.modelValue || []"
+                        @update:modelValue="handleChange"
+                      >
+                        <TagsInputItem
+                          v-for="item in componentField.modelValue || []"
+                          :key="item"
+                          :value="item"
+                        >
+                          <TagsInputItemText />
+                          <TagsInputItemDelete />
+                        </TagsInputItem>
+                        <TagsInputInput
+                          :placeholder="
+                            $t('admin.integrations.scion.digest.flushLabels.placeholder')
+                          "
+                        />
+                      </TagsInput>
+                    </FormControl>
+                    <FormDescription>
+                      {{ $t('admin.integrations.scion.digest.flushLabels.description') }}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                </FormField>
+              </div>
+            </div>
+
+            <div class="flex items-baseline justify-between gap-2">
+              <h5 class="text-sm font-semibold">
+                {{ $t('admin.integrations.scion.digest.section.content') }}
+              </h5>
+              <span class="text-xs text-muted-foreground">
+                {{ $t('admin.integrations.scion.digest.section.content.hint') }}
+              </span>
+            </div>
+
+            <div
+              class="overflow-hidden rounded-md border border-border bg-background"
+              data-testid="digest-section-content"
+            >
+              <div class="p-3.5">
+                <FormGrid>
+                  <FormField v-slot="{ componentField }" name="digest.summary_mode">
+                    <FormItem>
+                      <FormLabel>
+                        {{ $t('admin.integrations.scion.digest.summaryMode') }}
+                      </FormLabel>
+                      <FormControl>
+                        <Select v-bind="componentField">
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              <SelectItem value="template">
+                                {{
+                                  $t('admin.integrations.scion.digest.summaryMode.template')
+                                }}
+                              </SelectItem>
+                              <SelectItem value="ai">
+                                {{ $t('admin.integrations.scion.digest.summaryMode.ai') }}
+                              </SelectItem>
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </FormControl>
+                      <FormDescription>
+                        {{ $t('admin.integrations.scion.digest.summaryMode.description') }}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+
+                  <FormField
+                    v-if="form.values.digest && form.values.digest.summary_mode === 'ai'"
+                    v-slot="{ componentField }"
+                    name="digest.ai_provider_id"
+                  >
+                    <FormItem>
+                      <FormLabel>
+                        {{ $t('admin.integrations.scion.digest.aiProvider') }}
+                      </FormLabel>
+                      <FormControl>
+                        <Select v-bind="componentField">
+                          <SelectTrigger>
+                            <SelectValue :placeholder="$t('globals.terms.none')" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              <SelectItem :value="0">
+                                {{ $t('globals.terms.none') }}
+                              </SelectItem>
+                              <SelectItem
+                                v-for="aiProvider in aiProviders"
+                                :key="aiProvider.id"
+                                :value="aiProvider.id"
+                              >
+                                {{ aiProvider.name }}
+                              </SelectItem>
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </FormControl>
+                      <FormDescription>
+                        {{
+                          aiProviders.length
+                            ? $t('admin.integrations.scion.digest.aiProvider.description')
+                            : $t('admin.integrations.scion.digest.aiProvider.noProvider')
+                        }}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+
+                  <FormField v-slot="{ componentField }" name="digest.template">
+                    <FormItem class="col-span-full">
+                      <FormLabel>{{ $t('admin.integrations.scion.digest.template') }}</FormLabel>
+                      <FormControl>
+                        <Textarea
+                          rows="5"
+                          class="font-mono text-xs"
+                          :placeholder="
+                            $t('admin.integrations.scion.digest.template.placeholder')
+                          "
+                          v-bind="componentField"
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {{ $t('admin.integrations.scion.digest.template.description') }}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+                </FormGrid>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1456,6 +1687,39 @@ const outboundRules = computed(() => props.form.values.outbound_rules || [])
 const enabledRedactionRuleCount = computed(
   () => redactionRules.value.filter((rule) => rule.enabled).length
 )
+const digestTriggerSummary = computed(() => {
+  const digest = props.form.values.digest || {}
+  const triggers = []
+  if (Number(digest.silence_minutes) > 0) {
+    triggers.push(
+      t('admin.integrations.scion.digest.summary.silence', { n: digest.silence_minutes })
+    )
+  }
+  if (Number(digest.max_wait_minutes) > 0) {
+    triggers.push(
+      t('admin.integrations.scion.digest.summary.maxWait', { n: digest.max_wait_minutes })
+    )
+  }
+  if (Number(digest.max_comments) > 0) {
+    triggers.push(
+      t('admin.integrations.scion.digest.summary.maxComments', { n: digest.max_comments })
+    )
+  }
+  if (digest.flush_on_close) {
+    triggers.push(t('admin.integrations.scion.digest.summary.close'))
+  }
+  if (digest.flush_on_reopen) {
+    triggers.push(t('admin.integrations.scion.digest.summary.reopen'))
+  }
+  const labels = (digest.flush_labels || []).map((label) => label.trim()).filter(Boolean)
+  if (labels.length) {
+    triggers.push(
+      t('admin.integrations.scion.digest.summary.label', { labels: labels.join(', ') })
+    )
+  }
+  return triggers
+})
+const isDigestNumberOff = (value) => Number(value) === 0
 const scionScopePlaceholder = 'namespace/repo or orgs/org'
 const outboundTargetPlaceholder = computed(() => {
   if (props.provider === 'gitlab') return 'group/project'

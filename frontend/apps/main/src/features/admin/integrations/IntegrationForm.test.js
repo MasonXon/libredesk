@@ -12,7 +12,17 @@ const translations = {
   'admin.integrations.outbound.slaWarnMode': () => 'SLA 提醒时间来源',
   'admin.integrations.outbound.slaWarnMode.fixed': () => '固定提前量',
   'admin.integrations.outbound.slaWarnMode.auto': () => '跟随 SLA 策略',
-  'admin.integrations.outbound.slaWarnBefore': () => 'SLA 提前提醒'
+  'admin.integrations.outbound.slaWarnBefore': () => 'SLA 提前提醒',
+  'admin.integrations.scion.digest.or': 'OR',
+  'admin.integrations.scion.digest.off': 'Off',
+  'admin.integrations.scion.digest.summary.silence': 'Silence {n} min',
+  'admin.integrations.scion.digest.summary.maxWait': 'Max wait {n} min',
+  'admin.integrations.scion.digest.summary.maxComments': 'Comments ≥ {n}',
+  'admin.integrations.scion.digest.summary.close': 'Issue closes',
+  'admin.integrations.scion.digest.summary.reopen': 'Issue reopens',
+  'admin.integrations.scion.digest.summary.label': 'Labels: {labels}',
+  'admin.integrations.scion.digest.summary.none': 'No triggers enabled',
+  'admin.integrations.scion.digest.summary.noneHint': 'Enable at least one trigger'
 }
 const i18n = createI18n({
   legacy: false,
@@ -563,7 +573,7 @@ describe('IntegrationForm Scion reply strategy', () => {
     max_wait_minutes: 240,
     max_comments: 10,
     flush_on_close: true,
-    flush_on_state_change: false,
+    flush_on_reopen: false,
     flush_labels: [],
     summary_mode: 'template',
     ai_provider_id: 0,
@@ -608,19 +618,101 @@ describe('IntegrationForm Scion reply strategy', () => {
 
     expect(root.querySelector('[data-testid="scion-digest-config"]')).not.toBeNull()
     expect(root.textContent).toContain('admin.integrations.scion.digest.title')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.anyTrigger')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.currentSummary')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.triggers')
+    expect(root.querySelector('[data-testid="digest-section-auto"]').textContent).toContain(
+      'admin.integrations.scion.digest.section.auto'
+    )
+    expect(root.querySelector('[data-testid="digest-section-events"]').textContent).toContain(
+      'admin.integrations.scion.digest.section.events'
+    )
+    expect(root.querySelector('[data-testid="digest-section-content"]')).not.toBeNull()
+    expect(root.textContent).toContain('admin.integrations.scion.digest.section.content')
+    expect(root.querySelector('[data-testid="digest-or"]').textContent).toContain('OR')
     expect(root.textContent).toContain('admin.integrations.scion.digest.silenceMinutes')
     expect(root.textContent).toContain('admin.integrations.scion.digest.maxWaitMinutes')
     expect(root.textContent).toContain('admin.integrations.scion.digest.maxComments')
     expect(root.textContent).toContain('admin.integrations.scion.digest.flushOnClose')
-    expect(root.textContent).toContain('admin.integrations.scion.digest.flushOnStateChange')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.flushOnReopen')
+    expect(root.textContent).not.toContain('admin.integrations.scion.digest.flushOnStateChange')
+    expect(root.querySelector('[data-testid="digest-flush-on-reopen"]')).not.toBeNull()
     expect(root.textContent).toContain('admin.integrations.scion.digest.flushLabels')
     expect(root.textContent).toContain('admin.integrations.scion.digest.summaryMode')
     expect(root.textContent).toContain('admin.integrations.scion.digest.template')
     expect(root.textContent).not.toContain('admin.integrations.scion.digest.aiProvider')
 
+    const summary = root.querySelector('[data-testid="digest-trigger-summary"]')
+    expect(summary.textContent).toContain('Silence 30 min')
+    expect(summary.textContent).toContain('Max wait 240 min')
+    expect(summary.textContent).toContain('Comments ≥ 10')
+    expect(summary.textContent).toContain('Issue closes')
+    expect(summary.textContent).not.toContain('Issue reopens')
+    expect(root.querySelector('[data-testid="digest-silence-off"]')).toBeNull()
+    expect(root.querySelector('[data-testid="digest-max-wait-off"]')).toBeNull()
+    expect(root.querySelector('[data-testid="digest-max-comments-off"]')).toBeNull()
+
+    form.values.digest.flush_on_close = false
+    form.values.digest.flush_on_reopen = true
+    await settle()
+    expect(summary.textContent).toContain('Issue reopens')
+    expect(summary.textContent).not.toContain('Issue closes')
+
     form.values.reply_mode = 'manual'
     await settle()
     expect(root.querySelector('[data-testid="scion-digest-config"]')).toBeNull()
+  })
+
+  it('shows Off badges and omits zero triggers from the summary', () => {
+    const form = createForm(
+      scionValues({
+        reply_mode: 'digest',
+        digest: {
+          ...digestValues,
+          silence_minutes: 0,
+          max_wait_minutes: 0,
+          max_comments: 0,
+          flush_on_close: false,
+          flush_on_reopen: true
+        }
+      })
+    )
+    const root = mountForm(form, { provider: 'scion' })
+
+    expect(root.querySelector('[data-testid="digest-silence-off"]').textContent).toContain('Off')
+    expect(root.querySelector('[data-testid="digest-max-wait-off"]').textContent).toContain('Off')
+    expect(root.querySelector('[data-testid="digest-max-comments-off"]').textContent).toContain(
+      'Off'
+    )
+    const summary = root.querySelector('[data-testid="digest-trigger-summary"]')
+    expect(summary.textContent).toContain('Issue reopens')
+    expect(summary.textContent).not.toContain('Silence')
+    expect(summary.textContent).not.toContain('Max wait')
+    expect(summary.textContent).not.toContain('Comments ≥')
+    expect(summary.textContent).not.toContain('Issue closes')
+  })
+
+  it('shows the summary error state when every digest trigger is off', () => {
+    const form = createForm(
+      scionValues({
+        reply_mode: 'digest',
+        digest: {
+          ...digestValues,
+          silence_minutes: 0,
+          max_wait_minutes: 0,
+          max_comments: 0,
+          flush_on_close: false,
+          flush_on_reopen: false,
+          flush_labels: []
+        }
+      })
+    )
+    const root = mountForm(form, { provider: 'scion' })
+
+    const error = root.querySelector('[data-testid="digest-summary-error"]')
+    expect(error).not.toBeNull()
+    expect(error.textContent).toContain('No triggers enabled')
+    expect(error.textContent).toContain('Enable at least one trigger')
   })
 
   it('shows the AI provider select only when AI summary is selected', async () => {

@@ -150,7 +150,7 @@
                   :id="webhookUrlId"
                   :model-value="webhookUrl"
                   readonly
-                  class="font-mono text-xs"
+                  class="cursor-default bg-muted font-mono text-xs text-muted-foreground focus-visible:border-border-strong focus-visible:ring-0"
                 />
                 <CopyButton :text="webhookUrl" :disabled="!webhookUrl" />
               </div>
@@ -164,9 +164,11 @@
               <div v-else class="flex items-center gap-2">
                 <Input
                   :id="webhookSecretId"
-                  :model-value="webhookSecret"
+                  :model-value="maskedWebhookSecret"
+                  type="password"
                   readonly
-                  class="font-mono text-xs"
+                  autocomplete="new-password"
+                  class="cursor-default bg-muted font-mono text-xs text-muted-foreground focus-visible:border-border-strong focus-visible:ring-0"
                 />
                 <CopyButton :text="webhookSecret" :disabled="!webhookSecret" />
               </div>
@@ -663,10 +665,26 @@
               data-testid="outbound-rule"
               class="rounded-md border border-border p-4"
             >
-              <div class="mb-4 flex items-center justify-between">
-                <Label>
-                  {{ $t('admin.integrations.rules.card', { number: index + 1 }) }}
-                </Label>
+              <div
+                class="flex items-center justify-between gap-2"
+                :class="{ 'mb-4': isOutboundRuleExpanded(index) }"
+              >
+                <button
+                  type="button"
+                  class="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  :aria-expanded="isOutboundRuleExpanded(index)"
+                  data-testid="toggle-outbound-rule"
+                  @click="toggleOutboundRule(index)"
+                >
+                  <ChevronRight
+                    class="size-4 shrink-0 text-muted-foreground transition-transform"
+                    :class="{ 'rotate-90': isOutboundRuleExpanded(index) }"
+                    aria-hidden="true"
+                  />
+                  <span class="cursor-pointer text-[13px] font-semibold leading-none">
+                    {{ $t('admin.integrations.rules.card', { number: index + 1 }) }}
+                  </span>
+                </button>
                 <Button
                   type="button"
                   variant="ghost"
@@ -678,175 +696,177 @@
                 </Button>
               </div>
 
-              <p class="text-sm font-medium">
-                {{ $t('admin.integrations.rules.trigger') }}
-              </p>
-              <FormGrid class="settings-grid">
-                <FormField
-                  v-slot="{ componentField, handleChange }"
-                  :name="`outbound_rules[${index}].trigger.tags`"
-                >
-                  <FormItem>
-                    <FormLabel>{{ $t('admin.integrations.outbound.trigger.tags') }}</FormLabel>
-                    <FormControl>
-                      <SelectTagCombobox
-                        multiple
-                        :model-value="componentField.modelValue || []"
-                        @update:model-value="handleChange"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                </FormField>
-
-                <FormField
-                  v-slot="{ value, handleChange }"
-                  :name="`outbound_rules[${index}].trigger.statuses`"
-                >
-                  <FormItem>
-                    <FormLabel>{{ $t('admin.integrations.outbound.trigger.statuses') }}</FormLabel>
-                    <div class="flex flex-wrap gap-x-4 gap-y-2">
-                      <label
-                        v-for="status in statuses"
-                        :key="status.id"
-                        class="flex items-center gap-2 text-sm"
-                      >
-                        <Checkbox
-                          :checked="(value || []).includes(status.name)"
-                          @update:checked="
-                            (checked) =>
-                              handleChange(
-                                toggleValue(value || [], status.name, checked)
-                              )
-                          "
+              <template v-if="isOutboundRuleExpanded(index)">
+                <p class="text-sm font-medium">
+                  {{ $t('admin.integrations.rules.trigger') }}
+                </p>
+                <FormGrid class="settings-grid">
+                  <FormField
+                    v-slot="{ componentField, handleChange }"
+                    :name="`outbound_rules[${index}].trigger.tags`"
+                  >
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.outbound.trigger.tags') }}</FormLabel>
+                      <FormControl>
+                        <SelectTagCombobox
+                          multiple
+                          :model-value="componentField.modelValue || []"
+                          @update:model-value="handleChange"
                         />
-                        {{ status.name }}
-                      </label>
-                    </div>
-                    <FormMessage />
-                  </FormItem>
-                </FormField>
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
 
-                <FormField
-                  v-slot="{ value, handleChange }"
-                  :name="`outbound_rules[${index}].trigger.priorities`"
-                >
-                  <FormItem>
-                    <FormLabel>{{ $t('admin.integrations.outbound.trigger.priorities') }}</FormLabel>
-                    <div class="flex flex-wrap gap-x-4 gap-y-2">
-                      <label
-                        v-for="priority in priorities"
-                        :key="priority.id"
-                        class="flex items-center gap-2 text-sm"
-                      >
-                        <Checkbox
-                          :checked="(value || []).includes(priority.name)"
-                          @update:checked="
-                            (checked) =>
-                              handleChange(
-                                toggleValue(value || [], priority.name, checked)
-                              )
-                          "
-                        />
-                        {{ priority.name }}
-                      </label>
-                    </div>
-                    <FormMessage />
-                  </FormItem>
-                </FormField>
-              </FormGrid>
-
-              <p class="mt-4 border-t border-border pt-4 text-sm font-medium">
-                {{ $t('admin.integrations.rules.actions') }}
-              </p>
-              <FormGrid class="settings-grid">
-                <FormField
-                  v-slot="{ componentField, handleChange }"
-                  :name="`outbound_rules[${index}].labels`"
-                >
-                  <FormItem>
-                    <FormLabel>{{ $t('admin.integrations.outbound.labels') }}</FormLabel>
-                    <FormControl>
-                      <TagsInput
-                        :modelValue="componentField.modelValue || []"
-                        @update:modelValue="handleChange"
-                      >
-                        <TagsInputItem
-                          v-for="item in componentField.modelValue || []"
-                          :key="item"
-                          :value="item"
+                  <FormField
+                    v-slot="{ value, handleChange }"
+                    :name="`outbound_rules[${index}].trigger.statuses`"
+                  >
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.outbound.trigger.statuses') }}</FormLabel>
+                      <div class="flex flex-wrap gap-x-4 gap-y-2">
+                        <label
+                          v-for="status in statuses"
+                          :key="status.id"
+                          class="flex items-center gap-2 text-sm"
                         >
-                          <TagsInputItemText />
-                          <TagsInputItemDelete />
-                        </TagsInputItem>
-                        <TagsInputInput placeholder="support" />
-                      </TagsInput>
-                    </FormControl>
-                    <FormDescription>
-                      {{ $t('admin.integrations.outbound.labels.description') }}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                </FormField>
+                          <Checkbox
+                            :checked="(value || []).includes(status.name)"
+                            @update:checked="
+                              (checked) =>
+                                handleChange(
+                                  toggleValue(value || [], status.name, checked)
+                                )
+                            "
+                          />
+                          {{ status.name }}
+                        </label>
+                      </div>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
 
-                <FormField
-                  v-slot="{ componentField }"
-                  :name="`outbound_rules[${index}].target`"
-                >
-                  <FormItem>
-                    <FormLabel>{{ $t('admin.integrations.outbound.target') }}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="text"
-                        :placeholder="outboundTargetPlaceholder"
-                        v-bind="componentField"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                </FormField>
+                  <FormField
+                    v-slot="{ value, handleChange }"
+                    :name="`outbound_rules[${index}].trigger.priorities`"
+                  >
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.outbound.trigger.priorities') }}</FormLabel>
+                      <div class="flex flex-wrap gap-x-4 gap-y-2">
+                        <label
+                          v-for="priority in priorities"
+                          :key="priority.id"
+                          class="flex items-center gap-2 text-sm"
+                        >
+                          <Checkbox
+                            :checked="(value || []).includes(priority.name)"
+                            @update:checked="
+                              (checked) =>
+                                handleChange(
+                                  toggleValue(value || [], priority.name, checked)
+                                )
+                            "
+                          />
+                          {{ priority.name }}
+                        </label>
+                      </div>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+                </FormGrid>
 
-                <FormField
-                  v-slot="{ componentField }"
-                  :name="`outbound_rules[${index}].sla_warn_mode`"
-                >
-                  <FormItem>
-                    <FormLabel>{{ $t('admin.integrations.outbound.slaWarnMode') }}</FormLabel>
-                    <FormControl>
-                      <Select v-bind="componentField">
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            <SelectItem value="fixed">
-                              {{ $t('admin.integrations.outbound.slaWarnMode.fixed') }}
-                            </SelectItem>
-                            <SelectItem value="auto">
-                              {{ $t('admin.integrations.outbound.slaWarnMode.auto') }}
-                            </SelectItem>
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                </FormField>
+                <p class="mt-4 border-t border-border pt-4 text-sm font-medium">
+                  {{ $t('admin.integrations.rules.actions') }}
+                </p>
+                <FormGrid class="settings-grid">
+                  <FormField
+                    v-slot="{ componentField, handleChange }"
+                    :name="`outbound_rules[${index}].labels`"
+                  >
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.outbound.labels') }}</FormLabel>
+                      <FormControl>
+                        <TagsInput
+                          :modelValue="componentField.modelValue || []"
+                          @update:modelValue="handleChange"
+                        >
+                          <TagsInputItem
+                            v-for="item in componentField.modelValue || []"
+                            :key="item"
+                            :value="item"
+                          >
+                            <TagsInputItemText />
+                            <TagsInputItemDelete />
+                          </TagsInputItem>
+                          <TagsInputInput placeholder="support" />
+                        </TagsInput>
+                      </FormControl>
+                      <FormDescription>
+                        {{ $t('admin.integrations.outbound.labels.description') }}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
 
-                <FormField
-                  v-if="outboundRules[index].sla_warn_mode === 'fixed'"
-                  v-slot="{ componentField }"
-                  :name="`outbound_rules[${index}].sla_warn_before`"
-                >
-                  <FormItem>
-                    <FormLabel>{{ $t('admin.integrations.outbound.slaWarnBefore') }}</FormLabel>
-                    <FormControl>
-                      <Input type="text" placeholder="30m" v-bind="componentField" />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                </FormField>
-              </FormGrid>
+                  <FormField
+                    v-slot="{ componentField }"
+                    :name="`outbound_rules[${index}].target`"
+                  >
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.outbound.target') }}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="text"
+                          :placeholder="outboundTargetPlaceholder"
+                          v-bind="componentField"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+
+                  <FormField
+                    v-slot="{ componentField }"
+                    :name="`outbound_rules[${index}].sla_warn_mode`"
+                  >
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.outbound.slaWarnMode') }}</FormLabel>
+                      <FormControl>
+                        <Select v-bind="componentField">
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              <SelectItem value="fixed">
+                                {{ $t('admin.integrations.outbound.slaWarnMode.fixed') }}
+                              </SelectItem>
+                              <SelectItem value="auto">
+                                {{ $t('admin.integrations.outbound.slaWarnMode.auto') }}
+                              </SelectItem>
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+
+                  <FormField
+                    v-if="outboundRules[index].sla_warn_mode === 'fixed'"
+                    v-slot="{ componentField }"
+                    :name="`outbound_rules[${index}].sla_warn_before`"
+                  >
+                    <FormItem>
+                      <FormLabel>{{ $t('admin.integrations.outbound.slaWarnBefore') }}</FormLabel>
+                      <FormControl>
+                        <Input type="text" placeholder="30m" v-bind="componentField" />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  </FormField>
+                </FormGrid>
+              </template>
             </div>
 
             <Button
@@ -1651,9 +1671,9 @@
 </template>
 
 <script setup>
-import { computed, ref, useId } from 'vue'
+import { computed, ref, toValue, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Info } from 'lucide-vue-next'
+import { ChevronRight, Info } from 'lucide-vue-next'
 import FormGrid from '@shared-ui/components/FormGrid.vue'
 import SwitchField from '@shared-ui/components/SwitchField.vue'
 import {
@@ -1753,12 +1773,66 @@ const enabledLabelId = useId()
 const redactionRuleLabelId = useId()
 const webhookUrlId = useId()
 const webhookSecretId = useId()
+const maskedWebhookSecret = computed(() =>
+  props.webhookSecret ? '\u2022'.repeat(16) : ''
+)
 
 // Radix selects reject an empty string, so "no status" is sentinelled and
 // translated back to the empty value the API expects.
 const noStatus = '__none__'
 const anyIssueState = '__any__'
 const resetRulesDialogOpen = ref(false)
+const expandedOutboundRules = ref(new Set())
+const isOutboundRuleExpanded = (index) => expandedOutboundRules.value.has(index)
+
+const hasValidationError = (value) => {
+  if (!value) return false
+  if (typeof value === 'string') return true
+  if (Array.isArray(value)) return value.some(hasValidationError)
+  if (typeof value === 'object') return Object.values(value).some(hasValidationError)
+  return false
+}
+
+const outboundRuleErrorIndexes = (errors) => {
+  if (!errors || typeof errors !== 'object') return []
+  const indexes = new Set()
+  for (const [key, message] of Object.entries(errors)) {
+    if (!hasValidationError(message)) continue
+    const match = /^outbound_rules(?:\[(\d+)\]|\.(\d+))/.exec(key)
+    if (match) indexes.add(Number(match[1] ?? match[2]))
+  }
+  if (errors.outbound_rules && typeof errors.outbound_rules === 'object') {
+    for (const [index, ruleErrors] of Object.entries(errors.outbound_rules)) {
+      const ruleIndex = Number(index)
+      if (Number.isInteger(ruleIndex) && hasValidationError(ruleErrors)) indexes.add(ruleIndex)
+    }
+  }
+  return [...indexes]
+}
+
+watch(
+  () => toValue(props.form.errors),
+  (errors) => {
+    const errorIndexes = outboundRuleErrorIndexes(errors)
+    if (!errorIndexes.length) return
+    const next = new Set(expandedOutboundRules.value)
+    for (const index of errorIndexes) next.add(index)
+    if (next.size !== expandedOutboundRules.value.size) {
+      expandedOutboundRules.value = next
+    }
+  },
+  { deep: true, immediate: true }
+)
+
+const toggleOutboundRule = (index) => {
+  const next = new Set(expandedOutboundRules.value)
+  if (next.has(index)) {
+    next.delete(index)
+  } else {
+    next.add(index)
+  }
+  expandedOutboundRules.value = next
+}
 
 const direction = computed(() => props.form.values.sync_direction || 'inbound')
 const replyMode = computed(() => props.form.values.reply_mode || 'immediate')
@@ -1864,6 +1938,12 @@ const addOutboundRule = () => {
 }
 
 const removeOutboundRule = (index) => {
+  const nextExpanded = new Set()
+  for (const expandedIndex of expandedOutboundRules.value) {
+    if (expandedIndex < index) nextExpanded.add(expandedIndex)
+    if (expandedIndex > index) nextExpanded.add(expandedIndex - 1)
+  }
+  expandedOutboundRules.value = nextExpanded
   props.form.setFieldValue(
     'outbound_rules',
     outboundRules.value.filter((_, ruleIndex) => ruleIndex !== index)

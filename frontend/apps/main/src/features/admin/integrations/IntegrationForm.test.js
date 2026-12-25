@@ -346,7 +346,7 @@ describe('IntegrationForm connection and grouping', () => {
     expect(root.textContent).toContain('admin.integrations.github.caCert')
   })
 
-  it('shows the webhook URL before the read-only secret on edit', () => {
+  it('shows the webhook URL before the greyed, masked secret on edit', () => {
     const root = mountForm(createForm({ ...baseValues }), {
       provider: 'scion',
       webhookUrl: 'https://desk.example.com/webhooks/integrations/scion/7',
@@ -354,11 +354,20 @@ describe('IntegrationForm connection and grouping', () => {
     })
 
     const readonlyInputs = [...root.querySelectorAll('input[readonly]')]
-    expect(readonlyInputs.map((input) => input.value)).toEqual([
-      'https://desk.example.com/webhooks/integrations/scion/7',
-      '0123456789abcdef0123456789abcdef'
-    ])
-    expect(readonlyInputs[1].classList.contains('font-mono')).toBe(true)
+    const secret = '0123456789abcdef0123456789abcdef'
+    expect(readonlyInputs).toHaveLength(2)
+    expect(readonlyInputs[0].value).toBe(
+      'https://desk.example.com/webhooks/integrations/scion/7'
+    )
+    expect(readonlyInputs[1].value).toBe('\u2022'.repeat(16))
+    expect(readonlyInputs[1].value).not.toBe(secret)
+    expect(readonlyInputs[1].type).toBe('password')
+    for (const input of readonlyInputs) {
+      expect(input.classList.contains('font-mono')).toBe(true)
+      expect(input.classList.contains('bg-muted')).toBe(true)
+      expect(input.classList.contains('text-muted-foreground')).toBe(true)
+      expect(input.classList.contains('cursor-default')).toBe(true)
+    }
     expect(root.textContent).toContain('admin.integrations.webhookSecret.description')
   })
 
@@ -559,7 +568,7 @@ describe('IntegrationForm directions', () => {
     expect(root.textContent).not.toContain('admin.integrations.sync.projects')
   })
 
-  it('renders outbound rule targets as free text without the shared scope', () => {
+  it('renders outbound rule targets as free text without the shared scope', async () => {
     const root = mountForm(createForm({
       sync_direction: 'outbound',
       outbound_rules: [{ trigger: { tags: [], statuses: [], priorities: [] }, target: 'group/project', labels: [], sla_warn_mode: 'fixed', sla_warn_before: '30m' }],
@@ -570,10 +579,12 @@ describe('IntegrationForm directions', () => {
 
     expect(root.querySelectorAll('[data-testid="outbound-rule"]')).toHaveLength(1)
     expect(root.textContent).not.toContain('admin.integrations.sync.projects')
+    root.querySelector('[data-testid="toggle-outbound-rule"]').click()
+    await settle()
     expect(root.querySelector('input[placeholder="group/project"]')).not.toBeNull()
   })
 
-  it('uses the GitHub repository placeholder for the outbound target', () => {
+  it('uses the GitHub repository placeholder for the outbound target', async () => {
     const root = mountForm(
       createForm({
         sync_direction: 'outbound',
@@ -585,6 +596,8 @@ describe('IntegrationForm directions', () => {
       { provider: 'github' }
     )
 
+    root.querySelector('[data-testid="toggle-outbound-rule"]').click()
+    await settle()
     expect(root.querySelector('input[placeholder="owner/repo"]')).not.toBeNull()
   })
 
@@ -671,15 +684,95 @@ describe('IntegrationForm outbound rules', () => {
     ]
   }
 
-  it('renders one card per outbound rule', () => {
+  it('renders one collapsed card per outbound rule and expands on toggle', async () => {
     const root = mountForm(createForm(outboundValues))
-    expect(root.querySelectorAll('[data-testid="outbound-rule"]')).toHaveLength(2)
+    const cards = [...root.querySelectorAll('[data-testid="outbound-rule"]')]
+    expect(cards).toHaveLength(2)
+    expect(root.textContent).toContain('规则 1')
+    expect(root.textContent).toContain('规则 2')
+    expect(root.querySelectorAll('[data-testid="toggle-outbound-rule"]')).toHaveLength(2)
+    expect(
+      [...root.querySelectorAll('[data-testid="toggle-outbound-rule"]')].every(
+        (button) => button.getAttribute('aria-expanded') === 'false'
+      )
+    ).toBe(true)
+    expect(root.textContent).not.toContain('admin.integrations.outbound.trigger.tags')
+    expect(root.textContent).not.toContain('admin.integrations.outbound.target')
+    expect(root.textContent).not.toContain('触发条件')
+    expect(root.textContent).not.toContain('执行动作')
+    expect(root.textContent).not.toContain('SLA 提醒时间来源')
+    expect(root.textContent).not.toContain('SLA 提前提醒')
+
+    const firstToggle = root.querySelector('[data-testid="toggle-outbound-rule"]')
+    firstToggle.click()
+    await settle()
+
+    expect(firstToggle.getAttribute('aria-expanded')).toBe('true')
     expect(root.textContent).toContain('admin.integrations.outbound.trigger.tags')
     expect(root.textContent).toContain('admin.integrations.outbound.target')
     expect(root.textContent).toContain('触发条件')
     expect(root.textContent).toContain('执行动作')
     expect(root.textContent).toContain('SLA 提醒时间来源')
     expect(root.textContent).toContain('SLA 提前提醒')
+    expect(root.querySelectorAll('[data-testid="outbound-rule"]')[0].textContent).toContain(
+      'admin.integrations.outbound.trigger.tags'
+    )
+    expect(root.querySelectorAll('[data-testid="outbound-rule"]')[1].textContent).not.toContain(
+      'admin.integrations.outbound.trigger.tags'
+    )
+
+    firstToggle.click()
+    await settle()
+    expect(firstToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(root.textContent).not.toContain('admin.integrations.outbound.trigger.tags')
+  })
+
+  it('keeps newly added outbound rules collapsed by default', async () => {
+    const form = createForm({
+      ...outboundValues,
+      outbound_rules: outboundValues.outbound_rules.map((rule) => ({ ...rule }))
+    })
+    form.setFieldValue.mockImplementation((name, value) => {
+      if (name === 'outbound_rules') form.values.outbound_rules = value
+    })
+    const root = mountForm(form)
+
+    root.querySelector('[data-testid="add-outbound-rule"]').click()
+    await settle()
+
+    const cards = [...root.querySelectorAll('[data-testid="outbound-rule"]')]
+    expect(cards).toHaveLength(3)
+    expect(
+      cards.every((card) =>
+        card
+          .querySelector('[data-testid="toggle-outbound-rule"]')
+          .getAttribute('aria-expanded') === 'false'
+      )
+    ).toBe(true)
+    expect(root.textContent).not.toContain('admin.integrations.outbound.trigger.tags')
+  })
+
+  it('expands rules that receive validation errors', async () => {
+    const form = reactive({
+      values: outboundValues,
+      errors: {},
+      setFieldValue: vi.fn()
+    })
+    const root = mountForm(form)
+
+    expect(
+      root.querySelectorAll('[data-testid="toggle-outbound-rule"]')[0].getAttribute('aria-expanded')
+    ).toBe('false')
+
+    form.errors = { 'outbound_rules[1].target': 'target required' }
+    await settle()
+
+    const toggles = [...root.querySelectorAll('[data-testid="toggle-outbound-rule"]')]
+    expect(toggles[0].getAttribute('aria-expanded')).toBe('false')
+    expect(toggles[1].getAttribute('aria-expanded')).toBe('true')
+    expect(
+      root.querySelectorAll('[data-testid="outbound-rule"]')[1].textContent
+    ).toContain('admin.integrations.outbound.target')
   })
 
   it('adds and removes rules through the form', () => {

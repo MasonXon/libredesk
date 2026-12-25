@@ -148,12 +148,12 @@ const initialValues = {
   webhook_secret: ''
 }
 
-const mountForm = (props = {}) => {
+const mountForm = (props = {}, formValues = {}) => {
   const state = {}
   const Wrapper = {
     setup() {
       const form = useForm({
-        initialValues: { ...initialValues },
+        initialValues: { ...initialValues, ...formValues },
         keepValuesOnUnmount: true
       })
       state.form = form
@@ -187,10 +187,16 @@ describe('IntegrationForm with real shared-ui form primitives', () => {
     const readonlyInputs = [...root.querySelectorAll('input[readonly]')]
     expect(readonlyInputs).toHaveLength(2)
     expect(readonlyInputs.every((input) => input.readOnly)).toBe(true)
-    expect(readonlyInputs.map((input) => input.value)).toEqual([
-      'https://desk.example.com/webhooks/integrations/scion/7',
-      '0123456789abcdef0123456789abcdef'
-    ])
+    expect(readonlyInputs[0].value).toBe(
+      'https://desk.example.com/webhooks/integrations/scion/7'
+    )
+    expect(readonlyInputs[1].value).toBe('\u2022'.repeat(16))
+    expect(readonlyInputs[1].value).not.toBe('0123456789abcdef0123456789abcdef')
+    expect(readonlyInputs[1].type).toBe('password')
+    expect(readonlyInputs.every((input) => input.classList.contains('bg-muted'))).toBe(true)
+    expect(
+      readonlyInputs.every((input) => input.classList.contains('text-muted-foreground'))
+    ).toBe(true)
     const urlLabel = root.querySelector(`label[for="${readonlyInputs[0].id}"]`)
     const secretLabel = root.querySelector(`label[for="${readonlyInputs[1].id}"]`)
     expect(urlLabel.textContent).toContain('admin.integrations.webhookUrl')
@@ -198,6 +204,71 @@ describe('IntegrationForm with real shared-ui form primitives', () => {
     expect(root.textContent).toContain('admin.integrations.webhookUrl')
     expect(root.textContent).toContain('admin.integrations.webhookSecret')
     expect(root.textContent).toContain('admin.integrations.webhookSecret.description')
+  })
+
+  it('keeps outbound rule values after collapsing the card', async () => {
+    const form = mountForm(
+      { isNewForm: false },
+      {
+        sync_direction: 'outbound',
+        outbound_rules: [
+          {
+            trigger: { tags: ['vip'], statuses: [], priorities: [] },
+            target: 'group/a',
+            labels: ['bug'],
+            sla_warn_mode: 'fixed',
+            sla_warn_before: '30m'
+          }
+        ]
+      }
+    )
+
+    const toggle = root.querySelector('[data-testid="toggle-outbound-rule"]')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    toggle.click()
+    await settle()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+
+    const targetInput = root.querySelector('input[placeholder="namespace/repo or orgs/org"]')
+    expect(targetInput.value).toBe('group/a')
+    form.setFieldValue('outbound_rules[0].target', 'group/edited')
+    await settle()
+
+    toggle.click()
+    await settle()
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(root.querySelector('input[placeholder="namespace/repo or orgs/org"]')).toBeNull()
+    const submitted = await new Promise((resolve) => {
+      const submit = form.handleSubmit((values) => resolve({ ...values }))
+      submit()
+    })
+    expect(submitted.outbound_rules[0].target).toBe('group/edited')
+    expect(submitted.outbound_rules[0].trigger.tags).toEqual(['vip'])
+  })
+
+  it('expands an outbound rule when vee-validate reports its validation error', async () => {
+    const form = mountForm(
+      { isNewForm: false },
+      {
+        sync_direction: 'outbound',
+        outbound_rules: [
+          {
+            trigger: { tags: ['vip'], statuses: [], priorities: [] },
+            target: 'group/a',
+            labels: [],
+            sla_warn_mode: 'fixed',
+            sla_warn_before: '30m'
+          }
+        ]
+      }
+    )
+
+    const toggle = root.querySelector('[data-testid="toggle-outbound-rule"]')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    form.setErrors({ 'outbound_rules[0].target': 'target required' })
+    await settle()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
   })
 
   it('toggles the header enabled switch through vee-validate', async () => {

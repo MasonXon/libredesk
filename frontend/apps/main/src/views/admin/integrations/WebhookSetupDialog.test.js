@@ -106,10 +106,18 @@ describe('WebhookSetupDialog', () => {
       await mountDialog({ provider, onDone })
 
       const inputs = [...host.querySelectorAll('input[readonly]')]
-      expect(inputs.map((input) => input.value)).toEqual([
-        'https://desk.example.com/webhooks/integrations/scion/7',
-        'a'.repeat(32)
-      ])
+      expect(inputs).toHaveLength(2)
+      expect(inputs[0].value).toBe(
+        'https://desk.example.com/webhooks/integrations/scion/7'
+      )
+      expect(inputs[1].value).toBe('\u2022'.repeat(16))
+      expect(inputs[1].value).not.toBe('a'.repeat(32))
+      expect(inputs[1].type).toBe('password')
+      expect(inputs.every((input) => input.classList.contains('bg-muted'))).toBe(true)
+      expect(
+        inputs.every((input) => input.classList.contains('text-muted-foreground'))
+      ).toBe(true)
+      expect(inputs.every((input) => input.classList.contains('cursor-default'))).toBe(true)
       const labels = [...host.querySelectorAll('label')]
       expect(labels.map((label) => label.getAttribute('for'))).toEqual(
         inputs.map((input) => input.id)

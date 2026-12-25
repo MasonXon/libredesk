@@ -623,3 +623,144 @@ WHERE id = $1;
 UPDATE integration_scion_issues
 SET mapped_status = $2, updated_at = NOW()
 WHERE id = $1;
+
+-- name: insert-scion-digest-item
+-- A replayed comment is ignored by the (mapping_id, comment_id) unique key so
+-- retrying a partially imported issue never queues the same comment twice.
+INSERT INTO integration_scion_digest_items
+    (integration_id, mapping_id, conversation_uuid, repo, issue_number, comment_id, author, comment_created_at, body_html, body_text, media)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+ON CONFLICT (mapping_id, comment_id) DO NOTHING
+RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, repo, issue_number, comment_id, author, comment_created_at, body_html, body_text, media, status, batch_id, skip_reason;
+
+-- name: get-scion-digest-pending-stats
+SELECT COUNT(*) AS count,
+       MIN(created_at) AS first_at,
+       MAX(created_at) AS last_at,
+       MIN(comment_id) AS min_comment_id,
+       MAX(comment_id) AS max_comment_id
+FROM integration_scion_digest_items
+WHERE mapping_id = $1 AND status = 'pending';
+
+-- name: insert-scion-digest-batch
+-- The partial unique index on active batches and the idempotency key both
+-- reject a duplicate batch; a conflict returns no row so the caller stops.
+INSERT INTO integration_scion_digest_batches
+    (integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, idempotency_key, first_comment_at, last_comment_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT DO NOTHING
+RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary;
+
+-- name: attach-scion-digest-items
+UPDATE integration_scion_digest_items
+SET status = 'batched', batch_id = $2, updated_at = NOW()
+WHERE mapping_id = $1
+  AND status = 'pending'
+  AND id IN (
+      SELECT id
+      FROM integration_scion_digest_items
+      WHERE mapping_id = $1 AND status = 'pending'
+      ORDER BY id
+      LIMIT $3
+  )
+RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, repo, issue_number, comment_id, author, comment_created_at, body_html, body_text, media, status, batch_id, skip_reason;
+
+-- name: update-scion-digest-batch-count
+UPDATE integration_scion_digest_batches
+SET comment_count = $2, updated_at = NOW()
+WHERE id = $1;
+
+-- name: get-scion-digest-active-batch
+SELECT id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary
+FROM integration_scion_digest_batches
+WHERE mapping_id = $1 AND status IN ('pending', 'queued')
+ORDER BY id DESC
+LIMIT 1;
+
+-- name: claim-scion-digest-batch
+-- Leases a pending batch to one worker. An expired claim or an elapsed retry
+-- delay lets the next sync take it over.
+UPDATE integration_scion_digest_batches
+SET claimed_at = NOW(), attempts = attempts + 1, updated_at = NOW()
+WHERE id = $1
+  AND status = 'pending'
+  AND (claimed_at IS NULL OR claimed_at < NOW() - interval '5 minutes')
+  AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
+RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary;
+
+-- name: get-scion-digest-batch-items
+SELECT id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, repo, issue_number, comment_id, author, comment_created_at, body_html, body_text, media, status, batch_id, skip_reason
+FROM integration_scion_digest_items
+WHERE batch_id = $1
+ORDER BY comment_created_at, id;
+
+-- name: get-scion-digest-batch-message
+SELECT m.id, m.uuid, m.status
+FROM conversation_messages m
+JOIN conversations c ON c.id = m.conversation_id
+WHERE c.uuid = $1
+  AND m.meta->>'scion_digest_batch_id' = $2
+ORDER BY m.id DESC
+LIMIT 1;
+
+-- name: get-message-status-by-uuid
+SELECT status FROM conversation_messages WHERE uuid = $1;
+
+-- name: link-scion-digest-media
+-- The private note links staged inline media first; move it to the digest reply
+-- so the outgoing email carries the inline attachments. Only staged media or
+-- media uploaded by the same system user may be rebound.
+UPDATE media
+SET model_id = $1,
+    model_type = 'messages',
+    content_id = CASE WHEN content_id = '' THEN 'ldsk-' || uuid::TEXT ELSE content_id END,
+    updated_at = NOW()
+WHERE uuid = ANY($2::uuid[])
+  AND COALESCE(model_type, 'messages') = 'messages'
+  AND (COALESCE(model_id, 0) = 0 OR model_id = $1 OR uploaded_by = $3);
+
+-- name: update-scion-digest-batch-status
+UPDATE integration_scion_digest_batches
+SET status = $2,
+    message_uuid = $3,
+    last_error = $4,
+    next_attempt_at = $5,
+    claimed_at = $6,
+    summary = $7,
+    updated_at = NOW()
+WHERE id = $1
+RETURNING id, created_at, updated_at, integration_id, mapping_id, conversation_uuid, rule_id, repo, issue_number, trigger_reason, status, idempotency_key, message_uuid, comment_count, first_comment_at, last_comment_at, attempts, next_attempt_at, claimed_at, last_error, summary;
+
+-- name: update-scion-digest-items-status
+UPDATE integration_scion_digest_items
+SET status = $2, skip_reason = $3, updated_at = NOW()
+WHERE batch_id = $1 AND status = 'batched';
+
+-- name: update-scion-digest-item-status
+UPDATE integration_scion_digest_items
+SET status = $2, skip_reason = $3, updated_at = NOW()
+WHERE id = $1;
+
+-- name: cancel-scion-digest-pending
+-- Switching away from digest drops every unsent comment and cancels the
+-- pending batch that was holding it.
+WITH canceled_batches AS (
+    UPDATE integration_scion_digest_batches
+    SET status = 'canceled', claimed_at = NULL, updated_at = NOW()
+    WHERE mapping_id = $1 AND status = 'pending'
+    RETURNING id
+), skipped_batched AS (
+    UPDATE integration_scion_digest_items
+    SET status = 'skipped', skip_reason = 'mode_changed', updated_at = NOW()
+    WHERE mapping_id = $1
+      AND status = 'batched'
+      AND batch_id IN (SELECT id FROM canceled_batches)
+)
+UPDATE integration_scion_digest_items
+SET status = 'skipped', skip_reason = 'mode_changed', updated_at = NOW()
+WHERE mapping_id = $1 AND status = 'pending';
+
+-- name: skip-scion-digest-pending-items
+UPDATE integration_scion_digest_items
+SET status = 'skipped', skip_reason = $2, updated_at = NOW()
+WHERE mapping_id = $1 AND status = 'pending';

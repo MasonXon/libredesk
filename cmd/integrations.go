@@ -9,7 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	aimodels "github.com/abhinavxd/libredesk/internal/ai/models"
 	"github.com/abhinavxd/libredesk/internal/envelope"
 	"github.com/abhinavxd/libredesk/internal/integration"
 	"github.com/abhinavxd/libredesk/internal/integration/models"
@@ -41,6 +43,14 @@ var errInvalidSyncDirection = errors.New("invalid sync direction")
 // naming a provider. Such an instance would silently fall back to the
 // built-in rules, so the write is refused instead.
 var errMissingAIProvider = errors.New("ai redaction without a provider")
+
+// Scion reply-mode and digest validation failures. The handlers translate them
+// into input errors with the matching UI message.
+var (
+	errInvalidReplyMode        = errors.New("invalid Scion reply mode")
+	errInvalidDigestConfig     = errors.New("invalid Scion digest config")
+	errMissingDigestAIProvider = errors.New("Scion digest AI summary without a provider")
+)
 
 // integrationWebhookBody returns a copy of the request body, or an error when
 // it exceeds the webhook limit. The declared length is checked first so an
@@ -241,12 +251,24 @@ func handleCreateIntegration(r *fastglue.Request) error {
 	}
 
 	row, err := req.toModel(provider, nil)
+	if err == nil {
+		err = app.validateScionDigestAIProvider(row)
+	}
 	if err != nil {
 		if errors.Is(err, errInvalidSyncDirection) {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.direction.invalid"), nil, envelope.InputError)
 		}
 		if errors.Is(err, errMissingAIProvider) {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.aiRedaction.provider.required"), nil, envelope.InputError)
+		}
+		if errors.Is(err, errInvalidReplyMode) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.scion.replyMode.invalid"), nil, envelope.InputError)
+		}
+		if errors.Is(err, errInvalidDigestConfig) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.scion.digest.invalid"), nil, envelope.InputError)
+		}
+		if errors.Is(err, errMissingDigestAIProvider) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.scion.digest.aiProvider.required"), nil, envelope.InputError)
 		}
 		return sendErrorEnvelope(r, err)
 	}
@@ -276,12 +298,24 @@ func handleUpdateIntegration(r *fastglue.Request) error {
 		return sendErrorEnvelope(r, err)
 	}
 	row, err := req.toModel(existing.Provider, existing.Config)
+	if err == nil {
+		err = app.validateScionDigestAIProvider(row)
+	}
 	if err != nil {
 		if errors.Is(err, errInvalidSyncDirection) {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.direction.invalid"), nil, envelope.InputError)
 		}
 		if errors.Is(err, errMissingAIProvider) {
 			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.aiRedaction.provider.required"), nil, envelope.InputError)
+		}
+		if errors.Is(err, errInvalidReplyMode) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.scion.replyMode.invalid"), nil, envelope.InputError)
+		}
+		if errors.Is(err, errInvalidDigestConfig) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.scion.digest.invalid"), nil, envelope.InputError)
+		}
+		if errors.Is(err, errMissingDigestAIProvider) {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("admin.integrations.scion.digest.aiProvider.required"), nil, envelope.InputError)
 		}
 		return sendErrorEnvelope(r, err)
 	}
@@ -343,6 +377,9 @@ type integrationRequest struct {
 	SLAWarnBefore string `json:"sla_warn_before"`
 	SLAWarnMode   string `json:"sla_warn_mode"`
 
+	ReplyMode string             `json:"reply_mode"`
+	Digest    *integrationDigest `json:"digest"`
+
 	InboundLabels   []string                   `json:"inbound_labels"`
 	OpenedStatus    *string                    `json:"opened_status"`
 	StatusMap       []integrationStatusRule    `json:"status_map"`
@@ -383,6 +420,18 @@ type integrationTrigger struct {
 	Tags       []string `json:"tags"`
 	Statuses   []string `json:"statuses"`
 	Priorities []string `json:"priorities"`
+}
+
+type integrationDigest struct {
+	SilenceMinutes     int      `json:"silence_minutes"`
+	MaxWaitMinutes     int      `json:"max_wait_minutes"`
+	MaxComments        int      `json:"max_comments"`
+	FlushOnClose       bool     `json:"flush_on_close"`
+	FlushOnStateChange bool     `json:"flush_on_state_change"`
+	FlushLabels        []string `json:"flush_labels"`
+	SummaryMode        string   `json:"summary_mode"`
+	AIProviderID       int      `json:"ai_provider_id"`
+	Template           string   `json:"template"`
 }
 
 type integrationOutboundRule struct {
@@ -428,6 +477,7 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 	if aiRedactionEnabled && req.AIRedactionProviderID <= 0 {
 		return models.Integration{}, errMissingAIProvider
 	}
+	mailCustomer := req.MailCustomer
 
 	switch provider {
 	case "gitlab":
@@ -440,6 +490,37 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 		providerConfig["outbound_repository"] = strings.TrimSpace(req.OutboundRepository)
 		providerConfig["tls_insecure"] = req.TLSInsecure
 		providerConfig["ca_cert"] = strings.TrimSpace(req.CACert)
+		if mode := strings.TrimSpace(req.ReplyMode); mode != "" {
+			switch mode {
+			case "immediate", "manual", "digest":
+			default:
+				return models.Integration{}, errInvalidReplyMode
+			}
+			digestConfig, err := normalizeDigestRequest(req.Digest, mode == "digest")
+			if err != nil {
+				return models.Integration{}, err
+			}
+			providerConfig["reply_mode"] = mode
+			if digestConfig != nil {
+				providerConfig["digest"] = digestConfig
+			}
+			if mode == "digest" {
+				merged, err := json.Marshal(map[string]any{"digest": providerConfig["digest"]})
+				if err != nil {
+					return models.Integration{}, err
+				}
+				effective := integration.EffectiveScionDigestConfig(merged)
+				if !digestConfigHasTrigger(effective) {
+					return models.Integration{}, errInvalidDigestConfig
+				}
+				if effective.SummaryMode == "ai" && effective.AIProviderID <= 0 {
+					return models.Integration{}, errMissingDigestAIProvider
+				}
+			}
+			// Older binaries derive the reply policy from this shared column,
+			// so it mirrors the explicit mode.
+			mailCustomer = mode == "immediate"
+		}
 	case "github":
 		providerConfig["base_url"] = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
 		providerConfig["repositories"] = nonNilStrings(req.Repositories)
@@ -550,7 +631,7 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 		Enabled:               req.Enabled,
 		SyncInterval:          strings.TrimSpace(req.SyncInterval),
 		InboxID:               req.InboxID,
-		MailCustomer:          req.MailCustomer,
+		MailCustomer:          mailCustomer,
 		CloseOnClose:          req.CloseOnClose,
 		ClosedStatus:          strings.TrimSpace(req.ClosedStatus),
 		SLAWarnBefore:         strings.TrimSpace(req.SLAWarnBefore),
@@ -563,6 +644,105 @@ func (req integrationRequest) toModel(provider string, existingConfig json.RawMe
 		WebhookSecret:         req.WebhookSecret,
 		Config:                raw,
 	}, nil
+}
+
+// normalizeDigestRequest validates the digest settings and returns the map
+// stored in the provider config. A nil request leaves the stored value alone.
+// Checks that only matter when digest is active are skipped in other modes so
+// switching away from digest never fails on hidden fields.
+func normalizeDigestRequest(digest *integrationDigest, requireRules bool) (map[string]any, error) {
+	if digest == nil {
+		return nil, nil
+	}
+	if digest.SilenceMinutes < 0 || digest.SilenceMinutes > integration.MaxDigestMinutes ||
+		digest.MaxWaitMinutes < 0 || digest.MaxWaitMinutes > integration.MaxDigestMinutes ||
+		digest.MaxComments < 0 || digest.MaxComments > integration.MaxDigestComments {
+		return nil, errInvalidDigestConfig
+	}
+	if digest.AIProviderID < 0 {
+		return nil, errInvalidDigestConfig
+	}
+	summaryMode := strings.TrimSpace(digest.SummaryMode)
+	switch summaryMode {
+	case "":
+		summaryMode = "template"
+	case "template", "ai":
+	default:
+		return nil, errInvalidDigestConfig
+	}
+	if utf8.RuneCountInString(digest.Template) > integration.MaxDigestTemplateLen {
+		return nil, errInvalidDigestConfig
+	}
+	labels := make([]string, 0, len(digest.FlushLabels))
+	seen := make(map[string]bool, len(digest.FlushLabels))
+	for _, label := range digest.FlushLabels {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			if requireRules {
+				return nil, errInvalidDigestConfig
+			}
+			continue
+		}
+		if seen[label] {
+			continue
+		}
+		seen[label] = true
+		labels = append(labels, label)
+	}
+	if len(labels) > integration.MaxDigestFlushLabels {
+		if requireRules {
+			return nil, errInvalidDigestConfig
+		}
+		labels = labels[:integration.MaxDigestFlushLabels]
+	}
+	if requireRules && summaryMode == "ai" && digest.AIProviderID <= 0 {
+		return nil, errMissingDigestAIProvider
+	}
+	return map[string]any{
+		"silence_minutes":       digest.SilenceMinutes,
+		"max_wait_minutes":      digest.MaxWaitMinutes,
+		"max_comments":          digest.MaxComments,
+		"flush_on_close":        digest.FlushOnClose,
+		"flush_on_state_change": digest.FlushOnStateChange,
+		"flush_labels":          labels,
+		"summary_mode":          summaryMode,
+		"ai_provider_id":        digest.AIProviderID,
+		"template":              digest.Template,
+	}, nil
+}
+
+func digestConfigHasTrigger(digest integration.DigestConfig) bool {
+	return digest.SilenceMinutes > 0 || digest.MaxWaitMinutes > 0 || digest.MaxComments > 0 ||
+		digest.FlushOnClose || digest.FlushOnStateChange || len(digest.FlushLabels) > 0
+}
+
+// validateScionDigestAIProvider rejects a digest AI summary whose provider is
+// missing or is not a completion provider, so the problem surfaces at save time.
+func (app *App) validateScionDigestAIProvider(row models.Integration) error {
+	if row.Provider != "scion" {
+		return nil
+	}
+	var cfg struct {
+		ReplyMode string `json:"reply_mode"`
+	}
+	if err := json.Unmarshal(row.Config, &cfg); err != nil {
+		return err
+	}
+	if integration.EffectiveScionReplyMode(cfg.ReplyMode, row.MailCustomer) != "digest" {
+		return nil
+	}
+	digest := integration.EffectiveScionDigestConfig(row.Config)
+	if digest.SummaryMode != "ai" {
+		return nil
+	}
+	if digest.AIProviderID <= 0 {
+		return errMissingDigestAIProvider
+	}
+	provider, err := app.ai.GetProviderByID(digest.AIProviderID)
+	if err != nil || provider.Type != aimodels.ProviderTypeCompletion {
+		return errMissingDigestAIProvider
+	}
+	return nil
 }
 
 // integrationListItem is the compact row used by the instance list.
@@ -596,6 +776,9 @@ type integrationDetail struct {
 	ClosedStatus  string `json:"closed_status"`
 	SLAWarnBefore string `json:"sla_warn_before"`
 	SLAWarnMode   string `json:"sla_warn_mode"`
+
+	ReplyMode string             `json:"reply_mode"`
+	Digest    *integrationDigest `json:"digest"`
 
 	// SyncDirection is derived from the two flags below, and tells the UI
 	// which direction the instance runs in.
@@ -667,6 +850,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		InboundEnabled     *bool                       `json:"inbound_enabled"`
 		OutboundEnabled    *bool                       `json:"outbound_enabled"`
 		InboundSince       time.Time                   `json:"inbound_since"`
+		ReplyMode          string                      `json:"reply_mode"`
 	}
 	if err := json.Unmarshal(row.Config, &cfg); err != nil {
 		app.lo.Warn("error decoding integration config", "id", row.ID, "provider", row.Provider, "error", err)
@@ -745,6 +929,25 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 	if redactionRules == nil {
 		redactionRules = integration.DefaultRedactionRules()
 	}
+	var (
+		replyMode string
+		digest    *integrationDigest
+	)
+	if row.Provider == "scion" {
+		replyMode = integration.EffectiveScionReplyMode(cfg.ReplyMode, row.MailCustomer)
+		effective := integration.EffectiveScionDigestConfig(row.Config)
+		digest = &integrationDigest{
+			SilenceMinutes:     effective.SilenceMinutes,
+			MaxWaitMinutes:     effective.MaxWaitMinutes,
+			MaxComments:        effective.MaxComments,
+			FlushOnClose:       effective.FlushOnClose,
+			FlushOnStateChange: effective.FlushOnStateChange,
+			FlushLabels:        effective.FlushLabels,
+			SummaryMode:        effective.SummaryMode,
+			AIProviderID:       effective.AIProviderID,
+			Template:           effective.Template,
+		}
+	}
 	return integrationDetail{
 		ID:                    row.ID,
 		CreatedAt:             row.CreatedAt,
@@ -759,6 +962,8 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 		ClosedStatus:          row.ClosedStatus,
 		SLAWarnBefore:         row.SLAWarnBefore,
 		SLAWarnMode:           row.SLAWarnMode,
+		ReplyMode:             replyMode,
+		Digest:                digest,
 		RedactionEnabled:      row.RedactionEnabled,
 		RedactionTerms:        nonNilStrings([]string(row.RedactionTerms)),
 		AIRedactionEnabled:    row.AIRedactionEnabled,

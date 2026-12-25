@@ -919,6 +919,7 @@ describe('IntegrationForm Scion reply strategy', () => {
     flush_labels: [],
     summary_mode: 'template',
     ai_provider_id: 0,
+    summary_prompt: '',
     template: ''
   }
 
@@ -1009,6 +1010,7 @@ describe('IntegrationForm Scion reply strategy', () => {
     expect(root.textContent).toContain('admin.integrations.scion.digest.summaryMode')
     expect(root.textContent).toContain('admin.integrations.scion.digest.template')
     expect(root.textContent).not.toContain('admin.integrations.scion.digest.aiProvider')
+    expect(root.textContent).not.toContain('admin.integrations.scion.digest.summaryPrompt')
 
     const summary = root.querySelector('[data-testid="digest-trigger-summary"]')
     expect(summary.textContent).toContain('Silence 30 min')
@@ -1093,10 +1095,12 @@ describe('IntegrationForm Scion reply strategy', () => {
     })
 
     expect(root.textContent).toContain('admin.integrations.scion.digest.aiProvider')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.summaryPrompt')
     expect(root.textContent).toContain('Summary provider')
 
     form.values.digest.summary_mode = 'template'
     await settle()
     expect(root.textContent).not.toContain('admin.integrations.scion.digest.aiProvider')
+    expect(root.textContent).not.toContain('admin.integrations.scion.digest.summaryPrompt')
   })
 })

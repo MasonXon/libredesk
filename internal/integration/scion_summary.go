@@ -26,11 +26,18 @@ const (
 	summaryTotalRuneLimit     = 40000
 	summaryIssueBodyRuneLimit = 8000
 	summaryTruncatedSuffix    = "…（已截断）"
+	// scionSummarySnapshotVersion marks the persisted snapshot format. Version 2
+	// stores a Transcript built from the ticket title, ticket number, and
+	// non-ticket comments. Older snapshots keep their persisted whole-issue
+	// Transcript, so rendering does not need to branch on Version.
+	scionSummarySnapshotVersion = 2
 )
 
 // scionSummarySnapshot is the immutable issue content captured when a digest
 // trigger fires, so retries and adopted messages never re-read Scion.
 type scionSummarySnapshot struct {
+	// Version is the snapshot format marker; see scionSummarySnapshotVersion.
+	Version         int
 	IssueTitle      string
 	IssueBody       string
 	Transcript      string
@@ -39,11 +46,12 @@ type scionSummarySnapshot struct {
 }
 
 type scionSummaryComment struct {
-	ID        int64
-	Author    string
-	CreatedAt time.Time
-	BodyText  string
-	BodyHTML  string
+	ID             int64
+	Author         string
+	CreatedAt      time.Time
+	BodyText       string
+	BodyHTML       string
+	TicketAppended bool
 }
 
 var htmlCommentOnlyRE = regexp.MustCompile(`^\s*(?:<!--.*?-->\s*)+$`)
@@ -166,11 +174,20 @@ func (m *Manager) buildScionSummary(ctx context.Context, cfg Config, conv cmodel
 	for _, item := range pendingItems {
 		pendingByCommentID[item.CommentID] = item
 	}
-	normalized, omitted := m.normalizeScionSummaryComments(ctx, cfg, comments, pendingByCommentID)
+	allComments := m.normalizeScionSummaryComments(ctx, cfg, comments, pendingByCommentID)
+	normalized, omitted := limitScionSummaryComments(allComments)
+	nonTicket := make([]scionSummaryComment, 0, len(allComments))
+	for _, comment := range allComments {
+		if !comment.TicketAppended {
+			nonTicket = append(nonTicket, comment)
+		}
+	}
+	nonTicket, _ = limitScionSummaryComments(nonTicket)
 	return scionSummarySnapshot{
+		Version:         scionSummarySnapshotVersion,
 		IssueTitle:      title,
 		IssueBody:       body,
-		Transcript:      scionSummaryTranscript(title, body, normalized),
+		Transcript:      scionSummaryTranscript(title, reference(conv), nonTicket),
 		Comments:        normalized,
 		OmittedComments: omitted,
 	}
@@ -214,7 +231,7 @@ func cleanScionIssueBody(body, brand string) string {
 	return strings.TrimSpace(strings.Join(kept, "\n"))
 }
 
-func (m *Manager) normalizeScionSummaryComments(ctx context.Context, cfg Config, comments []scionComment, pendingByCommentID map[int64]models.ScionDigestItem) ([]scionSummaryComment, int) {
+func (m *Manager) normalizeScionSummaryComments(ctx context.Context, cfg Config, comments []scionComment, pendingByCommentID map[int64]models.ScionDigestItem) []scionSummaryComment {
 	out := make([]scionSummaryComment, 0, len(comments))
 	now := time.Now().UTC()
 	for _, comment := range comments {
@@ -268,14 +285,15 @@ func (m *Manager) normalizeScionSummaryComments(ctx context.Context, cfg Config,
 			createdAt = time.UnixMilli(comment.CreatedAtMs).UTC()
 		}
 		out = append(out, scionSummaryComment{
-			ID:        comment.ID,
-			Author:    author,
-			CreatedAt: createdAt,
-			BodyText:  safe,
-			BodyHTML:  bodyHTML,
+			ID:             comment.ID,
+			Author:         author,
+			CreatedAt:      createdAt,
+			BodyText:       safe,
+			BodyHTML:       bodyHTML,
+			TicketAppended: hasMarker,
 		})
 	}
-	return limitScionSummaryComments(out)
+	return out
 }
 
 func scionDigestItemHasStagedMedia(item models.ScionDigestItem) bool {
@@ -335,15 +353,24 @@ func scionSummaryHTML(text string) string {
 	return strings.ReplaceAll(markdownImagesToHTML(html.EscapeString(text)), "\n", "<br/>")
 }
 
-func scionSummaryTranscript(title, body string, comments []scionSummaryComment) string {
-	lines := make([]string, 0, len(comments)+2)
-	if title != "" {
-		lines = append(lines, "标题: "+truncateDigestRunes(title, digestTranscriptItemLimit))
-	}
-	if body != "" {
-		lines = append(lines, "正文: "+truncateDigestRunes(body, digestTranscriptItemLimit))
-	}
+func scionSummaryTranscript(title, reference string, comments []scionSummaryComment) string {
+	kept := make([]scionSummaryComment, 0, len(comments))
 	for _, comment := range comments {
+		if !comment.TicketAppended {
+			kept = append(kept, comment)
+		}
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(kept)+2)
+	if title != "" {
+		lines = append(lines, "工单标题: "+truncateDigestRunes(title, digestTranscriptItemLimit))
+	}
+	if reference != "" {
+		lines = append(lines, "工单号: "+truncateDigestRunes(reference, digestTranscriptItemLimit))
+	}
+	for _, comment := range kept {
 		lines = append(lines, comment.Author+": "+truncateDigestRunes(comment.BodyText, digestTranscriptItemLimit))
 	}
 	return truncateDigestTranscript(lines)
@@ -395,7 +422,7 @@ func (m *Manager) sendScionSummaryBatch(ctx context.Context, cfg Config, mapping
 
 	summary := claimed.Summary
 	if summary == "" && cfg.ScionDigest.SummaryMode == summaryModeAI && cfg.ScionDigest.AIProviderID > 0 {
-		summary = m.summarizeScionDigestTranscript(ctx, cfg.ScionDigest.AIProviderID, snapshot.Transcript)
+		summary = m.summarizeScionDigestTranscript(ctx, cfg.ScionDigest.AIProviderID, cfg.ScionDigest.SummaryPrompt, snapshot.Transcript)
 		if summary != "" {
 			persisted, err := m.updateScionDigestBatchStatus(claimed.ID, "pending", claimed.MessageUUID, claimed.LastError, claimed.NextAttemptAt, claimed.ClaimedAt, summary)
 			if err != nil {
@@ -460,6 +487,7 @@ func (m *Manager) renderScionSummary(cfg Config, conv cmodels.Conversation, issu
 		IsIssueSummary:  true,
 		OmittedComments: snapshot.OmittedComments,
 		Comments:        make([]scionDigestTemplateComment, 0, len(snapshot.Comments)),
+		FallbackSummary: scionSummaryFallback(snapshot, conv),
 	}
 	if summary != "" {
 		data.HasSummary = true

@@ -81,6 +81,7 @@ const MAX_DIGEST_MINUTES = 10080
 const MAX_DIGEST_COMMENTS = 200
 const MAX_DIGEST_LABELS = 50
 const MAX_DIGEST_TEMPLATE = 10000
+const MAX_DIGEST_SUMMARY_PROMPT = 10000
 
 export const DEFAULT_DIGEST = {
   silence_minutes: 30,
@@ -91,6 +92,7 @@ export const DEFAULT_DIGEST = {
   flush_labels: [],
   summary_mode: 'template',
   ai_provider_id: 0,
+  summary_prompt: '',
   template: ''
 }
 
@@ -150,6 +152,12 @@ const digestSchema = (t) =>
     flush_labels: z.array(z.string()).default([]),
     summary_mode: z.enum(['template', 'ai']).default(DEFAULT_DIGEST.summary_mode),
     ai_provider_id: z.coerce.number().int().nonnegative().default(DEFAULT_DIGEST.ai_provider_id),
+    summary_prompt: z
+      .string()
+      .refine((value) => [...value].length <= MAX_DIGEST_SUMMARY_PROMPT, {
+        message: t('admin.integrations.scion.digest.invalid')
+      })
+      .default(DEFAULT_DIGEST.summary_prompt),
     template: z
       .string()
       .refine((value) => [...value].length <= MAX_DIGEST_TEMPLATE, {

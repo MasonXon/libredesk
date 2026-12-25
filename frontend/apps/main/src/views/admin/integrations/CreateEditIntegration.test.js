@@ -234,6 +234,7 @@ describe('CreateEditIntegration webhook setup', () => {
     expect(webhookDialog.props.open).toBe(false)
 
     expect(formState.setValuesCalls[0].webhook_secret).toBe('d'.repeat(48))
+    expect(formState.setValuesCalls[0].digest.summary_prompt).toBe('')
 
     await submit()
 
@@ -243,6 +244,37 @@ describe('CreateEditIntegration webhook setup', () => {
       provider: 'scion',
       webhook_secret: 'd'.repeat(48)
     })
+    expect(api.updateIntegration.mock.calls[0][1].digest.summary_prompt).toBe('')
     expect(api.createIntegration).not.toHaveBeenCalled()
+  })
+
+  it('preserves the AI summary prompt on edit and save', async () => {
+    api.getIntegration.mockResolvedValue({
+      data: {
+        data: {
+          id: 8,
+          name: 'Scion',
+          has_token: true,
+          outbound_rules: [],
+          digest: {
+            summary_mode: 'ai',
+            ai_provider_id: 9,
+            summary_prompt: '自定义摘要提示词'
+          }
+        }
+      }
+    })
+    await mountView({ id: '8' })
+
+    expect(formState.setValuesCalls[0].digest.summary_prompt).toBe('自定义摘要提示词')
+
+    await submit()
+
+    expect(api.updateIntegration).toHaveBeenCalledTimes(1)
+    expect(api.updateIntegration.mock.calls[0][1].digest).toMatchObject({
+      summary_mode: 'ai',
+      ai_provider_id: 9,
+      summary_prompt: '自定义摘要提示词'
+    })
   })
 })

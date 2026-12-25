@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"strings"
 	"time"
+	"unicode"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	"github.com/abhinavxd/libredesk/internal/integration/models"
@@ -43,11 +44,23 @@ const defaultScionDigestTemplate = `{{if .IsIssueSummary}}<div>
   <p>{{.Brand}}</p>
 </div>{{end}}`
 
+const (
+	defaultScionAISummaryFallbackZH = "目前暂无进一步进展，我们会在后续工作中持续跟踪此问题，如有更新会及时同步。"
+	defaultScionAISummaryFallbackEN = "There are no further updates at the moment. We will keep tracking this issue and let you know as soon as there is any news."
+	digestEmptySubject              = "(无标题)"
+)
+
+const defaultScionAISummaryTemplate = `<div>
+  <p>工单标题：{{.IssueTitle}}</p>
+  <p>工单号：{{.Reference}}</p>
+  {{if .HasSummary}}<p>{{.Summary}}</p>{{else}}<p>{{.FallbackSummary}}</p>{{end}}
+</div>`
+
 // DigestSummarizer optionally summarizes a digest transcript through a
-// completion provider. When it is not implemented, the digest falls back to
-// the template without a summary.
+// completion provider. When it is not implemented or fails, the digest renders
+// its built-in fallback text instead of a model summary.
 type DigestSummarizer interface {
-	SummarizeForDigest(ctx context.Context, providerID int, transcript string) (string, error)
+	SummarizeForDigest(ctx context.Context, providerID int, systemPrompt, transcript string) (string, error)
 }
 
 type scionDigestTemplateData struct {
@@ -62,6 +75,7 @@ type scionDigestTemplateData struct {
 	Comments        []scionDigestTemplateComment
 	IssueTitle      string
 	IssueBody       template.HTML
+	FallbackSummary string
 	IsIssueSummary  bool
 	OmittedComments int
 }
@@ -280,7 +294,7 @@ func (m *Manager) sendScionDigestBatch(ctx context.Context, cfg Config, mapping 
 
 	summary := ""
 	if cfg.ScionDigest.SummaryMode == summaryModeAI && cfg.ScionDigest.AIProviderID > 0 {
-		summary = m.summarizeScionDigest(ctx, cfg.ScionDigest.AIProviderID, valid)
+		summary = m.summarizeScionDigest(ctx, cfg.ScionDigest.AIProviderID, cfg.ScionDigest.SummaryPrompt, digestSubject(conv), reference(conv), valid)
 	}
 	if summary != "" && summary != claimed.Summary {
 		persisted, err := m.updateScionDigestBatchStatus(claimed.ID, "pending", claimed.MessageUUID, claimed.LastError, claimed.NextAttemptAt, claimed.ClaimedAt, summary)
@@ -375,11 +389,11 @@ func digestLabelsMatch(configured, labels []string) bool {
 	return false
 }
 
-func (m *Manager) summarizeScionDigest(ctx context.Context, providerID int, items []models.ScionDigestItem) string {
-	return m.summarizeScionDigestTranscript(ctx, providerID, digestTranscript(items))
+func (m *Manager) summarizeScionDigest(ctx context.Context, providerID int, prompt, title, reference string, items []models.ScionDigestItem) string {
+	return m.summarizeScionDigestTranscript(ctx, providerID, prompt, scionDigestTranscript(title, reference, items))
 }
 
-func (m *Manager) summarizeScionDigestTranscript(ctx context.Context, providerID int, transcript string) string {
+func (m *Manager) summarizeScionDigestTranscript(ctx context.Context, providerID int, prompt, transcript string) string {
 	summarizer, ok := m.ai.(DigestSummarizer)
 	if !ok {
 		m.lo.Warn("AI digest summary requested but no summarizer is configured, falling back to the template")
@@ -390,7 +404,7 @@ func (m *Manager) summarizeScionDigestTranscript(ctx context.Context, providerID
 	}
 	summaryCtx, cancel := context.WithTimeout(ctx, digestSummaryTimeout)
 	defer cancel()
-	summary, err := summarizer.SummarizeForDigest(summaryCtx, providerID, transcript)
+	summary, err := summarizer.SummarizeForDigest(summaryCtx, providerID, prompt, transcript)
 	if err != nil {
 		m.lo.Warn("AI digest summary failed, falling back to the template", "error", err)
 		return ""
@@ -402,13 +416,15 @@ func (m *Manager) summarizeScionDigestTranscript(ctx context.Context, providerID
 	return summary
 }
 
-func digestTranscript(items []models.ScionDigestItem) string {
-	lines := make([]string, 0, len(items))
+func scionDigestTranscript(title, reference string, items []models.ScionDigestItem) string {
+	comments := make([]scionSummaryComment, 0, len(items))
 	for _, item := range items {
-		line := strings.TrimSpace(item.Author) + ": " + truncateDigestRunes(strings.TrimSpace(item.BodyText), digestTranscriptItemLimit)
-		lines = append(lines, line)
+		comments = append(comments, scionSummaryComment{
+			Author:   strings.TrimSpace(item.Author),
+			BodyText: strings.TrimSpace(item.BodyText),
+		})
 	}
-	return truncateDigestTranscript(lines)
+	return scionSummaryTranscript(title, reference, comments)
 }
 
 func truncateDigestTranscript(lines []string) string {
@@ -437,14 +453,18 @@ func truncateDigestRunes(value string, limit int) string {
 }
 
 func (m *Manager) renderScionDigest(cfg Config, conv cmodels.Conversation, issueURL, summary string, items []models.ScionDigestItem) string {
+	title := digestSubject(conv)
 	data := scionDigestTemplateData{
-		Brand:        issueBrand(cfg.BrandName),
-		Reference:    reference(conv),
-		Subject:      digestSubject(conv),
-		CustomerName: digestCustomerName(conv),
-		IssueURL:     issueURL,
-		CommentCount: len(items),
-		Comments:     make([]scionDigestTemplateComment, 0, len(items)),
+		Brand:           issueBrand(cfg.BrandName),
+		Reference:       reference(conv),
+		Subject:         title,
+		CustomerName:    digestCustomerName(conv),
+		IssueURL:        issueURL,
+		CommentCount:    len(items),
+		IssueTitle:      title,
+		FallbackSummary: scionDigestFallback(items, conv),
+		IsIssueSummary:  cfg.ScionDigest.SummaryMode == summaryModeAI,
+		Comments:        make([]scionDigestTemplateComment, 0, len(items)),
 	}
 	if summary != "" {
 		data.HasSummary = true
@@ -462,14 +482,18 @@ func (m *Manager) renderScionDigest(cfg Config, conv cmodels.Conversation, issue
 }
 
 func (m *Manager) renderScionDigestTemplate(cfg Config, data scionDigestTemplateData) string {
+	fallback := defaultScionDigestTemplate
+	if data.IsIssueSummary && cfg.ScionDigest.SummaryMode == summaryModeAI {
+		fallback = defaultScionAISummaryTemplate
+	}
 	source := cfg.ScionDigest.Template
 	if strings.TrimSpace(source) == "" {
-		source = defaultScionDigestTemplate
+		source = fallback
 	}
 	rendered, err := executeScionDigestTemplate(source, data)
 	if err != nil {
 		m.lo.Warn("custom Scion digest template failed, falling back to the default", "error", err)
-		rendered, err = executeScionDigestTemplate(defaultScionDigestTemplate, data)
+		rendered, err = executeScionDigestTemplate(fallback, data)
 		if err != nil {
 			m.lo.Error("error rendering the default Scion digest template", "error", err)
 			return ""
@@ -516,9 +540,43 @@ func (m *Manager) scionDigestMedia(items []models.ScionDigestItem) []mmodels.Med
 func digestSubject(conv cmodels.Conversation) string {
 	subject := strings.TrimSpace(conv.Subject.String)
 	if subject == "" {
-		return "(无标题)"
+		return digestEmptySubject
 	}
 	return subject
+}
+
+func scionAISummaryFallback(texts ...string) string {
+	for _, text := range texts {
+		text = strings.TrimSuffix(strings.TrimSpace(text), summaryTruncatedSuffix)
+		if strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+			return defaultScionAISummaryFallbackZH
+		}
+	}
+	return defaultScionAISummaryFallbackEN
+}
+
+func scionDigestFallback(items []models.ScionDigestItem, conv cmodels.Conversation) string {
+	texts := make([]string, 0, len(items)+1)
+	for _, item := range items {
+		texts = append(texts, item.BodyText)
+	}
+	texts = append(texts, conv.Subject.String)
+	return scionAISummaryFallback(texts...)
+}
+
+func scionSummaryFallback(snapshot scionSummarySnapshot, conv cmodels.Conversation) string {
+	texts := make([]string, 0, len(snapshot.Comments)+4)
+	for _, comment := range snapshot.Comments {
+		if !comment.TicketAppended {
+			texts = append(texts, comment.BodyText)
+		}
+	}
+	texts = append(texts, snapshot.IssueBody)
+	if snapshot.IssueTitle != digestEmptySubject {
+		texts = append(texts, snapshot.IssueTitle)
+	}
+	texts = append(texts, conv.Subject.String)
+	return scionAISummaryFallback(texts...)
 }
 
 func digestCustomerName(conv cmodels.Conversation) string {

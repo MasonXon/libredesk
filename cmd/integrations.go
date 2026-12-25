@@ -436,6 +436,7 @@ type integrationDigest struct {
 	SummaryMode        string   `json:"summary_mode"`
 	AIProviderID       int      `json:"ai_provider_id"`
 	Template           string   `json:"template"`
+	SummaryPrompt      string   `json:"summary_prompt"`
 }
 
 type integrationOutboundRule struct {
@@ -677,6 +678,10 @@ func normalizeDigestRequest(digest *integrationDigest, requireRules bool) (map[s
 	if utf8.RuneCountInString(digest.Template) > integration.MaxDigestTemplateLen {
 		return nil, errInvalidDigestConfig
 	}
+	summaryPrompt := strings.TrimSpace(digest.SummaryPrompt)
+	if utf8.RuneCountInString(summaryPrompt) > integration.MaxDigestSummaryPromptLen {
+		return nil, errInvalidDigestConfig
+	}
 	labels := make([]string, 0, len(digest.FlushLabels))
 	seen := make(map[string]bool, len(digest.FlushLabels))
 	for _, label := range digest.FlushLabels {
@@ -723,6 +728,7 @@ func normalizeDigestRequest(digest *integrationDigest, requireRules bool) (map[s
 		"summary_mode":          summaryMode,
 		"ai_provider_id":        digest.AIProviderID,
 		"template":              digest.Template,
+		"summary_prompt":        summaryPrompt,
 	}, nil
 }
 
@@ -963,6 +969,7 @@ func integrationDetailFrom(app *App, row models.Integration) integrationDetail {
 			SummaryMode:        effective.SummaryMode,
 			AIProviderID:       effective.AIProviderID,
 			Template:           effective.Template,
+			SummaryPrompt:      effective.SummaryPrompt,
 		}
 	}
 	return integrationDetail{

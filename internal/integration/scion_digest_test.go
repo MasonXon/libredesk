@@ -72,6 +72,7 @@ type fakeDigestAI struct {
 	err           error
 	calls         int
 	gotProviderID int
+	gotPrompt     string
 	gotTranscript string
 }
 
@@ -79,9 +80,10 @@ func (f *fakeDigestAI) Redact(context.Context, int, string) (string, error) {
 	return "", nil
 }
 
-func (f *fakeDigestAI) SummarizeForDigest(_ context.Context, providerID int, transcript string) (string, error) {
+func (f *fakeDigestAI) SummarizeForDigest(_ context.Context, providerID int, prompt, transcript string) (string, error) {
 	f.calls++
 	f.gotProviderID = providerID
+	f.gotPrompt = prompt
 	f.gotTranscript = transcript
 	return f.summary, f.err
 }
@@ -519,6 +521,44 @@ func TestScionDigestTemplateRenderingAndFallback(t *testing.T) {
 	if !strings.Contains(body, "第一条 &amp; 评论") || !strings.Contains(body, "Alice") {
 		t.Fatalf("invalid custom template did not fall back to the default:\n%s", body)
 	}
+
+	cfg.ScionDigest.SummaryMode = summaryModeAI
+	body = m.renderScionDigest(cfg, conv, "https://scion.test/team/project/issues/7", "", items)
+	for _, want := range []string{"工单标题：无法登录", "工单号：ABC123", defaultScionAISummaryFallbackZH} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("legacy AI digest invalid template fallback missing %q:\n%s", want, body)
+		}
+	}
+	for _, unwanted := range []string{"Alice", "第一条", "第二条", "CSGHub", "共 2 条评论"} {
+		if strings.Contains(body, unwanted) {
+			t.Fatalf("legacy AI digest invalid template fallback exposed %q:\n%s", unwanted, body)
+		}
+	}
+
+	cfg.ScionDigest.Template = ""
+	body = m.renderScionDigest(cfg, conv, "https://scion.test/team/project/issues/7", "", items)
+	for _, want := range []string{"工单标题：无法登录", "工单号：ABC123", defaultScionAISummaryFallbackZH} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("legacy AI digest default template missing %q:\n%s", want, body)
+		}
+	}
+	for _, unwanted := range []string{"Alice", "第一条", "第二条", "CSGHub", "共 2 条评论"} {
+		if strings.Contains(body, unwanted) {
+			t.Fatalf("legacy AI digest default template exposed %q:\n%s", unwanted, body)
+		}
+	}
+
+	englishConv := conv
+	englishConv.Subject = null.StringFrom("Cannot sign in")
+	body = m.renderScionDigest(cfg, englishConv, "https://scion.test/team/project/issues/7", "", items)
+	for _, want := range []string{"工单标题：Cannot sign in", "工单号：ABC123", defaultScionAISummaryFallbackEN} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("legacy AI digest English fallback missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, defaultScionAISummaryFallbackZH) {
+		t.Fatalf("legacy AI digest English fallback rendered the Chinese fallback:\n%s", body)
+	}
 }
 
 func TestScionDigestMediaDedupes(t *testing.T) {
@@ -542,28 +582,69 @@ func TestScionDigestSummarizeDegrades(t *testing.T) {
 	items := []models.ScionDigestItem{{Author: "alice", BodyText: "first"}, {Author: "bob", BodyText: "second"}}
 
 	withoutAI := &Manager{lo: &lo}
-	if got := withoutAI.summarizeScionDigest(context.Background(), 5, items); got != "" {
+	if got := withoutAI.summarizeScionDigest(context.Background(), 5, "custom prompt", "Title", "REF", items); got != "" {
 		t.Fatalf("summary without an AI provider = %q, want empty", got)
 	}
 
 	ai := &fakeDigestAI{err: errors.New("timeout")}
 	withAI := &Manager{lo: &lo, ai: ai}
-	if got := withAI.summarizeScionDigest(context.Background(), 5, items); got != "" {
+	if got := withAI.summarizeScionDigest(context.Background(), 5, "custom prompt", "Title", "REF", items); got != "" {
 		t.Fatalf("summary on error = %q, want empty", got)
 	}
-	if ai.gotProviderID != 5 || !strings.Contains(ai.gotTranscript, "alice: first") || !strings.Contains(ai.gotTranscript, "bob: second") {
-		t.Fatalf("provider=%d transcript=%q", ai.gotProviderID, ai.gotTranscript)
+	if ai.gotProviderID != 5 || ai.gotPrompt != "custom prompt" ||
+		!strings.Contains(ai.gotTranscript, "工单标题: Title") ||
+		!strings.Contains(ai.gotTranscript, "工单号: REF") ||
+		!strings.Contains(ai.gotTranscript, "alice: first") ||
+		!strings.Contains(ai.gotTranscript, "bob: second") {
+		t.Fatalf("provider=%d prompt=%q transcript=%q", ai.gotProviderID, ai.gotPrompt, ai.gotTranscript)
 	}
 
 	ai.err = nil
 	ai.summary = "  progress  "
-	if got := withAI.summarizeScionDigest(context.Background(), 5, items); got != "progress" {
+	if got := withAI.summarizeScionDigest(context.Background(), 5, "", "Title", "REF", items); got != "progress" {
 		t.Fatalf("summary = %q, want progress", got)
+	}
+	if ai.gotPrompt != "" {
+		t.Fatalf("empty prompt = %q, want empty", ai.gotPrompt)
 	}
 
 	ai.summary = ""
-	if got := withAI.summarizeScionDigest(context.Background(), 5, items); got != "" {
+	if got := withAI.summarizeScionDigest(context.Background(), 5, "", "Title", "REF", items); got != "" {
 		t.Fatalf("empty summary = %q, want empty", got)
+	}
+}
+
+func TestScionAISummaryFallbackLanguage(t *testing.T) {
+	cases := []struct {
+		name  string
+		texts []string
+		want  string
+	}{
+		{name: "empty defaults to English", want: defaultScionAISummaryFallbackEN},
+		{name: "English", texts: []string{"Cannot sign in", "We are checking"}, want: defaultScionAISummaryFallbackEN},
+		{name: "Chinese", texts: []string{"无法登录"}, want: defaultScionAISummaryFallbackZH},
+		{name: "later Chinese text", texts: []string{"Cannot sign in", "正在处理"}, want: defaultScionAISummaryFallbackZH},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := scionAISummaryFallback(tc.texts...); got != tc.want {
+				t.Fatalf("scionAISummaryFallback(%q) = %q, want %q", tc.texts, got, tc.want)
+			}
+		})
+	}
+
+	snapshot := scionSummarySnapshot{
+		IssueTitle: "Cannot sign in",
+		IssueBody:  "The login page fails.",
+		Comments:   []scionSummaryComment{{Author: "alice", BodyText: "Still broken"}},
+	}
+	if got := scionSummaryFallback(snapshot, cmodels.Conversation{}); got != defaultScionAISummaryFallbackEN {
+		t.Fatalf("scionSummaryFallback English = %q", got)
+	}
+	snapshot.Comments = []scionSummaryComment{{Author: "客服", BodyText: "已修复", TicketAppended: true}}
+	snapshot.IssueBody = "无法登录"
+	if got := scionSummaryFallback(snapshot, cmodels.Conversation{}); got != defaultScionAISummaryFallbackZH {
+		t.Fatalf("scionSummaryFallback Chinese = %q", got)
 	}
 }
 
@@ -1125,8 +1206,11 @@ func TestHandleScionDigestRetriesMediaLinkAndAdoptsMessage(t *testing.T) {
 	cfg.ScionDigest.MaxComments = 1
 	cfg.ScionDigest.SummaryMode = summaryModeAI
 	cfg.ScionDigest.AIProviderID = 9
+	sc := scionSummaryTestClient(scionIssue{Number: 7, State: "open", Title: "Test issue", Body: "Test body"}, []scionComment{
+		{ID: 1, Author: "alice", Body: "comment with image", CreatedAtMs: time.Now().UTC().UnixMilli()},
+	})
 
-	if err := m.handleScionDigest(context.Background(), cfg, scionDigestTestClient(), mapping, scionIssue{State: "open"}, true); err != nil {
+	if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, scionIssue{State: "open"}, true); err != nil {
 		t.Fatalf("first handleScionDigest: %v", err)
 	}
 	if len(store.replies) != 1 {
@@ -1154,7 +1238,7 @@ func TestHandleScionDigestRetriesMediaLinkAndAdoptsMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := m.handleScionDigest(context.Background(), cfg, scionDigestTestClient(), mapping, scionIssue{State: "open"}, true); err != nil {
+	if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, scionIssue{State: "open"}, true); err != nil {
 		t.Fatalf("retry handleScionDigest: %v", err)
 	}
 	if len(store.replies) != 1 {
@@ -1601,7 +1685,7 @@ func TestHandleScionDigestSkipsInvalidEmail(t *testing.T) {
 	}
 }
 
-func TestHandleScionDigestAIFailureFallsBackToTemplate(t *testing.T) {
+func TestHandleScionDigestAIFailureFallsBackToAITemplate(t *testing.T) {
 	cases := []struct {
 		name        string
 		ai          *fakeDigestAI
@@ -1634,26 +1718,46 @@ func TestHandleScionDigestAIFailureFallsBackToTemplate(t *testing.T) {
 			cfg.ScionDigest.MaxComments = 1
 			cfg.ScionDigest.SummaryMode = summaryModeAI
 			cfg.ScionDigest.AIProviderID = 9
+			cfg.ScionDigest.SummaryPrompt = "自定义提示词"
+			issue := scionIssue{Number: 7, State: "open", Title: "AI fallback issue", Body: "AI fallback body"}
 
-			if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, scionIssue{State: "open"}, true); err != nil {
+			if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, issue, true); err != nil {
 				t.Fatalf("handleScionDigest: %v", err)
 			}
 			if len(store.replies) != 1 {
 				t.Fatalf("replies = %d, want 1", len(store.replies))
 			}
-			if tc.ai.gotProviderID != 9 || !strings.Contains(tc.ai.gotTranscript, "alice: AI fallback comment") {
-				t.Fatalf("AI input = provider %d transcript %q", tc.ai.gotProviderID, tc.ai.gotTranscript)
+			if tc.ai.gotProviderID != 9 || tc.ai.gotPrompt != "自定义提示词" ||
+				!strings.Contains(tc.ai.gotTranscript, "工单标题: AI fallback issue") ||
+				!strings.Contains(tc.ai.gotTranscript, "alice: AI fallback comment") {
+				t.Fatalf("AI input = provider %d prompt %q transcript %q", tc.ai.gotProviderID, tc.ai.gotPrompt, tc.ai.gotTranscript)
+			}
+			if strings.Contains(tc.ai.gotTranscript, "AI fallback body") {
+				t.Fatalf("AI transcript exposed the issue body: %q", tc.ai.gotTranscript)
 			}
 			content := store.replies[0].content
-			if !strings.Contains(content, "AI fallback comment") {
-				t.Fatalf("template comment missing:\n%s", content)
+			for _, want := range []string{"工单标题：AI fallback issue", "工单号："} {
+				if !strings.Contains(content, want) {
+					t.Fatalf("AI summary email missing %q:\n%s", want, content)
+				}
+			}
+			if strings.Contains(content, "AI fallback body") || strings.Contains(content, "AI fallback comment") {
+				t.Fatalf("AI summary email exposed the issue body or comments:\n%s", content)
 			}
 			if tc.wantSummary {
-				if !strings.Contains(content, "摘要") || !strings.Contains(content, tc.wantBody) {
+				if !strings.Contains(content, tc.wantBody) {
 					t.Fatalf("AI summary missing from reply:\n%s", content)
 				}
-			} else if strings.Contains(content, "摘要") {
-				t.Fatalf("failed AI summary should fall back without a summary:\n%s", content)
+				if strings.Contains(content, defaultScionAISummaryFallbackEN) || strings.Contains(content, defaultScionAISummaryFallbackZH) {
+					t.Fatalf("successful AI summary rendered the fallback:\n%s", content)
+				}
+			} else {
+				if !strings.Contains(content, defaultScionAISummaryFallbackEN) {
+					t.Fatalf("failed AI summary did not render the English fallback:\n%s", content)
+				}
+				if strings.Contains(content, defaultScionAISummaryFallbackZH) {
+					t.Fatalf("failed AI summary rendered the Chinese fallback for an English ticket:\n%s", content)
+				}
 			}
 			var summary string
 			if err := db.Get(&summary, `SELECT summary FROM integration_scion_digest_batches WHERE mapping_id = $1`, mapping.ID); err != nil {

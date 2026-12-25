@@ -431,11 +431,13 @@ func TestManagerQueueDeliversAndDeletes(t *testing.T) {
 	}
 
 	if !manager.Enqueue(notificationchannels.FeishuPayload{
-		UserID:           userID,
-		NotificationType: nmodels.NotificationTypeMention,
-		Title:            "You were mentioned",
-		Body:             "Please take a look",
-		LinkURL:          "/inboxes/mentioned/conversation/conv-1?scrollTo=msg-1",
+		UserID:              userID,
+		NotificationType:    nmodels.NotificationTypeMention,
+		Title:               "You were mentioned",
+		Body:                "Please take a look",
+		LinkURL:             "/inboxes/mentioned/conversation/conv-1?scrollTo=msg-1",
+		ConversationSubject: "Login button unresponsive",
+		ContactName:         "Alice Chen",
 	}) {
 		t.Fatal("Enqueue rejected a bound user")
 	}
@@ -473,8 +475,9 @@ func TestManagerQueueDeliversAndDeletes(t *testing.T) {
 		t.Fatalf("card title = %q", card.Header.Title.Content)
 	}
 	body := card.Elements[0].(map[string]any)["text"].(map[string]any)["content"]
-	if body != "Please take a look" {
-		t.Fatalf("card body = %q", body)
+	wantBody := "**Ticket title**\nLogin button unresponsive\n\n**Customer**\nAlice Chen\n\nPlease take a look"
+	if body != wantBody {
+		t.Fatalf("card body = %q, want %q", body, wantBody)
 	}
 	action := card.Elements[1].(map[string]any)["actions"].([]any)[0].(map[string]any)
 	if action["url"] != linkURL {

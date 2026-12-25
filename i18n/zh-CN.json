@@ -2020,6 +2020,8 @@
   "notification.feishu.accountAlreadyBound": "该飞书账号已绑定到其他客服，请先解绑或联系管理员。",
   "notification.feishu.testFailed": "无法连接飞书：{error}",
   "notification.feishu.openConversation": "打开会话",
+  "notification.feishu.subjectLabel": "工单标题",
+  "notification.feishu.contactLabel": "客户",
   "account.feishu.title": "飞书通知",
   "account.feishu.description": "绑定飞书账号后，可在飞书机器人单聊中接收个人通知。",
   "account.feishu.bind": "绑定飞书",

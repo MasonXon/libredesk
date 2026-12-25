@@ -85,18 +85,20 @@ type Recipient struct {
 }
 
 type Notification struct {
-	Type             NotificationType
-	Recipients       []Recipient
-	Title            string
-	Body             null.String
-	ConversationID   null.Int
-	MessageID        null.Int
-	ActorID          null.Int
-	Meta             json.RawMessage
-	ConversationUUID string
-	MessageUUID      string
-	ActorFirstName   string
-	ActorLastName    string
+	Type                NotificationType
+	Recipients          []Recipient
+	Title               string
+	Body                null.String
+	ConversationID      null.Int
+	MessageID           null.Int
+	ActorID             null.Int
+	Meta                json.RawMessage
+	ConversationUUID    string
+	MessageUUID         string
+	ConversationSubject string
+	ContactName         string
+	ActorFirstName      string
+	ActorLastName       string
 }
 
 type EmailNotification struct {

@@ -21,7 +21,7 @@
             {{ chip.label }}
           </button>
         </div>
-        <div v-else-if="isInboxTypeRoute" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <div v-else-if="showsInboxChips" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           <button
             v-for="chip in inboxChips"
             :key="chip.type"
@@ -227,8 +227,13 @@ const chipSwipeClass = computed(() =>
 
 const navigateToInboxWithSwipe = async (type) => {
   const order = ['assigned', 'mentioned', 'unassigned', 'all']
-  swipeDirection.value =
-    order.indexOf(type) > order.indexOf(route.params.type) ? 'right' : 'left'
+  // Custom views have no inbox type, so there is no direction to animate from.
+  const currentIndex = order.indexOf(route.params.type)
+  if (currentIndex === -1) {
+    swipeDirection.value = null
+  } else {
+    swipeDirection.value = order.indexOf(type) > currentIndex ? 'right' : 'left'
+  }
   clearTimeout(swipeTimer)
   await navigateToInbox(type)
   await nextTick()
@@ -247,7 +252,10 @@ watch(
 
 const hasSelection = computed(() => conversationStore.selectedCount > 0)
 
-const isInboxTypeRoute = computed(() => ['inbox', 'inbox-conversation'].includes(route.name))
+// Custom views use the same list header so the inbox filters stay reachable.
+const showsInboxChips = computed(() =>
+  ['inbox', 'inbox-conversation', 'view-inbox', 'view-inbox-conversation'].includes(route.name)
+)
 const inboxChips = computed(() => [
   { type: 'assigned', label: t('conversation.myInbox') },
   { type: 'mentioned', label: t('conversation.mentions') },
@@ -268,7 +276,7 @@ const CHIP_IDLE_CLASS =
   'border-transparent text-muted-foreground can-hover:hover:bg-surface-2 can-hover:hover:text-ink'
 
 const isLivechatList = computed(() => String(route.name).startsWith('livechat'))
-const hasChips = computed(() => isInboxTypeRoute.value || isLivechatList.value)
+const hasChips = computed(() => showsInboxChips.value || isLivechatList.value)
 
 const livechatChip = ref('all')
 

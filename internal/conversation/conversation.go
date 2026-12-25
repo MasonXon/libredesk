@@ -1660,12 +1660,14 @@ func (m *Manager) NotifyAssignment(userIDs []int, conversation models.Conversati
 	})
 
 	if _, err := m.dispatcher.Send(nmodels.Notification{
-		Type:             nmodels.NotificationTypeAssignment,
-		Recipients:       recipients,
-		Title:            m.i18n.Ts("notification.conversationAssigned", "referenceNumber", conversation.ReferenceNumber),
-		Body:             null.StringFrom(cmp.Or(conversation.Subject.String, conversation.LastMessage.String)),
-		ConversationID:   null.IntFrom(conversation.ID),
-		ConversationUUID: conversation.UUID,
+		Type:                nmodels.NotificationTypeAssignment,
+		Recipients:          recipients,
+		Title:               m.i18n.Ts("notification.conversationAssigned", "referenceNumber", conversation.ReferenceNumber),
+		Body:                null.StringFrom(cmp.Or(conversation.Subject.String, conversation.LastMessage.String)),
+		ConversationID:      null.IntFrom(conversation.ID),
+		ConversationUUID:    conversation.UUID,
+		ConversationSubject: conversation.Subject.String,
+		ContactName:         conversation.Contact.DisplayName(),
 	}); err != nil {
 		return fmt.Errorf("sending assignment notification: %w", err)
 	}
@@ -1779,14 +1781,16 @@ func (m *Manager) sendReplyNotification(conversation models.Conversation, messag
 	}
 
 	if _, err := m.dispatcher.Send(nmodels.Notification{
-		Type:             group.nType,
-		Recipients:       recipients,
-		Title:            group.title,
-		Body:             null.StringFrom(cmp.Or(messageText, conversation.Subject.String)),
-		ConversationID:   null.IntFrom(conversation.ID),
-		MessageID:        null.IntFrom(message.ID),
-		ConversationUUID: conversation.UUID,
-		MessageUUID:      message.UUID,
+		Type:                group.nType,
+		Recipients:          recipients,
+		Title:               group.title,
+		Body:                null.StringFrom(cmp.Or(messageText, conversation.Subject.String)),
+		ConversationID:      null.IntFrom(conversation.ID),
+		MessageID:           null.IntFrom(message.ID),
+		ConversationUUID:    conversation.UUID,
+		MessageUUID:         message.UUID,
+		ConversationSubject: conversation.Subject.String,
+		ContactName:         conversation.Contact.DisplayName(),
 	}); err != nil {
 		m.lo.Error("error sending reply notification", "type", group.nType, "error", err)
 	}
@@ -1858,17 +1862,19 @@ func (m *Manager) NotifyMention(conversationUUID string, message models.Message,
 	}
 
 	if _, err := m.dispatcher.Send(nmodels.Notification{
-		Type:             nmodels.NotificationTypeMention,
-		Recipients:       recipients,
-		Title:            m.i18n.Ts("notification.mentionedInConversation", "author", author.FullName(), "referenceNumber", conversation.ReferenceNumber),
-		Body:             null.StringFrom(message.TextContent),
-		ConversationID:   null.IntFrom(conversation.ID),
-		MessageID:        null.IntFrom(message.ID),
-		ActorID:          null.IntFrom(mentionedByUserID),
-		ConversationUUID: conversation.UUID,
-		MessageUUID:      message.UUID,
-		ActorFirstName:   author.FirstName,
-		ActorLastName:    author.LastName,
+		Type:                nmodels.NotificationTypeMention,
+		Recipients:          recipients,
+		Title:               m.i18n.Ts("notification.mentionedInConversation", "author", author.FullName(), "referenceNumber", conversation.ReferenceNumber),
+		Body:                null.StringFrom(message.TextContent),
+		ConversationID:      null.IntFrom(conversation.ID),
+		MessageID:           null.IntFrom(message.ID),
+		ActorID:             null.IntFrom(mentionedByUserID),
+		ConversationUUID:    conversation.UUID,
+		MessageUUID:         message.UUID,
+		ConversationSubject: conversation.Subject.String,
+		ContactName:         conversation.Contact.DisplayName(),
+		ActorFirstName:      author.FirstName,
+		ActorLastName:       author.LastName,
 	}); err != nil {
 		m.lo.Error("error sending mention notification", "error", err)
 	}
@@ -2101,12 +2107,14 @@ func (m *Manager) notifyAutomation(subject, message string, entries []string, co
 	})
 
 	if _, err := m.dispatcher.Send(nmodels.Notification{
-		Type:             nmodels.NotificationTypeAutomation,
-		Recipients:       recipients,
-		Title:            subject,
-		Body:             null.StringFrom(message),
-		ConversationID:   null.IntFrom(conv.ID),
-		ConversationUUID: conv.UUID,
+		Type:                nmodels.NotificationTypeAutomation,
+		Recipients:          recipients,
+		Title:               subject,
+		Body:                null.StringFrom(message),
+		ConversationID:      null.IntFrom(conv.ID),
+		ConversationUUID:    conv.UUID,
+		ConversationSubject: conv.Subject.String,
+		ContactName:         conv.Contact.DisplayName(),
 	}); err != nil {
 		return fmt.Errorf("sending automation notification: %w", err)
 	}

@@ -812,12 +812,14 @@ func (m *Manager) SendNotification(scheduledNotification models.ScheduledSLANoti
 		}
 
 		if _, err := m.dispatcher.Send(nmodels.Notification{
-			Type:             notifType,
-			Recipients:       []nmodels.Recipient{recipient},
-			Title:            notificationTitle,
-			Body:             null.StringFrom(notificationBody),
-			ConversationID:   null.IntFrom(appliedSLA.ConversationID),
-			ConversationUUID: appliedSLA.ConversationUUID,
+			Type:                notifType,
+			Recipients:          []nmodels.Recipient{recipient},
+			Title:               notificationTitle,
+			Body:                null.StringFrom(notificationBody),
+			ConversationID:      null.IntFrom(appliedSLA.ConversationID),
+			ConversationUUID:    appliedSLA.ConversationUUID,
+			ConversationSubject: appliedSLA.ConversationSubject,
+			ContactName:         appliedSLA.ConversationContact.DisplayName(),
 		}); err != nil {
 			// The retry must not re-notify recipients that already got this alert.
 			if _, uerr := m.q.UpdateSLANotificationRecipients.Exec(scheduledNotification.ID, scheduledNotification.Recipients[i:]); uerr != nil {

@@ -63,35 +63,50 @@
           </div>
 
           <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div class="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-              <Error v-if="errorMessage" class="mb-4" :errorMessage="errorMessage" :border="true" />
+            <div class="relative min-h-0 flex-1">
+              <div
+                ref="messagesContainerRef"
+                data-testid="portal-messages"
+                class="h-full overflow-y-auto px-4 py-4 [overflow-anchor:none]"
+                @scroll="handleScroll"
+              >
+                <div ref="messagesContentRef">
+                  <Error v-if="errorMessage" class="mb-4" :errorMessage="errorMessage" :border="true" />
 
-              <div v-if="loading && !ticket" class="flex justify-center py-10">
-                <Spinner />
+                  <div v-if="loading && !ticket" class="flex justify-center py-10">
+                    <Spinner />
+                  </div>
+
+                  <template v-else-if="ticket">
+                    <div v-if="ticket.page < ticket.total_pages" class="mb-4 flex justify-center">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        :disabled="loadingEarlier"
+                        @click="loadEarlier"
+                      >
+                        <Spinner v-if="loadingEarlier" class="mr-2 size-4" />
+                        {{ t('portal.loadEarlierMessages') }}
+                      </Button>
+                    </div>
+
+                    <div class="space-y-3">
+                      <PortalMessageBubble
+                        v-for="message in ticket.messages"
+                        :key="message.id"
+                        :message="message"
+                      />
+                    </div>
+                  </template>
+                </div>
               </div>
 
-              <template v-else-if="ticket">
-                <div v-if="ticket.page < ticket.total_pages" class="mb-4 flex justify-center">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    :disabled="loadingEarlier"
-                    @click="loadEarlier"
-                  >
-                    <Spinner v-if="loadingEarlier" class="mr-2 size-4" />
-                    {{ t('portal.loadEarlierMessages') }}
-                  </Button>
-                </div>
-
-                <div class="space-y-3">
-                  <PortalMessageBubble
-                    v-for="message in ticket.messages"
-                    :key="message.id"
-                    :message="message"
-                  />
-                </div>
-              </template>
+              <ScrollToBottomButton
+                :is-at-bottom="!hasUserScrolled"
+                :unread-count="unreadMessages"
+                @scroll-to-bottom="handleScrollToBottom"
+              />
             </div>
 
             <PortalReplyBox
@@ -156,8 +171,9 @@ import { useElementSize, useMediaQuery, useStorage } from '@vueuse/core'
 import { ChevronLeft, PanelRightClose, PanelRightDashed } from 'lucide-vue-next'
 import api from '@main/api'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
-import { useIsMobile } from '@shared-ui/composables'
+import { useIsMobile, useStickyScroll } from '@shared-ui/composables'
 import { Button } from '@shared-ui/components/ui/button'
+import ScrollToBottomButton from '@shared-ui/components/ScrollToBottomButton'
 import { Error } from '@shared-ui/components/ui/error'
 import { Spinner } from '@shared-ui/components/ui/spinner'
 import { Sheet, SheetContent, SheetTitle } from '@shared-ui/components/ui/sheet'
@@ -200,12 +216,27 @@ const sidebarWidth = useStorage('portalTicketSidebarWidth', 280)
 const resizingSidebar = ref(false)
 const sheetSidebarOpen = ref(false)
 
+const messagesContainerRef = ref(null)
+const messagesContentRef = ref(null)
+
 const ticket = ref(null)
 const loading = ref(true)
 const loadingEarlier = ref(false)
 const errorMessage = ref('')
+const unreadMessages = ref(0)
 let refreshTimer = null
 let refreshSeq = 0
+
+const { hasUserScrolled, scrollToBottom, handleScroll } = useStickyScroll(
+  messagesContainerRef,
+  messagesContentRef,
+  {
+    skipAutoScroll: () => loadingEarlier.value,
+    onArriveBottom: () => {
+      unreadMessages.value = 0
+    }
+  }
+)
 
 const showContent = computed(() => ticket.value || loading.value || errorMessage.value)
 const detailsOpen = computed(() =>
@@ -340,10 +371,36 @@ const loadEarlier = async () => {
   }
 }
 
+const handleScrollToBottom = () => {
+  hasUserScrolled.value = false
+  unreadMessages.value = 0
+  scrollToBottom()
+}
+
 const handleReplySent = async () => {
+  hasUserScrolled.value = false
+  unreadMessages.value = 0
   await refreshLatest()
+  await nextTick()
+  scrollToBottom()
   await portalTickets.refresh()
 }
+
+watch(
+  () => ticket.value?.messages?.at(-1)?.id,
+  (messageID, previousMessageID) => {
+    if (!messageID || messageID === previousMessageID) return
+    const latestMessage = ticket.value?.messages?.at(-1)
+    const isOwnMessage = latestMessage?.is_agent === false
+    if (isOwnMessage || !hasUserScrolled.value) {
+      hasUserScrolled.value = false
+      unreadMessages.value = 0
+      nextTick(scrollToBottom)
+      return
+    }
+    unreadMessages.value++
+  }
+)
 
 watch(
   () => props.number,
@@ -352,6 +409,8 @@ watch(
     clearRefreshTimer()
     refreshSeq++
     ticket.value = null
+    hasUserScrolled.value = false
+    unreadMessages.value = 0
     subscribePortalTicket(number)
     load()
   }

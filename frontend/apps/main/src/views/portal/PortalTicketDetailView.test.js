@@ -14,7 +14,10 @@ vi.mock('@vueuse/core', async (importOriginal) => ({
   useStorage: (_key, initial) => ref(initial)
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
-vi.mock('@shared-ui/composables', () => ({ useIsMobile: () => ref(false) }))
+vi.mock('@shared-ui/composables', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useIsMobile: () => ref(false)
+}))
 vi.mock('@shared-ui/components/ui/button', async () => {
   const { h } = await import('vue')
   return {
@@ -149,6 +152,10 @@ const messageIds = () => [...host.querySelectorAll('.portal-message')].map((el) 
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.stubGlobal('requestAnimationFrame', (callback) => {
+    callback()
+    return 0
+  })
   getPortalTickets.mockResolvedValue({
     data: { data: { tickets: [], total: 0, page: 1, total_pages: 1 } }
   })
@@ -156,6 +163,7 @@ beforeEach(() => {
 
 afterEach(() => {
   unmountDetail()
+  vi.unstubAllGlobals()
 })
 
 describe('PortalTicketDetailView push updates', () => {
@@ -225,6 +233,92 @@ describe('PortalTicketDetailView push updates', () => {
     expect(messageIds()).toEqual(['1', '2', '3'])
     expect(host.querySelectorAll('.portal-message')[2].textContent).toBe('new reply')
     expect(getPortalTicket).toHaveBeenLastCalledWith('123')
+  })
+
+  it('scrolls to the newest message when a pushed update adds one', async () => {
+    getPortalTicket
+      .mockResolvedValueOnce({
+        data: { data: ticketPage({ messages: [{ id: 1, text: 'older' }] }) }
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: ticketPage({
+            messages: [
+              { id: 1, text: 'older' },
+              { id: 2, text: 'new reply' }
+            ]
+          })
+        }
+      })
+
+    const store = await mountDetail()
+    await vi.waitFor(() => expect(host.querySelectorAll('.portal-message')).toHaveLength(1))
+
+    const scroller = host.querySelector('[data-testid="portal-messages"]')
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 640 })
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 240 })
+
+    store.handlePortalMessage({
+      type: 'portal_ticket_event',
+      data: { reference_number: '123', kind: 'message' }
+    })
+
+    await vi.waitFor(() => expect(host.querySelectorAll('.portal-message')).toHaveLength(2), {
+      timeout: 2000
+    })
+    await vi.waitFor(() => expect(scroller.scrollTop).toBe(640))
+  })
+
+  it('shows the unread count while scrolled up and jumps to bottom on click', async () => {
+    getPortalTicket
+      .mockResolvedValueOnce({
+        data: { data: ticketPage({ messages: [{ id: 1, text: 'older', is_agent: true }] }) }
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: ticketPage({
+            messages: [
+              { id: 1, text: 'older', is_agent: true },
+              { id: 2, text: 'new reply', is_agent: true }
+            ]
+          })
+        }
+      })
+
+    const store = await mountDetail()
+    await vi.waitFor(() => expect(host.querySelectorAll('.portal-message')).toHaveLength(1))
+
+    const scroller = host.querySelector('[data-testid="portal-messages"]')
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 640 })
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 240 })
+
+    scroller.scrollTop = 600
+    scroller.dispatchEvent(new Event('scroll'))
+    scroller.scrollTop = 100
+    scroller.dispatchEvent(new Event('scroll'))
+    await nextTick()
+
+    const button = host.querySelector('button[aria-label="globals.messages.scrollToLatest"]')
+    expect(button).not.toBeNull()
+    expect(button.parentElement.style.display).not.toBe('none')
+
+    store.handlePortalMessage({
+      type: 'portal_ticket_event',
+      data: { reference_number: '123', kind: 'message' }
+    })
+
+    await vi.waitFor(() => expect(host.querySelectorAll('.portal-message')).toHaveLength(2), {
+      timeout: 2000
+    })
+    await vi.waitFor(() => expect(button.parentElement.textContent).toContain('1'))
+    expect(scroller.scrollTop).toBe(100)
+
+    button.click()
+    await nextTick()
+    expect(scroller.scrollTop).toBe(640)
+    expect(button.parentElement.textContent.trim()).toBe('')
+    await nextTick()
+    expect(button.parentElement.style.display).toBe('none')
   })
 
   it('returns to the list when the open ticket is deleted', async () => {

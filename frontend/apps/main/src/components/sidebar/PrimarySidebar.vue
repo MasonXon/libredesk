@@ -55,7 +55,7 @@ import SidebarSectionNav from './SidebarSectionNav.vue'
 import { useUserStore } from '@main/stores/user'
 import { usePortalStore } from '@main/stores/portal'
 import { useAppSettingsStore } from '@main/stores/appSettings'
-import { isAccountPath, isPortalAccountPath } from '@main/constants/navigation'
+import { isPortalAccountPath } from '@main/constants/navigation'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -67,12 +67,11 @@ const appSettingsStore = useAppSettingsStore()
 const isPortal = computed(() => portalStore.isContact)
 const collapsed = computed(() => state.value === 'collapsed')
 const isAdminRoute = computed(() => route.path.startsWith('/admin'))
-const isAccountRoute = computed(() => isAccountPath(route.path))
 const isPortalAccountRoute = computed(() => isPortalAccountPath(route.path))
 const showSectionNav = computed(() => {
   if (isAdminRoute.value) return false
   if (isPortal.value) return isPortalAccountRoute.value
-  return !collapsed.value || isAccountRoute.value
+  return true
 })
 const isOnline = computed(() => userStore.user.availability_status === 'online')
 const appVersion = computed(() => appSettingsStore.settings['app.version'] || '')

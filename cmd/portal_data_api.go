@@ -16,6 +16,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/portalform"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
+	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
 	"github.com/knadh/go-i18n"
 	"github.com/valyala/fasthttp"
 	"github.com/zerodha/fastglue"
@@ -217,6 +218,8 @@ func handlePortalDataTicket(r *fastglue.Request) error {
 	if page == 1 && latestSet {
 		if err := app.conversation.MarkPortalConversationRead(conversation.UUID, conversation.ContactID, latest); err != nil {
 			app.lo.Error("error marking portal ticket read", "conversation_uuid", conversation.UUID, "error", err)
+		} else if app.portalHub != nil {
+			app.portalHub.NotifyList(conversation.ContactID, conversation.ReferenceNumber, wsmodels.PortalEventRead)
 		}
 	}
 	return r.SendEnvelope(detail)
@@ -394,6 +397,9 @@ func handlePortalDataRead(r *fastglue.Request) error {
 	if !latest.IsZero() {
 		if err := app.conversation.MarkPortalConversationRead(conversation.UUID, conversation.ContactID, latest); err != nil {
 			return sendErrorEnvelope(r, err)
+		}
+		if app.portalHub != nil {
+			app.portalHub.NotifyList(conversation.ContactID, conversation.ReferenceNumber, wsmodels.PortalEventRead)
 		}
 	}
 	return r.SendEnvelope(true)

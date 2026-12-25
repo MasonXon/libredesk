@@ -44,6 +44,7 @@ import (
 	wmodels "github.com/abhinavxd/libredesk/internal/webhook/models"
 	wtmodels "github.com/abhinavxd/libredesk/internal/whatsapp/template/models"
 	"github.com/abhinavxd/libredesk/internal/ws"
+	wsmodels "github.com/abhinavxd/libredesk/internal/ws/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/jmoiron/sqlx/types"
@@ -119,6 +120,7 @@ type Manager struct {
 	i18n                       *i18n.I18n
 	automation                 *automation.Engine
 	wsHub                      *ws.Hub
+	portalHub                  *ws.PortalHub
 	template                   *template.Manager
 	whatsappTemplate           WhatsAppTemplateStore
 	incomingMessageQueue       chan models.IncomingMessage
@@ -374,6 +376,7 @@ type queries struct {
 	// Conversation queries.
 	GetConversationUUID                 *sqlx.Stmt `query:"get-conversation-uuid"`
 	GetConversationInboxContact         *sqlx.Stmt `query:"get-conversation-inbox-contact"`
+	GetConversationPortalTarget         *sqlx.Stmt `query:"get-conversation-portal-target"`
 	GetConversation                     *sqlx.Stmt `query:"get-conversation"`
 	GetConversationListItem             *sqlx.Stmt `query:"get-conversation-list-item"`
 	GetConversationsCreatedAfter        *sqlx.Stmt `query:"get-conversations-created-after"`
@@ -1236,6 +1239,7 @@ func (c *Manager) applyTeamSLA(conversation models.Conversation, teamID int) {
 
 // broadcastReassignment broadcasts a reassignment to agents, given the conversation's prior list item.
 func (c *Manager) broadcastReassignment(uuid string, prev models.ConversationListItem, prevErr error) {
+	c.notifyPortal(uuid, wsmodels.PortalEventUpdate)
 	next, nextErr := c.GetConversationListItem(uuid)
 	if nextErr != nil {
 		c.lo.Error("error fetching conversation list item for assignee broadcast", "uuid", uuid, "error", nextErr)
@@ -2344,6 +2348,9 @@ func (m *Manager) UpdateCSATResponse(uuid string, rating int, feedback string, m
 	for _, message := range messages {
 		message.CensorCSATContentWithStatus(true /** csatSubmitted **/, uuid, rating, feedback)
 		message.StripCSATUUID()
+		if portalVisibleMessage(&message) {
+			m.notifyPortal(message.ConversationUUID, wsmodels.PortalEventUpdate)
+		}
 		m.BroadcastMessageUpdate(message.ConversationUUID, message.UUID, map[string]any{"meta": message.Meta})
 	}
 	return nil
@@ -2351,6 +2358,14 @@ func (m *Manager) UpdateCSATResponse(uuid string, rating int, feedback string, m
 
 // DeleteConversation deletes a conversation.
 func (m *Manager) DeleteConversation(uuid string) error {
+	var (
+		portalContactID       int
+		portalReferenceNumber string
+		portalTargetOK        bool
+	)
+	if m.portalHub != nil && !m.portalHub.Empty() {
+		portalContactID, portalReferenceNumber, portalTargetOK = m.portalTarget(uuid)
+	}
 	res, err := m.q.DeleteConversation.Exec(uuid)
 	if err != nil {
 		m.lo.Error("error deleting conversation", "uuid", uuid, "error", err)
@@ -2360,6 +2375,9 @@ func (m *Manager) DeleteConversation(uuid string) error {
 	m.lo.Info("deleted conversation", "uuid", uuid, "rows_affected", rows)
 	if rows > 0 {
 		m.BroadcastConversationDelete(uuid)
+		if portalTargetOK {
+			m.notifyPortalTarget(portalContactID, uuid, portalReferenceNumber, wsmodels.PortalEventDelete)
+		}
 	}
 	return nil
 }

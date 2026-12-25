@@ -15,30 +15,33 @@ import (
 
 var wsWriteBufferPool = &sync.Pool{}
 
+// checkSameOrigin requires a same-origin browser request, with loopback allowed for dev.
+func checkSameOrigin(ctx *fasthttp.RequestCtx) bool {
+	origin := string(ctx.Request.Header.Peek("Origin"))
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	isLocalhost := u.Hostname() == "localhost"
+	if u.Scheme != "https" && !isLocalhost {
+		return false
+	}
+	if strings.EqualFold(u.Host, string(ctx.Request.Host())) {
+		return true
+	}
+	return isLocalhost
+}
+
 // agentUpgrader: same-origin only, with loopback allowed for dev.
 var agentUpgrader = websocket.FastHTTPUpgrader{
 	ReadBufferSize:  8192,
 	WriteBufferSize: 8192,
 	WriteBufferPool: wsWriteBufferPool,
-	CheckOrigin: func(ctx *fasthttp.RequestCtx) bool {
-		origin := string(ctx.Request.Header.Peek("Origin"))
-		if origin == "" {
-			return false
-		}
-		u, err := url.Parse(origin)
-		if err != nil || u.Host == "" {
-			return false
-		}
-		isLocalhost := u.Hostname() == "localhost"
-		if u.Scheme != "https" && !isLocalhost {
-			return false
-		}
-		if strings.EqualFold(u.Host, string(ctx.Request.Host())) {
-			return true
-		}
-		return isLocalhost
-	},
-	Error: ErrHandler,
+	CheckOrigin:     checkSameOrigin,
+	Error:           ErrHandler,
 }
 
 // widgetUpgrader: cross-origin by design.

@@ -163,6 +163,7 @@ type App struct {
 	// Inbox IDs whose provider credentials were recently rejected, keyed to the last error time.
 	inboxAuthErrors sync.Map
 	wsHub           *ws.Hub
+	portalHub       *ws.PortalHub
 
 	// Global state that stores data on an available app update.
 	update *AppUpdate
@@ -276,6 +277,7 @@ func main() {
 		user                        = initUser(i18n, db)
 		auth                        = initAuth(oidc, rdb, i18n, ssrfControl)
 		wsHub                       = initWS(user)
+		portalHub                   = ws.NewPortalHub(initLogger("portal_ws"))
 		notifier                    = initNotifier()
 		userNotification            = initUserNotification(db, i18n)
 		notificationPreference      = initNotificationPreference(db, i18n)
@@ -298,6 +300,8 @@ func main() {
 	)
 
 	wsHub.SetConversationStore(conversation)
+	portalHub.SetTicketResolver(conversation)
+	conversation.SetPortalHub(portalHub)
 	automation.SetConversationStore(conversation)
 	systemUser, err := user.GetSystemUser()
 	if err != nil {
@@ -389,6 +393,7 @@ func main() {
 		pushNotification: pushNotification,
 		feishu:           feishuManager,
 		wsHub:            wsHub,
+		portalHub:        portalHub,
 	}
 	app.consts.Store(constants)
 
@@ -441,8 +446,9 @@ func main() {
 	// Wait for shutdown signal.
 	<-ctx.Done()
 	closedAgentConns := wsHub.CloseAll()
+	closedPortalConns := portalHub.CloseAll()
 	closedLiveChatInboxes := inbox.CloseLiveChatClients()
-	lo.Info("realtime connections closed", "agent_connections", closedAgentConns, "livechat_inboxes", closedLiveChatInboxes)
+	lo.Info("realtime connections closed", "agent_connections", closedAgentConns, "portal_connections", closedPortalConns, "livechat_inboxes", closedLiveChatInboxes)
 	lo.Info("shutting down HTTP server")
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), serverShutdownTimeout)
 	if err := s.ShutdownWithContext(shutdownCtx); err != nil {

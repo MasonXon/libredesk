@@ -4,18 +4,28 @@ import "encoding/json"
 
 // Action constants for WebSocket messages.
 const (
-	MessageTypeMessageUpdate         = "message_update"
-	MessageTypeConversationUpdate    = "conversation_update"
-	MessageTypeConversationDelete    = "conversation_delete"
-	MessageTypeNewMessage            = "new_message"
-	MessageTypeNewConversation       = "new_conversation"
-	MessageTypeNewNotification       = "new_notification"
-	MessageTypeConversationRead      = "conversation_read"
-	MessageTypeError                 = "error"
-	MessageTypeConversationSubscribe = "conversation_subscribe"
-	MessageTypeTyping                = "typing"
-	MessageTypeListSubscribeReplace  = "list_subscribe_replace"
-	MessageTypeAgentAvailability     = "agent_availability_update"
+	MessageTypeMessageUpdate           = "message_update"
+	MessageTypeConversationUpdate      = "conversation_update"
+	MessageTypeConversationDelete      = "conversation_delete"
+	MessageTypeNewMessage              = "new_message"
+	MessageTypeNewConversation         = "new_conversation"
+	MessageTypeNewNotification         = "new_notification"
+	MessageTypeConversationRead        = "conversation_read"
+	MessageTypeError                   = "error"
+	MessageTypeConversationSubscribe   = "conversation_subscribe"
+	MessageTypeTyping                  = "typing"
+	MessageTypeListSubscribeReplace    = "list_subscribe_replace"
+	MessageTypeAgentAvailability       = "agent_availability_update"
+	MessageTypePortalTicketEvent       = "portal_ticket_event"
+	MessageTypePortalListEvent         = "portal_list_event"
+	MessageTypePortalTicketSubscribe   = "portal_ticket_subscribe"
+	MessageTypePortalTicketUnsubscribe = "portal_ticket_unsubscribe"
+
+	PortalEventMessage = "message"
+	PortalEventUpdate  = "update"
+	PortalEventDelete  = "delete"
+	PortalEventCreated = "created"
+	PortalEventRead    = "read"
 )
 
 // WSMessage represents a WS message.
@@ -45,6 +55,11 @@ type BroadcastMessage struct {
 // ConversationSubscribe represents a conversation subscription message.
 type ConversationSubscribe struct {
 	ConversationUUID string `json:"conversation_uuid"`
+}
+
+// PortalTicketSubscribe identifies the single portal ticket a connection listens to.
+type PortalTicketSubscribe struct {
+	ReferenceNumber string `json:"reference_number"`
 }
 
 // TypingMessage represents a typing indicator message.

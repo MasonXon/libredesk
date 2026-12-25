@@ -7,7 +7,12 @@ import App from './App.vue'
 
 const spies = vi.hoisted(() => ({
   emitterOn: vi.fn(),
+  initWS: vi.fn(),
+  initPortalWS: vi.fn(),
+  closePortalWS: vi.fn(),
+  isContact: false,
   getCurrentUser: vi.fn().mockResolvedValue({}),
+  fetchConfig: vi.fn().mockResolvedValue(null),
   fetchSidebarCounts: vi.fn(),
   fetchViews: vi.fn().mockResolvedValue({}),
   loadSharedViews: vi.fn().mockResolvedValue({}),
@@ -24,7 +29,11 @@ const spies = vi.hoisted(() => ({
   refreshPush: vi.fn().mockResolvedValue({})
 }))
 
-vi.mock('./websocket.js', () => ({ initWS: vi.fn() }))
+vi.mock('./websocket.js', () => ({ initWS: spies.initWS }))
+vi.mock('./portalWebSocket.js', () => ({
+  initPortalWS: spies.initPortalWS,
+  closePortalWS: spies.closePortalWS
+}))
 vi.mock('./composables/useIdleDetection', () => ({ useIdleDetection: vi.fn() }))
 vi.mock('./composables/useEmitter', () => ({ useEmitter: () => ({ on: spies.emitterOn }) }))
 vi.mock('./composables/useKeyboardShortcutsDialog', async () => {
@@ -52,7 +61,10 @@ vi.mock('./stores/user', () => ({
   useUserStore: () => ({ userID: 1, getCurrentUser: spies.getCurrentUser })
 }))
 vi.mock('./stores/portal', () => ({
-  usePortalStore: () => ({ isContact: false, fetchConfig: vi.fn().mockResolvedValue(null) })
+  usePortalStore: () => ({
+    get isContact () { return spies.isContact },
+    fetchConfig: spies.fetchConfig
+  })
 }))
 vi.mock('./stores/conversation', () => ({
   useConversationStore: () => ({
@@ -77,6 +89,7 @@ vi.mock('./stores/view', () => ({ useViewStore: () => ({ fetchViews: spies.fetch
 
 const routes = ['/account/profile', '/inboxes/all', '/inboxes/assigned', '/inboxes/teams/:teamID']
   .map(path => ({ path, component: { template: '<div />' } }))
+routes.push({ path: '/portal/tickets', component: { template: '<div />' } })
 
 let app
 let host
@@ -100,6 +113,7 @@ const mountApp = async (path) => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  spies.isContact = false
   localStorage.clear()
 })
 
@@ -143,5 +157,35 @@ describe('app store initialization', () => {
     await nextTick()
 
     expect(localStorage.getItem('lastInboxPath')).toBe('/inboxes/assigned')
+  })
+
+  it('connects the portal websocket only for contacts', async () => {
+    spies.isContact = true
+    await mountApp('/portal/tickets')
+
+    expect(spies.initPortalWS).toHaveBeenCalledOnce()
+    expect(spies.initWS).not.toHaveBeenCalled()
+    expect(spies.fetchConfig).toHaveBeenCalledOnce()
+
+    app.unmount()
+    expect(spies.closePortalWS).toHaveBeenCalledOnce()
+    app = undefined
+    host.remove()
+    host = undefined
+  })
+
+  it('closes the portal websocket on logout after the contact session is cleared', async () => {
+    spies.isContact = true
+    await mountApp('/portal/tickets')
+    expect(spies.initPortalWS).toHaveBeenCalledOnce()
+
+    spies.isContact = false
+    app.unmount()
+    host.remove()
+
+    expect(spies.closePortalWS).toHaveBeenCalledOnce()
+    expect(spies.initWS).not.toHaveBeenCalled()
+    app = undefined
+    host = undefined
   })
 })

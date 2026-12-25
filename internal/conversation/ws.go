@@ -20,6 +20,9 @@ type broadcastConv struct {
 }
 
 func (m *Manager) BroadcastNewConversation(conv *cmodels.ConversationListItem) {
+	if conv != nil {
+		m.notifyPortal(conv.UUID, wsmodels.PortalEventCreated)
+	}
 	m.broadcastConvToAuthorized(conv, nil)
 }
 
@@ -47,6 +50,10 @@ func (m *Manager) BroadcastNewMessage(message *cmodels.Message, conv *cmodels.Co
 
 	addMessageIdentity(data, message)
 
+	if portalVisibleMessage(message) {
+		m.notifyPortal(conv.UUID, wsmodels.PortalEventMessage)
+	}
+
 	userIDs := m.AuthorizedConnectedAgentIDs(conv.AssignedUserID, conv.AssignedTeamID)
 	if len(userIDs) == 0 {
 		return
@@ -70,6 +77,9 @@ func (m *Manager) BroadcastMessageUpdate(conversationUUID, messageUUID string, d
 // BroadcastConversationUpdate broadcasts a partial conversation update to list subscribers.
 func (m *Manager) BroadcastConversationUpdate(conversationUUID string, data map[string]any) {
 	data["uuid"] = conversationUUID
+	if portalConversationUpdateVisible(data) {
+		m.notifyPortal(conversationUUID, wsmodels.PortalEventUpdate)
+	}
 	m.broadcastToConversationListSubs(conversationUUID, wsmodels.Message{
 		Type: wsmodels.MessageTypeConversationUpdate,
 		Data: data,
@@ -158,6 +168,9 @@ func (m *Manager) BroadcastTypingToWidgetClientsOnly(conversationUUID string, is
 }
 
 func (m *Manager) broadcastReplyUpdate(message *cmodels.Message, fields map[string]any) {
+	if portalVisibleMessage(message) {
+		m.notifyPortal(message.ConversationUUID, wsmodels.PortalEventUpdate)
+	}
 	addMessageIdentity(fields, message)
 	m.BroadcastMessageUpdate(message.ConversationUUID, message.UUID, fields)
 }

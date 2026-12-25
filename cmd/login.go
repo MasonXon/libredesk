@@ -193,5 +193,8 @@ func handleLogout(r *fastglue.Request) error {
 		app.lo.Error("error destroying session", "error", err)
 		return sendErrorEnvelope(r, envelope.NewError(envelope.GeneralError, app.i18n.T("globals.messages.somethingWentWrong"), nil))
 	}
+	if auser.Type == umodels.UserTypeContact && app.portalHub != nil {
+		app.portalHub.KickContact(auser.ID)
+	}
 	return r.SendEnvelope(true)
 }

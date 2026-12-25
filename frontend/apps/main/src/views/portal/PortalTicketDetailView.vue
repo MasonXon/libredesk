@@ -149,7 +149,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useElementSize, useMediaQuery, useStorage } from '@vueuse/core'
@@ -174,7 +174,9 @@ import {
   portalStatusLabel,
   portalTicketStatusClass
 } from '@main/features/portal/statusClass.js'
+import { mergePortalTicket } from '@main/features/portal/portalTicketSync.js'
 import { usePortalTicketsStore } from '@main/stores/portalTickets'
+import { subscribePortalTicket, unsubscribePortalTicket } from '@main/portalWebSocket.js'
 
 const props = defineProps({
   number: { type: String, required: true }
@@ -202,6 +204,8 @@ const ticket = ref(null)
 const loading = ref(true)
 const loadingEarlier = ref(false)
 const errorMessage = ref('')
+let refreshTimer = null
+let refreshSeq = 0
 
 const showContent = computed(() => ticket.value || loading.value || errorMessage.value)
 const detailsOpen = computed(() =>
@@ -216,6 +220,49 @@ watch(
   () => portalTickets.tickets,
   () => portalTickets.markRead(props.number),
   { deep: true }
+)
+
+const clearRefreshTimer = () => {
+  if (refreshTimer) {
+    clearTimeout(refreshTimer)
+    refreshTimer = null
+  }
+}
+
+const refreshLatest = async () => {
+  const seq = ++refreshSeq
+  try {
+    const response = await api.getPortalTicket(props.number)
+    if (seq !== refreshSeq) return
+    const data = response?.data?.data
+    if (!data) return
+    ticket.value = mergePortalTicket(ticket.value, data)
+    portalTickets.markRead(props.number)
+    errorMessage.value = ''
+  } catch (error) {
+    if (seq !== refreshSeq) return
+    if (error?.response?.status === 404) {
+      await portalTickets.refresh()
+      router.push({ name: 'portal-tickets' })
+    }
+  }
+}
+
+watch(
+  () => portalTickets.ticketRefreshSeq,
+  () => {
+    if (portalTickets.lastTicketEventKind === 'delete') {
+      clearRefreshTimer()
+      portalTickets.refresh()
+      router.push({ name: 'portal-tickets' })
+      return
+    }
+    clearRefreshTimer()
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null
+      refreshLatest()
+    }, 100)
+  }
 )
 
 const goBackToList = () => {
@@ -294,14 +341,33 @@ const loadEarlier = async () => {
 }
 
 const handleReplySent = async () => {
-  await load()
+  await refreshLatest()
   await portalTickets.refresh()
 }
 
+watch(
+  () => props.number,
+  (number, oldNumber) => {
+    unsubscribePortalTicket(oldNumber)
+    clearRefreshTimer()
+    refreshSeq++
+    ticket.value = null
+    subscribePortalTicket(number)
+    load()
+  }
+)
+
 onMounted(() => {
+  subscribePortalTicket(props.number)
   load()
   nextTick(() => {
     if (!sidebarOpen.value) sidebarPanelRef.value?.collapse()
   })
+})
+
+onBeforeUnmount(() => {
+  clearRefreshTimer()
+  refreshSeq++
+  unsubscribePortalTicket(props.number)
 })
 </script>

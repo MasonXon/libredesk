@@ -669,6 +669,9 @@ SELECT uuid from conversations where id = $1;
 -- name: get-conversation-inbox-contact
 SELECT inbox_id, contact_id FROM conversations WHERE uuid = $1;
 
+-- name: get-conversation-portal-target
+SELECT contact_id, reference_number FROM conversations WHERE uuid = $1;
+
 -- name: update-conversation-assigned-user
 UPDATE conversations
 SET assigned_user_id = $2,
@@ -1132,7 +1135,7 @@ INNER JOIN conversations c ON c.id = m.conversation_id
 ORDER BY m.id
 
 -- name: get-csat-messages
-SELECT m.uuid, m.meta, c.uuid AS conversation_uuid
+SELECT m.uuid, m.meta, m.type, m.private, c.uuid AS conversation_uuid
 FROM csat_responses r
 JOIN conversations c ON c.id = r.conversation_id
 JOIN conversation_messages m ON m.conversation_id = c.id

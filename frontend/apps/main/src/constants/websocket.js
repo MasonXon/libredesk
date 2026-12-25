@@ -13,6 +13,16 @@ export const WS_EVENT = {
     AGENT_AVAILABILITY_UPDATE: 'agent_availability_update',
 }
 
+export const PORTAL_WS_EVENT = {
+    TICKET_EVENT: 'portal_ticket_event',
+    LIST_EVENT: 'portal_list_event',
+    TICKET_SUBSCRIBE: 'portal_ticket_subscribe',
+    TICKET_UNSUBSCRIBE: 'portal_ticket_unsubscribe',
+    ERROR: 'error',
+}
+
+export const PORTAL_LIST_DEBOUNCE_MS = 250
+
 // Message types that should not be queued because they become stale quickly
 export const WS_EPHEMERAL_TYPES = [
     WS_EVENT.TYPING,

@@ -154,6 +154,9 @@ func handleDeleteContact(r *fastglue.Request) error {
 	if err := app.user.DeleteContact(id); err != nil {
 		return sendErrorEnvelope(r, err)
 	}
+	if app.portalHub != nil {
+		app.portalHub.KickContact(id)
+	}
 
 	if contact.AvatarURL.Valid {
 		fileName := filepath.Base(contact.AvatarURL.String)
@@ -321,6 +324,9 @@ func handleBlockContact(r *fastglue.Request) error {
 
 	if err := app.user.ToggleEnabled(contactID, contact.Type, req.Enabled); err != nil {
 		return sendErrorEnvelope(r, err)
+	}
+	if !req.Enabled && app.portalHub != nil {
+		app.portalHub.KickContact(contactID)
 	}
 
 	contact, err = app.user.GetContactOrVisitor(contactID, "")

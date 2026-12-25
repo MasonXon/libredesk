@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia'
 import api from '@main/api'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
+import { PORTAL_LIST_DEBOUNCE_MS, PORTAL_WS_EVENT } from '@main/constants/websocket'
+
+let listRefreshTimer = null
 
 export const usePortalTicketsStore = defineStore('portalTickets', {
   state: () => ({
@@ -16,7 +19,10 @@ export const usePortalTicketsStore = defineStore('portalTickets', {
     error: '',
     initialized: false,
     fetchSeq: 0,
-    countSeq: 0
+    countSeq: 0,
+    activeTicketNumber: '',
+    ticketRefreshSeq: 0,
+    lastTicketEventKind: ''
   }),
   actions: {
     async fetchList(status = this.statusFilter, page = 1) {
@@ -89,7 +95,46 @@ export const usePortalTicketsStore = defineStore('portalTickets', {
     refresh() {
       return this.fetchList(this.statusFilter, 1)
     },
+    scheduleListRefresh() {
+      if (listRefreshTimer) clearTimeout(listRefreshTimer)
+      listRefreshTimer = setTimeout(() => {
+        listRefreshTimer = null
+        this.refresh()
+      }, PORTAL_LIST_DEBOUNCE_MS)
+    },
+    handlePortalMessage(message) {
+      if (message?.type === PORTAL_WS_EVENT.LIST_EVENT) {
+        this.scheduleListRefresh()
+        return
+      }
+      if (message?.type === PORTAL_WS_EVENT.TICKET_EVENT) {
+        const data = message.data || {}
+        if (String(data.reference_number) === String(this.activeTicketNumber)) {
+          this.lastTicketEventKind = data.kind || ''
+          this.ticketRefreshSeq++
+        }
+      }
+    },
+    setActiveTicket(number) {
+      this.activeTicketNumber = String(number)
+    },
+    clearActiveTicket(number) {
+      if (String(this.activeTicketNumber) === String(number)) {
+        this.activeTicketNumber = ''
+      }
+    },
+    resync() {
+      this.refresh()
+      if (this.activeTicketNumber) {
+        this.lastTicketEventKind = 'resync'
+        this.ticketRefreshSeq++
+      }
+    },
     reset() {
+      if (listRefreshTimer) {
+        clearTimeout(listRefreshTimer)
+        listRefreshTimer = null
+      }
       const seq = this.fetchSeq + 1
       const countSeq = this.countSeq + 1
       this.$reset()

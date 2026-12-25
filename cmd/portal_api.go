@@ -112,6 +112,9 @@ func portalContactAuth(handler fastglue.FastRequestHandler) fastglue.FastRequest
 			if err := app.auth.DestroySession(r); err != nil {
 				app.lo.Error("error destroying disabled portal session", "error", err)
 			}
+			if app.portalHub != nil {
+				app.portalHub.KickContact(sessUser.ID)
+			}
 			return r.SendErrorEnvelope(fasthttp.StatusUnauthorized, app.i18n.T("auth.invalidOrExpiredSession"), nil, envelope.GeneralError)
 		}
 		if force2FAEnrollmentBlocked(r, app.consts.Load().(*constants), contact) &&
@@ -436,6 +439,9 @@ func handlePortalSession(r *fastglue.Request) error {
 		}
 		if err != nil || !contact.Enabled {
 			app.auth.DestroySession(r)
+			if app.portalHub != nil {
+				app.portalHub.KickContact(sessUser.ID)
+			}
 			return r.SendEnvelope(map[string]any{"authenticated": false})
 		}
 		redirectTo := "/portal"

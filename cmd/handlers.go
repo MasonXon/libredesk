@@ -469,6 +469,9 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 		return handleWS(r, hub)
 	}))
 
+	// Customer portal websocket.
+	g.GET("/portal/ws", rateLimit(portalEnabled(portalContactAuth(handlePortalWS)), "portal"))
+
 	// Live chat widget websocket.
 	g.GET("/widget/ws", rateLimit(handleWidgetWS, "widget"))
 

@@ -15,12 +15,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useStorage } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useUserStore } from './stores/user'
 import { usePortalStore } from './stores/portal'
 import { initWS } from './websocket.js'
+import { closePortalWS, initPortalWS } from './portalWebSocket.js'
 import { EMITTER_EVENTS } from './constants/emitterEvents.js'
 import { useEmitter } from './composables/useEmitter'
 import { useConversationStore } from './stores/conversation'
@@ -105,6 +106,8 @@ watch([() => notificationStore.unreadCount, () => route.fullPath], ([count]) => 
 if (!isPortal.value) {
   initWS()
   useIdleDetection()
+} else {
+  initPortalWS()
 }
 
 // Unlock audio on first user interaction (browser autoplay policy)
@@ -127,6 +130,10 @@ onMounted(() => {
   } else {
     userStore.getCurrentUser().catch(() => null)
   }
+})
+
+onBeforeUnmount(() => {
+  closePortalWS()
 })
 
 // The setup page shares this App.vue root, so initialize the rest of the app

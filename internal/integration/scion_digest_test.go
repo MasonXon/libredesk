@@ -70,6 +70,7 @@ func (s *scionDigestConversationStore) QueueReply(media []mmodels.Media, inboxID
 type fakeDigestAI struct {
 	summary       string
 	err           error
+	calls         int
 	gotProviderID int
 	gotTranscript string
 }
@@ -79,6 +80,7 @@ func (f *fakeDigestAI) Redact(context.Context, int, string) (string, error) {
 }
 
 func (f *fakeDigestAI) SummarizeForDigest(_ context.Context, providerID int, transcript string) (string, error) {
+	f.calls++
 	f.gotProviderID = providerID
 	f.gotTranscript = transcript
 	return f.summary, f.err
@@ -181,10 +183,54 @@ func insertDigestUser(t *testing.T, db *sqlx.DB, email string) int {
 }
 
 func scionDigestTestClient() *scionClient {
-	return &scionClient{baseURL: "https://scion.test", repo: "team/project"}
+	return scionSummaryTestClient(scionIssue{Number: 7, State: "open", Title: "Test issue", Body: "Test body"}, nil)
 }
 
-func TestScionDigestTriggerReason(t *testing.T) {
+func scionSummaryTestClient(issue scionIssue, comments []scionComment) *scionClient {
+	return scionSummaryClientWithHandler(scionSummaryTestHandler(issue, comments))
+}
+
+func scionSummaryClientWithHandler(handler http.Handler) *scionClient {
+	return &scionClient{
+		baseURL: "https://scion.test",
+		repo:    "team/project",
+		c: &jsonClient{
+			baseURL: "https://scion.test/api/v1",
+			client:  integrationTestHTTPClient(handler),
+		},
+	}
+}
+
+func scionSummaryTestHandler(issue scionIssue, comments []scionComment) http.Handler {
+	commentPayload := make([]map[string]any, 0, len(comments))
+	for _, comment := range comments {
+		commentPayload = append(commentPayload, map[string]any{
+			"id":          comment.ID,
+			"body":        comment.Body,
+			"author":      comment.Author,
+			"createdAtMs": comment.CreatedAtMs,
+		})
+	}
+	issuePayload := map[string]any{
+		"number":      issue.Number,
+		"title":       issue.Title,
+		"body":        issue.Body,
+		"state":       issue.State,
+		"labels":      issue.Labels,
+		"createdAtMs": issue.CreatedAtMs,
+		"closedAtMs":  issue.ClosedAtMs,
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/comments") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"comments": commentPayload})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"issue": issuePayload})
+	})
+}
+
+func TestScionSummaryTriggerReason(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	stats := models.ScionDigestPendingStats{
 		Count:        3,
@@ -193,13 +239,19 @@ func TestScionDigestTriggerReason(t *testing.T) {
 		MinCommentID: null.Int64From(1),
 		MaxCommentID: null.Int64From(3),
 	}
+	emptyStats := models.ScionDigestPendingStats{Count: 0}
 	cases := []struct {
 		name         string
 		mappingState string
+		closeKey     string
+		reopenKey    string
+		labelKey     string
 		digest       DigestConfig
 		issue        scionIssue
 		issueFetched bool
+		noPending    bool
 		want         string
+		wantLabelSig string
 	}{
 		{
 			name:         "close",
@@ -209,12 +261,28 @@ func TestScionDigestTriggerReason(t *testing.T) {
 			want:         "close",
 		},
 		{
-			name:         "close is level",
-			mappingState: "closed",
+			name:         "close handled",
+			closeKey:     "handled",
 			digest:       DigestConfig{FlushOnClose: true},
 			issue:        scionIssue{State: "closed"},
 			issueFetched: true,
+			want:         "",
+		},
+		{
+			name:         "close legacy",
+			closeKey:     "legacy",
+			digest:       DigestConfig{FlushOnClose: true},
+			issue:        scionIssue{State: "closed"},
+			issueFetched: true,
+			want:         "",
+		},
+		{
+			name:         "close beats label and pending",
+			digest:       DigestConfig{FlushOnClose: true, FlushLabels: []string{"bug"}, MaxComments: 1},
+			issue:        scionIssue{State: "closed", Labels: []string{"bug"}},
+			issueFetched: true,
 			want:         "close",
+			wantLabelSig: "bug",
 		},
 		{
 			name:         "reopen does not trigger on close",
@@ -233,6 +301,15 @@ func TestScionDigestTriggerReason(t *testing.T) {
 			want:         "state_change",
 		},
 		{
+			name:         "reopen handled",
+			mappingState: "closed",
+			reopenKey:    "handled",
+			digest:       DigestConfig{FlushOnReopen: true},
+			issue:        scionIssue{State: "open"},
+			issueFetched: true,
+			want:         "",
+		},
+		{
 			name:         "reopen ignores open issue",
 			mappingState: "open",
 			digest:       DigestConfig{FlushOnReopen: true},
@@ -241,19 +318,65 @@ func TestScionDigestTriggerReason(t *testing.T) {
 			want:         "",
 		},
 		{
-			name:         "reopen beats label",
+			name:         "reopen beats label and pending",
 			mappingState: "closed",
-			digest:       DigestConfig{FlushOnReopen: true, FlushLabels: []string{"customer-reply"}},
+			digest:       DigestConfig{FlushOnReopen: true, FlushLabels: []string{"customer-reply"}, MaxComments: 1},
 			issue:        scionIssue{State: "open", Labels: []string{"customer-reply"}},
 			issueFetched: true,
 			want:         "state_change",
+			wantLabelSig: "customer-reply",
 		},
 		{
 			name:         "label",
-			digest:       DigestConfig{FlushLabels: []string{"customer-reply"}},
+			digest:       DigestConfig{FlushLabels: []string{"customer-reply", "bug"}},
 			issue:        scionIssue{State: "open", Labels: []string{"bug", "customer-reply"}},
 			issueFetched: true,
 			want:         "label",
+			wantLabelSig: "bug\x1fcustomer-reply",
+		},
+		{
+			name:         "label same signature",
+			labelKey:     "bug\x1fcustomer-reply",
+			digest:       DigestConfig{FlushLabels: []string{"customer-reply", "bug"}},
+			issue:        scionIssue{State: "open", Labels: []string{"bug", "customer-reply"}},
+			issueFetched: true,
+			want:         "",
+			wantLabelSig: "bug\x1fcustomer-reply",
+		},
+		{
+			name:         "label signature change",
+			labelKey:     "bug",
+			digest:       DigestConfig{FlushLabels: []string{"customer-reply", "bug"}},
+			issue:        scionIssue{State: "open", Labels: []string{"bug", "customer-reply"}},
+			issueFetched: true,
+			want:         "label",
+			wantLabelSig: "bug\x1fcustomer-reply",
+		},
+		{
+			name:         "label removed",
+			labelKey:     "bug",
+			digest:       DigestConfig{FlushLabels: []string{"bug"}},
+			issue:        scionIssue{State: "open", Labels: []string{"other"}},
+			issueFetched: true,
+			want:         "",
+			wantLabelSig: "",
+		},
+		{
+			name:         "label legacy baseline",
+			labelKey:     "legacy",
+			digest:       DigestConfig{FlushLabels: []string{"customer-reply"}},
+			issue:        scionIssue{State: "open", Labels: []string{"customer-reply"}},
+			issueFetched: true,
+			want:         "",
+			wantLabelSig: "customer-reply",
+		},
+		{
+			name:         "label beats pending",
+			digest:       DigestConfig{FlushLabels: []string{"customer-reply"}, MaxComments: 1},
+			issue:        scionIssue{State: "open", Labels: []string{"customer-reply"}},
+			issueFetched: true,
+			want:         "label",
+			wantLabelSig: "customer-reply",
 		},
 		{
 			name:         "label is case sensitive",
@@ -261,6 +384,7 @@ func TestScionDigestTriggerReason(t *testing.T) {
 			issue:        scionIssue{State: "open", Labels: []string{"customer-reply"}},
 			issueFetched: true,
 			want:         "",
+			wantLabelSig: "",
 		},
 		{
 			name:         "count",
@@ -270,11 +394,27 @@ func TestScionDigestTriggerReason(t *testing.T) {
 			want:         "count",
 		},
 		{
+			name:         "count without pending",
+			digest:       DigestConfig{MaxComments: 3},
+			issue:        scionIssue{State: "open"},
+			issueFetched: true,
+			noPending:    true,
+			want:         "",
+		},
+		{
 			name:         "max wait",
 			digest:       DigestConfig{MaxWaitMinutes: 40},
 			issue:        scionIssue{State: "open"},
 			issueFetched: true,
 			want:         "max_wait",
+		},
+		{
+			name:         "max wait without pending",
+			digest:       DigestConfig{MaxWaitMinutes: 40},
+			issue:        scionIssue{State: "open"},
+			issueFetched: true,
+			noPending:    true,
+			want:         "",
 		},
 		{
 			name:         "silence",
@@ -284,15 +424,15 @@ func TestScionDigestTriggerReason(t *testing.T) {
 			want:         "silence",
 		},
 		{
-			name:         "priority prefers close",
-			mappingState: "closed",
-			digest:       DigestConfig{FlushOnClose: true, FlushOnReopen: true, FlushLabels: []string{"customer-reply"}, MaxComments: 1, MaxWaitMinutes: 1, SilenceMinutes: 1},
-			issue:        scionIssue{State: "closed", Labels: []string{"customer-reply"}},
+			name:         "silence without pending",
+			digest:       DigestConfig{SilenceMinutes: 30},
+			issue:        scionIssue{State: "open"},
 			issueFetched: true,
-			want:         "close",
+			noPending:    true,
+			want:         "",
 		},
 		{
-			name:         "issue fetch failure skips state triggers",
+			name:         "issue fetch failure keeps pending triggers",
 			digest:       DigestConfig{FlushOnClose: true, FlushLabels: []string{"customer-reply"}, MaxComments: 3},
 			issue:        scionIssue{State: "closed", Labels: []string{"customer-reply"}},
 			issueFetched: false,
@@ -312,11 +452,30 @@ func TestScionDigestTriggerReason(t *testing.T) {
 			if state == "" {
 				state = "open"
 			}
-			mapping := models.ScionIssue{IssueState: state}
-			if got := digestTriggerReason(tc.digest, mapping, tc.issue, tc.issueFetched, stats, now); got != tc.want {
-				t.Fatalf("digestTriggerReason() = %q, want %q", got, tc.want)
+			pending := stats
+			if tc.noPending {
+				pending = emptyStats
+			}
+			mapping := models.ScionIssue{
+				IssueState:       state,
+				CloseSummaryKey:  tc.closeKey,
+				ReopenSummaryKey: tc.reopenKey,
+				LabelSummaryKey:  tc.labelKey,
+			}
+			got, sig := scionSummaryTriggerReason(tc.digest, mapping, tc.issue, tc.issueFetched, pending, now)
+			if got != tc.want || sig != tc.wantLabelSig {
+				t.Fatalf("scionSummaryTriggerReason() = %q, %q, want %q, %q", got, sig, tc.want, tc.wantLabelSig)
 			}
 		})
+	}
+}
+
+func TestScionLabelSummarySignature(t *testing.T) {
+	if got := labelSummarySignature([]string{"priority", "bug", "bug", " "}, []string{"bug", "priority"}); got != "bug\x1fpriority" {
+		t.Fatalf("labelSummarySignature() = %q, want sorted deduplicated signature", got)
+	}
+	if got := labelSummarySignature([]string{"bug"}, []string{"other"}); got != "" {
+		t.Fatalf("labelSummarySignature() without a match = %q, want empty", got)
 	}
 }
 
@@ -508,10 +667,14 @@ func TestHandleScionDigestFlushesAndQueuesOneReply(t *testing.T) {
 	insertDigestItem(t, m, mapping, 1, "alice", "first comment", time.Now().UTC())
 	insertDigestItem(t, m, mapping, 2, "bob", "second comment", time.Now().UTC())
 	insertDigestMessage(t, db, conversationUUID, messageUUID, cmodels.MessageStatusPending, map[string]any{})
+	sc := scionSummaryTestClient(scionIssue{Number: 7, State: "open", Title: "Digest issue", Body: "Digest body"}, []scionComment{
+		{ID: 1, Author: "alice", Body: "first comment", CreatedAtMs: time.Now().UTC().UnixMilli()},
+		{ID: 2, Author: "bob", Body: "second comment", CreatedAtMs: time.Now().UTC().UnixMilli()},
+	})
 
 	cfg := digestTestConfig()
 	cfg.ScionDigest.MaxComments = 2
-	if err := m.handleScionDigest(context.Background(), cfg, scionDigestTestClient(), mapping, scionIssue{State: "open"}, true); err != nil {
+	if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, scionIssue{State: "open"}, true); err != nil {
 		t.Fatalf("handleScionDigest: %v", err)
 	}
 	if len(store.replies) != 1 {
@@ -550,7 +713,7 @@ func TestHandleScionDigestFlushesAndQueuesOneReply(t *testing.T) {
 
 	// A queued batch blocks another reply for newly arriving comments.
 	insertDigestItem(t, m, mapping, 3, "carol", "third comment", time.Now().UTC())
-	if err := m.handleScionDigest(context.Background(), cfg, scionDigestTestClient(), mapping, scionIssue{State: "open"}, true); err != nil {
+	if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, scionIssue{State: "open"}, true); err != nil {
 		t.Fatalf("second handleScionDigest: %v", err)
 	}
 	if len(store.replies) != 1 {
@@ -560,7 +723,7 @@ func TestHandleScionDigestFlushesAndQueuesOneReply(t *testing.T) {
 	if _, err := db.Exec(`UPDATE conversation_messages SET status = 'sent' WHERE uuid = $1`, messageUUID); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.handleScionDigest(context.Background(), cfg, scionDigestTestClient(), mapping, scionIssue{State: "open"}, true); err != nil {
+	if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, scionIssue{State: "open"}, true); err != nil {
 		t.Fatalf("reconcile handleScionDigest: %v", err)
 	}
 	if batch, err = m.getScionDigestActiveBatch(mapping.ID); err != nil || batch != nil {
@@ -673,13 +836,17 @@ func TestSyncScionIssueRetriesReopenFlushAfterFailure(t *testing.T) {
 	cfg.ScionSyncReplies = false
 
 	sc := scionReplyClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/repos/team/project/-/issues/7" {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/team/project/-/issues/7":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"issue":{"number":7,"state":"open","labels":[]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/team/project/-/issues/7/comments":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"comments":[]}`))
+		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
-			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"issue":{"number":7,"state":"open","labels":[]}}`))
 	}))
 
 	m.convo = &failingGetConversationStore{
@@ -724,12 +891,13 @@ func TestSyncScionIssueRetriesReopenFlushAfterFailure(t *testing.T) {
 
 func TestSyncScionIssueRetriesReopenFlushAfterCommentImportFailure(t *testing.T) {
 	m, db, conversationUUID := newStoreFixture(t, "scion_digest_reopen_import_retry")
+	const messageUUID = "37373737-3737-3737-3737-373737373737"
 	store := &scionDigestConversationStore{
 		fakeWebhookConversationStore: fakeWebhookConversationStore{
 			uuid:         conversationUUID,
 			contactEmail: "customer@example.com",
 		},
-		nextMessageUUID: "37373737-3737-3737-3737-373737373737",
+		nextMessageUUID: messageUUID,
 	}
 	m.users = &fakeWebhookContactStore{contactID: 42}
 	mapping := newDigestMapping(t, m, conversationUUID, "team/project", 7, "closed")
@@ -768,6 +936,12 @@ func TestSyncScionIssueRetriesReopenFlushAfterCommentImportFailure(t *testing.T)
 	if state != "closed" {
 		t.Fatalf("issue_state after failed reopen import = %q, want closed", state)
 	}
+	insertDigestMessage(t, db, conversationUUID, messageUUID, cmodels.MessageStatusSent, map[string]any{})
+	refreshed, err := m.findScionIssue("team/project", 7)
+	if err != nil || refreshed == nil {
+		t.Fatalf("reloading mapping: mapping=%+v err=%v", refreshed, err)
+	}
+	mapping = *refreshed
 
 	m.convo = store
 	handled, err = m.syncScionIssue(context.Background(), cfg, sc, mapping)
@@ -844,15 +1018,29 @@ func TestHandleScionDigestLinksMediaToReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sc.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(scionTestPNG)
-	}))
 	comment := scionComment{
 		ID:          31,
 		Body:        "![shot](https://scion.test/hub/v1/attachments/shot.png)",
 		Author:      "alice",
 		CreatedAtMs: time.Now().UTC().UnixMilli(),
 	}
+	sc.c.client = integrationTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/comments"):
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"comments": []map[string]any{{
+				"id":          comment.ID,
+				"body":        comment.Body,
+				"author":      comment.Author,
+				"createdAtMs": comment.CreatedAtMs,
+			}}})
+		case strings.Contains(r.URL.Path, "/attachments/"):
+			_, _ = w.Write(scionTestPNG)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"issue":{"number":7,"state":"open","labels":[]}}`))
+		}
+	}))
 	cfg := digestTestConfig()
 	cfg.ScionDigest.MaxComments = 1
 	if err := m.importScionComment(context.Background(), cfg, sc, mapping, comment, mapping.IssueURL); err != nil {
@@ -883,7 +1071,10 @@ func TestHandleScionDigestLinksMediaToReply(t *testing.T) {
 	}
 	wantContentID := "ldsk-" + strings.ToLower(mediaUUID)
 	if !strings.Contains(digestContent, "cid:"+wantContentID) {
-		t.Fatalf("digest body missing inline cid %q:\n%s", wantContentID, digestContent)
+		t.Fatalf("digest body missing staged inline image %s:\n%s", wantContentID, digestContent)
+	}
+	if strings.Contains(digestContent, "https://scion.test/hub/v1/attachments/shot.png") {
+		t.Fatalf("digest body still references the authenticated Scion attachment URL:\n%s", digestContent)
 	}
 	var modelID int
 	var contentType, contentID string
@@ -1436,12 +1627,15 @@ func TestHandleScionDigestAIFailureFallsBackToTemplate(t *testing.T) {
 			m.ai = tc.ai
 			mapping := newDigestMapping(t, m, conversationUUID, "team/project", 7, "open")
 			insertDigestItem(t, m, mapping, 1, "alice", "AI fallback comment", time.Now().UTC())
+			sc := scionSummaryTestClient(scionIssue{Number: 7, State: "open", Title: "AI fallback issue", Body: "AI fallback body"}, []scionComment{
+				{ID: 1, Author: "alice", Body: "AI fallback comment", CreatedAtMs: time.Now().UTC().UnixMilli()},
+			})
 			cfg := digestTestConfig()
 			cfg.ScionDigest.MaxComments = 1
 			cfg.ScionDigest.SummaryMode = summaryModeAI
 			cfg.ScionDigest.AIProviderID = 9
 
-			if err := m.handleScionDigest(context.Background(), cfg, scionDigestTestClient(), mapping, scionIssue{State: "open"}, true); err != nil {
+			if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, scionIssue{State: "open"}, true); err != nil {
 				t.Fatalf("handleScionDigest: %v", err)
 			}
 			if len(store.replies) != 1 {

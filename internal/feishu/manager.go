@@ -485,7 +485,7 @@ func (m *Manager) Enqueue(payload notificationchannels.FeishuPayload) bool {
 			linkURL = strings.TrimRight(rootURL, "/") + linkURL
 		}
 	}
-	if _, err := m.q.Enqueue.Exec(payload.UserID, app.ID, payload.NotificationType, payload.Title, payload.Body, linkURL); err != nil {
+	if _, err := m.q.Enqueue.Exec(payload.UserID, app.ID, payload.NotificationType, payload.Title, m.notificationBody(payload), linkURL); err != nil {
 		m.lo.Error("error queueing feishu notification", "user_id", payload.UserID, "type", payload.NotificationType, "error", err)
 		return false
 	}
@@ -494,6 +494,22 @@ func (m *Manager) Enqueue(payload notificationchannels.FeishuPayload) bool {
 	default:
 	}
 	return true
+}
+
+func (m *Manager) notificationBody(payload notificationchannels.FeishuPayload) string {
+	var sections []string
+	subject := strings.TrimSpace(payload.ConversationSubject)
+	if subject != "" && subject != strings.TrimSpace(payload.Title) {
+		sections = append(sections, "**"+m.i18n.T("notification.feishu.subjectLabel")+"**\n"+subject)
+	}
+	if contact := strings.TrimSpace(payload.ContactName); contact != "" {
+		sections = append(sections, "**"+m.i18n.T("notification.feishu.contactLabel")+"**\n"+contact)
+	}
+	body := strings.TrimSpace(payload.Body)
+	if body != "" && body != subject {
+		sections = append(sections, body)
+	}
+	return strings.Join(sections, "\n\n")
 }
 
 func (m *Manager) Run(ctx context.Context) {

@@ -269,6 +269,13 @@ func (c *ConversationContact) FullName() string {
 	return c.FirstName + " " + c.LastName
 }
 
+func (c *ConversationContact) DisplayName() string {
+	if name := strings.TrimSpace(c.FullName()); name != "" {
+		return name
+	}
+	return c.Email.String
+}
+
 type PortalConversation struct {
 	Total                 int         `db:"total" json:"-"`
 	CreatedAt             time.Time   `db:"created_at" json:"created_at"`

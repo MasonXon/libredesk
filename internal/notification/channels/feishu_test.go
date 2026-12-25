@@ -41,11 +41,13 @@ func TestFeishuProviderSendsPayloadWithRoute(t *testing.T) {
 		{
 			name: "mention with message scroll",
 			notification: models.Notification{
-				Type:             models.NotificationTypeMention,
-				Title:            "You were mentioned",
-				Body:             null.StringFrom("Please take a look"),
-				ConversationUUID: "conversation-1",
-				MessageUUID:      "message-1",
+				Type:                models.NotificationTypeMention,
+				Title:               "You were mentioned",
+				Body:                null.StringFrom("Please take a look"),
+				ConversationUUID:    "conversation-1",
+				MessageUUID:         "message-1",
+				ConversationSubject: "Login button unresponsive",
+				ContactName:         "Alice Chen",
 			},
 			wantLink: "/inboxes/mentioned/conversation/conversation-1?scrollTo=message-1",
 		},
@@ -75,11 +77,13 @@ func TestFeishuProviderSendsPayloadWithRoute(t *testing.T) {
 			}
 			got := sender.payloads[0]
 			want := FeishuPayload{
-				UserID:           42,
-				NotificationType: tt.notification.Type,
-				Title:            tt.notification.Title,
-				Body:             tt.notification.Body.String,
-				LinkURL:          tt.wantLink,
+				UserID:              42,
+				NotificationType:    tt.notification.Type,
+				Title:               tt.notification.Title,
+				Body:                tt.notification.Body.String,
+				LinkURL:             tt.wantLink,
+				ConversationSubject: tt.notification.ConversationSubject,
+				ContactName:         tt.notification.ContactName,
 			}
 			if got != want {
 				t.Fatalf("payload = %#v, want %#v", got, want)

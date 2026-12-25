@@ -27,7 +27,7 @@
               :id="webhookUrlId"
               :model-value="webhookUrl"
               readonly
-              class="font-mono text-xs"
+              class="cursor-default bg-muted font-mono text-xs text-muted-foreground focus-visible:border-border-strong focus-visible:ring-0"
             />
             <CopyButton :text="webhookUrl" :disabled="!webhookUrl" />
           </div>
@@ -40,9 +40,11 @@
           <div class="flex items-center gap-2">
             <Input
               :id="webhookSecretId"
-              :model-value="webhookSecret"
+              :model-value="maskedWebhookSecret"
+              type="password"
               readonly
-              class="font-mono text-xs"
+              autocomplete="new-password"
+              class="cursor-default bg-muted font-mono text-xs text-muted-foreground focus-visible:border-border-strong focus-visible:ring-0"
             />
             <CopyButton :text="webhookSecret" :disabled="!webhookSecret" />
           </div>
@@ -77,7 +79,7 @@
 </template>
 
 <script setup>
-import { useId } from 'vue'
+import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Dialog,
@@ -92,7 +94,7 @@ import { Input } from '@shared-ui/components/ui/input'
 import { Label } from '@shared-ui/components/ui/label'
 import CopyButton from '@/components/button/CopyButton.vue'
 
-defineProps({
+const props = defineProps({
   open: {
     type: Boolean,
     default: false
@@ -117,6 +119,9 @@ const { t } = useI18n()
 
 const webhookUrlId = useId()
 const webhookSecretId = useId()
+const maskedWebhookSecret = computed(() =>
+  props.webhookSecret ? '\u2022'.repeat(16) : ''
+)
 
 const onOpenChange = (value) => {
   if (!value) emit('done')

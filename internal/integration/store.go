@@ -54,13 +54,21 @@ type queries struct {
 	DeleteScionIssue              *sqlx.Stmt `query:"delete-scion-issue"`
 	UpdateScionIssueCursor        *sqlx.Stmt `query:"update-scion-issue-cursor"`
 	UpdateScionMappedStatus       *sqlx.Stmt `query:"update-scion-mapped-status"`
+	MarkScionCloseSummaryHandled  *sqlx.Stmt `query:"mark-scion-close-summary-handled"`
+	MarkScionReopenSummaryHandled *sqlx.Stmt `query:"mark-scion-reopen-summary-handled"`
+	SetScionLabelSummaryKey       *sqlx.Stmt `query:"set-scion-label-summary-key"`
+	ClearScionLabelSummaryKey     *sqlx.Stmt `query:"clear-scion-label-summary-key"`
 
 	InsertScionDigestItem        *sqlx.Stmt `query:"insert-scion-digest-item"`
 	GetScionDigestPendingStats   *sqlx.Stmt `query:"get-scion-digest-pending-stats"`
+	ListScionDigestPendingItems  *sqlx.Stmt `query:"list-scion-digest-pending-items"`
 	InsertScionDigestBatch       *sqlx.Stmt `query:"insert-scion-digest-batch"`
+	InsertScionSummaryBatch      *sqlx.Stmt `query:"insert-scion-summary-batch"`
 	AttachScionDigestItems       *sqlx.Stmt `query:"attach-scion-digest-items"`
+	AttachScionDigestItemsAll    *sqlx.Stmt `query:"attach-scion-digest-items-all"`
 	UpdateScionDigestBatchCount  *sqlx.Stmt `query:"update-scion-digest-batch-count"`
 	GetScionDigestActiveBatch    *sqlx.Stmt `query:"get-scion-digest-active-batch"`
+	GetScionDigestBatchByKey     *sqlx.Stmt `query:"get-scion-digest-batch-by-idempotency-key"`
 	ClaimScionDigestBatch        *sqlx.Stmt `query:"claim-scion-digest-batch"`
 	GetScionDigestBatchItems     *sqlx.Stmt `query:"get-scion-digest-batch-items"`
 	GetScionDigestBatchMessage   *sqlx.Stmt `query:"get-scion-digest-batch-message"`

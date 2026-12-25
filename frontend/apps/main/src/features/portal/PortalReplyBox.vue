@@ -52,6 +52,7 @@ import { ref, computed, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '@main/api'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
+import { trimTextEdges } from '@shared-ui/utils/messageTrim.js'
 import { Error } from '@shared-ui/components/ui/error'
 import ConversationEditor from '@main/components/editor/ConversationEditor.vue'
 import ReplyBoxAttachmentPreview from '@main/features/conversation/message/attachment/ReplyBoxAttachmentPreview.vue'
@@ -121,7 +122,8 @@ const handleEmojiSelect = (emoji) => {
 
 const submit = async () => {
   if (sending.value) return
-  if (!textContent.value.trim() && selectedFiles.value.length === 0) {
+  const message = trimTextEdges(textContent.value)
+  if (!message && selectedFiles.value.length === 0) {
     errorMessage.value = t('portal.emptyMessage')
     return
   }
@@ -130,7 +132,7 @@ const submit = async () => {
   sending.value = true
   try {
     const body = new FormData()
-    body.append('message', textContent.value)
+    body.append('message', message)
     selectedFiles.value.forEach((file) => body.append('files', file.file))
     await api.replyPortalTicket(props.number, body)
     textContent.value = ''

@@ -187,6 +187,7 @@ import { ref, watch, computed, toRaw, nextTick, onMounted, onUnmounted } from 'v
 import { useStorage } from '@vueuse/core'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import { getTextFromHTML } from '@shared-ui/utils/string'
+import { trimHtmlEdges, trimTextEdges } from '@shared-ui/utils/messageTrim.js'
 import { EMITTER_EVENTS } from '@main/constants/emitterEvents.js'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
 import { WHATSAPP_CHANNEL, isWhatsAppWindowOpen } from '@main/features/conversation/whatsappTemplate'
@@ -513,8 +514,9 @@ const processSend = async (
   let hasMessageSendingErrored = false
   isEditorFullscreen.value = false
 
-  const html = htmlContent.value
-  if (hasPendingInlineUpload(html)) return
+  const savedContent = htmlContent.value
+  if (hasPendingInlineUpload(savedContent)) return
+  const html = trimHtmlEdges(savedContent)
   const hasContent = hasTextContent.value || hasInlineImage(html) || mediaFiles.value.length > 0
   const convUUID = conversationStore.current.uuid
   // The agent can open another conversation while the send is in flight, and the editor then holds that conversation's draft.
@@ -579,7 +581,6 @@ const processSend = async (
 
   // Add pending message to cache for instant display.
   if (hasContent) {
-    const savedContent = htmlContent.value
     const author = {
       id: userStore.userID,
       first_name: userStore.firstName,
@@ -618,8 +619,8 @@ const processSend = async (
       !isPrivate && conversationStore.current.inbox_channel === WHATSAPP_CHANNEL
     const parts =
       isWhatsAppReply && mediaFiles.value.length
-        ? buildWhatsAppReplyParts(savedContent, mediaFiles.value)
-        : [{ content: savedContent, attachments: mediaFiles.value }]
+        ? buildWhatsAppReplyParts(html, mediaFiles.value)
+        : [{ content: html, attachments: mediaFiles.value }]
 
     tempUUIDs = parts.map((part, i) =>
       conversationStore.addPendingMessage(
@@ -628,7 +629,7 @@ const processSend = async (
         isPrivate,
         author,
         part.attachments,
-        i === 0 ? textContent.value : '',
+        i === 0 ? trimTextEdges(textContent.value) : '',
         meta
       )
     )

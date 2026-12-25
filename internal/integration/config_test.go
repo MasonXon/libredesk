@@ -3,6 +3,7 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -527,5 +528,155 @@ func TestScionConfigDefaultsAndRuleTarget(t *testing.T) {
 	}
 	if got := cfg.scionOutboundRepository(); got != "team/project" {
 		t.Fatalf("outbound repository = %q, want team/project", got)
+	}
+}
+
+func TestScionReplyModeFallsBackToMailCustomer(t *testing.T) {
+	cases := []struct {
+		name         string
+		replyMode    string
+		mailCustomer bool
+		want         string
+	}{
+		{name: "legacy mail customer on", mailCustomer: true, want: replyModeImmediate},
+		{name: "legacy mail customer off", mailCustomer: false, want: replyModeManual},
+		{name: "explicit immediate", replyMode: replyModeImmediate, want: replyModeImmediate},
+		{name: "explicit manual", replyMode: replyModeManual, mailCustomer: true, want: replyModeManual},
+		{name: "explicit digest", replyMode: replyModeDigest, want: replyModeDigest},
+		{name: "invalid falls back", replyMode: "bogus", mailCustomer: true, want: replyModeImmediate},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{ScionReplyMode: tc.replyMode, MailCustomer: tc.mailCustomer}
+			if got := cfg.scionReplyMode(); got != tc.want {
+				t.Fatalf("scionReplyMode() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestConfigFromModelScionDigestDefaults(t *testing.T) {
+	m := &Manager{}
+	cfg, err := m.configFromModel(models.Integration{
+		Provider: providerScion,
+		Enabled:  true,
+		APIToken: "token",
+		Config:   json.RawMessage(`{"base_url":"https://scion.example.com","repositories":["team/project"]}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel: %v", err)
+	}
+	digest := cfg.ScionDigest
+	if digest.SilenceMinutes != defaultDigestSilenceMinutes || digest.MaxWaitMinutes != defaultDigestMaxWaitMinutes || digest.MaxComments != defaultDigestMaxComments {
+		t.Fatalf("digest defaults = %+v", digest)
+	}
+	if !digest.FlushOnClose || digest.FlushOnStateChange || digest.SummaryMode != summaryModeTemplate {
+		t.Fatalf("digest flags = %+v", digest)
+	}
+	if len(digest.FlushLabels) != 0 || digest.AIProviderID != 0 || digest.Template != "" {
+		t.Fatalf("digest empty defaults = %+v", digest)
+	}
+}
+
+func TestConfigFromModelScionDigestOverridesAndBounds(t *testing.T) {
+	m := &Manager{}
+	cfg, err := m.configFromModel(models.Integration{
+		Provider: providerScion,
+		Enabled:  true,
+		APIToken: "token",
+		Config: json.RawMessage(`{
+			"base_url":"https://scion.example.com",
+			"repositories":["team/project"],
+			"reply_mode":"digest",
+			"digest":{
+				"silence_minutes":0,
+				"max_wait_minutes":45,
+				"max_comments":5,
+				"flush_on_close":false,
+				"flush_on_state_change":true,
+				"flush_labels":[" customer-reply ","customer-reply",""],
+				"summary_mode":"ai",
+				"ai_provider_id":9,
+				"template":"<p>{{.Subject}}</p>"
+			}
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel: %v", err)
+	}
+	if cfg.scionReplyMode() != replyModeDigest {
+		t.Fatalf("reply mode = %q, want digest", cfg.scionReplyMode())
+	}
+	digest := cfg.ScionDigest
+	if digest.SilenceMinutes != 0 || digest.MaxWaitMinutes != 45 || digest.MaxComments != 5 {
+		t.Fatalf("digest numbers = %+v", digest)
+	}
+	if digest.FlushOnClose || !digest.FlushOnStateChange {
+		t.Fatalf("digest flags = %+v", digest)
+	}
+	if len(digest.FlushLabels) != 1 || digest.FlushLabels[0] != "customer-reply" {
+		t.Fatalf("digest labels = %v", digest.FlushLabels)
+	}
+	if digest.SummaryMode != summaryModeAI || digest.AIProviderID != 9 || digest.Template != "<p>{{.Subject}}</p>" {
+		t.Fatalf("digest summary = %+v", digest)
+	}
+
+	dirty, err := m.configFromModel(models.Integration{
+		Provider: providerScion,
+		Enabled:  true,
+		APIToken: "token",
+		Config: json.RawMessage(`{
+			"base_url":"https://scion.example.com",
+			"repositories":["team/project"],
+			"reply_mode":"bogus",
+			"digest":{"silence_minutes":-1,"max_wait_minutes":99999,"max_comments":999,"summary_mode":"bogus","ai_provider_id":-5}
+		}`),
+	})
+	if err != nil {
+		t.Fatalf("configFromModel dirty: %v", err)
+	}
+	if dirty.ScionReplyMode != "" || dirty.scionReplyMode() != replyModeManual {
+		t.Fatalf("dirty reply mode = %q / %q", dirty.ScionReplyMode, dirty.scionReplyMode())
+	}
+	if dirty.ScionDigest.SilenceMinutes != defaultDigestSilenceMinutes ||
+		dirty.ScionDigest.MaxWaitMinutes != defaultDigestMaxWaitMinutes ||
+		dirty.ScionDigest.MaxComments != defaultDigestMaxComments ||
+		dirty.ScionDigest.SummaryMode != summaryModeTemplate ||
+		dirty.ScionDigest.AIProviderID != 0 {
+		t.Fatalf("dirty digest = %+v", dirty.ScionDigest)
+	}
+}
+
+func TestConfigFromModelScionDigestTemplateLengthCountsRunes(t *testing.T) {
+	m := &Manager{}
+	build := func(template string) Config {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"base_url":     "https://scion.example.com",
+			"repositories": []string{"team/project"},
+			"reply_mode":   "digest",
+			"digest":       map[string]any{"template": template},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := m.configFromModel(models.Integration{
+			Provider: providerScion,
+			Enabled:  true,
+			APIToken: "token",
+			Config:   raw,
+		})
+		if err != nil {
+			t.Fatalf("configFromModel: %v", err)
+		}
+		return cfg
+	}
+
+	multibyte := strings.Repeat("中", MaxDigestTemplateLen)
+	if got := build(multibyte).ScionDigest.Template; got != multibyte {
+		t.Fatalf("template with %d runes was dropped", MaxDigestTemplateLen)
+	}
+	if got := build(multibyte + "中").ScionDigest.Template; got != "" {
+		t.Fatalf("over-limit template was kept: %d bytes", len(got))
 	}
 }

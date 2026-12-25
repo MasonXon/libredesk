@@ -57,7 +57,9 @@ const PROVIDER_FIELDS = {
     'outbound_repository',
     'tls_insecure',
     'ca_cert',
-    'sync_replies'
+    'sync_replies',
+    'reply_mode',
+    'digest'
   ]
 }
 
@@ -75,6 +77,22 @@ const EMPTY_TRIGGER = { tags: [], statuses: [], priorities: [] }
 const EMPTY_STATUS_MAP = []
 const DEFAULT_RULE_SLA_WARN_MODE = 'fixed'
 const DEFAULT_RULE_SLA_WARN_BEFORE = '30m'
+const MAX_DIGEST_MINUTES = 10080
+const MAX_DIGEST_COMMENTS = 200
+const MAX_DIGEST_LABELS = 50
+const MAX_DIGEST_TEMPLATE = 10000
+
+export const DEFAULT_DIGEST = {
+  silence_minutes: 30,
+  max_wait_minutes: 240,
+  max_comments: 10,
+  flush_on_close: true,
+  flush_on_state_change: false,
+  flush_labels: [],
+  summary_mode: 'template',
+  ai_provider_id: 0,
+  template: ''
+}
 
 const slaWarnBeforeSchema = (t) =>
   z
@@ -107,6 +125,39 @@ const outboundRuleSchema = (t) =>
     sla_warn_mode: z.enum(['fixed', 'auto']).default(DEFAULT_RULE_SLA_WARN_MODE)
   })
 
+const digestSchema = (t) =>
+  z.object({
+    silence_minutes: z.coerce
+      .number()
+      .int()
+      .min(0, { message: t('admin.integrations.scion.digest.numberRange') })
+      .max(MAX_DIGEST_MINUTES, { message: t('admin.integrations.scion.digest.numberRange') })
+      .default(DEFAULT_DIGEST.silence_minutes),
+    max_wait_minutes: z.coerce
+      .number()
+      .int()
+      .min(0, { message: t('admin.integrations.scion.digest.numberRange') })
+      .max(MAX_DIGEST_MINUTES, { message: t('admin.integrations.scion.digest.numberRange') })
+      .default(DEFAULT_DIGEST.max_wait_minutes),
+    max_comments: z.coerce
+      .number()
+      .int()
+      .min(0, { message: t('admin.integrations.scion.digest.numberRange') })
+      .max(MAX_DIGEST_COMMENTS, { message: t('admin.integrations.scion.digest.numberRange') })
+      .default(DEFAULT_DIGEST.max_comments),
+    flush_on_close: z.boolean().default(DEFAULT_DIGEST.flush_on_close),
+    flush_on_state_change: z.boolean().default(DEFAULT_DIGEST.flush_on_state_change),
+    flush_labels: z.array(z.string()).default([]),
+    summary_mode: z.enum(['template', 'ai']).default(DEFAULT_DIGEST.summary_mode),
+    ai_provider_id: z.coerce.number().int().nonnegative().default(DEFAULT_DIGEST.ai_provider_id),
+    template: z
+      .string()
+      .refine((value) => [...value].length <= MAX_DIGEST_TEMPLATE, {
+        message: t('admin.integrations.scion.digest.invalid')
+      })
+      .default(DEFAULT_DIGEST.template)
+  })
+
 export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuses = [] } = {}) => {
   return z
     .object({
@@ -127,6 +178,8 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
         invalid_type_error: requiredMessage(t, 'admin.integrations.direction.label')
       }),
       mail_customer: z.boolean().default(false),
+      reply_mode: z.enum(['immediate', 'manual', 'digest']).default('immediate'),
+      digest: digestSchema(t).default(DEFAULT_DIGEST),
       close_on_close: z.boolean().default(false),
       closed_status: z.string().trim().default(''),
       sla_warn_before: z
@@ -237,6 +290,10 @@ export const createFormSchema = (t, { provider = 'gitlab', isNew = true, statuse
       }
 
       validateRedactionRules(values.redaction_rules, ctx, t)
+
+      if (provider === 'scion' && values.reply_mode === 'digest') {
+        validateScionDigest(values.digest, ctx, t)
+      }
 
       if (!values.enabled) return
 
@@ -364,6 +421,42 @@ const validateRedactionRules = (rules, ctx, t) => {
     } else {
       seen.add(key)
     }
+  }
+}
+
+const validateScionDigest = (digest, ctx, t) => {
+  if (!digest) return
+
+  const labels = digest.flush_labels.map((label) => label.trim())
+  if (labels.some((label) => label === '') || new Set(labels).size > MAX_DIGEST_LABELS) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['digest', 'flush_labels'],
+      message: t('admin.integrations.scion.digest.invalid')
+    })
+  }
+
+  const hasTrigger =
+    digest.silence_minutes > 0 ||
+    digest.max_wait_minutes > 0 ||
+    digest.max_comments > 0 ||
+    digest.flush_on_close ||
+    digest.flush_on_state_change ||
+    labels.some(Boolean)
+  if (!hasTrigger) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['digest'],
+      message: t('admin.integrations.scion.digest.triggerRequired')
+    })
+  }
+
+  if (digest.summary_mode === 'ai' && digest.ai_provider_id <= 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['digest', 'ai_provider_id'],
+      message: t('admin.integrations.scion.digest.aiProvider.required')
+    })
   }
 }
 

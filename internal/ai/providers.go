@@ -406,6 +406,9 @@ func (m *Manager) getProviderClientByID(id int) (ProviderClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	if row.Type != models.ProviderTypeCompletion {
+		return nil, envelope.NewError(envelope.InputError, m.i18n.T("ai.providerNotCompletion"), nil)
+	}
 	cfg, err := m.decodeProviderConfig(row.Config)
 	if err != nil {
 		return nil, err

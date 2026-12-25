@@ -115,6 +115,64 @@ type ScionIssue struct {
 	ClaimedAt             null.Time `db:"claimed_at" json:"-"`
 }
 
+// ScionDigestItem is one imported Scion comment waiting to be sent to the
+// customer in a digest reply. CreatedAt is the server-side import time used
+// for the silence and maximum-wait triggers.
+type ScionDigestItem struct {
+	ID               int64           `db:"id" json:"id"`
+	CreatedAt        time.Time       `db:"created_at" json:"created_at"`
+	UpdatedAt        time.Time       `db:"updated_at" json:"updated_at"`
+	IntegrationID    int             `db:"integration_id" json:"integration_id"`
+	MappingID        int64           `db:"mapping_id" json:"mapping_id"`
+	ConversationUUID string          `db:"conversation_uuid" json:"conversation_uuid"`
+	Repo             string          `db:"repo" json:"repo"`
+	IssueNumber      int             `db:"issue_number" json:"issue_number"`
+	CommentID        int64           `db:"comment_id" json:"comment_id"`
+	Author           string          `db:"author" json:"author"`
+	CommentCreatedAt time.Time       `db:"comment_created_at" json:"comment_created_at"`
+	BodyHTML         string          `db:"body_html" json:"body_html"`
+	BodyText         string          `db:"body_text" json:"body_text"`
+	Media            json.RawMessage `db:"media" json:"media"`
+	Status           string          `db:"status" json:"status"`
+	BatchID          null.Int64      `db:"batch_id" json:"batch_id"`
+	SkipReason       string          `db:"skip_reason" json:"skip_reason"`
+}
+
+// ScionDigestPendingStats aggregates the pending comments of one mapping.
+type ScionDigestPendingStats struct {
+	Count        int64      `db:"count"`
+	FirstAt      null.Time  `db:"first_at"`
+	LastAt       null.Time  `db:"last_at"`
+	MinCommentID null.Int64 `db:"min_comment_id"`
+	MaxCommentID null.Int64 `db:"max_comment_id"`
+}
+
+// ScionDigestBatch combines a set of pending comments into one customer reply.
+// ClaimedAt leases the batch to one worker while it renders and queues it.
+type ScionDigestBatch struct {
+	ID               int64       `db:"id" json:"id"`
+	CreatedAt        time.Time   `db:"created_at" json:"created_at"`
+	UpdatedAt        time.Time   `db:"updated_at" json:"updated_at"`
+	IntegrationID    int         `db:"integration_id" json:"integration_id"`
+	MappingID        int64       `db:"mapping_id" json:"mapping_id"`
+	ConversationUUID string      `db:"conversation_uuid" json:"conversation_uuid"`
+	RuleID           string      `db:"rule_id" json:"rule_id"`
+	Repo             string      `db:"repo" json:"repo"`
+	IssueNumber      int         `db:"issue_number" json:"issue_number"`
+	TriggerReason    string      `db:"trigger_reason" json:"trigger_reason"`
+	Status           string      `db:"status" json:"status"`
+	IdempotencyKey   string      `db:"idempotency_key" json:"idempotency_key"`
+	MessageUUID      null.String `db:"message_uuid" json:"message_uuid"`
+	CommentCount     int         `db:"comment_count" json:"comment_count"`
+	FirstCommentAt   time.Time   `db:"first_comment_at" json:"first_comment_at"`
+	LastCommentAt    time.Time   `db:"last_comment_at" json:"last_comment_at"`
+	Attempts         int         `db:"attempts" json:"attempts"`
+	NextAttemptAt    null.Time   `db:"next_attempt_at" json:"next_attempt_at"`
+	ClaimedAt        null.Time   `db:"claimed_at" json:"claimed_at"`
+	LastError        string      `db:"last_error" json:"last_error"`
+	Summary          string      `db:"summary" json:"summary"`
+}
+
 // TriggerLog is one executed inbound webhook or outbound trigger. Message carries
 // the error returned by the provider so the admin UI can explain a failure.
 type TriggerLog struct {

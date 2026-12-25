@@ -484,7 +484,8 @@ func (m *Manager) syncScionIssue(ctx context.Context, cfg Config, sc *scionClien
 	cursorState := issueState
 	issueLabels := []string{}
 	issueFetched := false
-	issue, err := sc.getIssue(ctx, mapping.IssueNumber)
+	var issue scionIssue
+	fetched, err := sc.getIssue(ctx, mapping.IssueNumber)
 	if err != nil {
 		if httpStatus(err) == http.StatusNotFound {
 			return true, m.removeStaleScionMapping(ctx, sc, mapping)
@@ -492,22 +493,34 @@ func (m *Manager) syncScionIssue(ctx context.Context, cfg Config, sc *scionClien
 		m.lo.Error("error fetching Scion issue state", "repo", mapping.Repo, "issue_number", mapping.IssueNumber, "error", err)
 		recordErr(fmt.Errorf("fetching the Scion issue: %w", err))
 	} else {
+		issue = fetched
 		issueFetched = true
 		issueState = issue.State
 		cursorState = issueState
 		issueLabels = issue.Labels
-		if issue.State == "closed" && mapping.IssueState != "closed" {
-			_, closesByRule := statusMappingTarget(cfg, issue.State, issue.Labels)
-			ruleApplied := closesByRule && mapping.MappedStatus != ""
-			closeErr := m.notifyScionIssueClosed(ctx, cfg, sc, mapping, issue, !ruleApplied)
-			if closeErr != nil {
-				m.lo.Error("error writing Scion close note", "conversation_uuid", conv.UUID, "error", closeErr)
-				recordErr(fmt.Errorf("writing the close note: %w", closeErr))
-			} else if !ruleApplied && !closesByRule && cfg.CloseOnClose {
-				if err := m.updateScionMappedStatus(mapping.ID, cfg.ClosedStatus); err != nil {
-					m.lo.Error("error recording the Scion closed status", "issue_number", mapping.IssueNumber, "error", err)
-					recordErr(fmt.Errorf("recording the closed status: %w", err))
-				}
+	}
+
+	if err := m.handleScionDigest(ctx, cfg, sc, mapping, issue, issueFetched); err != nil {
+		m.lo.Error("error handling Scion digest", "conversation_uuid", conv.UUID, "issue_number", mapping.IssueNumber, "error", err)
+		recordErr(fmt.Errorf("handling the Scion digest: %w", err))
+		// The reopen half of flush_on_state_change is edge-triggered; keep the
+		// old state when the digest fails so the next sync retries the flush.
+		if issueFetched && mapping.IssueState == "closed" && issue.State == "open" {
+			cursorState = mapping.IssueState
+		}
+	}
+
+	if issueFetched && issue.State == "closed" && mapping.IssueState != "closed" {
+		_, closesByRule := statusMappingTarget(cfg, issue.State, issue.Labels)
+		ruleApplied := closesByRule && mapping.MappedStatus != ""
+		closeErr := m.notifyScionIssueClosed(ctx, cfg, sc, mapping, issue, !ruleApplied)
+		if closeErr != nil {
+			m.lo.Error("error writing Scion close note", "conversation_uuid", conv.UUID, "error", closeErr)
+			recordErr(fmt.Errorf("writing the close note: %w", closeErr))
+		} else if !ruleApplied && !closesByRule && cfg.CloseOnClose {
+			if err := m.updateScionMappedStatus(mapping.ID, cfg.ClosedStatus); err != nil {
+				m.lo.Error("error recording the Scion closed status", "issue_number", mapping.IssueNumber, "error", err)
+				recordErr(fmt.Errorf("recording the closed status: %w", err))
 			}
 		}
 	}
@@ -687,8 +700,27 @@ func hasTrackerSourceMeta(meta json.RawMessage) bool {
 	return hasURL || hasLabel
 }
 
-// importScionComment writes a Scion comment into the conversation, as a customer
-// reply when mailing the customer is enabled, otherwise as a private note.
+// scionContactMailable reports whether the conversation's contact has a real
+// email address. Scion imports default to @scion-<id>.invalid addresses that
+// must never be mailed.
+func scionContactMailable(conv cmodels.Conversation) bool {
+	if !conv.Contact.Email.Valid {
+		return false
+	}
+	email := strings.TrimSpace(conv.Contact.Email.String)
+	return email != "" && !strings.HasSuffix(strings.ToLower(email), ".invalid")
+}
+
+// scionCommentReplyEligible is the single hook for the internal-author and
+// [internal] visibility rules. The Scion payload carries no visibility field
+// yet, so every non-empty comment is treated as customer-visible.
+func scionCommentReplyEligible(cfg Config, author, body string) bool {
+	return true
+}
+
+// importScionComment writes a Scion comment into the conversation. The reply
+// mode decides whether it is mailed immediately, kept as a private note, or
+// queued for a digest reply.
 func (m *Manager) importScionComment(ctx context.Context, cfg Config, sc *scionClient, mapping models.ScionIssue, comment scionComment, issueURL string) error {
 	conv, err := m.convo.GetConversation(0, mapping.ConversationUUID, "")
 	if err != nil {
@@ -716,19 +748,32 @@ func (m *Manager) importScionComment(ctx context.Context, cfg Config, sc *scionC
 	}
 	meta["source_label"] = fmt.Sprintf("Scion %s#%d %s评论", mapping.Repo, mapping.IssueNumber, author)
 	meta["source_url"] = issueURL
+	meta["scion_comment_id"] = comment.ID
 
-	var to []string
-	if cfg.MailCustomer && conv.Contact.Email.Valid && conv.Contact.Email.String != "" &&
-		!strings.HasSuffix(strings.ToLower(conv.Contact.Email.String), ".invalid") {
-		to = []string{conv.Contact.Email.String}
-	}
-	if len(to) > 0 {
-		_, err = m.convo.QueueReply(media, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, body, to, nil, nil, "", meta)
-	} else {
-		_, err = m.convo.SendPrivateNoteWithMeta(media, actor.ID, conv.UUID, body, nil, meta)
-	}
-	if err != nil {
-		return err
+	mode := cfg.scionReplyMode()
+	eligible := scionCommentReplyEligible(cfg, author, safe)
+	mailable := scionContactMailable(conv)
+	switch {
+	case mode == replyModeDigest:
+		// The note still links staged media through its inline refs; the
+		// digest flush rebinds those rows to the summary reply.
+		if _, err = m.convo.SendPrivateNoteWithMeta(nil, actor.ID, conv.UUID, body, nil, meta); err != nil {
+			return err
+		}
+		if eligible && mailable {
+			if err = m.enqueueScionDigestItem(cfg, mapping, conv.UUID, comment, author, safe, body, media); err != nil {
+				return err
+			}
+		}
+	case mode == replyModeImmediate && eligible && mailable:
+		to := []string{strings.TrimSpace(conv.Contact.Email.String)}
+		if _, err = m.convo.QueueReply(media, conv.InboxID, actor.ID, conv.ContactID, conv.UUID, body, to, nil, nil, "", meta); err != nil {
+			return err
+		}
+	default:
+		if _, err = m.convo.SendPrivateNoteWithMeta(media, actor.ID, conv.UUID, body, nil, meta); err != nil {
+			return err
+		}
 	}
 
 	m.auditRedaction(actor, conv.UUID, findings, fmt.Sprintf("Scion %s#%d 评论", mapping.Repo, mapping.IssueNumber))

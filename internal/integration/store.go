@@ -55,6 +55,23 @@ type queries struct {
 	UpdateScionIssueCursor        *sqlx.Stmt `query:"update-scion-issue-cursor"`
 	UpdateScionMappedStatus       *sqlx.Stmt `query:"update-scion-mapped-status"`
 
+	InsertScionDigestItem        *sqlx.Stmt `query:"insert-scion-digest-item"`
+	GetScionDigestPendingStats   *sqlx.Stmt `query:"get-scion-digest-pending-stats"`
+	InsertScionDigestBatch       *sqlx.Stmt `query:"insert-scion-digest-batch"`
+	AttachScionDigestItems       *sqlx.Stmt `query:"attach-scion-digest-items"`
+	UpdateScionDigestBatchCount  *sqlx.Stmt `query:"update-scion-digest-batch-count"`
+	GetScionDigestActiveBatch    *sqlx.Stmt `query:"get-scion-digest-active-batch"`
+	ClaimScionDigestBatch        *sqlx.Stmt `query:"claim-scion-digest-batch"`
+	GetScionDigestBatchItems     *sqlx.Stmt `query:"get-scion-digest-batch-items"`
+	GetScionDigestBatchMessage   *sqlx.Stmt `query:"get-scion-digest-batch-message"`
+	GetMessageStatusByUUID       *sqlx.Stmt `query:"get-message-status-by-uuid"`
+	LinkScionDigestMedia         *sqlx.Stmt `query:"link-scion-digest-media"`
+	UpdateScionDigestBatchStatus *sqlx.Stmt `query:"update-scion-digest-batch-status"`
+	UpdateScionDigestItemsStatus *sqlx.Stmt `query:"update-scion-digest-items-status"`
+	UpdateScionDigestItemStatus  *sqlx.Stmt `query:"update-scion-digest-item-status"`
+	CancelScionDigestPending     *sqlx.Stmt `query:"cancel-scion-digest-pending"`
+	SkipScionDigestPendingItems  *sqlx.Stmt `query:"skip-scion-digest-pending-items"`
+
 	InsertTriggerLog *sqlx.Stmt `query:"insert-trigger-log"`
 	ListTriggerLogs  *sqlx.Stmt `query:"list-trigger-logs"`
 	CountTriggerLogs *sqlx.Stmt `query:"count-trigger-logs"`

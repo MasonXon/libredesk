@@ -356,6 +356,9 @@ func TestIntegrationCreatesWebhookSecretWhenBlank(t *testing.T) {
 	if created.WebhookSecret == "" {
 		t.Fatal("blank webhook secret was stored as empty")
 	}
+	if len(created.WebhookSecret) != 32 {
+		t.Fatalf("webhook secret length = %d, want 32", len(created.WebhookSecret))
+	}
 }
 
 func TestUpdateIntegrationBaselinesScionRepliesWhenEnabled(t *testing.T) {

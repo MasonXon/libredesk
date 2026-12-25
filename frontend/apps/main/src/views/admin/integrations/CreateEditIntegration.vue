@@ -14,6 +14,7 @@
       :statuses="statuses"
       :priorities="priorities"
       :webhookUrl="webhookUrl"
+      :webhookSecret="webhookSecret"
       :directionAmbiguous="directionAmbiguous"
     >
       <template #footer>
@@ -75,13 +76,13 @@ const isLoading = ref(false)
 const formLoading = ref(false)
 const hasToken = ref(false)
 const webhookUrl = ref('')
+const webhookSecret = ref('')
 const aiProviders = ref([])
 const defaultRedactionRules = ref([])
 const statuses = ref([])
 const priorities = ref([])
 const directionAmbiguous = ref(false)
 const showWebhookDialog = ref(false)
-const createdIntegrationId = ref(0)
 const createdWebhookUrl = ref('')
 const createdWebhookSecret = ref('')
 
@@ -159,7 +160,6 @@ const onSubmit = form.handleSubmit(async (values) => {
     } else {
       const resp = await api.createIntegration(payload)
       const created = resp.data.data
-      createdIntegrationId.value = created.id
       createdWebhookUrl.value = created.webhook_url
       createdWebhookSecret.value = created.webhook_secret
       showWebhookDialog.value = true
@@ -187,13 +187,6 @@ const openHistory = () => {
 
 const finishCreate = () => {
   showWebhookDialog.value = false
-  if (provider.value === 'scion' && createdIntegrationId.value) {
-    // Scion generates the signing secret itself, so the admin creates the
-    // subscription first and pastes that secret on the edit page, which shows
-    // both the webhook URL and the secret field.
-    router.push({ name: 'edit-scion-integration', params: { id: createdIntegrationId.value } })
-    return
-  }
   router.push({ name: `${provider.value}-integration-list` })
 }
 
@@ -257,6 +250,7 @@ onMounted(async () => {
     const integration = resp.data.data
     hasToken.value = integration.has_token
     webhookUrl.value = integration.webhook_url
+    webhookSecret.value = integration.webhook_secret
     directionAmbiguous.value = Boolean(integration.direction_ambiguous)
     form.setValues(
       {

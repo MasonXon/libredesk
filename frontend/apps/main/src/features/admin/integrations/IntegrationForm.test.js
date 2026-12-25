@@ -56,6 +56,38 @@ vi.mock('@shared-ui/components/SwitchField.vue', () => ({
       ])
   }
 }))
+vi.mock('@shared-ui/components/ui/switch', () => ({
+  Switch: {
+    props: ['checked', 'disabled'],
+    emits: ['update:checked'],
+    setup: (props, { attrs, emit }) => () =>
+      h(
+        'button',
+        {
+          type: 'button',
+          'data-testid': 'switch-toggle',
+          'data-checked': String(Boolean(props.checked)),
+          'aria-labelledby': attrs['aria-labelledby'],
+          disabled: props.disabled,
+          onClick: () => emit('update:checked', !props.checked)
+        },
+        'toggle'
+      )
+  }
+}))
+vi.mock('@shared-ui/components/ui/tooltip', () => {
+  const wrapper = (tag = 'div') => ({
+    setup: (_, { slots, attrs }) => () => h(tag, attrs, slots.default?.())
+  })
+  return {
+    Tooltip: wrapper(),
+    TooltipTrigger: wrapper('span'),
+    TooltipContent: {
+      setup: (_, { slots, attrs }) => () =>
+        h('span', { ...attrs, 'data-testid': 'tooltip-content' }, slots.default?.())
+    }
+  }
+})
 vi.mock('@shared-ui/components/ui/alert-dialog', () => {
   const container = (tag = 'div') => ({
     setup: (_, { slots, attrs }) => () => h(tag, attrs, slots.default?.())
@@ -115,7 +147,9 @@ vi.mock('@shared-ui/components/ui/form', () => {
 })
 vi.mock('@shared-ui/components/ui/input', () => ({
   Input: {
-    setup: (_, { attrs }) => () => h('input', attrs)
+    props: ['modelValue'],
+    setup: (props, { attrs }) => () =>
+      h('input', { ...attrs, value: props.modelValue ?? '' })
   }
 }))
 vi.mock('@shared-ui/components/ui/label', () => ({
@@ -154,7 +188,10 @@ vi.mock('@shared-ui/components/ui/tags-input', () => {
   }
 })
 vi.mock('@/components/button/CopyButton.vue', () => ({
-  default: { setup: () => () => null }
+  default: {
+    props: ['text', 'variant', 'size', 'showText', 'disabled'],
+    setup: () => () => null
+  }
 }))
 vi.mock('@/components/combobox/SelectTagCombobox.vue', () => ({
   default: { setup: () => () => h('div') }
@@ -233,10 +270,11 @@ describe('IntegrationForm layout', () => {
     const ruleList = root.querySelector('[data-testid="outbound-rule-list"]')
     expect(ruleList).not.toBeNull()
     expect(ruleList.classList.contains('border')).toBe(false)
+    const outboundBlock = root.querySelector('#outboundBlock')
+    expect(outboundBlock.classList.contains('border')).toBe(true)
+    expect(outboundBlock.classList.contains('bg-muted')).toBe(true)
+    expect(ruleList.parentElement).toBe(outboundBlock)
     expect(ruleList.closest('section').classList.contains('border')).toBe(true)
-    for (let element = ruleList.parentElement; element && element !== ruleList.closest('section'); element = element.parentElement) {
-      expect(element.classList.contains('border')).toBe(false)
-    }
     expect(ruleList.querySelector('[data-testid="outbound-rule"]').classList.contains('border')).toBe(true)
   })
 
@@ -251,8 +289,217 @@ describe('IntegrationForm layout', () => {
     expect(root.textContent).toContain('admin.integrations.connection')
     expect(root.textContent).toContain('admin.integrations.sync')
     expect(root.textContent).toContain('admin.integrations.redaction')
+    expect(root.textContent).toContain('admin.integrations.connection.description')
+    expect(root.textContent).toContain('admin.integrations.sync.description')
+    expect(root.textContent).toContain('admin.integrations.redaction.description')
     expect(root.textContent).not.toContain('admin.integrations.inboundWebhook')
     expect(root.querySelectorAll('section')).toHaveLength(3)
+  })
+})
+
+describe('IntegrationForm connection and grouping', () => {
+  const baseValues = {
+    name: 'Scion',
+    enabled: true,
+    base_url: 'https://scion.example.com',
+    api_token: '',
+    sync_direction: 'inbound',
+    redaction_enabled: false,
+    close_on_close: false,
+    tls_insecure: false,
+    ca_cert: ''
+  }
+
+  it('puts the enabled switch in the connection header instead of the field grid', () => {
+    formFieldCalls.handleChange.mockClear()
+    const root = mountForm(createForm({ ...baseValues }), { provider: 'scion' })
+
+    const header = root.querySelector('section > div')
+    const headerSwitch = header.querySelector('[data-testid="switch-toggle"]')
+    expect(headerSwitch).not.toBeNull()
+    const label = [...header.querySelectorAll('label')].find(
+      (element) => element.id === headerSwitch.getAttribute('aria-labelledby')
+    )
+    expect(label.textContent).toContain('globals.terms.enabled')
+
+    const connectionGrid = root.querySelector('section .settings-grid')
+    expect(connectionGrid.querySelector('[data-testid="switch-toggle"]')).toBeNull()
+    expect(connectionGrid.firstElementChild.classList.contains('col-span-full')).toBe(true)
+
+    headerSwitch.click()
+    expect(formFieldCalls.handleChange).toHaveBeenCalledWith(false)
+  })
+
+  it('hides the CA certificate field while TLS verification is skipped', async () => {
+    const form = createForm({ ...baseValues })
+    const root = mountForm(form, { provider: 'scion' })
+
+    expect(root.textContent).toContain('admin.integrations.tls.description')
+    expect(root.textContent).toContain('admin.integrations.github.caCert')
+
+    form.values.tls_insecure = true
+    await settle()
+    expect(root.textContent).not.toContain('admin.integrations.github.caCert')
+
+    form.values.tls_insecure = false
+    await settle()
+    expect(root.textContent).toContain('admin.integrations.github.caCert')
+  })
+
+  it('shows the webhook URL before the read-only secret on edit', () => {
+    const root = mountForm(createForm({ ...baseValues }), {
+      provider: 'scion',
+      webhookUrl: 'https://desk.example.com/webhooks/integrations/scion/7',
+      webhookSecret: '0123456789abcdef0123456789abcdef'
+    })
+
+    const readonlyInputs = [...root.querySelectorAll('input[readonly]')]
+    expect(readonlyInputs.map((input) => input.value)).toEqual([
+      'https://desk.example.com/webhooks/integrations/scion/7',
+      '0123456789abcdef0123456789abcdef'
+    ])
+    expect(readonlyInputs[1].classList.contains('font-mono')).toBe(true)
+    expect(root.textContent).toContain('admin.integrations.webhookSecret.description')
+  })
+
+  it('shows after-save placeholders for the webhook URL and secret on create', () => {
+    const root = mountForm(createForm({ ...baseValues }), {
+      provider: 'scion',
+      isNewForm: true
+    })
+
+    expect(root.textContent).toContain('admin.integrations.webhookUrlAfterSave')
+    expect(root.textContent).toContain('admin.integrations.webhookSecret.afterSave')
+    expect(root.querySelectorAll('input[readonly]')).toHaveLength(0)
+  })
+
+  it('aligns the base URL and access token labels with the stored badge', () => {
+    const root = mountForm(createForm({ ...baseValues }), {
+      provider: 'scion',
+      hasToken: true
+    })
+
+    const labels = [...root.querySelectorAll('label')]
+    const baseURLLabel = labels.find((element) =>
+      element.textContent.includes('admin.integrations.scion.baseURL')
+    )
+    const tokenLabel = labels.find((element) =>
+      element.textContent.includes('admin.integrations.scion.token')
+    )
+    expect(baseURLLabel.parentElement.classList.contains('min-h-5')).toBe(true)
+    expect(tokenLabel.parentElement.classList.contains('min-h-5')).toBe(true)
+    expect(tokenLabel.parentElement.textContent).toContain('admin.integrations.hasToken')
+    expect(root.querySelector('input[type="url"]').classList.contains('h-9')).toBe(true)
+    expect(root.querySelector('input[type="password"]').classList.contains('h-9')).toBe(
+      true
+    )
+  })
+
+  it('moves status map and replacement help text into tooltips', () => {
+    const root = mountForm(
+      createForm({
+        ...baseValues,
+        status_map: [{ state: 'open', label: 'bug', status: 'Open' }],
+        redaction_enabled: true,
+        redaction_mode: 'terms',
+        redaction_rules: [{ pattern: 'ticket-\\d+', replacement: '#', enabled: true }]
+      })
+    )
+
+    expect(
+      root.querySelector('[aria-label="admin.integrations.statusMap"]')
+    ).not.toBeNull()
+    const replacementTrigger = root.querySelector(
+      '[aria-label="admin.integrations.redaction.rules.replacement"]'
+    )
+    expect(replacementTrigger).not.toBeNull()
+    expect(replacementTrigger.closest('.hidden')).toBeNull()
+    const tooltipText = [...root.querySelectorAll('[data-testid="tooltip-content"]')].map(
+      (element) => element.textContent
+    )
+    expect(tooltipText.some((text) => text.includes('admin.integrations.statusMap.hint'))).toBe(
+      true
+    )
+    expect(
+      tooltipText.some((text) =>
+        text.includes('admin.integrations.redaction.rules.replacement.description')
+      )
+    ).toBe(true)
+  })
+
+  it('orders direction before interval and puts the inbound block before shared switches', () => {
+    const root = mountForm(createForm({ ...baseValues }), { provider: 'scion' })
+
+    const labels = [...root.querySelectorAll('label')]
+    const directionLabel = labels.find((element) =>
+      element.textContent.includes('admin.integrations.direction.label')
+    )
+    const intervalLabel = labels.find((element) =>
+      element.textContent.includes('admin.integrations.syncInterval')
+    )
+    expect(
+      directionLabel.compareDocumentPosition(intervalLabel) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    const inboundBlock = root.querySelector('#inboundBlock')
+    expect(inboundBlock.classList.contains('ml-4')).toBe(true)
+    expect(inboundBlock.classList.contains('bg-muted')).toBe(true)
+    expect(root.textContent).toContain('admin.integrations.inbound.group.import')
+    expect(root.textContent).toContain('admin.integrations.inbound.group.behavior')
+    expect(root.textContent).toContain('admin.integrations.inbound.group.scope')
+    expect(inboundBlock.textContent).toContain('admin.integrations.sync.repositories')
+
+    const syncComments = root.querySelector(
+      '[aria-label="admin.integrations.inbound.syncComments"]'
+    )
+    expect(
+      inboundBlock.compareDocumentPosition(syncComments) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
+  it('puts the outbound block before shared switches', () => {
+    const root = mountForm(
+      createForm({
+        ...baseValues,
+        sync_direction: 'outbound',
+        outbound_rules: []
+      }),
+      { provider: 'scion' }
+    )
+
+    const outboundBlock = root.querySelector('#outboundBlock')
+    expect(outboundBlock.classList.contains('ml-4')).toBe(true)
+    expect(outboundBlock.classList.contains('bg-muted')).toBe(true)
+    const syncComments = root.querySelector(
+      '[aria-label="admin.integrations.inbound.syncComments"]'
+    )
+    expect(
+      outboundBlock.compareDocumentPosition(syncComments) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
+  it('adds and removes status map rows through the form', () => {
+    const form = createForm({
+      ...baseValues,
+      status_map: [{ state: 'open', label: 'bug', status: 'Open' }]
+    })
+    const root = mountForm(form, { provider: 'scion' })
+
+    const addButton = [...root.querySelectorAll('button')].find((button) =>
+      button.textContent.includes('admin.integrations.statusMap.add')
+    )
+    addButton.click()
+    expect(form.setFieldValue).toHaveBeenCalledWith('status_map', [
+      { state: 'open', label: 'bug', status: 'Open' },
+      { state: '', label: '', status: '' }
+    ])
+
+    form.setFieldValue.mockClear()
+    const removeButton = [...root.querySelectorAll('button')].find((button) =>
+      button.textContent.includes('admin.integrations.statusMap.remove')
+    )
+    removeButton.click()
+    expect(form.setFieldValue).toHaveBeenCalledWith('status_map', [])
   })
 })
 
@@ -513,6 +760,8 @@ describe('IntegrationForm redaction rules', () => {
     const root = mountForm(createForm(baseValues), { defaultRedactionRules: rules })
     expect(root.querySelectorAll('[data-testid="redaction-rule"]')).toHaveLength(2)
     expect(root.textContent).toContain('admin.integrations.redaction.rules')
+    const firstRule = root.querySelector('[data-testid="redaction-rule"]')
+    expect(firstRule.querySelector('label').classList.contains('md:sr-only')).toBe(true)
   })
 
   it('adds and removes rules through the form', () => {
@@ -616,19 +865,45 @@ describe('IntegrationForm Scion reply strategy', () => {
     const form = createForm(scionValues({ reply_mode: 'digest' }))
     const root = mountForm(form, { provider: 'scion' })
 
-    expect(root.querySelector('[data-testid="scion-digest-config"]')).not.toBeNull()
+    const digestPanel = root.querySelector('[data-testid="scion-digest-config"]')
+    expect(digestPanel).not.toBeNull()
+    expect(digestPanel.classList.contains('bg-muted')).toBe(true)
     expect(root.textContent).toContain('admin.integrations.scion.digest.title')
     expect(root.textContent).toContain('admin.integrations.scion.digest.anyTrigger')
-    expect(root.textContent).toContain('admin.integrations.scion.digest.currentSummary')
     expect(root.textContent).toContain('admin.integrations.scion.digest.triggers')
-    expect(root.querySelector('[data-testid="digest-section-auto"]').textContent).toContain(
+    const autoSection = root.querySelector('[data-testid="digest-section-auto"]')
+    expect(autoSection.getAttribute('role')).toBe('group')
+    expect(autoSection.getAttribute('aria-label')).toContain(
       'admin.integrations.scion.digest.section.auto'
     )
-    expect(root.querySelector('[data-testid="digest-section-events"]').textContent).toContain(
+    const eventsSection = root.querySelector('[data-testid="digest-section-events"]')
+    expect(eventsSection.getAttribute('role')).toBe('group')
+    expect(eventsSection.getAttribute('aria-label')).toContain(
       'admin.integrations.scion.digest.section.events'
     )
+    expect(root.textContent).not.toContain('admin.integrations.scion.digest.currentSummary')
+    expect(root.textContent).not.toContain('admin.integrations.scion.digest.summaryAction')
+    expect(root.textContent).not.toContain('admin.integrations.scion.digest.summary.rule')
     expect(root.querySelector('[data-testid="digest-section-content"]')).not.toBeNull()
     expect(root.textContent).toContain('admin.integrations.scion.digest.section.content')
+    expect(root.textContent).toContain('admin.integrations.scion.digest.zeroHint')
+    const rulesTrigger = root.querySelector(
+      '[aria-label="admin.integrations.scion.digest.rulesInfo"]'
+    )
+    expect(rulesTrigger).not.toBeNull()
+    const tooltipText = [...root.querySelectorAll('[data-testid="tooltip-content"]')].map(
+      (element) => element.textContent
+    )
+    expect(
+      tooltipText.some((text) =>
+        text.includes('admin.integrations.scion.digest.anyTrigger.priority')
+      )
+    ).toBe(true)
+    expect(
+      tooltipText.some((text) =>
+        text.includes('admin.integrations.scion.digest.anyTrigger.syncNote')
+      )
+    ).toBe(true)
     expect(root.querySelector('[data-testid="digest-or"]').textContent).toContain('OR')
     expect(root.textContent).toContain('admin.integrations.scion.digest.silenceMinutes')
     expect(root.textContent).toContain('admin.integrations.scion.digest.maxWaitMinutes')

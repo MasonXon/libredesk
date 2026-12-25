@@ -138,10 +138,9 @@ func VerifyGitHubSignature(body []byte, signature, secret string) bool {
 }
 
 // VerifyScionSignature checks the X-Scion-Signature-256 header against the body.
-// Scion signs with HMAC-SHA256 in GitHub's "sha256=<hex>" format. Scion gives
-// every repository subscription its own signing secret, so a multi-repository
-// integration accepts any of the secrets listed in the field, separated by
-// commas or whitespace.
+// Scion signs with HMAC-SHA256 in GitHub's "sha256=<hex>" format. Historical
+// integrations stored one signing secret per repository subscription separated
+// by commas or whitespace, so verification still accepts any listed secret.
 func VerifyScionSignature(body []byte, signature, secrets string) bool {
 	for _, secret := range strings.FieldsFunc(secrets, func(r rune) bool {
 		return r == ',' || unicode.IsSpace(r)

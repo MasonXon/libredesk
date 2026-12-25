@@ -19,18 +19,32 @@
 
       <div class="space-y-4">
         <div class="space-y-2">
-          <Label class="text-muted-foreground">{{ t('admin.integrations.webhookUrl') }}</Label>
+          <Label :for="webhookUrlId" class="text-muted-foreground">
+            {{ t('admin.integrations.webhookUrl') }}
+          </Label>
           <div class="flex items-center gap-2">
-            <Input :model-value="webhookUrl" readonly class="font-mono text-xs" />
-            <CopyButton :text="webhookUrl" />
+            <Input
+              :id="webhookUrlId"
+              :model-value="webhookUrl"
+              readonly
+              class="font-mono text-xs"
+            />
+            <CopyButton :text="webhookUrl" :disabled="!webhookUrl" />
           </div>
         </div>
 
-        <div v-if="provider !== 'scion'" class="space-y-2">
-          <Label class="text-muted-foreground">{{ t('admin.integrations.webhookSecret') }}</Label>
+        <div class="space-y-2">
+          <Label :for="webhookSecretId" class="text-muted-foreground">
+            {{ t('admin.integrations.webhookSecret') }}
+          </Label>
           <div class="flex items-center gap-2">
-            <Input :model-value="webhookSecret" readonly class="font-mono text-xs" />
-            <CopyButton :text="webhookSecret" />
+            <Input
+              :id="webhookSecretId"
+              :model-value="webhookSecret"
+              readonly
+              class="font-mono text-xs"
+            />
+            <CopyButton :text="webhookSecret" :disabled="!webhookSecret" />
           </div>
           <p class="ui-description">{{ t('admin.integrations.webhookSetup.secretHint') }}</p>
         </div>
@@ -51,19 +65,11 @@
             <li>{{ t('admin.integrations.webhookInstructions.rootUrl') }}</li>
           </ul>
         </div>
-
-        <div v-if="provider === 'scion'" class="rounded-md border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
-          <p>{{ t('admin.integrations.webhookSetup.scionSecretHint') }}</p>
-        </div>
       </div>
 
       <DialogFooter>
         <Button type="button" @click="$emit('done')">
-          {{
-            provider === 'scion'
-              ? t('admin.integrations.webhookSetup.scionDone')
-              : t('admin.integrations.webhookSetup.done')
-          }}
+          {{ t('admin.integrations.webhookSetup.done') }}
         </Button>
       </DialogFooter>
     </DialogContent>
@@ -71,6 +77,7 @@
 </template>
 
 <script setup>
+import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Dialog,
@@ -107,6 +114,9 @@ defineProps({
 const emit = defineEmits(['done'])
 
 const { t } = useI18n()
+
+const webhookUrlId = useId()
+const webhookSecretId = useId()
 
 const onOpenChange = (value) => {
   if (!value) emit('done')

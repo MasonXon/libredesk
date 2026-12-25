@@ -777,7 +777,7 @@ func (m *Manager) decryptIntegration(row *models.Integration) error {
 
 // newWebhookSecret returns a random secret for an instance's inbound webhook.
 func newWebhookSecret() (string, error) {
-	buf := make([]byte, 24)
+	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}

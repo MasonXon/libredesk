@@ -3,6 +3,7 @@
     type="button"
     :variant="variant"
     :size="size"
+    :disabled="disabled"
     class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent"
     :class="{ 'w-auto gap-1 px-2': showText }"
     @click="copy"
@@ -26,7 +27,8 @@ const props = defineProps({
   text: { type: String, required: true },
   variant: { type: String, required: false, default: 'ghost' },
   size: { type: String, required: false, default: 'icon' },
-  showText: { type: Boolean, required: false, default: false }
+  showText: { type: Boolean, required: false, default: false },
+  disabled: { type: Boolean, required: false, default: false }
 })
 
 const { t } = useI18n()

@@ -265,6 +265,10 @@ onMounted(async () => {
         digest: {
           ...DEFAULT_DIGEST,
           ...(integration.digest || {}),
+          flush_on_reopen:
+            integration.digest?.flush_on_reopen ??
+            integration.digest?.flush_on_state_change ??
+            false,
           flush_labels: [...(integration.digest?.flush_labels || [])]
         },
         api_token: '',

@@ -89,13 +89,13 @@ func digestTestConfig() Config {
 		ID:             1,
 		ScionReplyMode: replyModeDigest,
 		ScionDigest: DigestConfig{
-			SilenceMinutes:     0,
-			MaxWaitMinutes:     0,
-			MaxComments:        0,
-			FlushOnClose:       false,
-			FlushOnStateChange: false,
-			FlushLabels:        []string{},
-			SummaryMode:        summaryModeTemplate,
+			SilenceMinutes: 0,
+			MaxWaitMinutes: 0,
+			MaxComments:    0,
+			FlushOnClose:   false,
+			FlushOnReopen:  false,
+			FlushLabels:    []string{},
+			SummaryMode:    summaryModeTemplate,
 		},
 	}
 }
@@ -217,35 +217,36 @@ func TestScionDigestTriggerReason(t *testing.T) {
 			want:         "close",
 		},
 		{
-			name:         "state change",
-			digest:       DigestConfig{FlushOnStateChange: true},
+			name:         "reopen does not trigger on close",
+			mappingState: "closed",
+			digest:       DigestConfig{FlushOnReopen: true},
 			issue:        scionIssue{State: "closed"},
 			issueFetched: true,
-			want:         "state_change",
+			want:         "",
 		},
 		{
-			name:         "state change close is level",
+			name:         "reopen",
 			mappingState: "closed",
-			digest:       DigestConfig{FlushOnStateChange: true},
-			issue:        scionIssue{State: "closed"},
-			issueFetched: true,
-			want:         "state_change",
-		},
-		{
-			name:         "state change reopen",
-			mappingState: "closed",
-			digest:       DigestConfig{FlushOnStateChange: true},
+			digest:       DigestConfig{FlushOnReopen: true},
 			issue:        scionIssue{State: "open"},
 			issueFetched: true,
 			want:         "state_change",
 		},
 		{
-			name:         "state change ignores open issue",
+			name:         "reopen ignores open issue",
 			mappingState: "open",
-			digest:       DigestConfig{FlushOnStateChange: true},
+			digest:       DigestConfig{FlushOnReopen: true},
 			issue:        scionIssue{State: "open"},
 			issueFetched: true,
 			want:         "",
+		},
+		{
+			name:         "reopen beats label",
+			mappingState: "closed",
+			digest:       DigestConfig{FlushOnReopen: true, FlushLabels: []string{"customer-reply"}},
+			issue:        scionIssue{State: "open", Labels: []string{"customer-reply"}},
+			issueFetched: true,
+			want:         "state_change",
 		},
 		{
 			name:         "label",
@@ -284,7 +285,8 @@ func TestScionDigestTriggerReason(t *testing.T) {
 		},
 		{
 			name:         "priority prefers close",
-			digest:       DigestConfig{FlushOnClose: true, FlushOnStateChange: true, FlushLabels: []string{"customer-reply"}, MaxComments: 1, MaxWaitMinutes: 1, SilenceMinutes: 1},
+			mappingState: "closed",
+			digest:       DigestConfig{FlushOnClose: true, FlushOnReopen: true, FlushLabels: []string{"customer-reply"}, MaxComments: 1, MaxWaitMinutes: 1, SilenceMinutes: 1},
 			issue:        scionIssue{State: "closed", Labels: []string{"customer-reply"}},
 			issueFetched: true,
 			want:         "close",
@@ -666,7 +668,7 @@ func TestSyncScionIssueRetriesReopenFlushAfterFailure(t *testing.T) {
 	insertDigestItem(t, m, mapping, 1, "alice", "reopened comment", time.Now().UTC())
 
 	cfg := digestTestConfig()
-	cfg.ScionDigest.FlushOnStateChange = true
+	cfg.ScionDigest.FlushOnReopen = true
 	cfg.ScionSyncComments = false
 	cfg.ScionSyncReplies = false
 
@@ -695,6 +697,76 @@ func TestSyncScionIssueRetriesReopenFlushAfterFailure(t *testing.T) {
 	}
 	if state != "closed" {
 		t.Fatalf("issue_state after failed reopen digest = %q, want closed", state)
+	}
+
+	m.convo = store
+	handled, err = m.syncScionIssue(context.Background(), cfg, sc, mapping)
+	if !handled || err != nil {
+		t.Fatalf("retry sync: handled=%v err=%v", handled, err)
+	}
+	if len(store.replies) != 1 {
+		t.Fatalf("replies = %d, want 1", len(store.replies))
+	}
+	if err := db.Get(&state, `SELECT issue_state FROM integration_scion_issues WHERE id = $1`, mapping.ID); err != nil {
+		t.Fatal(err)
+	}
+	if state != "open" {
+		t.Fatalf("issue_state after retry = %q, want open", state)
+	}
+	var reason string
+	if err := db.Get(&reason, `SELECT trigger_reason FROM integration_scion_digest_batches WHERE mapping_id = $1`, mapping.ID); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "state_change" {
+		t.Fatalf("trigger_reason = %q, want state_change", reason)
+	}
+}
+
+func TestSyncScionIssueRetriesReopenFlushAfterCommentImportFailure(t *testing.T) {
+	m, db, conversationUUID := newStoreFixture(t, "scion_digest_reopen_import_retry")
+	store := &scionDigestConversationStore{
+		fakeWebhookConversationStore: fakeWebhookConversationStore{
+			uuid:         conversationUUID,
+			contactEmail: "customer@example.com",
+		},
+		nextMessageUUID: "37373737-3737-3737-3737-373737373737",
+	}
+	m.users = &fakeWebhookContactStore{contactID: 42}
+	mapping := newDigestMapping(t, m, conversationUUID, "team/project", 7, "closed")
+
+	cfg := digestTestConfig()
+	cfg.ScionDigest.FlushOnReopen = true
+	cfg.ScionSyncComments = true
+	cfg.ScionSyncReplies = false
+
+	sc := scionReplyClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/team/project/-/issues/7":
+			_, _ = w.Write([]byte(`{"issue":{"number":7,"state":"open","labels":[]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/team/project/-/issues/7/comments":
+			_, _ = w.Write([]byte(`{"comments":[{"id":1,"body":"reopened comment","author":"alice"}]}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	m.convo = &failingGetConversationStore{
+		scionDigestConversationStore: store,
+		err:                          errors.New("temporary db error"),
+		failOnCall:                   2,
+	}
+	handled, err := m.syncScionIssue(context.Background(), cfg, sc, mapping)
+	if !handled || err == nil {
+		t.Fatalf("first sync: handled=%v err=%v, want a comment import error", handled, err)
+	}
+	var state string
+	if err := db.Get(&state, `SELECT issue_state FROM integration_scion_issues WHERE id = $1`, mapping.ID); err != nil {
+		t.Fatal(err)
+	}
+	if state != "closed" {
+		t.Fatalf("issue_state after failed reopen import = %q, want closed", state)
 	}
 
 	m.convo = store

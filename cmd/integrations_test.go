@@ -19,6 +19,17 @@ import (
 	"github.com/zerodha/logf"
 )
 
+func boolPtr(value bool) *bool {
+	return &value
+}
+
+func digestBool(value *bool) bool {
+	if value == nil {
+		return false
+	}
+	return *value
+}
+
 func decodedIntegrationConfig(t *testing.T, raw json.RawMessage) map[string]any {
 	t.Helper()
 	config := map[string]any{}
@@ -690,15 +701,15 @@ func TestIntegrationDetailBackfillsLegacyOutboundTarget(t *testing.T) {
 
 func TestIntegrationToModelScionReplyModeSyncsMailCustomer(t *testing.T) {
 	digest := &integrationDigest{
-		SilenceMinutes:     30,
-		MaxWaitMinutes:     240,
-		MaxComments:        10,
-		FlushOnClose:       true,
-		FlushOnStateChange: false,
-		FlushLabels:        []string{" customer-reply ", "customer-reply"},
-		SummaryMode:        "template",
-		AIProviderID:       0,
-		Template:           "",
+		SilenceMinutes: 30,
+		MaxWaitMinutes: 240,
+		MaxComments:    10,
+		FlushOnClose:   true,
+		FlushOnReopen:  boolPtr(false),
+		FlushLabels:    []string{" customer-reply ", "customer-reply"},
+		SummaryMode:    "template",
+		AIProviderID:   0,
+		Template:       "",
 	}
 	row, err := integrationRequest{
 		BaseURL:      "https://scion.example.com",
@@ -725,7 +736,8 @@ func TestIntegrationToModelScionReplyModeSyncsMailCustomer(t *testing.T) {
 	if len(labels) != 1 || labels[0] != "customer-reply" {
 		t.Fatalf("flush_labels = %#v, want a deduplicated label", stored["flush_labels"])
 	}
-	if stored["silence_minutes"] != float64(30) || stored["flush_on_close"] != true {
+	if stored["silence_minutes"] != float64(30) || stored["flush_on_close"] != true ||
+		stored["flush_on_reopen"] != false || stored["flush_on_state_change"] != false {
 		t.Fatalf("digest fields = %#v", stored)
 	}
 
@@ -799,15 +811,15 @@ func TestIntegrationToModelRejectsInvalidScionReplyMode(t *testing.T) {
 func TestIntegrationToModelValidatesScionDigest(t *testing.T) {
 	valid := func() *integrationDigest {
 		return &integrationDigest{
-			SilenceMinutes:     30,
-			MaxWaitMinutes:     240,
-			MaxComments:        10,
-			FlushOnClose:       true,
-			FlushOnStateChange: false,
-			FlushLabels:        []string{},
-			SummaryMode:        "template",
-			AIProviderID:       0,
-			Template:           "",
+			SilenceMinutes: 30,
+			MaxWaitMinutes: 240,
+			MaxComments:    10,
+			FlushOnClose:   true,
+			FlushOnReopen:  boolPtr(false),
+			FlushLabels:    []string{},
+			SummaryMode:    "template",
+			AIProviderID:   0,
+			Template:       "",
 		}
 	}
 	cases := []struct {
@@ -837,6 +849,7 @@ func TestIntegrationToModelValidatesScionDigest(t *testing.T) {
 			d.MaxWaitMinutes = 0
 			d.MaxComments = 0
 			d.FlushOnClose = false
+			d.FlushOnReopen = boolPtr(false)
 		}, wantErr: errInvalidDigestConfig},
 	}
 	for _, tc := range cases {
@@ -870,6 +883,21 @@ func TestIntegrationToModelValidatesScionDigest(t *testing.T) {
 	}).toModel("scion", nil); err != nil {
 		t.Fatalf("manual mode should not require a digest trigger: %v", err)
 	}
+
+	reopenOnly := valid()
+	reopenOnly.SilenceMinutes = 0
+	reopenOnly.MaxWaitMinutes = 0
+	reopenOnly.MaxComments = 0
+	reopenOnly.FlushOnClose = false
+	reopenOnly.FlushOnReopen = boolPtr(true)
+	if _, err := (integrationRequest{
+		BaseURL:      "https://scion.example.com",
+		Repositories: []string{"team/project"},
+		ReplyMode:    "digest",
+		Digest:       reopenOnly,
+	}).toModel("scion", nil); err != nil {
+		t.Fatalf("reopen-only digest should satisfy the trigger check: %v", err)
+	}
 }
 
 func TestIntegrationToModelDigestModeValidatesMergedDigest(t *testing.T) {
@@ -887,6 +915,11 @@ func TestIntegrationToModelDigestModeValidatesMergedDigest(t *testing.T) {
 	missingAI := json.RawMessage(`{"reply_mode":"manual","digest":{"silence_minutes":0,"max_wait_minutes":0,"max_comments":0,"flush_on_close":true,"flush_on_state_change":false,"flush_labels":[],"summary_mode":"ai","ai_provider_id":0}}`)
 	if _, err := base.toModel("scion", missingAI); !errors.Is(err, errMissingDigestAIProvider) {
 		t.Fatalf("digest mode with stored AI digest error = %v, want errMissingDigestAIProvider", err)
+	}
+
+	reopenOnly := json.RawMessage(`{"reply_mode":"manual","digest":{"silence_minutes":0,"max_wait_minutes":0,"max_comments":0,"flush_on_close":false,"flush_on_reopen":true,"flush_on_state_change":true,"flush_labels":[],"summary_mode":"template","ai_provider_id":0}}`)
+	if _, err := base.toModel("scion", reopenOnly); err != nil {
+		t.Fatalf("digest mode with stored reopen-only digest: %v", err)
 	}
 
 	row, err := base.toModel("scion", json.RawMessage(`{"reply_mode":"manual"}`))
@@ -1026,7 +1059,8 @@ func TestIntegrationDetailScionEffectiveReplyModeAndDigest(t *testing.T) {
 		t.Fatalf("legacy reply_mode = %q, want immediate", detail.ReplyMode)
 	}
 	if detail.Digest == nil || detail.Digest.SilenceMinutes != 30 || detail.Digest.MaxWaitMinutes != 240 ||
-		detail.Digest.MaxComments != 10 || !detail.Digest.FlushOnClose || detail.Digest.FlushOnStateChange ||
+		detail.Digest.MaxComments != 10 || !detail.Digest.FlushOnClose || digestBool(detail.Digest.FlushOnReopen) ||
+		digestBool(detail.Digest.FlushOnStateChange) ||
 		detail.Digest.SummaryMode != "template" {
 		t.Fatalf("legacy digest defaults = %+v", detail.Digest)
 	}
@@ -1048,14 +1082,96 @@ func TestIntegrationDetailScionEffectiveReplyModeAndDigest(t *testing.T) {
 		t.Fatalf("reply_mode = %q, want digest", detail.ReplyMode)
 	}
 	if detail.Digest == nil || detail.Digest.SilenceMinutes != 0 || detail.Digest.MaxWaitMinutes != 60 ||
-		detail.Digest.MaxComments != 4 || detail.Digest.FlushOnClose || !detail.Digest.FlushOnStateChange ||
+		detail.Digest.MaxComments != 4 || !detail.Digest.FlushOnClose || !digestBool(detail.Digest.FlushOnReopen) ||
+		!digestBool(detail.Digest.FlushOnStateChange) ||
 		detail.Digest.SummaryMode != "ai" || detail.Digest.AIProviderID != 2 || detail.Digest.Template != "<p>{{.Subject}}</p>" {
 		t.Fatalf("digest = %+v", detail.Digest)
+	}
+
+	legacy.Config = json.RawMessage(`{
+		"base_url":"https://scion.example.com",
+		"repositories":["team/project"],
+		"reply_mode":"digest",
+		"digest":{"silence_minutes":0,"max_wait_minutes":0,"max_comments":0,"flush_on_close":false,"flush_on_reopen":true,"flush_on_state_change":false,"flush_labels":[],"summary_mode":"template","ai_provider_id":0}
+	}`)
+	detail = integrationDetailFrom(app, legacy)
+	if detail.Digest == nil || detail.Digest.FlushOnClose || !digestBool(detail.Digest.FlushOnReopen) ||
+		!digestBool(detail.Digest.FlushOnStateChange) {
+		t.Fatalf("reopen-only digest = %+v", detail.Digest)
 	}
 
 	gitlab := models.Integration{Provider: "gitlab", Config: json.RawMessage(`{}`)}
 	detail = integrationDetailFrom(app, gitlab)
 	if detail.ReplyMode != "" || detail.Digest != nil {
 		t.Fatalf("gitlab reply fields = %q / %+v, want empty", detail.ReplyMode, detail.Digest)
+	}
+}
+
+func TestIntegrationToModelScionDigestLegacyStateChange(t *testing.T) {
+	row, err := integrationRequest{
+		BaseURL:      "https://scion.example.com",
+		Repositories: []string{"team/project"},
+		ReplyMode:    "digest",
+		Digest: &integrationDigest{
+			FlushOnClose:       false,
+			FlushOnStateChange: boolPtr(true),
+			SummaryMode:        "template",
+		},
+	}.toModel("scion", nil)
+	if err != nil {
+		t.Fatalf("toModel legacy digest: %v", err)
+	}
+	stored, ok := decodedIntegrationConfig(t, row.Config)["digest"].(map[string]any)
+	if !ok {
+		t.Fatalf("digest not stored: %s", row.Config)
+	}
+	if stored["flush_on_close"] != true || stored["flush_on_reopen"] != true || stored["flush_on_state_change"] != true {
+		t.Fatalf("legacy state_change stored as %#v, want close and reopen mirrored", stored)
+	}
+}
+
+func TestIntegrationToModelScionDigestReopenField(t *testing.T) {
+	row, err := integrationRequest{
+		BaseURL:      "https://scion.example.com",
+		Repositories: []string{"team/project"},
+		ReplyMode:    "digest",
+		Digest: &integrationDigest{
+			FlushOnClose:       false,
+			FlushOnReopen:      boolPtr(true),
+			FlushOnStateChange: boolPtr(false),
+			SummaryMode:        "template",
+		},
+	}.toModel("scion", nil)
+	if err != nil {
+		t.Fatalf("toModel reopen digest: %v", err)
+	}
+	stored, ok := decodedIntegrationConfig(t, row.Config)["digest"].(map[string]any)
+	if !ok {
+		t.Fatalf("digest not stored: %s", row.Config)
+	}
+	if stored["flush_on_close"] != false || stored["flush_on_reopen"] != true || stored["flush_on_state_change"] != true {
+		t.Fatalf("reopen digest stored as %#v, want reopen mirrored and close disabled", stored)
+	}
+
+	row, err = integrationRequest{
+		BaseURL:      "https://scion.example.com",
+		Repositories: []string{"team/project"},
+		ReplyMode:    "digest",
+		Digest: &integrationDigest{
+			FlushOnClose:       true,
+			FlushOnReopen:      boolPtr(false),
+			FlushOnStateChange: boolPtr(true),
+			SummaryMode:        "template",
+		},
+	}.toModel("scion", nil)
+	if err != nil {
+		t.Fatalf("toModel explicit reopen false: %v", err)
+	}
+	stored, ok = decodedIntegrationConfig(t, row.Config)["digest"].(map[string]any)
+	if !ok {
+		t.Fatalf("digest not stored: %s", row.Config)
+	}
+	if stored["flush_on_close"] != true || stored["flush_on_reopen"] != false || stored["flush_on_state_change"] != false {
+		t.Fatalf("explicit reopen false stored as %#v, want the new field to win", stored)
 	}
 }

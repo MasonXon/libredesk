@@ -570,7 +570,7 @@ func TestConfigFromModelScionDigestDefaults(t *testing.T) {
 	if digest.SilenceMinutes != defaultDigestSilenceMinutes || digest.MaxWaitMinutes != defaultDigestMaxWaitMinutes || digest.MaxComments != defaultDigestMaxComments {
 		t.Fatalf("digest defaults = %+v", digest)
 	}
-	if !digest.FlushOnClose || digest.FlushOnStateChange || digest.SummaryMode != summaryModeTemplate {
+	if !digest.FlushOnClose || digest.FlushOnReopen || digest.SummaryMode != summaryModeTemplate {
 		t.Fatalf("digest flags = %+v", digest)
 	}
 	if len(digest.FlushLabels) != 0 || digest.AIProviderID != 0 || digest.Template != "" {
@@ -611,7 +611,7 @@ func TestConfigFromModelScionDigestOverridesAndBounds(t *testing.T) {
 	if digest.SilenceMinutes != 0 || digest.MaxWaitMinutes != 45 || digest.MaxComments != 5 {
 		t.Fatalf("digest numbers = %+v", digest)
 	}
-	if digest.FlushOnClose || !digest.FlushOnStateChange {
+	if !digest.FlushOnClose || !digest.FlushOnReopen {
 		t.Fatalf("digest flags = %+v", digest)
 	}
 	if len(digest.FlushLabels) != 1 || digest.FlushLabels[0] != "customer-reply" {
@@ -644,6 +644,62 @@ func TestConfigFromModelScionDigestOverridesAndBounds(t *testing.T) {
 		dirty.ScionDigest.SummaryMode != summaryModeTemplate ||
 		dirty.ScionDigest.AIProviderID != 0 {
 		t.Fatalf("dirty digest = %+v", dirty.ScionDigest)
+	}
+}
+
+func TestConfigFromModelScionDigestReopenCompatibility(t *testing.T) {
+	m := &Manager{}
+	cases := []struct {
+		name       string
+		digestJSON string
+		wantClose  bool
+		wantReopen bool
+	}{
+		{
+			name:       "new field false disables reopen",
+			digestJSON: `{"flush_on_close":true,"flush_on_reopen":false,"flush_on_state_change":true}`,
+			wantClose:  true,
+			wantReopen: false,
+		},
+		{
+			name:       "new field true keeps close disabled",
+			digestJSON: `{"flush_on_close":false,"flush_on_reopen":true,"flush_on_state_change":false}`,
+			wantClose:  false,
+			wantReopen: true,
+		},
+		{
+			name:       "legacy state change keeps close enabled",
+			digestJSON: `{"flush_on_close":false,"flush_on_state_change":true}`,
+			wantClose:  true,
+			wantReopen: true,
+		},
+		{
+			name:       "legacy state change false leaves both disabled",
+			digestJSON: `{"flush_on_close":false,"flush_on_state_change":false}`,
+			wantClose:  false,
+			wantReopen: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := m.configFromModel(models.Integration{
+				Provider: providerScion,
+				Enabled:  true,
+				APIToken: "token",
+				Config: json.RawMessage(`{
+					"base_url":"https://scion.example.com",
+					"repositories":["team/project"],
+					"reply_mode":"digest",
+					"digest":` + tc.digestJSON + `
+				}`),
+			})
+			if err != nil {
+				t.Fatalf("configFromModel: %v", err)
+			}
+			if cfg.ScionDigest.FlushOnClose != tc.wantClose || cfg.ScionDigest.FlushOnReopen != tc.wantReopen {
+				t.Fatalf("digest flags = %+v, want close=%v reopen=%v", cfg.ScionDigest, tc.wantClose, tc.wantReopen)
+			}
+		})
 	}
 }
 

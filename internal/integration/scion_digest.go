@@ -356,12 +356,12 @@ func (m *Manager) cancelScionDigestBatch(batch *models.ScionDigestBatch, itemSta
 // order. An empty result means the comments keep waiting.
 func digestTriggerReason(digest DigestConfig, mapping models.ScionIssue, issue scionIssue, issueFetched bool, stats models.ScionDigestPendingStats, now time.Time) string {
 	if issueFetched {
-		// Close and the closed half of a state change are level triggers so a
-		// failed flush is retried even after the mapping state advances.
+		// Close is a level trigger so a failed flush is retried even after the
+		// mapping state advances; reopen is an edge from the previous state.
 		if digest.FlushOnClose && issue.State == "closed" {
 			return "close"
 		}
-		if digest.FlushOnStateChange && (issue.State == "closed" || (mapping.IssueState == "closed" && issue.State == "open")) {
+		if digest.FlushOnReopen && mapping.IssueState == "closed" && issue.State == "open" {
 			return "state_change"
 		}
 		if digestLabelsMatch(digest.FlushLabels, issue.Labels) {

@@ -312,6 +312,7 @@ func main() {
 	automation.SetSystemUserID(systemUser.ID)
 	conversation.SetAIAgent(aiAgent)
 	conversation.SetClassifier(classifierManager)
+	aiAgent.SetClassifier(classifierManager)
 	conversation.SetOutboundRedactor(integrationManager)
 
 	waClient := initWhatsAppClient()

@@ -237,6 +237,66 @@
         </FormItem>
       </FormField>
 
+      <FormField v-slot="{ componentField }" name="post_handoff_action">
+        <FormItem>
+          <FormLabel>{{ t('admin.ai.assistant.postHandoffAction') }}</FormLabel>
+          <FormControl>
+            <Select v-bind="componentField">
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem
+                    v-for="action in postHandoffActions"
+                    :key="action"
+                    :value="action"
+                  >
+                    {{ t(`admin.ai.assistant.postHandoffActionOption.${action}`) }}
+                  </SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </FormControl>
+          <FormDescription>{{ t('admin.ai.assistant.postHandoffActionHint') }}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      </FormField>
+
+      <FormField
+        v-if="form.values.post_handoff_action === 'classify'"
+        v-slot="{ componentField }"
+        name="post_handoff_classifier_id"
+      >
+        <FormItem>
+          <FormLabel>{{ t('admin.ai.assistant.postHandoffClassifier') }}</FormLabel>
+          <FormControl>
+            <Select v-bind="componentField">
+              <SelectTrigger>
+                <SelectValue :placeholder="t('admin.ai.assistant.postHandoffClassifierPlaceholder')" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="none">{{ t('globals.terms.none') }}</SelectItem>
+                  <SelectItem
+                    v-for="assistant in postHandoffClassifiers"
+                    :key="assistant.id"
+                    :value="String(assistant.id)"
+                  >
+                    {{ assistant.name }}{{ assistant.enabled ? '' : ` (${t('globals.terms.disabled')})` }}
+                  </SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </FormControl>
+          <FormDescription>{{ t('admin.ai.assistant.postHandoffClassifierHint') }}</FormDescription>
+          <p v-if="!postHandoffClassifiers.length" class="ui-description">
+            {{ t('admin.ai.assistant.postHandoffClassifiersEmpty') }}
+          </p>
+          <FormMessage />
+        </FormItem>
+      </FormField>
+
       <FormField v-slot="{ componentField }" name="guardrails">
         <FormItem>
           <FormLabel>{{ t('admin.ai.assistant.guardrails') }}</FormLabel>
@@ -426,6 +486,7 @@ import api from '@/api'
 const tones = ['friendly', 'professional', 'neutral', 'casual']
 const responseLengths = ['concise', 'balanced', 'detailed']
 const assistantTypes = ['support', 'classification']
+const postHandoffActions = ['fallback_team', 'classify']
 
 const props = defineProps({
   initialValues: { type: Object, default: () => ({}) },
@@ -438,6 +499,7 @@ const emitter = useEmitter()
 const formLoading = ref(false)
 const tools = ref([])
 const teams = ref([])
+const postHandoffClassifiers = ref([])
 const selectedToolIds = ref([])
 const avatarFile = ref(null)
 const avatarPreview = ref('')
@@ -477,6 +539,8 @@ const form = useForm({
         .min(1, { message: t('admin.ai.assistant.maxTurnsHint') })
         .max(20, { message: t('admin.ai.assistant.maxTurnsHint') }),
       fallback_team_id: z.string().optional(),
+      post_handoff_action: z.string().optional(),
+      post_handoff_classifier_id: z.string().optional(),
       handoff_enabled: z.boolean().optional(),
       citations_enabled: z.boolean().optional(),
       languages: z.array(z.string()).optional(),
@@ -498,6 +562,8 @@ const form = useForm({
     response_length: 'balanced',
     max_turns: 6,
     fallback_team_id: 'none',
+    post_handoff_action: 'fallback_team',
+    post_handoff_classifier_id: 'none',
     handoff_enabled: true,
     citations_enabled: true,
     languages: [],
@@ -535,6 +601,10 @@ watch(
         response_length: values.response_length || 'balanced',
         max_turns: values.max_turns ?? 6,
         fallback_team_id: values.fallback_team_id ? String(values.fallback_team_id) : 'none',
+        post_handoff_action: values.post_handoff_action || 'fallback_team',
+        post_handoff_classifier_id: values.post_handoff_classifier_id
+          ? String(values.post_handoff_classifier_id)
+          : 'none',
         handoff_enabled: values.handoff_enabled ?? true,
         citations_enabled: values.citations_enabled ?? !props.isEditing,
         languages: [...(values.languages || [])],
@@ -559,9 +629,16 @@ watch(
 
 onMounted(async () => {
   try {
-    const [toolsResp, teamsResp] = await Promise.all([api.getAITools(), api.getTeamsCompact()])
+    const [toolsResp, teamsResp, assistantsResp] = await Promise.all([
+      api.getAITools(),
+      api.getTeamsCompact(),
+      api.getAIAssistants().catch(() => ({ data: { data: [] } }))
+    ])
     tools.value = (toolsResp.data.data || []).filter((tool) => tool.enabled)
     teams.value = teamsResp.data.data || []
+    postHandoffClassifiers.value = (assistantsResp.data.data || []).filter(
+      (assistant) => assistant.type === 'classification'
+    )
   } catch (error) {
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       variant: 'destructive',
@@ -584,6 +661,17 @@ const onSubmit = form.handleSubmit(async (values) => {
         return
       }
     }
+    if (
+      (values.type || 'support') === 'support' &&
+      values.post_handoff_action === 'classify' &&
+      (!values.post_handoff_classifier_id || values.post_handoff_classifier_id === 'none')
+    ) {
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        variant: 'destructive',
+        description: t('validation.postHandoffClassifierRequired')
+      })
+      return
+    }
     formLoading.value = true
     const payload = {
       name: values.name,
@@ -597,6 +685,17 @@ const onSubmit = form.handleSubmit(async (values) => {
       fallback_team_id:
         values.fallback_team_id && values.fallback_team_id !== 'none'
           ? Number(values.fallback_team_id)
+          : null,
+      post_handoff_action:
+        values.type === 'classification'
+          ? 'fallback_team'
+          : values.post_handoff_action || 'fallback_team',
+      post_handoff_classifier_id:
+        (values.type || 'support') === 'support' &&
+        values.post_handoff_action === 'classify' &&
+        values.post_handoff_classifier_id &&
+        values.post_handoff_classifier_id !== 'none'
+          ? Number(values.post_handoff_classifier_id)
           : null,
       handoff_enabled: !!values.handoff_enabled,
       citations_enabled: !!values.citations_enabled,

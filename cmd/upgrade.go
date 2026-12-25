@@ -90,6 +90,7 @@ var migList = []migFunc{
 	{"v2.11.0-rc.29", migrations.V2_11_0_RC29},
 	{"v2.11.0-rc.30", migrations.V2_11_0_RC30},
 	{"v2.11.0-rc.31", migrations.V2_11_0_RC31},
+	{"v2.11.0-rc.32", migrations.V2_11_0_RC32},
 }
 
 // upgrade upgrades the database to the current version by running SQL migration files

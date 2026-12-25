@@ -33,9 +33,9 @@
     <div class="flex-1 flex flex-col overflow-y-auto">
       <!-- Loading State -->
       <div v-if="notificationStore.isLoading && notificationStore.notifications.length === 0" class="divide-y divide-border">
-        <div v-for="i in 4" :key="i" class="flex gap-2.5 px-3 py-2.5">
-          <Skeleton class="h-7 w-7 rounded-full shrink-0" />
-          <div class="flex-1 space-y-1.5">
+        <div v-for="i in 4" :key="i" class="flex gap-2 px-3 py-2">
+          <Skeleton class="h-6 w-6 rounded-full shrink-0" />
+          <div class="flex-1 space-y-1">
             <Skeleton class="h-3" :class="i % 2 === 0 ? 'w-3/4' : 'w-4/5'" />
             <Skeleton class="h-3 w-1/2" />
           </div>
@@ -56,10 +56,10 @@
         <div
           v-for="notification in notificationStore.notifications"
           :key="notification.id"
-          class="group relative px-3 py-2.5 hover:bg-muted/50 cursor-pointer transition-colors"
+          class="group relative px-3 py-2 hover:bg-muted/50 cursor-pointer transition-colors"
           @click="handleNotificationClick(notification)"
         >
-          <div class="flex gap-2.5">
+          <div class="flex gap-2">
             <!-- Icon based on notification type -->
             <component
               :is="getNotificationStyle(notification.notification_type).icon"
@@ -69,19 +69,32 @@
 
             <!-- Content -->
             <div class="flex-1 min-w-0">
-              <p class="text-xs leading-snug" :class="notification.is_read ? 'text-muted-foreground' : 'font-medium text-foreground'">
-                {{ notification.title }}
-              </p>
+              <div class="flex items-baseline justify-between gap-2">
+                <p
+                  class="min-w-0 truncate text-xs leading-snug"
+                  :class="
+                    notification.is_read ? 'text-muted-foreground' : 'font-medium text-foreground'
+                  "
+                  :title="notification.title"
+                >
+                  {{ notification.title }}
+                </p>
+                <time
+                  :datetime="notification.created_at"
+                  class="shrink-0 text-right text-xs leading-none tabular-nums text-muted-foreground/70"
+                >
+                  {{ getRelativeTime(new Date(notification.created_at)) }}
+                </time>
+              </div>
               <p v-if="notification.body" class="text-xs leading-snug text-muted-foreground mt-0.5 line-clamp-2">
                 {{ notification.body }}
               </p>
-              <p class="text-xs text-muted-foreground/70 mt-0.5">
-                {{ getRelativeTime(new Date(notification.created_at)) }}
-              </p>
             </div>
 
-            <!-- Action buttons (visible on hover) -->
-            <div class="flex items-start gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+            <!-- Action buttons (visible on hover); 42px holds two buttons so read/unread rows keep the same time column -->
+            <div
+              class="flex items-start justify-end gap-0.5 w-[42px] shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
+            >
               <Button
                 v-if="!notification.is_read"
                 variant="ghost"

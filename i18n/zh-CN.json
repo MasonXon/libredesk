@@ -2022,6 +2022,7 @@
   "notification.feishu.openConversation": "打开会话",
   "notification.feishu.subjectLabel": "工单标题",
   "notification.feishu.contactLabel": "客户",
+  "notification.feishu.customerReplyLabel": "客户回复",
   "account.feishu.title": "飞书通知",
   "account.feishu.description": "绑定飞书账号后，可在飞书机器人单聊中接收个人通知。",
   "account.feishu.bind": "绑定飞书",

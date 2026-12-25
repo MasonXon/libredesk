@@ -274,6 +274,21 @@ func TestManagerBuildCardLocalizesButton(t *testing.T) {
 	}
 }
 
+func TestManagerNotificationBodyLabelsCustomerReply(t *testing.T) {
+	manager := &Manager{i18n: testutil.NewI18n(t)}
+	body := manager.notificationBody(notificationchannels.FeishuPayload{
+		NotificationType:    nmodels.NotificationTypeNewReply,
+		Title:               "New reply on #215",
+		Body:                "Please help",
+		ConversationSubject: "Login button unresponsive",
+		ContactName:         "Alice Chen",
+	})
+	want := "**Ticket title**\nLogin button unresponsive\n\n**Customer**\nAlice Chen\n\n---\n\n**Customer reply**\nPlease help"
+	if body != want {
+		t.Fatalf("body = %q, want %q", body, want)
+	}
+}
+
 func TestManagerBindingLifecycle(t *testing.T) {
 	db := testutil.NewDB(t, "feishu_manager_bindings")
 	manager := newTestManager(t, db, 2)

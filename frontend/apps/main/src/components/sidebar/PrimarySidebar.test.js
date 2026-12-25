@@ -198,6 +198,9 @@ describe('PrimarySidebar section navigation', () => {
   it('keeps agent account links reachable as icons when collapsed', async () => {
     await mountSidebar('/account/profile')
 
+    const aside = root.querySelector('aside')
+    expect(aside.classList.contains('w-12')).toBe(true)
+    expect(aside.classList.contains('w-[204px]')).toBe(false)
     expect(sectionNav()).not.toBeNull()
     expect(root.querySelector('.app-nav-label')).toBeNull()
     const links = accountLinks()
@@ -227,6 +230,9 @@ describe('PrimarySidebar section navigation', () => {
   it('shows agent account labels without collapsed attributes when expanded', async () => {
     await mountSidebar('/account/profile', { collapsed: false })
 
+    const aside = root.querySelector('aside')
+    expect(aside.classList.contains('w-[204px]')).toBe(true)
+    expect(aside.classList.contains('w-12')).toBe(false)
     expect(root.querySelector('.app-nav-label').textContent).toBe('globals.terms.account')
     const links = accountLinks()
     expect(links.map((link) => link.textContent.trim())).toEqual([

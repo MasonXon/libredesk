@@ -2,7 +2,7 @@
 import { useEventListener, useVModel } from '@vueuse/core';
 import { useIsMobile } from '@shared-ui/composables';
 import { TooltipProvider } from 'reka-ui';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { cn } from '../../../lib/utils';
 import {
   provideSidebarContext,
@@ -29,11 +29,18 @@ const open = useVModel(props, 'open', emits, {
   passive: props.open === undefined,
 });
 
+// Controlled mode only emits, so props.open stays stale until the parent re-renders.
+// This assumes a controlled parent accepts update:open; the mirror keeps consecutive
+// toggles in one tick flipping while the parent catches up.
+const effectiveOpen = ref(open.value);
+watch(open, (value) => { effectiveOpen.value = value }, { flush: 'sync' });
+
 function setOpen(value) {
   open.value = value; // emits('update:open', value)
+  effectiveOpen.value = value;
 
   // This sets the cookie to keep the sidebar state.
-  document.cookie = `${SIDEBAR_COOKIE_NAME}=${open.value}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
+  document.cookie = `${SIDEBAR_COOKIE_NAME}=${value}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
 }
 
 function setOpenMobile(value) {
@@ -44,7 +51,7 @@ function setOpenMobile(value) {
 function toggleSidebar() {
   return isMobile.value
     ? setOpenMobile(!openMobile.value)
-    : setOpen(!open.value);
+    : setOpen(!effectiveOpen.value);
 }
 
 useEventListener('keydown', (event) => {

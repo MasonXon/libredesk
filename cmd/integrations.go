@@ -122,10 +122,13 @@ func handleIntegrationWebhook(r *fastglue.Request) error {
 	case "scion":
 		signature := string(r.RequestCtx.Request.Header.Peek("X-Scion-Signature-256"))
 		if !integration.VerifyScionSignature(body, signature, secret) {
-			app.lo.Warn("Scion webhook rejected: signature mismatch", "id", id)
+			if _, warned := app.scionWebhookRejected.LoadOrStore(id, time.Now()); !warned {
+				app.lo.Warn("Scion webhook rejected: signature mismatch", "id", id)
+			}
 			app.integration.RecordScionWebhookRejected(cfg, fasthttp.StatusForbidden, "invalid webhook signature")
 			return r.SendErrorEnvelope(fasthttp.StatusForbidden, "invalid webhook signature", nil, envelope.PermissionError)
 		}
+		app.scionWebhookRejected.Delete(id)
 		err = app.integration.HandleScionWebhook(r.RequestCtx, cfg, body)
 	}
 	if errors.Is(err, integration.ErrWebhookNotConfigured) {

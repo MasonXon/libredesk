@@ -74,7 +74,7 @@
               </div>
               <CitedMessageContent
                 v-else-if="message.meta?.ai_article_ids?.length"
-                :html="message.content"
+                :html="trimHtmlEdges(message.content)"
               />
               <Letter
                 v-else
@@ -185,6 +185,7 @@ import { Letter } from 'vue-letter'
 import { allowedCssProperties } from 'lettersanitizer'
 import ScrollToBottomButton from '@shared-ui/components/ScrollToBottomButton'
 import { proxyHtmlImages } from '@shared-ui/utils/messageBody.js'
+import { trimHtmlEdges } from '@shared-ui/utils/messageTrim.js'
 import MessageTextBody from '@main/features/conversation/message/MessageTextBody.vue'
 import ChatIntro from './ChatIntro.vue'
 import ProactiveMessage from './ProactiveMessage.vue'
@@ -201,7 +202,7 @@ import { containsQuoteMarkers } from '@shared-ui/utils/quotedContent.js'
 import { useStickyScroll } from '@shared-ui/composables'
 
 const extendedCssProperties = [...allowedCssProperties, 'transform', 'transform-origin']
-const widgetHTML = (html) => proxyHtmlImages(html, '')
+const widgetHTML = (html) => proxyHtmlImages(trimHtmlEdges(html), '')
 
 const props = defineProps({
   showPreChatForm: {

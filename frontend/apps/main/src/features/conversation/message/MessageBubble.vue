@@ -265,7 +265,7 @@ import BubbleAttachmentPreview from '@main/features/conversation/message/attachm
 import CSATResponseDisplay from './CSATResponseDisplay.vue'
 import MessageLinkPreview from './MessageLinkPreview.vue'
 import MessageTextBody from './MessageTextBody.vue'
-import { BLANK_TEXT, trimHtmlEdges } from './trimHtml.js'
+import { BLANK_TEXT, trimHtmlEdges, trimTextEdges } from '@shared-ui/utils/messageTrim.js'
 import api from '@main/api'
 import { containsQuoteMarkers, isQuoteOnly } from '@shared-ui/utils/quotedContent.js'
 import {
@@ -416,7 +416,7 @@ const sanitizedContent = computed(() => {
     return t('globals.messages.pleaseRateConversation')
   }
   const content = inlineSource.value?.body ?? props.message.content ?? ''
-  if (props.message.content_type === 'text') return content.replace(/^[\s\u00a0]+|[\s\u00a0]+$/g, '')
+  if (props.message.content_type === 'text') return trimTextEdges(content)
   const html = content
     .replace(STRIKE_OPEN_TAG, '<span style="text-decoration: line-through">')
     .replace(STRIKE_CLOSE_TAG, '</span>')

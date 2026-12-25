@@ -19,7 +19,7 @@
               : 'border-primary-border bg-primary-soft text-ink'
           "
         >
-          <div v-if="message.html" ref="messageContentEl" class="native-html break-words">
+          <div v-if="enhancedHtml" ref="messageContentEl" class="native-html break-words">
             <Letter
               :html="enhancedHtml"
               :allowedSchemas="allowedSchemas"
@@ -86,6 +86,7 @@ import {
   proxyHtmlImages,
   rewriteMessageLink as rewriteSafeLink
 } from '@shared-ui/utils/messageBody.js'
+import { trimHtmlEdges } from '@shared-ui/utils/messageTrim.js'
 import BubbleAttachmentPreview from '@main/features/conversation/message/attachment/BubbleAttachmentPreview.vue'
 import MessageLinkPreview from '@main/features/conversation/message/MessageLinkPreview.vue'
 import MessageTextBody from '@main/features/conversation/message/MessageTextBody.vue'
@@ -103,7 +104,7 @@ const extendedCssProperties = [...allowedCssProperties, 'transform', 'transform-
 
 const enhancedHtml = computed(() => {
   if (!props.message.html) return ''
-  return proxyHtmlImages(enhanceHtmlBody(props.message.html), IMAGE_PROXY_PATH)
+  return proxyHtmlImages(enhanceHtmlBody(trimHtmlEdges(props.message.html)), IMAGE_PROXY_PATH)
 })
 const previewUrls = computed(() =>
   collectPreviewUrls(props.message.html ? enhancedHtml.value : props.message.text || '', {

@@ -51,11 +51,25 @@ func handleLogin(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("globals.messages.badRequest"), nil, envelope.InputError)
 	}
 
+	// A locked account is rejected before bcrypt, so a locked account costs the same
+	// whether or not it exists.
+	if locked, retryAfter := checkLoginLocked(app, loginReq.Email); locked {
+		return sendLoginLocked(app, r, retryAfter)
+	}
+
 	// Verify email and password.
 	user, err := app.user.VerifyPassword(loginReq.Email, []byte(loginReq.Password))
 	if err != nil {
+		// Only credential failures are the user's; a database or other server error must not
+		// burn the account's attempt budget or lock people out during an outage.
+		if envErr, ok := err.(envelope.Error); ok && envErr.ErrorType == envelope.InputError {
+			if locked, retryAfter := recordLoginFailure(app, loginReq.Email); locked {
+				return sendLoginLocked(app, r, retryAfter)
+			}
+		}
 		return sendErrorEnvelope(r, err)
 	}
+	clearLoginFailures(app, loginReq.Email)
 
 	// Check if user is enabled.
 	if !user.Enabled {

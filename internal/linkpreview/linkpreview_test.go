@@ -170,6 +170,77 @@ func TestGetReturnsImageKind(t *testing.T) {
 	}
 }
 
+func TestGetReturnsImageKindForGenericContentType(t *testing.T) {
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 16)...)
+	avif := append([]byte("\x00\x00\x00\x18ftypavif"), make([]byte, 32)...)
+	cases := []struct {
+		name        string
+		contentType string
+		body        []byte
+	}{
+		{"octet-stream png", "application/octet-stream", png},
+		{"binary/octet-stream png", "binary/octet-stream", png},
+		{"application/binary png", "application/binary", png},
+		{"missing type png", "", png},
+		{"octet-stream avif", "application/octet-stream", avif},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.contentType == "" {
+					w.Header()["Content-Type"] = nil
+				} else {
+					w.Header().Set("Content-Type", tc.contentType)
+				}
+				w.Write(tc.body)
+			}))
+			defer server.Close()
+			preview, err := testManager(server.Client(), nil, true).Get(context.Background(), server.URL)
+			if err != nil {
+				t.Fatalf("Get: %v", err)
+			}
+			if preview.Kind != "image" {
+				t.Fatalf("Kind = %q, want image", preview.Kind)
+			}
+		})
+	}
+}
+
+func TestGetRejectsGenericNonImage(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"html", "<html><body>not an image</body></html>"},
+		{"svg", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`},
+		{"text", "just some plain text that is long enough to be detected"},
+		{"pdf", "%PDF-1.4\n1 0 obj\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			if _, err := testManager(server.Client(), nil, true).Get(context.Background(), server.URL); err == nil {
+				t.Fatal("expected generic non-image response to fail")
+			}
+		})
+	}
+}
+
+func TestGetRejectsDeclaredSVG(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		io.WriteString(w, `<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
+	}))
+	defer server.Close()
+	if _, err := testManager(server.Client(), nil, true).Get(context.Background(), server.URL); err == nil {
+		t.Fatal("expected svg preview to be rejected")
+	}
+}
+
 func TestGetUsesTimeoutAndNoCookies(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
@@ -228,8 +299,13 @@ func TestProxyImageRejectsSVGHTMLAndOversize(t *testing.T) {
 	}{
 		{"svg", "image/svg+xml", `<svg></svg>`, http.StatusUnsupportedMediaType},
 		{"html", "image/png", `<html><script></script></html>`, http.StatusUnsupportedMediaType},
-		{"octet-stream", "application/octet-stream", "\x89PNG\r\n\x1a\n", http.StatusUnsupportedMediaType},
+		{"octet-stream html", "application/octet-stream", `<html><script></script></html>`, http.StatusUnsupportedMediaType},
+		{"octet-stream svg", "application/octet-stream", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`, http.StatusUnsupportedMediaType},
+		{"octet-stream text", "application/octet-stream", "just some plain text that is long enough to be detected", http.StatusUnsupportedMediaType},
+		{"octet-stream pdf", "application/octet-stream", "%PDF-1.4\n1 0 obj\n", http.StatusUnsupportedMediaType},
+		{"declared pdf", "application/pdf", "%PDF-1.4\n1 0 obj\n", http.StatusUnsupportedMediaType},
 		{"oversize", "image/png", "\x89PNG\r\n\x1a\n" + strings.Repeat("x", imageBodyLimit+1), http.StatusNotFound},
+		{"octet-stream oversize", "application/octet-stream", "\x89PNG\r\n\x1a\n" + strings.Repeat("x", imageBodyLimit+1), http.StatusNotFound},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -243,6 +319,69 @@ func TestProxyImageRejectsSVGHTMLAndOversize(t *testing.T) {
 				t.Fatalf("ProxyImage = %d, %v; want status %d", status, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestProxyImageAllowsOctetStreamPNG(t *testing.T) {
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Write(png)
+	}))
+	defer server.Close()
+
+	recorder := httptest.NewRecorder()
+	status, err := testManager(server.Client(), nil, true).ProxyImage(context.Background(), server.URL, recorder)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("ProxyImage = %d, %v", status, err)
+	}
+	if got := recorder.Body.String(); got != string(png) {
+		t.Fatal("proxied body does not match the upstream image")
+	}
+	if got := recorder.Header().Get("Content-Type"); got != "image/png" {
+		t.Fatalf("Content-Type = %q, want image/png", got)
+	}
+	if got := recorder.Header().Get("Content-Disposition"); got != "inline" {
+		t.Fatalf("Content-Disposition = %q, want inline", got)
+	}
+	if got := recorder.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q", got)
+	}
+}
+
+func TestProxyImageAllowsPNGWithoutDeclaredType(t *testing.T) {
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header()["Content-Type"] = nil
+		w.Write(png)
+	}))
+	defer server.Close()
+
+	recorder := httptest.NewRecorder()
+	status, err := testManager(server.Client(), nil, true).ProxyImage(context.Background(), server.URL, recorder)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("ProxyImage = %d, %v", status, err)
+	}
+	if got := recorder.Header().Get("Content-Type"); got != "image/png" {
+		t.Fatalf("Content-Type = %q, want image/png", got)
+	}
+}
+
+func TestProxyImageAllowsOctetStreamAVIF(t *testing.T) {
+	avif := append([]byte("\x00\x00\x00\x18ftypavif"), make([]byte, 64)...)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Write(avif)
+	}))
+	defer server.Close()
+
+	recorder := httptest.NewRecorder()
+	status, err := testManager(server.Client(), nil, true).ProxyImage(context.Background(), server.URL, recorder)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("ProxyImage = %d, %v", status, err)
+	}
+	if got := recorder.Header().Get("Content-Type"); got != "image/avif" {
+		t.Fatalf("Content-Type = %q, want image/avif", got)
 	}
 }
 

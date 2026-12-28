@@ -14,6 +14,10 @@ import {
 const UPLOAD_URL = '/uploads/12345678-1234-1234-1234-123456789abc'
 const BARE_IMAGE_URL =
   'https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/shot.jpg?x-oss-process=image/resize,w_800'
+const OSS_COMMENT_URL =
+  'https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/97debc67-09af-4eab-b26a-6f131e167647'
+const OSS_COMMENT_URL_WITH_QUERY =
+  'https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/97debc67-09af-4eab-b26a-6f131e167647?x-oss-process=image/resize,w_800&sig=abc123'
 
 describe('message body parsing', () => {
   beforeEach(() => {
@@ -73,6 +77,30 @@ describe('message body parsing', () => {
     expect(isImageUrl(UPLOAD_URL)).toBe(true)
     expect(isImageUrl('/uploads/a.png')).toBe(false)
   })
+
+  it('recognizes extensionless OSS comment images', () => {
+    expect(isImageUrl(OSS_COMMENT_URL)).toBe(true)
+    expect(isImageUrl(`${OSS_COMMENT_URL}?x-oss-process=image/resize,w_800`)).toBe(true)
+    expect(isImageUrl('https://example.com/comment/97debc67-09af-4eab-b26a-6f131e167647')).toBe(false)
+    expect(isImageUrl('https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/foo')).toBe(false)
+    expect(
+      isImageUrl('https://opencsg-public-resource.oss-cn-beijing.aliyuncs.com/comment/97debc67-09af-4eab-b26a-6f131e167647.svg')
+    ).toBe(false)
+  })
+
+  it('parses a bare extensionless OSS comment URL as an image token', () => {
+    expect(parseTextBody(`截图 1: ${OSS_COMMENT_URL}`)).toEqual([
+      { type: 'text', text: '截图 1: ' },
+      { type: 'image', src: OSS_COMMENT_URL, alt: '' }
+    ])
+  })
+
+  it('keeps the OSS query string on the image token', () => {
+    expect(parseTextBody(`截图 1: ${OSS_COMMENT_URL_WITH_QUERY}`)).toEqual([
+      { type: 'text', text: '截图 1: ' },
+      { type: 'image', src: OSS_COMMENT_URL_WITH_QUERY, alt: '' }
+    ])
+  })
 })
 
 describe('HTML enhancement', () => {
@@ -91,6 +119,38 @@ describe('HTML enhancement', () => {
     const doc = new DOMParser().parseFromString(html, 'text/html')
     expect(doc.querySelector('img')?.getAttribute('src')).toBe(BARE_IMAGE_URL)
     expect(doc.querySelector('a')).toBeNull()
+  })
+
+  it('turns an extensionless OSS comment URL into a proxied img node', () => {
+    const html = enhanceHtmlBody(`<p>截图 1: ${OSS_COMMENT_URL}</p>`)
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    expect(doc.querySelectorAll('img')).toHaveLength(1)
+    expect(doc.querySelector('img')?.getAttribute('src')).toBe(OSS_COMMENT_URL)
+    expect(doc.querySelector('a')).toBeNull()
+
+    const proxied = proxyHtmlImages(html, '/api/v1/link-previews/image')
+    const proxiedDoc = new DOMParser().parseFromString(proxied, 'text/html')
+    expect(proxiedDoc.querySelector('img').getAttribute('src')).toBe(
+      `http://localhost:3000/api/v1/link-previews/image?url=${encodeURIComponent(OSS_COMMENT_URL)}`
+    )
+  })
+
+  it('encodes an OSS query string into the proxied image URL', () => {
+    const html = enhanceHtmlBody(`<p>截图 1: ${OSS_COMMENT_URL_WITH_QUERY}</p>`)
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    expect(doc.querySelector('img')?.getAttribute('src')).toBe(OSS_COMMENT_URL_WITH_QUERY)
+
+    const proxied = proxyHtmlImages(html, '/api/v1/link-previews/image')
+    const proxiedSrc = new DOMParser()
+      .parseFromString(proxied, 'text/html')
+      .querySelector('img')
+      .getAttribute('src')
+    expect(proxiedSrc).toBe(
+      `http://localhost:3000/api/v1/link-previews/image?url=${encodeURIComponent(OSS_COMMENT_URL_WITH_QUERY)}`
+    )
+    expect(proxiedSrc).toContain('%26sig%3Dabc123')
+    const proxiedURL = new URL(proxiedSrc)
+    expect(proxiedURL.searchParams.get('url')).toBe(OSS_COMMENT_URL_WITH_QUERY)
   })
 
   it('proxies external images and resolves app-relative upload images', () => {
@@ -135,6 +195,13 @@ describe('link preview URL collection', () => {
   it('does not collect bare image URLs as previews', () => {
     expect(collectPreviewUrls(BARE_IMAGE_URL)).toEqual([])
     expect(collectPreviewUrls(`${BARE_IMAGE_URL} https://example.com/page`)).toEqual([
+      'https://example.com/page'
+    ])
+  })
+
+  it('does not collect extensionless OSS comment images as previews', () => {
+    expect(collectPreviewUrls(OSS_COMMENT_URL)).toEqual([])
+    expect(collectPreviewUrls(`${OSS_COMMENT_URL} https://example.com/page`)).toEqual([
       'https://example.com/page'
     ])
   })

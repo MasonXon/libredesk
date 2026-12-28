@@ -2,6 +2,8 @@ import { QUOTE_CONTAINERS, QUOTE_SPLITTERS } from './quotedContent.js'
 
 const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp']
 const APP_UPLOAD_PATH = /^\/uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const OSS_COMMENT_IMAGE_HOST = 'opencsg-public-resource.oss-cn-beijing.aliyuncs.com'
+const OSS_COMMENT_IMAGE_PATH = /^\/comment\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TRAILING_PUNCTUATION_CHAR = /[.,;:!?)\]}，。；：！？）】]/
 const TOKEN_PATTERN = /!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)|\[([^\]]*)\]\(\s*([^)\s]+)\s*\)|https?:\/\/[^\s<>"'`]+/gi
 const ENHANCE_SKIP_SELECTOR = 'a, code, pre, kbd, samp, script, style, textarea'
@@ -26,6 +28,9 @@ export const isImageUrl = (rawURL) => {
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
   if (parsed.origin === currentOrigin() && isAppUploadPath(parsed.pathname)) return true
+  // Comment attachments on the OSS bucket carry no extension and are served as
+  // application/octet-stream, so only the host plus UUID path identifies them.
+  if (parsed.hostname === OSS_COMMENT_IMAGE_HOST && OSS_COMMENT_IMAGE_PATH.test(parsed.pathname)) return true
   return IMAGE_EXTENSIONS.some((extension) => parsed.pathname.toLowerCase().endsWith(extension))
 }
 

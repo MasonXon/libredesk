@@ -36,35 +36,52 @@ vi.mock('@tanstack/vue-virtual', async () => {
   }
 })
 vi.mock('@shared-ui/components/ui/alert-dialog', async () => {
-  const { h } = await import('vue')
+  const { h, inject, provide } = await import('vue')
   const passThrough = (tag = 'div') => ({
     setup:
       (_, { slots, attrs }) =>
       () =>
         h(tag, attrs, slots.default?.())
   })
+  const alertDialogKey = Symbol('alert-dialog')
+  // radix-vue renders both footer buttons as DialogClose, so a click closes the dialog
+  // before the consumer's own click handler runs.
+  const dialogCloseButton = (marker) => ({
+    inheritAttrs: false,
+    setup(_, { slots, attrs }) {
+      const dialog = inject(alertDialogKey)
+      return () =>
+        h(
+          'button',
+          {
+            ...attrs,
+            type: 'button',
+            [marker]: 'true',
+            onClick: () => {
+              dialog.close()
+              attrs.onClick?.()
+            }
+          },
+          slots.default?.()
+        )
+    }
+  })
   return {
-    AlertDialog: passThrough(),
+    AlertDialog: {
+      props: { open: { type: Boolean, default: false } },
+      emits: ['update:open'],
+      setup(props, { slots, attrs, emit }) {
+        provide(alertDialogKey, { close: () => emit('update:open', false) })
+        return () => (props.open ? h('div', attrs, slots.default?.()) : null)
+      }
+    },
     AlertDialogContent: passThrough(),
     AlertDialogDescription: passThrough('p'),
     AlertDialogFooter: passThrough(),
     AlertDialogHeader: passThrough(),
     AlertDialogTitle: passThrough('h2'),
-    AlertDialogCancel: passThrough('button'),
-    AlertDialogAction: {
-      setup:
-        (_, { slots, attrs }) =>
-        () =>
-          h(
-            'button',
-            {
-              ...attrs,
-              type: 'button',
-              'data-alert-action': 'true'
-            },
-            slots.default?.()
-          )
-    }
+    AlertDialogCancel: dialogCloseButton('data-alert-cancel'),
+    AlertDialogAction: dialogCloseButton('data-alert-action')
   }
 })
 vi.mock('@shared-ui/components/ui/select', async () => {
@@ -314,6 +331,69 @@ describe('SSO allowed domains', () => {
     expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
       description: 'Domain deleted.'
     })
+    expect(host.querySelector('[data-alert-action]')).toBeNull()
+  })
+
+  it('shows a destructive toast and keeps the list when deleting fails', async () => {
+    api.deleteSSOAccessAllowedDomain.mockRejectedValue({ message: 'Domain in use.' })
+    await mountDomains([{ id: 5, domain: 'example.com', created_at: '2026-12-16T08:00:00Z' }])
+
+    buttonByText(host.querySelector('tbody'), 'Delete domain').click()
+    await nextTick()
+    host.querySelector('[data-alert-action]').click()
+    await settle()
+
+    expect(onChanged).not.toHaveBeenCalled()
+    expect(emitter.emit).toHaveBeenCalledWith('show-toast', {
+      variant: 'destructive',
+      description: 'Domain in use.'
+    })
+    expect(host.querySelector('[data-alert-action]')).toBeNull()
+
+    // the in-flight flag must be released so a later confirmation can still submit
+    buttonByText(host.querySelector('tbody'), 'Delete domain').click()
+    await nextTick()
+    expect(host.querySelector('[data-alert-action]').disabled).toBe(false)
+
+    host.querySelector('[data-alert-action]').click()
+    await settle()
+    expect(api.deleteSSOAccessAllowedDomain).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not delete when the confirmation is cancelled', async () => {
+    await mountDomains([{ id: 5, domain: 'example.com', created_at: '2026-12-16T08:00:00Z' }])
+
+    buttonByText(host.querySelector('tbody'), 'Delete domain').click()
+    await nextTick()
+    host.querySelector('[data-alert-cancel]').click()
+    await settle()
+
+    expect(api.deleteSSOAccessAllowedDomain).not.toHaveBeenCalled()
+    expect(onChanged).not.toHaveBeenCalled()
+    expect(host.querySelector('[data-alert-action]')).toBeNull()
+  })
+
+  it('deletes each row after reopening the dialog', async () => {
+    await mountDomains([
+      { id: 5, domain: 'example.com', created_at: '2026-12-16T08:00:00Z' },
+      { id: 6, domain: 'other.com', created_at: '2026-12-16T08:00:00Z' }
+    ])
+
+    const [firstRow, secondRow] = [...host.querySelectorAll('tbody tr')]
+    buttonByText(firstRow, 'Delete domain').click()
+    await nextTick()
+    host.querySelector('[data-alert-action]').click()
+    await settle()
+
+    expect(api.deleteSSOAccessAllowedDomain).toHaveBeenCalledWith(5)
+
+    api.deleteSSOAccessAllowedDomain.mockClear()
+    buttonByText(secondRow, 'Delete domain').click()
+    await nextTick()
+    host.querySelector('[data-alert-action]').click()
+    await settle()
+
+    expect(api.deleteSSOAccessAllowedDomain).toHaveBeenCalledWith(6)
   })
 
   it('shows the empty state', async () => {

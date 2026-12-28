@@ -127,7 +127,6 @@ onMounted(async () => {
 
 const setDeleteOpen = (open) => {
   deleteOpen.value = open
-  if (!open) deleteTarget.value = null
 }
 
 const addDomain = async () => {
@@ -184,10 +183,11 @@ const changeRole = async (row, roleId) => {
 }
 
 const deleteDomain = async () => {
+  const target = deleteTarget.value
+  if (!target) return
   try {
     isDeleting.value = true
-    await api.deleteSSOAccessAllowedDomain(deleteTarget.value.id)
-    setDeleteOpen(false)
+    await api.deleteSSOAccessAllowedDomain(target.id)
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('ssoAccess.domainDeleted')
     })
@@ -199,6 +199,8 @@ const deleteDomain = async () => {
     })
   } finally {
     isDeleting.value = false
+    setDeleteOpen(false)
+    deleteTarget.value = null
   }
 }
 </script>

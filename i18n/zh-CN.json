@@ -1101,6 +1101,7 @@
   "auth.invalidResetLink": "重置链接无效。请请求新的密码重置链接。",
   "auth.localLoginDisabled": "密码登录已禁用，请使用 SSO 身份提供商登录。",
   "auth.loggingIn": "正在登录...",
+  "auth.loginEmailPlaceholder": "邮箱",
   "auth.newPassword": "新密码",
   "auth.oidcAccessDenied": "登录已在身份提供商处取消或被拒绝，请重试登录。",
   "auth.oidcEmailNotVerified": "SSO 身份提供商尚未确认邮箱所有权，登录已被阻止。请向提供商验证邮箱，或联系管理员。",

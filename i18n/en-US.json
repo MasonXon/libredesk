@@ -1126,6 +1126,7 @@
   "auth.invalidResetLink": "Invalid reset link. Please request a new password reset link.",
   "auth.localLoginDisabled": "Password login is disabled. Sign in with your SSO provider.",
   "auth.loggingIn": "Logging in...",
+  "auth.loginEmailPlaceholder": "Email",
   "auth.newPassword": "New password",
   "auth.oidcAccessDenied": "The sign-in was cancelled or denied at the identity provider. Try signing in again.",
   "auth.oidcEmailNotVerified": "Your SSO provider has not confirmed email ownership, and sign in is blocked. Verify your email with the provider or contact your administrator.",

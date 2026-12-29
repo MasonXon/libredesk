@@ -120,6 +120,7 @@ type job struct {
 	conversationUUID string
 	assistantID      int
 	force            bool
+	afterHandoff     bool
 	attempt          int
 }
 
@@ -210,26 +211,44 @@ func (m *Manager) Run(ctx context.Context) {
 // When the bounded queue is full the new job is dropped with a warning, so a
 // trigger burst can never block the caller or exhaust memory.
 func (m *Manager) Enqueue(conversationUUID string, assistantID int, force bool) error {
-	if conversationUUID == "" {
-		return errors.New("empty conversation uuid")
-	}
-	if assistantID <= 0 {
-		return fmt.Errorf("invalid assistant id %d", assistantID)
-	}
-
-	next := job{
+	return m.enqueue(job{
 		conversationUUID: conversationUUID,
 		assistantID:      assistantID,
 		force:            force,
-	}
+	})
+}
 
+// EnqueueAfterHandoff schedules a classification that runs after a support
+// assistant hands the conversation off. It bypasses the normal routing guards
+// and may only assign human agents and teams.
+func (m *Manager) EnqueueAfterHandoff(conversationUUID string, assistantID int) error {
+	return m.enqueue(job{
+		conversationUUID: conversationUUID,
+		assistantID:      assistantID,
+		force:            true,
+		afterHandoff:     true,
+	})
+}
+
+func (m *Manager) enqueue(next job) error {
+	if next.conversationUUID == "" {
+		return errors.New("empty conversation uuid")
+	}
+	if next.assistantID <= 0 {
+		return fmt.Errorf("invalid assistant id %d", next.assistantID)
+	}
 	m.mu.Lock()
-	if m.pending[conversationUUID] {
-		if force {
+	if m.pending[next.conversationUUID] {
+		if next.force {
+			existing := m.requeue[next.conversationUUID]
+			if existing.afterHandoff && !next.afterHandoff {
+				m.mu.Unlock()
+				return nil
+			}
 			if m.requeue == nil {
 				m.requeue = map[string]job{}
 			}
-			m.requeue[conversationUUID] = next
+			m.requeue[next.conversationUUID] = next
 		}
 		m.mu.Unlock()
 		return nil
@@ -237,12 +256,12 @@ func (m *Manager) Enqueue(conversationUUID string, assistantID int, force bool) 
 	if len(m.queue) >= m.queueLimit() {
 		m.mu.Unlock()
 		m.lo.Warn("classification queue is full, dropping job",
-			"conversation_uuid", conversationUUID,
-			"assistant_id", assistantID,
+			"conversation_uuid", next.conversationUUID,
+			"assistant_id", next.assistantID,
 			"queue_size", m.queueLimit())
 		return nil
 	}
-	m.pending[conversationUUID] = true
+	m.pending[next.conversationUUID] = true
 	m.queue = append(m.queue, next)
 	m.mu.Unlock()
 

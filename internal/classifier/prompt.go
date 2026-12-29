@@ -55,6 +55,7 @@ type promptContext struct {
 	priorities    []namedID
 	agents        []routingAgent
 	availableTags []string
+	humanOnly     bool
 }
 
 // loadPromptContext reads the teams, SLA policies, priorities and tags of the
@@ -185,7 +186,9 @@ func (c promptContext) renderAgents() string {
 	assistants := make([]routingAgent, 0)
 	for _, agent := range c.agents {
 		if agent.UserType == umodels.UserTypeAIAssistant {
-			assistants = append(assistants, agent)
+			if !c.humanOnly {
+				assistants = append(assistants, agent)
+			}
 			continue
 		}
 		humanCount++
@@ -282,7 +285,11 @@ func buildSystemPrompt(assistant amodels.Assistant, context promptContext) strin
 		sb.WriteString("\n")
 	}
 	sb.WriteString("Only use ids from the lists above and tag names from the tag list. Never invent a team, agent, policy, priority or tag.\n\n")
-	sb.WriteString("Assign the conversation only to a suitable candidate listed in Agents or Support AI assistants; an agent in Agents must belong to the chosen team. Support AI assistants are not team members: pair one with any team, including team_id 0, and the conversation is handed to that assistant to reply automatically. Use only ids listed above and never pick an assistant that is not listed; classification assistants are never candidates. Priority reflects how hard the conversation is: for a harder conversation prefer an available agent, and balance the load by preferring agents with fewer open conversations. Use 0 when no agent fits.\n\n")
+	if context.humanOnly {
+		sb.WriteString("Assign the conversation only to a suitable human agent listed in Agents; the agent must belong to the chosen team. Do not assign the conversation to an AI assistant after a handoff. Use only ids listed above and never pick an agent that is not listed. Priority reflects how hard the conversation is: for a harder conversation prefer an available agent, and balance the load by preferring agents with fewer open conversations. Use 0 when no agent fits.\n\n")
+	} else {
+		sb.WriteString("Assign the conversation only to a suitable candidate listed in Agents or Support AI assistants; an agent in Agents must belong to the chosen team. Support AI assistants are not team members: pair one with any team, including team_id 0, and the conversation is handed to that assistant to reply automatically. Use only ids listed above and never pick an assistant that is not listed; classification assistants are never candidates. Priority reflects how hard the conversation is: for a harder conversation prefer an available agent, and balance the load by preferring agents with fewer open conversations. Use 0 when no agent fits.\n\n")
+	}
 	sb.WriteString("Answer with a single JSON object and nothing else, in this format:\n")
 	sb.WriteString(`{"team_id": <id or 0>, "assignee_id": <id or 0>, "sla_policy_id": <id or 0>, "priority_id": <id or 0>, "tags": ["<tag>"], "confidence": <number between 0 and 1>, "reason": "<one short sentence>"}` + "\n")
 	sb.WriteString("Use a confidence below 0.5 when a choice is a guess.\n")

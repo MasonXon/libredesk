@@ -627,6 +627,7 @@ describe('Integrations Scion reply strategy', () => {
     const parsed = schema.parse(scionForm)
     expect(parsed.reply_mode).toBe('immediate')
     expect(parsed.digest).toEqual(DEFAULT_DIGEST)
+    expect(DEFAULT_DIGEST.summary_prompt).toBe('')
     const payload = buildIntegrationPayload(parsed, 'scion')
     expect(payload.reply_mode).toBe('immediate')
     expect(payload.digest).toEqual({
@@ -738,15 +739,18 @@ describe('Integrations Scion reply strategy', () => {
           flush_on_reopen: false,
           flush_labels: [' '],
           summary_mode: 'ai',
-          ai_provider_id: 0
+          ai_provider_id: 0,
+          summary_prompt: 'hidden prompt'
         }
       })
       expect(parsed.reply_mode).toBe(replyMode)
       expect(parsed.digest.summary_mode).toBe('ai')
       expect(parsed.digest.ai_provider_id).toBe(0)
+      expect(parsed.digest.summary_prompt).toBe('hidden prompt')
       const payload = buildIntegrationPayload(parsed, 'scion')
       expect(payload.digest.flush_on_reopen).toBe(false)
       expect(payload.digest.flush_on_state_change).toBe(false)
+      expect(payload.digest.summary_prompt).toBe('hidden prompt')
     }
   })
 
@@ -761,6 +765,7 @@ describe('Integrations Scion reply strategy', () => {
       flush_labels: ['customer-reply'],
       summary_mode: 'ai',
       ai_provider_id: 7,
+      summary_prompt: '自定义提示词',
       template: '<p>{{.Subject}}</p>'
     }
     const parsed = schema.parse({ ...scionForm, reply_mode: 'digest', digest })
@@ -790,6 +795,37 @@ describe('Integrations Scion reply strategy', () => {
     expect(rejected.error.issues.map((issue) => issue.path)).toContainEqual([
       'digest',
       'template'
+    ])
+  })
+
+  test('counts the digest summary prompt length in code points', () => {
+    const schema = createFormSchema(mockT, { provider: 'scion', isNew: true })
+    const accepted = schema.safeParse({
+      ...scionForm,
+      reply_mode: 'digest',
+      digest: {
+        ...DEFAULT_DIGEST,
+        summary_mode: 'ai',
+        ai_provider_id: 7,
+        summary_prompt: '中'.repeat(10000)
+      }
+    })
+    expect(accepted.success).toBe(true)
+
+    const rejected = schema.safeParse({
+      ...scionForm,
+      reply_mode: 'digest',
+      digest: {
+        ...DEFAULT_DIGEST,
+        summary_mode: 'ai',
+        ai_provider_id: 7,
+        summary_prompt: '中'.repeat(10001)
+      }
+    })
+    expect(rejected.success).toBe(false)
+    expect(rejected.error.issues.map((issue) => issue.path)).toContainEqual([
+      'digest',
+      'summary_prompt'
     ])
   })
 

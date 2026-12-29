@@ -934,6 +934,8 @@ CREATE TABLE ai_assistants (
 	response_length TEXT NOT NULL DEFAULT 'balanced',
 	max_turns INTEGER NOT NULL DEFAULT 6,
 	fallback_team_id INTEGER NULL REFERENCES teams(id) ON DELETE SET NULL,
+	post_handoff_action TEXT NOT NULL DEFAULT 'fallback_team',
+	post_handoff_classifier_id INTEGER NULL REFERENCES ai_assistants(id) ON DELETE SET NULL,
 	handoff_enabled BOOLEAN NOT NULL DEFAULT true,
 	citations_enabled BOOLEAN NOT NULL DEFAULT false,
 	languages TEXT[] NOT NULL DEFAULT '{}',
@@ -947,6 +949,7 @@ CREATE TABLE ai_assistants (
 	CONSTRAINT constraint_ai_assistants_on_tone CHECK (tone IN ('friendly', 'professional', 'neutral', 'casual')),
 	CONSTRAINT constraint_ai_assistants_on_type CHECK (type IN ('support', 'classification')),
 	CONSTRAINT constraint_ai_assistants_on_low_confidence_action CHECK (low_confidence_action IN ('skip', 'fallback')),
+	CONSTRAINT constraint_ai_assistants_on_post_handoff_action CHECK (post_handoff_action IN ('fallback_team', 'classify')),
 	CONSTRAINT constraint_ai_assistants_on_min_confidence CHECK (min_confidence >= 0 AND min_confidence <= 1),
 	CONSTRAINT constraint_ai_assistants_on_response_length CHECK (response_length IN ('concise', 'balanced', 'detailed')),
 	CONSTRAINT constraint_ai_assistants_on_max_turns CHECK (max_turns > 0 AND max_turns <= 20)

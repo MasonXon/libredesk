@@ -540,6 +540,7 @@ func (m *Manager) handoff(conv cmodels.Conversation, assistant models.Assistant,
 		m.lo.Error("error posting handoff note", "conversation_uuid", conv.UUID, "error", err)
 	}
 	movedToTeam := false
+	handedOff := false
 	if assistant.FallbackTeamID.Valid {
 		if err := m.convo.UpdateConversationTeamAssignee(conv.UUID, int(assistant.FallbackTeamID.Int), actor); err != nil {
 			m.lo.Error("error assigning fallback team", "conversation_uuid", conv.UUID, "error", err)
@@ -550,17 +551,46 @@ func (m *Manager) handoff(conv cmodels.Conversation, assistant models.Assistant,
 		// re-check who is assigned instead of trusting the pre-run snapshot.
 		fresh, err := m.convo.GetConversation(conv.ID, "", "")
 		if err == nil && (!fresh.AssignedUserID.Valid || int(fresh.AssignedUserID.Int) != assistant.UserID) {
-			m.recordEvent(assistant.ID, conv.ID, "handoff")
-			return
+			handedOff = true
 		}
 	}
-	if _, err := m.convo.RemoveConversationAssignee(conv.UUID, cmodels.AssigneeTypeUser, conv.AssignedUserID, actor); err != nil {
-		m.lo.Error("error unassigning assistant on handoff", "conversation_uuid", conv.UUID, "error", err)
-		if !movedToTeam {
-			return
+	if !handedOff {
+		if _, err := m.convo.RemoveConversationAssignee(conv.UUID, cmodels.AssigneeTypeUser, conv.AssignedUserID, actor); err != nil {
+			m.lo.Error("error unassigning assistant on handoff", "conversation_uuid", conv.UUID, "error", err)
+			if !movedToTeam {
+				return
+			}
 		}
 	}
 	m.recordEvent(assistant.ID, conv.ID, "handoff")
+	m.classifyAfterHandoff(conv, assistant)
+}
+
+// classifyAfterHandoff enqueues the configured classification assistant once
+// the handoff has landed on the fallback team. Failures leave the fallback
+// routing untouched.
+func (m *Manager) classifyAfterHandoff(conv cmodels.Conversation, assistant models.Assistant) {
+	if assistant.Type != models.AssistantTypeSupport ||
+		assistant.PostHandoffAction != models.PostHandoffClassify ||
+		!assistant.PostHandoffClassifierID.Valid ||
+		assistant.PostHandoffClassifierID.Int <= 0 {
+		return
+	}
+	if m.classifier == nil {
+		m.lo.Debug("post-handoff classifier is not configured", "conversation_uuid", conv.UUID)
+		return
+	}
+	fresh, err := m.convo.GetConversation(conv.ID, "", "")
+	if err != nil {
+		m.lo.Warn("error reloading conversation after handoff", "conversation_uuid", conv.UUID, "error", err)
+		return
+	}
+	if fresh.AssignedUserID.Valid || nonActionableCategories[fresh.StatusCategory.String] {
+		return
+	}
+	if err := m.classifier.EnqueueAfterHandoff(fresh.UUID, int(assistant.PostHandoffClassifierID.Int)); err != nil {
+		m.lo.Warn("error enqueueing post-handoff classification", "conversation_uuid", fresh.UUID, "error", err)
+	}
 }
 
 func (m *Manager) actorUser(a models.Assistant) umodels.User {

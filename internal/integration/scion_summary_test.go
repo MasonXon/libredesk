@@ -173,6 +173,79 @@ func TestScionSummaryRedactsTitleAndLimitsContent(t *testing.T) {
 	})
 }
 
+func TestScionSummaryKeepsNonTicketCommentsBeforeLimiting(t *testing.T) {
+	m := &Manager{}
+	cfg := digestTestConfig()
+	cfg.BrandName = "CSGHub"
+	conv := cmodels.Conversation{Subject: null.StringFrom("主题")}
+	issue := scionIssue{Title: "标题"}
+	comments := make([]scionComment, 0, summaryCommentLimit+2)
+	comments = append(comments, scionComment{ID: 1, Author: "alice", Body: "非工单评论"})
+	for i := 0; i < summaryCommentLimit+1; i++ {
+		comments = append(comments, scionComment{
+			ID:     int64(i + 2),
+			Author: "agent",
+			Body:   autoMarkerFor("CSGHub") + "\n客服自动回复",
+		})
+	}
+	snapshot := m.buildScionSummary(context.Background(), cfg, conv, issue, comments, nil)
+	if !strings.Contains(snapshot.Transcript, "alice: 非工单评论") {
+		t.Fatalf("transcript dropped the early non-ticket comment: %q", snapshot.Transcript)
+	}
+	if strings.Contains(snapshot.Transcript, "客服自动回复") {
+		t.Fatalf("transcript included ticket-appended comments: %q", snapshot.Transcript)
+	}
+	if len(snapshot.Comments) != summaryCommentLimit {
+		t.Fatalf("snapshot comments = %d, want %d", len(snapshot.Comments), summaryCommentLimit)
+	}
+}
+
+func TestScionSummaryKeepsNonTicketCommentsWithinRuneBudget(t *testing.T) {
+	m := &Manager{}
+	cfg := digestTestConfig()
+	cfg.BrandName = "CSGHub"
+	conv := cmodels.Conversation{Subject: null.StringFrom("主题")}
+	issue := scionIssue{Title: "标题"}
+	comments := []scionComment{{ID: 1, Author: "alice", Body: "非工单评论"}}
+	body := autoMarkerFor("CSGHub") + "\n" + strings.Repeat("回", summaryCommentRuneLimit)
+	for i := 0; i < summaryTotalRuneLimit/summaryCommentRuneLimit+2; i++ {
+		comments = append(comments, scionComment{ID: int64(i + 2), Author: "agent", Body: body})
+	}
+	snapshot := m.buildScionSummary(context.Background(), cfg, conv, issue, comments, nil)
+	if !strings.Contains(snapshot.Transcript, "alice: 非工单评论") {
+		t.Fatalf("transcript dropped the early non-ticket comment under the rune budget: %q", snapshot.Transcript)
+	}
+	if strings.Contains(snapshot.Transcript, "回回") {
+		t.Fatalf("transcript included ticket-appended comments: %q", snapshot.Transcript)
+	}
+}
+
+func TestNormalizeScionSummaryCommentsMarksTicketAppended(t *testing.T) {
+	m := &Manager{}
+	cfg := digestTestConfig()
+	cfg.BrandName = "CSGHub"
+	now := time.Now().UTC()
+	comments := []scionComment{
+		{ID: 1, Author: "agent", Body: autoMarkerFor("CSGHub") + "\n客服回复", CreatedAtMs: now.UnixMilli()},
+		{ID: 2, Author: "customer", Body: autoMarkerFor("CSGHub") + "客户回复（张三）：客户回复", CreatedAtMs: now.UnixMilli()},
+		{ID: 3, Author: "bot", Body: autoMarkerFor("CSGHub") + "SLA 提醒：即将超时", CreatedAtMs: now.UnixMilli()},
+		{ID: 4, Author: "李四", Body: "普通评论", CreatedAtMs: now.UnixMilli()},
+	}
+	normalized := m.normalizeScionSummaryComments(context.Background(), cfg, comments, nil)
+	if len(normalized) != 3 {
+		t.Fatalf("normalized=%d, want 3", len(normalized))
+	}
+	for _, comment := range normalized {
+		wantAppended := comment.ID == 1 || comment.ID == 2
+		if comment.TicketAppended != wantAppended {
+			t.Fatalf("comment %d TicketAppended = %v, want %v", comment.ID, comment.TicketAppended, wantAppended)
+		}
+	}
+	if normalized[0].Author != summaryAgentAuthor || normalized[1].Author != "张三" || normalized[2].Author != "李四" {
+		t.Fatalf("authors = %q, %q, %q", normalized[0].Author, normalized[1].Author, normalized[2].Author)
+	}
+}
+
 func TestScionSummaryTemplateRendering(t *testing.T) {
 	lo := logf.New(logf.Opts{Writer: io.Discard})
 	m := &Manager{lo: &lo}
@@ -221,6 +294,51 @@ func TestScionSummaryTemplateRendering(t *testing.T) {
 	body = m.renderScionSummary(cfg, conv, "https://scion.test/team/project/issues/7", "", snapshot)
 	if !strings.Contains(body, "问题标题") || !strings.Contains(body, "问题正文") || !strings.Contains(body, "客服回复") {
 		t.Fatalf("invalid custom template did not fall back to the whole-issue default:\n%s", body)
+	}
+
+	cfg.ScionDigest.SummaryMode = summaryModeAI
+	cfg.ScionDigest.Template = ""
+	body = m.renderScionSummary(cfg, conv, "https://scion.test/team/project/issues/7", "AI 摘要", snapshot)
+	for _, want := range []string{"工单标题：问题标题", "工单号：ABC123", "AI 摘要"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("AI summary template missing %q:\n%s", want, body)
+		}
+	}
+	for _, unwanted := range []string{"Alice", "无法登录", "问题正文", "客服回复", "张三", "客户回复", "共 2 条评论", "CSGHub"} {
+		if strings.Contains(body, unwanted) {
+			t.Fatalf("AI summary template exposed %q:\n%s", unwanted, body)
+		}
+	}
+
+	body = m.renderScionSummary(cfg, conv, "https://scion.test/team/project/issues/7", "", snapshot)
+	for _, want := range []string{"工单标题：问题标题", "工单号：ABC123", defaultScionAISummaryFallbackZH} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("AI summary fallback template missing %q:\n%s", want, body)
+		}
+	}
+	for _, unwanted := range []string{"Alice", "无法登录", "问题正文", "客服回复", "张三", "客户回复", "共 2 条评论", "CSGHub"} {
+		if strings.Contains(body, unwanted) {
+			t.Fatalf("AI summary fallback template exposed %q:\n%s", unwanted, body)
+		}
+	}
+
+	cfg.ScionDigest.Template = `{{.IssueTitle}}|{{.Reference}}|{{.Summary}}|{{.IssueBody}}|{{range .Comments}}{{.Author}}:{{.Body}}{{end}}`
+	body = m.renderScionSummary(cfg, conv, "https://scion.test/team/project/issues/7", "AI 摘要", snapshot)
+	if !strings.Contains(body, "问题标题|ABC123|AI 摘要|问题正文|客服:客服回复张三:客户回复") {
+		t.Fatalf("custom AI template rendered unexpectedly:\n%s", body)
+	}
+
+	cfg.ScionDigest.Template = "{{.IssueTitle"
+	body = m.renderScionSummary(cfg, conv, "https://scion.test/team/project/issues/7", "AI 摘要", snapshot)
+	for _, want := range []string{"工单标题：问题标题", "工单号：ABC123", "AI 摘要"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("invalid custom AI template did not fall back to the AI default:\n%s", body)
+		}
+	}
+	for _, unwanted := range []string{"Alice", "问题正文", "客服回复", "张三"} {
+		if strings.Contains(body, unwanted) {
+			t.Fatalf("invalid custom AI template fell back to the whole-issue template with %q:\n%s", unwanted, body)
+		}
 	}
 }
 
@@ -296,7 +414,7 @@ func TestHandleScionDigestCloseSummaryWithoutPending(t *testing.T) {
 	if err := json.Unmarshal(batch.Snapshot, &snapshot); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
-	if snapshot.IssueTitle != "无法登录" || snapshot.IssueBody != "问题正文内容" || len(snapshot.Comments) != 3 {
+	if snapshot.Version != scionSummarySnapshotVersion || snapshot.IssueTitle != "无法登录" || snapshot.IssueBody != "问题正文内容" || len(snapshot.Comments) != 3 {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
 	closeKey, _, _ := scionMappingKeys(t, db, mapping.ID)
@@ -805,13 +923,15 @@ func TestHandleScionDigestSummaryAIFallback(t *testing.T) {
 			t.Fatalf("replies = %d, want 1", len(store.replies))
 		}
 		content := store.replies[0].content
-		for _, want := range []string{"AI 降级标题", "AI 降级正文", "AI 降级评论"} {
+		for _, want := range []string{"工单标题：AI 降级标题", "工单号：", defaultScionAISummaryFallbackZH} {
 			if !strings.Contains(content, want) {
 				t.Fatalf("fallback template missing %q:\n%s", want, content)
 			}
 		}
-		if strings.Contains(content, "<strong>摘要</strong>") {
-			t.Fatalf("fallback template rendered a summary section:\n%s", content)
+		for _, unwanted := range []string{"AI 降级正文", "AI 降级评论", "alice", "customer@example.com"} {
+			if strings.Contains(content, unwanted) {
+				t.Fatalf("fallback template exposed %q:\n%s", unwanted, content)
+			}
 		}
 		batch := latestScionSummaryBatch(t, db, mapping.ID)
 		if batch.Summary != "" {
@@ -819,11 +939,11 @@ func TestHandleScionDigestSummaryAIFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("transcript covers whole issue", func(t *testing.T) {
+	t.Run("transcript covers ticket title, reference and non-ticket comments", func(t *testing.T) {
 		m, db, conversationUUID, store := newScionSummaryFixture(t, "scion_summary_ai_transcript", "customer@example.com")
 		const messageUUID = "a6000000-0000-4000-8000-000000000002"
 		prepareScionSummaryMessage(t, db, store, conversationUUID, messageUUID)
-		ai := &fakeDigestAI{summary: "整单摘要"}
+		ai := &fakeDigestAI{summary: "非工单摘要"}
 		m.ai = ai
 		mapping := newDigestMapping(t, m, conversationUUID, "team/project", 7, "open")
 		issue := scionIssue{
@@ -835,11 +955,15 @@ func TestHandleScionDigestSummaryAIFallback(t *testing.T) {
 			ClosedAtMs:  now.UnixMilli(),
 		}
 		comments := []scionComment{
-			{ID: 1, Author: "alice", Body: "第一条评论", CreatedAtMs: now.Add(-30 * time.Minute).UnixMilli()},
-			{ID: 2, Author: "bob", Body: "第二条评论", CreatedAtMs: now.Add(-10 * time.Minute).UnixMilli()},
+			{ID: 1, Author: "agent", Body: autoMarkerFor("CSGHub") + "\n客服自动回复", CreatedAtMs: now.Add(-50 * time.Minute).UnixMilli()},
+			{ID: 2, Author: "customer", Body: autoMarkerFor("CSGHub") + "客户回复（张三）：客户自动回复", CreatedAtMs: now.Add(-40 * time.Minute).UnixMilli()},
+			{ID: 3, Author: "bot", Body: autoMarkerFor("CSGHub") + "SLA 提醒：即将超时", CreatedAtMs: now.Add(-30 * time.Minute).UnixMilli()},
+			{ID: 4, Author: "李四", Body: "第一条评论", CreatedAtMs: now.Add(-20 * time.Minute).UnixMilli()},
+			{ID: 5, Author: "bob", Body: "第二条评论", CreatedAtMs: now.Add(-10 * time.Minute).UnixMilli()},
 		}
 		sc := scionSummaryTestClient(issue, comments)
 		cfg := digestTestConfig()
+		cfg.BrandName = "CSGHub"
 		cfg.ScionDigest.FlushOnClose = true
 		cfg.ScionDigest.SummaryMode = summaryModeAI
 		cfg.ScionDigest.AIProviderID = 9
@@ -847,25 +971,259 @@ func TestHandleScionDigestSummaryAIFallback(t *testing.T) {
 		if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, issue, true); err != nil {
 			t.Fatalf("handleScionDigest: %v", err)
 		}
-		for _, want := range []string{"标题: 整单标题", "正文: 整单正文", "alice: 第一条评论", "bob: 第二条评论"} {
+		ref := reference(cmodels.Conversation{UUID: conversationUUID})
+		for _, want := range []string{"工单标题: 整单标题", "工单号: " + ref, "李四: 第一条评论", "bob: 第二条评论"} {
 			if !strings.Contains(ai.gotTranscript, want) {
 				t.Fatalf("AI transcript missing %q: %s", want, ai.gotTranscript)
+			}
+		}
+		for _, unwanted := range []string{"整单正文", "客服自动回复", "客户自动回复", "张三", "SLA 提醒", "工单链接", "说明："} {
+			if strings.Contains(ai.gotTranscript, unwanted) {
+				t.Fatalf("AI transcript exposed %q: %s", unwanted, ai.gotTranscript)
 			}
 		}
 		if ai.gotProviderID != 9 {
 			t.Fatalf("AI provider = %d, want 9", ai.gotProviderID)
 		}
 		content := store.replies[0].content
-		for _, want := range []string{"整单标题", "整单正文", "第一条评论", "第二条评论", "<strong>摘要</strong>", "整单摘要"} {
+		for _, want := range []string{"工单标题：整单标题", "工单号：" + ref, "非工单摘要"} {
 			if !strings.Contains(content, want) {
 				t.Fatalf("AI summary email missing %q:\n%s", want, content)
 			}
 		}
+		for _, unwanted := range []string{"整单正文", "客服自动回复", "客户自动回复", "张三", "第一条评论", "第二条评论", "CSGHub", "条评论", defaultScionAISummaryFallbackZH, defaultScionAISummaryFallbackEN} {
+			if strings.Contains(content, unwanted) {
+				t.Fatalf("AI summary email exposed %q:\n%s", unwanted, content)
+			}
+		}
 		batch := latestScionSummaryBatch(t, db, mapping.ID)
-		if batch.Summary != "整单摘要" {
-			t.Fatalf("batch summary = %q, want 整单摘要", batch.Summary)
+		if batch.Summary != "非工单摘要" {
+			t.Fatalf("batch summary = %q, want 非工单摘要", batch.Summary)
 		}
 	})
+}
+
+func TestHandleScionDigestCloseSummaryAIMode(t *testing.T) {
+	m, db, conversationUUID, store := newScionSummaryFixture(t, "scion_summary_close_ai", "customer@example.com")
+	const messageUUID = "a1100000-0000-4000-8000-000000000001"
+	prepareScionSummaryMessage(t, db, store, conversationUUID, messageUUID)
+
+	ai := &fakeDigestAI{summary: "目前问题已定位，预计今天处理完成。"}
+	m.ai = ai
+
+	mapping := newDigestMapping(t, m, conversationUUID, "team/project", 7, "open")
+	cfg := digestTestConfig()
+	cfg.BrandName = "CSGHub"
+	cfg.ScionDigest.FlushOnClose = true
+	cfg.ScionDigest.SummaryMode = summaryModeAI
+	cfg.ScionDigest.AIProviderID = 9
+	cfg.ScionDigest.SummaryPrompt = "自定义提示词"
+	cfg.ScionSyncComments = false
+
+	conv := cmodels.Conversation{UUID: conversationUUID, Subject: null.StringFrom("无法登录")}
+	now := time.Now().UTC()
+	issue := scionIssue{
+		Number:      7,
+		State:       "closed",
+		Title:       issueTitle("CSGHub", conv, "无法登录"),
+		Body:        conversationMarker("CSGHub", conversationUUID) + "\n\n问题正文内容\n\n---\n\nCSGHub 工单：" + reference(conv) + "（无法登录）\n工单链接：https://support.example.com/inboxes/all/conversation/" + conversationUUID + "\n说明：请通过工单系统回复客户。",
+		CreatedAtMs: now.Add(-2 * time.Hour).UnixMilli(),
+		ClosedAtMs:  now.UnixMilli(),
+	}
+	comments := []scionComment{
+		{ID: 1, Author: "agent", Body: autoMarkerFor("CSGHub") + "\n已为您处理", CreatedAtMs: now.Add(-90 * time.Minute).UnixMilli()},
+		{ID: 2, Author: "customer", Body: autoMarkerFor("CSGHub") + "客户回复（张三）：问题已解决", CreatedAtMs: now.Add(-80 * time.Minute).UnixMilli()},
+		{ID: 3, Author: "bot", Body: autoMarkerFor("CSGHub") + "SLA 提醒：即将超时", CreatedAtMs: now.Add(-70 * time.Minute).UnixMilli()},
+		{ID: 4, Author: "李四", Body: "普通评论", CreatedAtMs: now.Add(-40 * time.Minute).UnixMilli()},
+	}
+	sc := scionSummaryTestClient(issue, comments)
+
+	if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, issue, true); err != nil {
+		t.Fatalf("handleScionDigest: %v", err)
+	}
+	if ai.calls != 1 || ai.gotProviderID != 9 || ai.gotPrompt != "自定义提示词" {
+		t.Fatalf("AI call = calls %d provider %d prompt %q", ai.calls, ai.gotProviderID, ai.gotPrompt)
+	}
+	ref := reference(cmodels.Conversation{UUID: conversationUUID})
+	for _, want := range []string{"工单标题: 无法登录", "工单号: " + ref, "李四: 普通评论"} {
+		if !strings.Contains(ai.gotTranscript, want) {
+			t.Fatalf("AI transcript missing %q:\n%s", want, ai.gotTranscript)
+		}
+	}
+	for _, unwanted := range []string{"问题正文内容", "已为您处理", "张三", "问题已解决", "SLA 提醒", "工单链接", "说明："} {
+		if strings.Contains(ai.gotTranscript, unwanted) {
+			t.Fatalf("AI transcript exposed %q:\n%s", unwanted, ai.gotTranscript)
+		}
+	}
+	if len(store.replies) != 1 {
+		t.Fatalf("replies = %d, want 1", len(store.replies))
+	}
+	content := store.replies[0].content
+	for _, want := range []string{"工单标题：无法登录", "工单号：" + ref, "目前问题已定位，预计今天处理完成。"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("AI summary email missing %q:\n%s", want, content)
+		}
+	}
+	for _, unwanted := range []string{"问题正文内容", "已为您处理", "张三", "问题已解决", "李四", "普通评论", "条评论", "CSGHub", defaultScionAISummaryFallbackZH, defaultScionAISummaryFallbackEN} {
+		if strings.Contains(content, unwanted) {
+			t.Fatalf("AI summary email exposed %q:\n%s", unwanted, content)
+		}
+	}
+	batch := latestScionSummaryBatch(t, db, mapping.ID)
+	var snapshot scionSummarySnapshot
+	if err := json.Unmarshal(batch.Snapshot, &snapshot); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snapshot.Version != scionSummarySnapshotVersion || snapshot.Transcript != ai.gotTranscript {
+		t.Fatalf("snapshot version=%d transcript=%q", snapshot.Version, snapshot.Transcript)
+	}
+	for _, comment := range snapshot.Comments {
+		wantAppended := comment.ID == 1 || comment.ID == 2
+		if comment.TicketAppended != wantAppended {
+			t.Fatalf("comment %d TicketAppended = %v, want %v", comment.ID, comment.TicketAppended, wantAppended)
+		}
+	}
+}
+
+func TestHandleScionDigestSummaryAIWithoutTicketComments(t *testing.T) {
+	m, db, conversationUUID, store := newScionSummaryFixture(t, "scion_summary_ai_no_comments", "customer@example.com")
+	const messageUUID = "a6100000-0000-4000-8000-000000000001"
+	prepareScionSummaryMessage(t, db, store, conversationUUID, messageUUID)
+	ai := &fakeDigestAI{summary: "不应调用"}
+	m.ai = ai
+	mapping := newDigestMapping(t, m, conversationUUID, "team/project", 7, "open")
+	now := time.Now().UTC()
+	issue := scionIssue{
+		Number:      7,
+		State:       "closed",
+		Title:       "只有自动评论",
+		Body:        "正文不应出现",
+		CreatedAtMs: now.Add(-time.Hour).UnixMilli(),
+		ClosedAtMs:  now.UnixMilli(),
+	}
+	comments := []scionComment{
+		{ID: 1, Author: "agent", Body: autoMarkerFor("CSGHub") + "\n客服自动回复", CreatedAtMs: now.Add(-30 * time.Minute).UnixMilli()},
+		{ID: 2, Author: "customer", Body: autoMarkerFor("CSGHub") + "客户回复（张三）：客户自动回复", CreatedAtMs: now.Add(-20 * time.Minute).UnixMilli()},
+		{ID: 3, Author: "bot", Body: autoMarkerFor("CSGHub") + "SLA 提醒：即将超时", CreatedAtMs: now.Add(-10 * time.Minute).UnixMilli()},
+	}
+	sc := scionSummaryTestClient(issue, comments)
+	cfg := digestTestConfig()
+	cfg.BrandName = "CSGHub"
+	cfg.ScionDigest.FlushOnClose = true
+	cfg.ScionDigest.SummaryMode = summaryModeAI
+	cfg.ScionDigest.AIProviderID = 9
+
+	if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, issue, true); err != nil {
+		t.Fatalf("handleScionDigest: %v", err)
+	}
+	if ai.calls != 0 {
+		t.Fatalf("AI calls = %d, want 0", ai.calls)
+	}
+	if len(store.replies) != 1 {
+		t.Fatalf("replies = %d, want 1", len(store.replies))
+	}
+	content := store.replies[0].content
+	for _, want := range []string{"工单标题：只有自动评论", "工单号：", defaultScionAISummaryFallbackZH} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("fallback email missing %q:\n%s", want, content)
+		}
+	}
+	for _, unwanted := range []string{"正文不应出现", "客服自动回复", "客户自动回复", "张三", "不应调用", "CSGHub"} {
+		if strings.Contains(content, unwanted) {
+			t.Fatalf("fallback email exposed %q:\n%s", unwanted, content)
+		}
+	}
+	batch := latestScionSummaryBatch(t, db, mapping.ID)
+	var snapshot scionSummarySnapshot
+	if err := json.Unmarshal(batch.Snapshot, &snapshot); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if snapshot.Transcript != "" {
+		t.Fatalf("transcript = %q, want empty", snapshot.Transcript)
+	}
+	if batch.Summary != "" {
+		t.Fatalf("batch summary = %q, want empty", batch.Summary)
+	}
+}
+
+func TestHandleScionDigestSummaryPassesEmptyPrompt(t *testing.T) {
+	m, db, conversationUUID, store := newScionSummaryFixture(t, "scion_summary_ai_empty_prompt", "customer@example.com")
+	const messageUUID = "a6200000-0000-4000-8000-000000000001"
+	prepareScionSummaryMessage(t, db, store, conversationUUID, messageUUID)
+	ai := &fakeDigestAI{summary: "摘要"}
+	m.ai = ai
+	mapping := newDigestMapping(t, m, conversationUUID, "team/project", 7, "open")
+	now := time.Now().UTC()
+	issue := scionIssue{Number: 7, State: "closed", Title: "空提示词", CreatedAtMs: now.Add(-time.Hour).UnixMilli(), ClosedAtMs: now.UnixMilli()}
+	comments := []scionComment{{ID: 1, Author: "alice", Body: "普通评论", CreatedAtMs: now.UnixMilli()}}
+	sc := scionSummaryTestClient(issue, comments)
+	cfg := digestTestConfig()
+	cfg.ScionDigest.FlushOnClose = true
+	cfg.ScionDigest.SummaryMode = summaryModeAI
+	cfg.ScionDigest.AIProviderID = 9
+
+	if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, issue, true); err != nil {
+		t.Fatalf("handleScionDigest: %v", err)
+	}
+	if ai.calls != 1 || ai.gotPrompt != "" {
+		t.Fatalf("AI calls=%d prompt=%q, want 1 call with empty prompt", ai.calls, ai.gotPrompt)
+	}
+}
+
+func TestHandleScionDigestLegacySnapshotTranscript(t *testing.T) {
+	m, db, conversationUUID, store := newScionSummaryFixture(t, "scion_summary_legacy_snapshot", "customer@example.com")
+	const messageUUID = "a6300000-0000-4000-8000-000000000001"
+	prepareScionSummaryMessage(t, db, store, conversationUUID, messageUUID)
+	ai := &fakeDigestAI{summary: "旧快照摘要"}
+	m.ai = ai
+	mapping := newDigestMapping(t, m, conversationUUID, "team/project", 7, "open")
+	cfg := digestTestConfig()
+	cfg.BrandName = "CSGHub"
+	cfg.ScionDigest.FlushOnClose = true
+	cfg.ScionDigest.SummaryMode = summaryModeAI
+	cfg.ScionDigest.AIProviderID = 9
+	now := time.Now().UTC()
+	issue := scionIssue{Number: 7, State: "closed", Title: "旧快照标题", Body: "旧快照正文", CreatedAtMs: now.Add(-time.Hour).UnixMilli(), ClosedAtMs: now.UnixMilli()}
+	stats, err := m.getScionDigestPendingStats(mapping.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyTranscript := "标题: 旧快照标题\n正文: 旧快照正文\nalice: 旧评论"
+	legacy, err := m.createScionSummaryBatch(cfg, mapping, issue, stats, "close", "", scionSummarySnapshot{
+		IssueTitle: "旧快照标题",
+		IssueBody:  "旧快照正文",
+		Transcript: legacyTranscript,
+		Comments:   []scionSummaryComment{{ID: 1, Author: "alice", BodyText: "旧评论"}},
+	})
+	if err != nil || legacy == nil {
+		t.Fatalf("create legacy snapshot batch: %+v err=%v", legacy, err)
+	}
+	reloaded := reloadScionMapping(t, m, mapping)
+	sc := scionSummaryTestClient(issue, nil)
+	if err := m.handleScionDigest(context.Background(), cfg, sc, reloaded, issue, true); err != nil {
+		t.Fatalf("handleScionDigest: %v", err)
+	}
+	if ai.calls != 1 || ai.gotTranscript != legacyTranscript {
+		t.Fatalf("AI calls=%d transcript=%q, want legacy transcript", ai.calls, ai.gotTranscript)
+	}
+	if len(store.replies) != 1 {
+		t.Fatalf("replies = %d, want 1", len(store.replies))
+	}
+	content := store.replies[0].content
+	for _, want := range []string{"工单标题：旧快照标题", "工单号：", "旧快照摘要"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("legacy snapshot email missing %q:\n%s", want, content)
+		}
+	}
+	for _, unwanted := range []string{"旧快照正文", "旧评论", "标题:", "正文:"} {
+		if strings.Contains(content, unwanted) {
+			t.Fatalf("legacy snapshot email exposed %q:\n%s", unwanted, content)
+		}
+	}
+	batch := latestScionSummaryBatch(t, db, mapping.ID)
+	if batch.ID != legacy.ID || batch.Status != "queued" {
+		t.Fatalf("batch = %+v", batch)
+	}
 }
 
 func TestHandleScionDigestSummarySkipsUnmailableContact(t *testing.T) {
@@ -1214,6 +1572,115 @@ func TestHandleScionDigestLegacyInFlightBatch(t *testing.T) {
 	batch = latestScionSummaryBatch(t, db, mapping.ID)
 	if batch.Status != "sent" {
 		t.Fatalf("legacy batch status = %q, want sent", batch.Status)
+	}
+}
+
+type digestSubjectConversationStore struct {
+	*scionDigestConversationStore
+	subject   string
+	reference string
+}
+
+func (s *digestSubjectConversationStore) GetConversation(inboxID int, uuid, _ string) (cmodels.Conversation, error) {
+	conv, err := s.scionDigestConversationStore.GetConversation(inboxID, uuid, "")
+	conv.Subject = null.StringFrom(s.subject)
+	conv.ReferenceNumber = s.reference
+	return conv, err
+}
+
+func TestHandleScionDigestLegacyEmptySnapshotAIMode(t *testing.T) {
+	cases := []struct {
+		name        string
+		ai          *fakeDigestAI
+		wantSummary bool
+	}{
+		{name: "summary", ai: &fakeDigestAI{summary: "legacy AI summary"}, wantSummary: true},
+		{name: "fallback", ai: &fakeDigestAI{summary: "  "}, wantSummary: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, db, conversationUUID, store := newScionSummaryFixture(t, "scion_summary_legacy_ai_"+tc.name, "customer@example.com")
+			const messageUUID = "ab000000-0000-4000-8000-000000000001"
+			prepareScionSummaryMessage(t, db, store, conversationUUID, messageUUID)
+			m.convo = &digestSubjectConversationStore{
+				scionDigestConversationStore: store,
+				subject:                      "Legacy AI title",
+				reference:                    "REF123",
+			}
+			m.ai = tc.ai
+			mapping := newDigestMapping(t, m, conversationUUID, "team/project", 7, "open")
+			insertDigestItem(t, m, mapping, 1, "alice", "legacy comment", time.Now().UTC())
+			stats, err := m.getScionDigestPendingStats(mapping.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			legacy, err := m.createScionDigestBatch(digestTestConfig(), mapping, stats, "count")
+			if err != nil || legacy == nil {
+				t.Fatalf("create legacy batch: %+v err=%v", legacy, err)
+			}
+
+			cfg := digestTestConfig()
+			cfg.ScionDigest.MaxComments = 1
+			cfg.ScionDigest.SummaryMode = summaryModeAI
+			cfg.ScionDigest.AIProviderID = 9
+			cfg.ScionDigest.SummaryPrompt = "自定义提示词"
+			issue := scionIssue{Number: 7, State: "open", Title: "Legacy AI title", Body: "Legacy AI body", CreatedAtMs: time.Now().UTC().UnixMilli()}
+			sc := scionSummaryTestClient(issue, nil)
+
+			if err := m.handleScionDigest(context.Background(), cfg, sc, mapping, issue, true); err != nil {
+				t.Fatalf("handleScionDigest: %v", err)
+			}
+			if tc.ai.calls != 1 || tc.ai.gotProviderID != 9 || tc.ai.gotPrompt != "自定义提示词" {
+				t.Fatalf("AI call = calls %d provider %d prompt %q", tc.ai.calls, tc.ai.gotProviderID, tc.ai.gotPrompt)
+			}
+			for _, want := range []string{"工单标题: Legacy AI title", "工单号: REF123", "alice: legacy comment"} {
+				if !strings.Contains(tc.ai.gotTranscript, want) {
+					t.Fatalf("AI transcript missing %q:\n%s", want, tc.ai.gotTranscript)
+				}
+			}
+			if strings.Contains(tc.ai.gotTranscript, "Legacy AI body") {
+				t.Fatalf("AI transcript exposed the issue body: %q", tc.ai.gotTranscript)
+			}
+			if len(store.replies) != 1 {
+				t.Fatalf("replies = %d, want 1", len(store.replies))
+			}
+			content := store.replies[0].content
+			for _, want := range []string{"工单标题：Legacy AI title", "工单号：REF123"} {
+				if !strings.Contains(content, want) {
+					t.Fatalf("legacy AI email missing %q:\n%s", want, content)
+				}
+			}
+			for _, unwanted := range []string{"Legacy AI body", "legacy comment", "alice", "customer@example.com", "CSGHub", "共 1 条评论"} {
+				if strings.Contains(content, unwanted) {
+					t.Fatalf("legacy AI email exposed %q:\n%s", unwanted, content)
+				}
+			}
+			if tc.wantSummary {
+				if !strings.Contains(content, "legacy AI summary") {
+					t.Fatalf("legacy AI email missing summary:\n%s", content)
+				}
+				if strings.Contains(content, defaultScionAISummaryFallbackEN) || strings.Contains(content, defaultScionAISummaryFallbackZH) {
+					t.Fatalf("legacy AI email rendered fallback alongside summary:\n%s", content)
+				}
+			} else {
+				if !strings.Contains(content, defaultScionAISummaryFallbackEN) {
+					t.Fatalf("legacy AI email missing English fallback:\n%s", content)
+				}
+				if strings.Contains(content, defaultScionAISummaryFallbackZH) {
+					t.Fatalf("legacy AI email rendered Chinese fallback for an English ticket:\n%s", content)
+				}
+			}
+			batch := latestScionSummaryBatch(t, db, mapping.ID)
+			if batch.ID != legacy.ID || batch.Status != "queued" {
+				t.Fatalf("legacy batch = %+v", batch)
+			}
+			if tc.wantSummary && batch.Summary != tc.ai.summary {
+				t.Fatalf("batch summary = %q, want %q", batch.Summary, tc.ai.summary)
+			}
+			if !tc.wantSummary && batch.Summary != "" {
+				t.Fatalf("batch summary = %q, want empty", batch.Summary)
+			}
+		})
 	}
 }
 

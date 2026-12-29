@@ -113,7 +113,6 @@ const openReject = (request) => {
 
 const setRejectOpen = (open) => {
   rejectOpen.value = open
-  if (!open) rejectTarget.value = null
 }
 
 const columns = createColumns(t, {
@@ -145,10 +144,11 @@ const loadActiveTab = async () => {
 }
 
 const rejectRequest = async () => {
+  const target = rejectTarget.value
+  if (!target) return
   try {
     isRejecting.value = true
-    await api.rejectSSOAccessRequest(rejectTarget.value.id)
-    setRejectOpen(false)
+    await api.rejectSSOAccessRequest(target.id)
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
       description: t('ssoAccess.rejected')
     })
@@ -160,6 +160,8 @@ const rejectRequest = async () => {
     })
   } finally {
     isRejecting.value = false
+    setRejectOpen(false)
+    rejectTarget.value = null
   }
 }
 

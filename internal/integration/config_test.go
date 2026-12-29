@@ -573,7 +573,7 @@ func TestConfigFromModelScionDigestDefaults(t *testing.T) {
 	if !digest.FlushOnClose || digest.FlushOnReopen || digest.SummaryMode != summaryModeTemplate {
 		t.Fatalf("digest flags = %+v", digest)
 	}
-	if len(digest.FlushLabels) != 0 || digest.AIProviderID != 0 || digest.Template != "" {
+	if len(digest.FlushLabels) != 0 || digest.AIProviderID != 0 || digest.Template != "" || digest.SummaryPrompt != "" {
 		t.Fatalf("digest empty defaults = %+v", digest)
 	}
 }
@@ -597,7 +597,8 @@ func TestConfigFromModelScionDigestOverridesAndBounds(t *testing.T) {
 				"flush_labels":[" customer-reply ","customer-reply",""],
 				"summary_mode":"ai",
 				"ai_provider_id":9,
-				"template":"<p>{{.Subject}}</p>"
+				"template":"<p>{{.Subject}}</p>",
+				"summary_prompt":"  自定义提示词  "
 			}
 		}`),
 	})
@@ -617,7 +618,7 @@ func TestConfigFromModelScionDigestOverridesAndBounds(t *testing.T) {
 	if len(digest.FlushLabels) != 1 || digest.FlushLabels[0] != "customer-reply" {
 		t.Fatalf("digest labels = %v", digest.FlushLabels)
 	}
-	if digest.SummaryMode != summaryModeAI || digest.AIProviderID != 9 || digest.Template != "<p>{{.Subject}}</p>" {
+	if digest.SummaryMode != summaryModeAI || digest.AIProviderID != 9 || digest.Template != "<p>{{.Subject}}</p>" || digest.SummaryPrompt != "自定义提示词" {
 		t.Fatalf("digest summary = %+v", digest)
 	}
 
@@ -642,7 +643,8 @@ func TestConfigFromModelScionDigestOverridesAndBounds(t *testing.T) {
 		dirty.ScionDigest.MaxWaitMinutes != defaultDigestMaxWaitMinutes ||
 		dirty.ScionDigest.MaxComments != defaultDigestMaxComments ||
 		dirty.ScionDigest.SummaryMode != summaryModeTemplate ||
-		dirty.ScionDigest.AIProviderID != 0 {
+		dirty.ScionDigest.AIProviderID != 0 ||
+		dirty.ScionDigest.SummaryPrompt != "" {
 		t.Fatalf("dirty digest = %+v", dirty.ScionDigest)
 	}
 }
@@ -734,5 +736,42 @@ func TestConfigFromModelScionDigestTemplateLengthCountsRunes(t *testing.T) {
 	}
 	if got := build(multibyte + "中").ScionDigest.Template; got != "" {
 		t.Fatalf("over-limit template was kept: %d bytes", len(got))
+	}
+}
+
+func TestConfigFromModelScionDigestSummaryPromptLengthCountsRunes(t *testing.T) {
+	m := &Manager{}
+	build := func(prompt string) Config {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"base_url":     "https://scion.example.com",
+			"repositories": []string{"team/project"},
+			"reply_mode":   "digest",
+			"digest":       map[string]any{"summary_prompt": prompt},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := m.configFromModel(models.Integration{
+			Provider: providerScion,
+			Enabled:  true,
+			APIToken: "token",
+			Config:   raw,
+		})
+		if err != nil {
+			t.Fatalf("configFromModel: %v", err)
+		}
+		return cfg
+	}
+
+	multibyte := strings.Repeat("中", MaxDigestSummaryPromptLen)
+	if got := build(multibyte).ScionDigest.SummaryPrompt; got != multibyte {
+		t.Fatalf("summary prompt with %d runes was dropped", MaxDigestSummaryPromptLen)
+	}
+	if got := build(multibyte + "中").ScionDigest.SummaryPrompt; got != "" {
+		t.Fatalf("over-limit summary prompt was kept: %d bytes", len(got))
+	}
+	if got := build("  自定义提示词  ").ScionDigest.SummaryPrompt; got != "自定义提示词" {
+		t.Fatalf("summary prompt was not trimmed: %q", got)
 	}
 }

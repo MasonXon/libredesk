@@ -13,6 +13,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/attachment"
 	"github.com/abhinavxd/libredesk/internal/automation/models"
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
+	statusmodels "github.com/abhinavxd/libredesk/internal/conversation/status/models"
 	"github.com/abhinavxd/libredesk/internal/image"
 	umodels "github.com/abhinavxd/libredesk/internal/user/models"
 )
@@ -39,8 +40,12 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 	if err != nil {
 		return err
 	}
+	if j.afterHandoff && skipForHuman(conv) {
+		return nil
+	}
 	attrs := conversationCustomAttributes(conv)
-	if !j.force {
+	force := j.force || j.afterHandoff
+	if !force {
 		// Already classified: the category has been applied, leave it alone.
 		if _, ok := attrs[attrClassifiedAt]; ok {
 			return nil
@@ -61,7 +66,7 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 	if content == "" && len(images) == 0 {
 		return fmt.Errorf("%w: conversation has no content to classify", errRetry)
 	}
-	if !j.force {
+	if !force {
 		// A low-confidence attempt is not a classification: retry once the
 		// customer sends new content, but do not call the model again for the
 		// same conversation state.
@@ -71,12 +76,40 @@ func (m *Manager) classify(ctx context.Context, j job) error {
 	}
 
 	workspace := m.loadPromptContext()
+	if j.afterHandoff {
+		workspace.humanOnly = true
+		agents := make([]routingAgent, 0, len(workspace.agents))
+		for _, agent := range workspace.agents {
+			if agent.UserType != umodels.UserTypeAIAssistant {
+				agents = append(agents, agent)
+			}
+		}
+		workspace.agents = agents
+	}
 	result, err := m.classifyWithModel(ctx, assistant, workspace, conv, content, images)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errRetry, err)
 	}
+	if j.afterHandoff {
+		latest, err := m.convo.GetConversation(0, j.conversationUUID, "")
+		if err != nil {
+			return fmt.Errorf("%w: reloading conversation after classification: %v", errRetry, err)
+		}
+		if skipForHuman(latest) {
+			return nil
+		}
+		conv = latest
+	}
 
 	return m.apply(assistant, conv, workspace, result, latestMessageID)
+}
+
+// skipForHuman reports whether a human has taken over or the conversation is
+// no longer open, so an after-handoff classification must leave it alone.
+func skipForHuman(conv cmodels.Conversation) bool {
+	return conv.AssignedUserID.Valid ||
+		conv.StatusCategory.String == statusmodels.CategoryWaiting ||
+		conv.StatusCategory.String == statusmodels.CategoryResolved
 }
 
 // conversationContent returns the text and inline images of the conversation,

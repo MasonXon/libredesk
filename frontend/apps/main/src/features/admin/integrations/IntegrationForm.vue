@@ -1335,6 +1335,25 @@
               </FormItem>
             </FormField>
 
+            <FormField
+              v-if="form.values.digest && form.values.digest.summary_mode === 'ai'"
+              v-slot="{ componentField }"
+              name="digest.summary_prompt"
+            >
+              <FormItem class="col-span-full">
+                <FormLabel>
+                  {{ $t('admin.integrations.scion.digest.summaryPrompt') }}
+                </FormLabel>
+                <FormControl>
+                  <Textarea rows="4" v-bind="componentField" />
+                </FormControl>
+                <FormDescription>
+                  {{ $t('admin.integrations.scion.digest.summaryPrompt.description') }}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            </FormField>
+
             <FormField v-slot="{ componentField }" name="digest.template">
               <FormItem class="col-span-full">
                 <FormLabel>{{ $t('admin.integrations.scion.digest.template') }}</FormLabel>

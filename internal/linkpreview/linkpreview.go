@@ -30,6 +30,7 @@ const (
 	previewBodyLimit     = 512 << 10
 	oEmbedBodyLimit      = 64 << 10
 	imageBodyLimit       = 5 << 20
+	imageSniffSize       = 512
 	previewCacheTTL      = 24 * time.Hour
 	previewFailureTTL    = 5 * time.Minute
 	maxPreviewsPerCall   = 8
@@ -194,12 +195,26 @@ func (m *Manager) fetchPreview(ctx context.Context, target *url.URL) (Preview, e
 		return Preview{}, fmt.Errorf("upstream status %d", response.StatusCode)
 	}
 
-	contentType := responseMediaType(response.Header.Get("Content-Type"))
-	if strings.HasPrefix(contentType, "image/") {
+	declaredType := responseMediaType(response.Header.Get("Content-Type"))
+	if isProxyImageType(declaredType) {
 		return Preview{URL: target.String(), Kind: "image"}, nil
 	}
-	if contentType != "text/html" && contentType != "application/xhtml+xml" {
-		return Preview{}, fmt.Errorf("unsupported content type %q", contentType)
+	// Object storage serves extensionless comment attachments as a generic type,
+	// so the declaration alone cannot rule an image out. Types outside the image
+	// allow-list, SVG included, must not produce an image preview the proxy
+	// would reject later.
+	if isGenericContentType(declaredType) {
+		head, err := io.ReadAll(io.LimitReader(response.Body, imageSniffSize))
+		if err != nil {
+			return Preview{}, err
+		}
+		if isProxyImageType(sniffImageType(head)) {
+			return Preview{URL: target.String(), Kind: "image"}, nil
+		}
+		return Preview{}, fmt.Errorf("unsupported content type %q", declaredType)
+	}
+	if declaredType != "text/html" && declaredType != "application/xhtml+xml" {
+		return Preview{}, fmt.Errorf("unsupported content type %q", declaredType)
 	}
 
 	preview, oEmbedURL := extractPreviewDocument(io.LimitReader(response.Body, previewBodyLimit), response.Request.URL)
@@ -303,16 +318,19 @@ func (m *Manager) ProxyImage(ctx context.Context, rawURL string, w http.Response
 		return http.StatusNotFound, fmt.Errorf("upstream status %d", response.StatusCode)
 	}
 
-	head, err := io.ReadAll(io.LimitReader(response.Body, 512))
+	head, err := io.ReadAll(io.LimitReader(response.Body, imageSniffSize))
 	if err != nil {
 		return http.StatusNotFound, err
 	}
 	declaredType := responseMediaType(response.Header.Get("Content-Type"))
-	if !isProxyImageType(declaredType) {
+	if !isProxyImageType(declaredType) && !isGenericContentType(declaredType) {
 		return http.StatusUnsupportedMediaType, fmt.Errorf("unsupported content type %q", declaredType)
 	}
-	sniffedType := responseMediaType(http.DetectContentType(head))
-	if !isProxyImageType(sniffedType) && declaredType != "image/avif" {
+	// Every allow-listed magic number fits in the head, so the type is settled
+	// before the body is buffered; a generic declaration with a non-image head
+	// would otherwise cost up to imageBodyLimit bytes of bandwidth for a 415.
+	sniffedType := sniffImageType(head)
+	if !isProxyImageType(sniffedType) {
 		return http.StatusUnsupportedMediaType, fmt.Errorf("content does not match an allowed image type: %q", sniffedType)
 	}
 	tail, err := io.ReadAll(io.LimitReader(response.Body, int64(imageBodyLimit-len(head))+1))
@@ -322,12 +340,6 @@ func (m *Manager) ProxyImage(ctx context.Context, rawURL string, w http.Response
 	data := append(head, tail...)
 	if len(data) > imageBodyLimit {
 		return http.StatusNotFound, errors.New("image exceeds size limit")
-	}
-	if !isProxyImageType(sniffedType) {
-		sniffedType = responseMediaType(mimetype.Detect(data).String())
-	}
-	if !isProxyImageType(sniffedType) {
-		return http.StatusUnsupportedMediaType, fmt.Errorf("content does not match an allowed image type: %q", sniffedType)
 	}
 
 	header := w.Header()
@@ -411,6 +423,28 @@ func isProxyImageType(contentType string) bool {
 	default:
 		return false
 	}
+}
+
+// isGenericContentType reports declarations that carry no information about the
+// body, the same set internal/media treats as worth sniffing.
+func isGenericContentType(contentType string) bool {
+	switch contentType {
+	case "", "application/octet-stream", "binary/octet-stream", "application/data", "application/binary":
+		return true
+	default:
+		return false
+	}
+}
+
+// sniffImageType reports what the bytes actually are: the stdlib signatures
+// first, then deeper magic numbers for allow-listed types the stdlib misses,
+// such as AVIF. Callers still apply the isProxyImageType allow list.
+func sniffImageType(data []byte) string {
+	detected := responseMediaType(http.DetectContentType(data))
+	if detected != "" && detected != "application/octet-stream" {
+		return detected
+	}
+	return responseMediaType(mimetype.Detect(data).String())
 }
 
 func previewCacheKey(normalizedURL string) string {

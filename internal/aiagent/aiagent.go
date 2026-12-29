@@ -25,6 +25,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/go-i18n"
 	"github.com/redis/go-redis/v9"
+	"github.com/volatiletech/null/v9"
 	"github.com/zerodha/logf"
 )
 
@@ -64,18 +65,19 @@ type queries struct {
 }
 
 type Manager struct {
-	q        queries
-	db       *sqlx.DB
-	lo       *logf.Logger
-	i18n     *i18n.I18n
-	ai       *ai.Manager
-	convo    *conversation.Manager
-	inbox    *inbox.Manager
-	media    *media.Manager
-	setting  *setting.Manager
-	user     *user.Manager
-	notifier *notifier.Service
-	redis    *redis.Client
+	q          queries
+	db         *sqlx.DB
+	lo         *logf.Logger
+	i18n       *i18n.I18n
+	ai         *ai.Manager
+	convo      *conversation.Manager
+	inbox      *inbox.Manager
+	media      *media.Manager
+	setting    *setting.Manager
+	user       *user.Manager
+	notifier   *notifier.Service
+	redis      *redis.Client
+	classifier PostHandoffClassifier
 
 	maxSteps           int
 	maxHistoryMessages int
@@ -108,6 +110,12 @@ type Opts struct {
 	QueueSize          int
 	MaxSteps           int
 	MaxHistoryMessages int
+}
+
+// PostHandoffClassifier enqueues a classification after a support assistant
+// hands a conversation off to a human.
+type PostHandoffClassifier interface {
+	EnqueueAfterHandoff(conversationUUID string, assistantID int) error
 }
 
 // New creates the AI agent manager.
@@ -143,6 +151,11 @@ func New(opts Opts, aiManager *ai.Manager, convo *conversation.Manager, inboxMan
 		return nil, err
 	}
 	return m, nil
+}
+
+// SetClassifier wires the AI classifier after construction to avoid an import cycle.
+func (m *Manager) SetClassifier(c PostHandoffClassifier) {
+	m.classifier = c
 }
 
 // GetAssistants returns all assistants with their knowledge links.
@@ -282,7 +295,7 @@ func (m *Manager) CreateAssistant(a models.Assistant) (models.Assistant, error) 
 	}
 
 	var id int
-	if err := tx.Stmtx(m.q.InsertAssistant).QueryRow(userID, a.Description, a.Instructions, a.Guardrails, a.Tone, a.ResponseLength, a.MaxTurns, a.FallbackTeamID, a.Enabled, a.Expectation, a.HandoffEnabled, a.Languages, a.CitationsEnabled, a.Type, a.ClassificationCategories, a.MinConfidence, a.LowConfidenceAction, a.ClassificationTag, a.OverwriteExisting).Scan(&id); err != nil {
+	if err := tx.Stmtx(m.q.InsertAssistant).QueryRow(userID, a.Description, a.Instructions, a.Guardrails, a.Tone, a.ResponseLength, a.MaxTurns, a.FallbackTeamID, a.Enabled, a.Expectation, a.HandoffEnabled, a.Languages, a.CitationsEnabled, a.Type, a.ClassificationCategories, a.MinConfidence, a.LowConfidenceAction, a.ClassificationTag, a.OverwriteExisting, a.PostHandoffAction, a.PostHandoffClassifierID).Scan(&id); err != nil {
 		m.lo.Error("error creating assistant", "error", err)
 		return models.Assistant{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -314,6 +327,9 @@ func (m *Manager) UpdateAssistant(id int, a models.Assistant) (models.Assistant,
 	if err := m.validate(&a); err != nil {
 		return models.Assistant{}, err
 	}
+	if a.PostHandoffClassifierID.Valid && int(a.PostHandoffClassifierID.Int) == id {
+		return models.Assistant{}, envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidValue"), nil)
+	}
 	existing, err := m.GetAssistant(id)
 	if err != nil {
 		return models.Assistant{}, err
@@ -326,7 +342,7 @@ func (m *Manager) UpdateAssistant(id int, a models.Assistant) (models.Assistant,
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.Stmtx(m.q.UpdateAssistant).Exec(id, a.Description, a.Instructions, a.Guardrails, a.Tone, a.ResponseLength, a.MaxTurns, a.FallbackTeamID, a.Enabled, a.Expectation, a.HandoffEnabled, a.Languages, a.CitationsEnabled, a.Type, a.ClassificationCategories, a.MinConfidence, a.LowConfidenceAction, a.ClassificationTag, a.OverwriteExisting); err != nil {
+	if _, err := tx.Stmtx(m.q.UpdateAssistant).Exec(id, a.Description, a.Instructions, a.Guardrails, a.Tone, a.ResponseLength, a.MaxTurns, a.FallbackTeamID, a.Enabled, a.Expectation, a.HandoffEnabled, a.Languages, a.CitationsEnabled, a.Type, a.ClassificationCategories, a.MinConfidence, a.LowConfidenceAction, a.ClassificationTag, a.OverwriteExisting, a.PostHandoffAction, a.PostHandoffClassifierID); err != nil {
 		m.lo.Error("error updating assistant", "error", err)
 		return models.Assistant{}, envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
@@ -456,6 +472,8 @@ func (m *Manager) validateType(a *models.Assistant) error {
 			return envelope.NewError(envelope.InputError, m.i18n.T("validation.classificationFallbackTeamRequired"), nil)
 		}
 		a.ClassificationTag = strings.TrimSpace(a.ClassificationTag)
+		a.PostHandoffAction = models.PostHandoffFallbackTeam
+		a.PostHandoffClassifierID = null.Int{}
 	} else {
 		// Only classification assistants carry classifier knobs. FallbackTeamID
 		// stays: a support assistant hands off to it. The low confidence action
@@ -464,6 +482,24 @@ func (m *Manager) validateType(a *models.Assistant) error {
 		a.LowConfidenceAction = models.LowConfidenceSkip
 		a.ClassificationTag = ""
 		a.OverwriteExisting = false
+		a.PostHandoffAction = strings.TrimSpace(a.PostHandoffAction)
+		if a.PostHandoffAction == "" {
+			a.PostHandoffAction = models.PostHandoffFallbackTeam
+		}
+		if !slices.Contains(models.PostHandoffActions, a.PostHandoffAction) {
+			return envelope.NewError(envelope.InputError, m.i18n.T("validation.invalidValue"), nil)
+		}
+		if a.PostHandoffAction == models.PostHandoffClassify {
+			if !a.PostHandoffClassifierID.Valid || a.PostHandoffClassifierID.Int <= 0 {
+				return envelope.NewError(envelope.InputError, m.i18n.T("validation.postHandoffClassifierRequired"), nil)
+			}
+			target, err := m.getAssistantRow(int(a.PostHandoffClassifierID.Int))
+			if err != nil || target.Type != models.AssistantTypeClassification {
+				return envelope.NewError(envelope.InputError, m.i18n.T("validation.postHandoffClassifierRequired"), nil)
+			}
+		} else {
+			a.PostHandoffClassifierID = null.Int{}
+		}
 	}
 
 	a.ClassificationCategories = json.RawMessage(`[]`)

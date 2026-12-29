@@ -37,10 +37,11 @@ const (
 	defaultDigestMaxWaitMinutes = 240
 	defaultDigestMaxComments    = 10
 
-	MaxDigestMinutes     = 10080 // 7 days
-	MaxDigestComments    = 200
-	MaxDigestTemplateLen = 10000
-	MaxDigestFlushLabels = 50
+	MaxDigestMinutes          = 10080 // 7 days
+	MaxDigestComments         = 200
+	MaxDigestTemplateLen      = 10000
+	MaxDigestSummaryPromptLen = 10000
+	MaxDigestFlushLabels      = 50
 
 	// slaWarnModeFixed uses the instance's own lead time, slaWarnModeAuto takes
 	// it from the ticket's SLA policy.
@@ -61,6 +62,7 @@ type DigestConfig struct {
 	SummaryMode    string
 	AIProviderID   int
 	Template       string
+	SummaryPrompt  string
 }
 
 // Config is the runtime configuration of one integration instance.
@@ -277,6 +279,7 @@ type scionDigestConfig struct {
 	SummaryMode        string   `json:"summary_mode,omitempty"`
 	AIProviderID       int      `json:"ai_provider_id,omitempty"`
 	Template           string   `json:"template,omitempty"`
+	SummaryPrompt      string   `json:"summary_prompt,omitempty"`
 }
 
 // loadIntegrations reads every instance and turns it into a runtime config.
@@ -702,6 +705,9 @@ func digestConfigFrom(cfg *scionDigestConfig) DigestConfig {
 	// and the admin form.
 	if utf8.RuneCountInString(cfg.Template) <= MaxDigestTemplateLen {
 		out.Template = cfg.Template
+	}
+	if utf8.RuneCountInString(cfg.SummaryPrompt) <= MaxDigestSummaryPromptLen {
+		out.SummaryPrompt = strings.TrimSpace(cfg.SummaryPrompt)
 	}
 	return out
 }

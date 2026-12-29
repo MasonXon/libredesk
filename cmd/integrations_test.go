@@ -710,6 +710,7 @@ func TestIntegrationToModelScionReplyModeSyncsMailCustomer(t *testing.T) {
 		SummaryMode:    "template",
 		AIProviderID:   0,
 		Template:       "",
+		SummaryPrompt:  "  自定义提示词  ",
 	}
 	row, err := integrationRequest{
 		BaseURL:      "https://scion.example.com",
@@ -740,6 +741,9 @@ func TestIntegrationToModelScionReplyModeSyncsMailCustomer(t *testing.T) {
 		stored["flush_on_reopen"] != false || stored["flush_on_state_change"] != false {
 		t.Fatalf("digest fields = %#v", stored)
 	}
+	if stored["summary_prompt"] != "自定义提示词" {
+		t.Fatalf("summary_prompt = %#v, want trimmed prompt", stored["summary_prompt"])
+	}
 
 	immediate, err := integrationRequest{
 		BaseURL:      "https://scion.example.com",
@@ -768,6 +772,32 @@ func TestIntegrationToModelScionReplyModeSyncsMailCustomer(t *testing.T) {
 	}
 	if manual.MailCustomer {
 		t.Fatal("manual mode must clear mail_customer")
+	}
+}
+
+func TestIntegrationToModelTrimsSummaryPromptBeforeLengthCheck(t *testing.T) {
+	prompt := strings.Repeat("中", integration.MaxDigestSummaryPromptLen) + "   "
+	row, err := integrationRequest{
+		BaseURL:      "https://scion.example.com",
+		Repositories: []string{"team/project"},
+		ReplyMode:    "digest",
+		Digest: &integrationDigest{
+			SilenceMinutes: 30,
+			MaxWaitMinutes: 240,
+			MaxComments:    10,
+			FlushOnClose:   true,
+			FlushOnReopen:  boolPtr(false),
+			FlushLabels:    []string{},
+			SummaryMode:    "template",
+			SummaryPrompt:  prompt,
+		},
+	}.toModel("scion", nil)
+	if err != nil {
+		t.Fatalf("toModel with padded summary prompt: %v", err)
+	}
+	stored, _ := decodedIntegrationConfig(t, row.Config)["digest"].(map[string]any)
+	if stored["summary_prompt"] != strings.Repeat("中", integration.MaxDigestSummaryPromptLen) {
+		t.Fatalf("summary_prompt = %#v, want trimmed prompt", stored["summary_prompt"])
 	}
 }
 
@@ -834,6 +864,12 @@ func TestIntegrationToModelValidatesScionDigest(t *testing.T) {
 		{name: "invalid summary mode", mutate: func(d *integrationDigest) { d.SummaryMode = "magic" }, wantErr: errInvalidDigestConfig},
 		{name: "template too long", mutate: func(d *integrationDigest) { d.Template = strings.Repeat("a", integration.MaxDigestTemplateLen+1) }, wantErr: errInvalidDigestConfig},
 		{name: "multibyte template too long", mutate: func(d *integrationDigest) { d.Template = strings.Repeat("中", integration.MaxDigestTemplateLen+1) }, wantErr: errInvalidDigestConfig},
+		{name: "summary prompt too long", mutate: func(d *integrationDigest) {
+			d.SummaryPrompt = strings.Repeat("a", integration.MaxDigestSummaryPromptLen+1)
+		}, wantErr: errInvalidDigestConfig},
+		{name: "multibyte summary prompt too long", mutate: func(d *integrationDigest) {
+			d.SummaryPrompt = strings.Repeat("中", integration.MaxDigestSummaryPromptLen+1)
+		}, wantErr: errInvalidDigestConfig},
 		{name: "empty flush label", mutate: func(d *integrationDigest) { d.FlushLabels = []string{" "} }, wantErr: errInvalidDigestConfig},
 		{name: "too many flush labels", mutate: func(d *integrationDigest) {
 			labels := make([]string, integration.MaxDigestFlushLabels+1)
@@ -1075,7 +1111,7 @@ func TestIntegrationDetailScionEffectiveReplyModeAndDigest(t *testing.T) {
 		"base_url":"https://scion.example.com",
 		"repositories":["team/project"],
 		"reply_mode":"digest",
-		"digest":{"silence_minutes":0,"max_wait_minutes":60,"max_comments":4,"flush_on_close":false,"flush_on_state_change":true,"flush_labels":["reply"],"summary_mode":"ai","ai_provider_id":2,"template":"<p>{{.Subject}}</p>"}
+		"digest":{"silence_minutes":0,"max_wait_minutes":60,"max_comments":4,"flush_on_close":false,"flush_on_state_change":true,"flush_labels":["reply"],"summary_mode":"ai","ai_provider_id":2,"template":"<p>{{.Subject}}</p>","summary_prompt":"自定义提示词"}
 	}`)
 	detail = integrationDetailFrom(app, legacy)
 	if detail.ReplyMode != "digest" {
@@ -1084,7 +1120,8 @@ func TestIntegrationDetailScionEffectiveReplyModeAndDigest(t *testing.T) {
 	if detail.Digest == nil || detail.Digest.SilenceMinutes != 0 || detail.Digest.MaxWaitMinutes != 60 ||
 		detail.Digest.MaxComments != 4 || !detail.Digest.FlushOnClose || !digestBool(detail.Digest.FlushOnReopen) ||
 		!digestBool(detail.Digest.FlushOnStateChange) ||
-		detail.Digest.SummaryMode != "ai" || detail.Digest.AIProviderID != 2 || detail.Digest.Template != "<p>{{.Subject}}</p>" {
+		detail.Digest.SummaryMode != "ai" || detail.Digest.AIProviderID != 2 || detail.Digest.Template != "<p>{{.Subject}}</p>" ||
+		detail.Digest.SummaryPrompt != "自定义提示词" {
 		t.Fatalf("digest = %+v", detail.Digest)
 	}
 

@@ -159,35 +159,52 @@ vi.mock('@main/features/admin/sso-access/AllowedDomains.vue', async () => {
   }
 })
 vi.mock('@shared-ui/components/ui/alert-dialog', async () => {
-  const { h } = await import('vue')
+  const { h, inject, provide } = await import('vue')
   const passThrough = (tag = 'div') => ({
     setup:
       (_, { slots, attrs }) =>
       () =>
         h(tag, attrs, slots.default?.())
   })
+  const alertDialogKey = Symbol('alert-dialog')
+  // radix-vue renders both footer buttons as DialogClose, so a click closes the dialog
+  // before the consumer's own click handler runs.
+  const dialogCloseButton = (marker) => ({
+    inheritAttrs: false,
+    setup(_, { slots, attrs }) {
+      const dialog = inject(alertDialogKey)
+      return () =>
+        h(
+          'button',
+          {
+            ...attrs,
+            type: 'button',
+            [marker]: 'true',
+            onClick: () => {
+              dialog.close()
+              attrs.onClick?.()
+            }
+          },
+          slots.default?.()
+        )
+    }
+  })
   return {
-    AlertDialog: passThrough(),
+    AlertDialog: {
+      props: { open: { type: Boolean, default: false } },
+      emits: ['update:open'],
+      setup(props, { slots, attrs, emit }) {
+        provide(alertDialogKey, { close: () => emit('update:open', false) })
+        return () => (props.open ? h('div', attrs, slots.default?.()) : null)
+      }
+    },
     AlertDialogContent: passThrough(),
     AlertDialogDescription: passThrough('p'),
     AlertDialogFooter: passThrough(),
     AlertDialogHeader: passThrough(),
     AlertDialogTitle: passThrough('h2'),
-    AlertDialogCancel: passThrough('button'),
-    AlertDialogAction: {
-      setup:
-        (_, { slots, attrs }) =>
-        () =>
-          h(
-            'button',
-            {
-              ...attrs,
-              type: 'button',
-              'data-alert-action': 'true'
-            },
-            slots.default?.()
-          )
-    }
+    AlertDialogCancel: dialogCloseButton('data-alert-cancel'),
+    AlertDialogAction: dialogCloseButton('data-alert-action')
   }
 })
 

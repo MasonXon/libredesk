@@ -48,6 +48,17 @@ keepalive_timeout = "10s"
 # If an enabled provider is unavailable or misconfigured, set auth.local_login_enabled = true to restore password login.
 local_login_enabled = true
 
+# Temporarily lock an account after repeated failed password sign-in attempts, per email
+# (agent and customer sign-ins share the counter). While locked, /api/v1/auth/login answers 429
+# with a Retry-After header. max_failures is the number of wrong password attempts allowed
+# inside failure_window, and lockout_duration is how long the account stays locked. Set
+# enabled = false to turn the lockout off; the per-IP auth rate limit still applies.
+[auth.login_lockout]
+enabled = true
+max_failures = 5
+failure_window = "15m"
+lockout_duration = "15m"
+
 # File upload provider to use, either `fs` or `s3`.
 [upload]
 provider = "fs"

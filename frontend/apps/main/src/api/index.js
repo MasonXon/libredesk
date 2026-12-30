@@ -751,10 +751,32 @@ const saveDraft = (uuid, type, data) =>
     }
   )
 
+const draftURL = (uuid, type) => `/api/v1/conversations/${uuid}/draft?type=${encodeURIComponent(type)}`
+
+const saveDraftForPageUnload = (uuid, type, data) =>
+  fetch(draftURL(uuid, type), {
+    method: 'POST',
+    keepalive: true,
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFTOKEN': getCSRFToken()
+    },
+    body: JSON.stringify({ ...data, type })
+  }).catch(() => {})
+
 const getAllDrafts = () => http.get('/api/v1/drafts')
 
 const deleteDraft = (uuid, type) =>
   http.delete(`/api/v1/conversations/${uuid}/draft`, { params: { type } })
+
+const deleteDraftForPageUnload = (uuid, type) =>
+  fetch(draftURL(uuid, type), {
+    method: 'DELETE',
+    keepalive: true,
+    credentials: 'same-origin',
+    headers: { 'X-CSRFTOKEN': getCSRFToken() }
+  }).catch(() => {})
 const getCurrentUserViews = () => http.get('/api/v1/views/me')
 const createView = (data) =>
   http.post('/api/v1/views/me', data, {
@@ -1193,8 +1215,10 @@ export default {
   getEmailNotificationSettings,
   updateEmailNotificationSettings,
   saveDraft,
+  saveDraftForPageUnload,
   getAllDrafts,
   deleteDraft,
+  deleteDraftForPageUnload,
   getCurrentUserViews,
   createView,
   updateView,

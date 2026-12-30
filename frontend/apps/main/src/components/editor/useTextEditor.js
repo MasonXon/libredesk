@@ -1,6 +1,7 @@
-import { ref, watch, onUnmounted } from 'vue'
+import { nextTick, onUnmounted, watch } from 'vue'
 import { useEditor } from '@tiptap/vue-3'
 import { useInlineImageUpload } from '@main/composables/useInlineImageUpload'
+import { parsePlainTextToSlice } from './plainTextPaste'
 
 export function useTextEditor({
   extensions,
@@ -23,7 +24,42 @@ export function useTextEditor({
   onBlur = () => {},
   onOtherFiles = () => {}
 }) {
-  const isInternalUpdate = ref(false)
+  // Tiptap serializes an empty doc as "<p></p>", but callers use '' as the empty contract.
+  const readEditorHtml = (ed) => (ed?.isEmpty ? '' : ed.getHTML())
+  let lastEmittedHtml = htmlContent.value
+  let isComposing = false
+  let pendingExternalContent = null
+  let pendingExternalTimeout = null
+  let externalVersion = 0
+  let stagedExternalVersion = 0
+
+  const applyExternalContent = (newContent) => {
+    // An update we just emitted comes back through the watcher; it is not a new external change.
+    if (newContent === lastEmittedHtml) return
+    externalVersion += 1
+    if (isComposing) {
+      pendingExternalContent = newContent
+      stagedExternalVersion = externalVersion
+      return
+    }
+    pendingExternalContent = null
+    if (!editor.value) return
+    editor.value.commands.setContent(newContent || '', false)
+    lastEmittedHtml = readEditorHtml(editor.value)
+    htmlContent.value = lastEmittedHtml
+    textContent.value = editor.value.getText({ blockSeparator: textBlockSeparator })
+  }
+
+  const flushPendingExternalContent = () => {
+    if (pendingExternalContent === null || stagedExternalVersion !== externalVersion) return
+    nextTick(() => {
+      if (pendingExternalContent === null || stagedExternalVersion !== externalVersion) return
+      const content = pendingExternalContent
+      pendingExternalContent = null
+      stagedExternalVersion = 0
+      applyExternalContent(content)
+    })
+  }
 
   const { handlePaste, handleDrop, insertImages } = useInlineImageUpload({
     getEditor: () => editor.value,
@@ -64,6 +100,23 @@ export function useTextEditor({
       conversationReferencesEnabled,
       handlePaste,
       handleDrop,
+      clipboardTextParser: (text, $context) =>
+        parsePlainTextToSlice(text, $context.doc.type.schema, $context.marks()),
+      // Terminal and editor copies end with a newline; keeping it would paste an extra empty line.
+      transformPastedText: (text) => text.replace(/\r\n?/g, '\n').replace(/\n$/, ''),
+      handleDOMEvents: {
+        compositionstart: () => {
+          isComposing = true
+          return false
+        },
+        compositionend: () => {
+          isComposing = false
+          clearTimeout(pendingExternalTimeout)
+          // ProseMirror schedules its own 20ms composition flush; ours must settle after it.
+          pendingExternalTimeout = setTimeout(flushPendingExternalContent, 30)
+          return false
+        }
+      },
       handleKeyDown: (view, event) => {
         // Enter confirms an IME composition; shortcuts must not fire mid-word.
         if (event.isComposing || event.keyCode === 229) return false
@@ -89,22 +142,26 @@ export function useTextEditor({
       }
     },
     onUpdate: ({ editor }) => {
-      isInternalUpdate.value = true
-      htmlContent.value = editor.getHTML()
+      lastEmittedHtml = readEditorHtml(editor)
+      htmlContent.value = lastEmittedHtml
       textContent.value = editor.getText({ blockSeparator: textBlockSeparator })
-      isInternalUpdate.value = false
       onUpdate()
     },
-    onBlur
+    onBlur: () => {
+      onBlur()
+      // A missed compositionend (blur, disabled editor) must not leave external content staged forever.
+      if (isComposing) {
+        isComposing = false
+        clearTimeout(pendingExternalTimeout)
+        flushPendingExternalContent()
+      }
+    }
   })
 
   watch(
     htmlContent,
     (newContent) => {
-      if (!isInternalUpdate.value && editor.value && newContent !== editor.value.getHTML()) {
-        editor.value.commands.setContent(newContent || '', false)
-        textContent.value = editor.value.getText({ blockSeparator: textBlockSeparator })
-      }
+      applyExternalContent(newContent)
     },
     { immediate: true }
   )
@@ -114,6 +171,8 @@ export function useTextEditor({
   })
 
   onUnmounted(() => {
+    clearTimeout(pendingExternalTimeout)
+    pendingExternalContent = null
     editor.value?.destroy()
   })
 

@@ -1,5 +1,5 @@
-import { ref, watch } from 'vue'
-import { useDebounceFn, useEventListener } from '@vueuse/core'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { useConversationStore } from '@main/stores/conversation'
 import { MACRO_CONTEXT } from '@main/constants/conversation'
 import { getTextFromHTML } from '@shared-ui/utils/string.js'
@@ -46,6 +46,9 @@ const sameDraft = (a, b) => {
   return (a?.content || '') === (b?.content || '') && metaSignature(a?.meta) === metaSignature(b?.meta)
 }
 
+// Pending writes must survive unmount so an offline switch does not lose the retry.
+const pendingDraftSyncs = new Map()
+
 export function useDraftManager (conversationUUID, messageType, uploadedFiles = null) {
   const conversationStore = useConversationStore()
   const htmlContent = ref('')
@@ -58,6 +61,9 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
   // Live-key guard: the editor is transiently empty during open/switch and must not clobber a stored draft.
   const loadedKey = ref(null)
   const currentKey = () => draftKey(conversationUUID.value, messageType.value)
+  const loadedSnapshot = ref(null)
+  let saveTimeout = null
+  let loadEditVersion = 0
 
   const buildDraft = () => {
     const meta = {}
@@ -82,23 +88,40 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
   const applyDraft = (draft) => {
     htmlContent.value = draft?.content || ''
     textContent.value = ''
+    setLoadedMeta(draft)
+  }
+
+  const setLoadedMeta = (draft) => {
     loadedAttachments.value = validateAttachments(draft?.meta?.attachments)
     loadedMacroActions.value = validateMacroActions(draft?.meta?.macro_actions)
     loadedMacroID.value = Number(draft?.meta?.macro_id) > 0 ? Number(draft.meta.macro_id) : 0
   }
 
   const load = async (uuid, type) => {
+    const initialEditVersion = loadEditVersion
     isLoading.value = true
     loadedKey.value = null
-    // Prefetch may still be in flight on a fresh page load; reading the store now would apply an empty draft.
-    const before = htmlContent.value
     await conversationStore.draftsReady
-    // If the user typed while drafts were still loading, keep their input instead of clobbering it.
-    if (htmlContent.value === before) {
-      applyDraft(conversationStore.getDraft(uuid, type))
+    const key = draftKey(uuid, type)
+    const storedDraft = conversationStore.getDraft(uuid, type) || { content: '', meta: {} }
+    // An unsynced local write is newer than the server list fetched on reopen.
+    const pending = pendingDraftSyncs.get(key)
+    const draft = pending ? pending.draft : storedDraft
+    if (loadEditVersion === initialEditVersion) {
+      applyDraft(draft)
+    } else {
+      setLoadedMeta(draft)
     }
-    loadedKey.value = draftKey(uuid, type)
+    loadedKey.value = key
+    const userEditedDuringLoad = loadEditVersion > initialEditVersion
+    // Attachment and macro watchers settle asynchronously after applyDraft; capture the baseline after that tick.
+    await nextTick()
+    if (loadedKey.value === key) {
+      loadedSnapshot.value = draft
+    }
     isLoading.value = false
+    if (userEditedDuringLoad) save(uuid, type)
+    if (loadedKey.value === key) retryPendingDraftSync(key)
   }
 
   // Serialize every server write so a delete can never land before an earlier save and resurrect the row.
@@ -108,40 +131,92 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
   }
 
   // Update the store synchronously; server sync runs in the background, never awaited.
-  const save = (uuid, type) => {
-    const draft = buildDraft()
-    if (sameDraft(draft, conversationStore.getDraft(uuid, type))) return
-    if (isDraftEmpty(draft)) {
-      conversationStore.removeDraft(uuid, type)
-      queueSync(() => api.deleteDraft(uuid, type).catch(() => {}))
-    } else {
-      conversationStore.setDraft(uuid, type, draft)
-      queueSync(() => api.saveDraft(uuid, type, draft).catch(() => {}))
+  const persistDraft = (uuid, type, draft, unload = false) => {
+    const key = draftKey(uuid, type)
+    if (key === currentKey()) loadedSnapshot.value = draft
+    if (isDraftEmpty(draft)) conversationStore.removeDraft(uuid, type)
+    else conversationStore.setDraft(uuid, type, draft)
+    pendingDraftSyncs.set(key, { key, uuid, type, draft, failed: false })
+    const write = async () => {
+      try {
+        if (isDraftEmpty(draft)) {
+          if (unload) await api.deleteDraftForPageUnload(uuid, type)
+          else await api.deleteDraft(uuid, type)
+        } else {
+          if (unload) await api.saveDraftForPageUnload(uuid, type, draft)
+          else await api.saveDraft(uuid, type, draft)
+        }
+        if (pendingDraftSyncs.get(key)?.draft === draft) pendingDraftSyncs.delete(key)
+      } catch {
+        if (pendingDraftSyncs.get(key)?.draft === draft) {
+          pendingDraftSyncs.set(key, { key, uuid, type, draft, failed: true })
+        }
+      }
+    }
+    if (unload) {
+      // keepalive must not wait behind a stalled axios request, so an older request can still land after it.
+      write()
+      return
+    }
+    queueSync(write)
+  }
+
+  const retryPendingDraftSync = (onlyKey = null) => {
+    const filterKey = typeof onlyKey === 'string' ? onlyKey : null
+    for (const pending of [...pendingDraftSyncs.values()]) {
+      if (filterKey && pending.key !== filterKey) continue
+      if (!pending.failed) continue
+      persistDraft(pending.uuid, pending.type, pending.draft)
     }
   }
 
-  const debouncedSave = useDebounceFn(() => {
-    if (loadedKey.value === currentKey()) save(conversationUUID.value, messageType.value)
-  }, 500)
-
-  const clearDraft = (uuid = conversationUUID.value, type = messageType.value) => {
-    if (!uuid) return
-    conversationStore.removeDraft(uuid, type)
-    queueSync(() => api.deleteDraft(uuid, type).catch(() => {}))
-    if (uuid === conversationUUID.value && type === messageType.value) applyDraft(null)
+  const save = (uuid, type, unload = false) => {
+    const draft = buildDraft()
+    const key = draftKey(uuid, type)
+    const pending = pendingDraftSyncs.get(key)
+    if (sameDraft(draft, loadedSnapshot.value) && (!pending || sameDraft(pending.draft, draft))) return
+    persistDraft(uuid, type, draft, unload)
   }
 
-  const watchSources = [
-    htmlContent,
-    textContent,
-    () => conversationStore.macros[MACRO_CONTEXT.REPLY]
-  ]
+  const flushPendingSave = (uuid = conversationUUID.value, type = messageType.value, unload = false) => {
+    clearTimeout(saveTimeout)
+    saveTimeout = null
+    const key = draftKey(uuid, type)
+    if (!uuid || loadedKey.value !== key) return
+    save(uuid, type, unload)
+  }
+
+  const scheduleSave = () => {
+    clearTimeout(saveTimeout)
+    saveTimeout = setTimeout(() => {
+      saveTimeout = null
+      flushPendingSave()
+    }, 500)
+  }
+
+  const clearDraft = (uuid = conversationUUID.value, type = messageType.value) => {
+    const isCurrentDraft = uuid === conversationUUID.value && type === messageType.value
+    if (isCurrentDraft) {
+      clearTimeout(saveTimeout)
+      saveTimeout = null
+    }
+    if (!uuid) return
+    const emptyDraft = { content: '', meta: {} }
+    persistDraft(uuid, type, emptyDraft)
+    if (isCurrentDraft) applyDraft(null)
+  }
+
+  const watchSources = [htmlContent, textContent, () => conversationStore.macros[MACRO_CONTEXT.REPLY]]
   if (uploadedFiles) watchSources.push(uploadedFiles)
 
   watch(
     watchSources,
     () => {
-      if (!isLoading.value && loadedKey.value === currentKey()) debouncedSave()
+      if (!loadedKey.value) {
+        loadEditVersion += 1
+        return
+      }
+      if (!isLoading.value && loadedKey.value === currentKey()) scheduleSave()
     },
     { deep: true }
   )
@@ -153,7 +228,7 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
     ([uuid, type], oldVals) => {
       const [prevUuid, prevType] = oldVals || []
       chain = chain.then(async () => {
-        if (prevUuid && loadedKey.value === draftKey(prevUuid, prevType)) save(prevUuid, prevType)
+        if (prevUuid) flushPendingSave(prevUuid, prevType)
         if (uuid) await load(uuid, type)
         else applyDraft(null)
       }).catch(() => {})
@@ -162,9 +237,35 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
   )
 
   useEventListener(document, 'visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && conversationUUID.value && loadedKey.value === currentKey()) {
-      save(conversationUUID.value, messageType.value)
+    if (document.visibilityState === 'hidden' && conversationUUID.value) {
+      flushPendingSave(conversationUUID.value, messageType.value)
     }
+  })
+
+  useEventListener(window, 'pagehide', () => {
+    if (!conversationUUID.value) return
+    clearTimeout(saveTimeout)
+    saveTimeout = null
+    const savedKeys = new Set()
+    const key = draftKey(conversationUUID.value, messageType.value)
+    if (loadedKey.value === key) {
+      const draft = buildDraft()
+      if (!sameDraft(draft, loadedSnapshot.value)) {
+        savedKeys.add(key)
+        persistDraft(conversationUUID.value, messageType.value, draft, true)
+      }
+    }
+    for (const pending of [...pendingDraftSyncs.values()]) {
+      if (savedKeys.has(pending.key)) continue
+      persistDraft(pending.uuid, pending.type, pending.draft, true)
+    }
+  })
+
+  useEventListener(window, 'online', () => retryPendingDraftSync())
+
+  onBeforeUnmount(() => {
+    flushPendingSave()
+    retryPendingDraftSync()
   })
 
   return {
@@ -176,4 +277,8 @@ export function useDraftManager (conversationUUID, messageType, uploadedFiles = 
     loadedMacroActions,
     loadedMacroID
   }
+}
+
+export function clearPendingDraftSyncsForTests() {
+  pendingDraftSyncs.clear()
 }

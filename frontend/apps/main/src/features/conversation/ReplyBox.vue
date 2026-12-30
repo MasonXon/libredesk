@@ -524,6 +524,8 @@ const processSend = async (
   const macroID = conversationStore.getMacro(MACRO_CONTEXT.REPLY)?.id
   const macroActions = conversationStore.getMacro(MACRO_CONTEXT.REPLY)?.actions || []
   const isPrivate = messageType.value === 'private_note'
+  const isEditorStillCleared = () =>
+    isConversationStillOpen() && htmlContent.value === '' && textContent.value === ''
 
   if ((isPrivate && !canSendPrivateNote.value) || (!isPrivate && !canSendReply.value)) return
 
@@ -636,6 +638,7 @@ const processSend = async (
 
     // Clear editor immediately.
     htmlContent.value = ''
+    textContent.value = ''
 
     isSending.value = true
     for (const [i, part] of parts.entries()) {
@@ -662,10 +665,10 @@ const processSend = async (
         tempUUIDs.slice(i).forEach((uuid) => conversationStore.removePendingMessage(convUUID, uuid))
         // Already-accepted attachments must not be resent on retry.
         const sentIDs = new Set(parts.slice(0, i).flatMap((p) => p.attachments.map((f) => f.id)))
-        if (isConversationStillOpen()) {
-          if (sentIDs.size) setMediaFiles(mediaFiles.value.filter((f) => !sentIDs.has(f.id)))
-          if (i === 0) htmlContent.value = savedContent
+        if (sentIDs.size && isConversationStillOpen()) {
+          setMediaFiles(mediaFiles.value.filter((f) => !sentIDs.has(f.id)))
         }
+        if (i === 0 && isEditorStillCleared()) htmlContent.value = savedContent
         emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
           variant: 'destructive',
           description: handleHTTPError(error).message

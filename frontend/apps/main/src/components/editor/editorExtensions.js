@@ -30,13 +30,69 @@ const tableCellStyle =
 const tableHeaderStyle =
   'background-color: #f8f9fa !important; color: #212529 !important; font-weight: bold !important; text-align: left !important; border: 1px solid #dee2e6 !important; padding: 6px 8px !important;'
 
+const mergeDefaultStyles = (existing, defaults) => {
+  const parseStyles = (style) =>
+    (style || '')
+      .split('')
+      .reduce((declarations, character) => {
+        const current = declarations.at(-1)
+        if (!current) return [...declarations, { value: character, depth: 0, quote: null }]
+        if (current.quote) {
+          current.value += character
+          if (character === current.quote) current.quote = null
+          return declarations
+        }
+        if (character === '"' || character === "'") {
+          current.value += character
+          current.quote = character
+          return declarations
+        }
+        if (character === '(') {
+          current.value += character
+          current.depth += 1
+          return declarations
+        }
+        if (character === ')') {
+          current.value += character
+          current.depth = Math.max(0, current.depth - 1)
+          return declarations
+        }
+        if (character === ';' && current.depth === 0 && !current.quote) {
+          declarations.push({ value: '', depth: 0, quote: null })
+          return declarations
+        }
+        current.value += character
+        return declarations
+      }, [{ value: '', depth: 0, quote: null }])
+      .map((declaration) => declaration.value.trim())
+      .filter(Boolean)
+      .map((declaration) => {
+        const separator = declaration.indexOf(':')
+        if (separator === -1) return { raw: declaration, key: declaration }
+        return {
+          raw: declaration,
+          key: declaration.slice(0, separator).trim().toLowerCase()
+        }
+      })
+
+  const existingDeclarations = parseStyles(existing)
+  const existingProperties = new Set(existingDeclarations.map(({ key }) => key))
+  const missingDefaults = parseStyles(defaults).filter(
+    ({ key }) => !existingProperties.has(key)
+  )
+
+  return [...existingDeclarations, ...missingDefaults]
+    .map(({ raw }) => raw)
+    .join('; ')
+}
+
 const CustomTable = Table.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
       style: {
         default: tableStyle,
-        parseHTML: (element) => (element.getAttribute('style') || '') + '; ' + tableStyle
+        parseHTML: (element) => mergeDefaultStyles(element.getAttribute('style'), tableStyle)
       }
     }
   }
@@ -48,7 +104,7 @@ const CustomTableCell = TableCell.extend({
       ...this.parent?.(),
       style: {
         default: tableCellStyle,
-        parseHTML: (element) => (element.getAttribute('style') || '') + '; ' + tableCellStyle
+        parseHTML: (element) => mergeDefaultStyles(element.getAttribute('style'), tableCellStyle)
       }
     }
   }
@@ -60,7 +116,7 @@ const CustomTableHeader = TableHeader.extend({
       ...this.parent?.(),
       style: {
         default: tableHeaderStyle,
-        parseHTML: (element) => (element.getAttribute('style') || '') + '; ' + tableHeaderStyle
+        parseHTML: (element) => mergeDefaultStyles(element.getAttribute('style'), tableHeaderStyle)
       }
     }
   }

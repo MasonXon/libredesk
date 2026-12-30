@@ -130,7 +130,7 @@ watch(
   (disabled) => editor.value?.setEditable(!disabled, false)
 )
 
-defineExpose({ focus, extractMentions })
+defineExpose({ editor, focus, extractMentions })
 </script>
 
 <style lang="scss" src="./editorStyles.scss"></style>

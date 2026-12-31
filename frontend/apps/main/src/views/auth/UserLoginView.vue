@@ -41,6 +41,7 @@
             </Label>
             <Input
               id="two-factor-code"
+              ref="twoFactorInputRef"
               type="text"
               autofocus
               inputmode="numeric"
@@ -67,7 +68,7 @@
             type="button"
             class="text-sm text-muted-foreground hover:text-foreground transition-colors"
             :disabled="isLoading"
-            @click="cancelTwoFactor"
+            @click="cancelTwoFactorAction"
           >
             {{ t('globals.messages.back') }}
           </button>
@@ -82,6 +83,7 @@
             <Label for="email" class="text-muted-foreground">{{ t('globals.terms.username') }}</Label>
             <Input
               id="email"
+              ref="emailInputRef"
               type="text"
               autofocus
               autocomplete="username"
@@ -162,6 +164,7 @@
             </Label>
             <Input
               id="portal-email"
+              ref="portalEmailInputRef"
               type="text"
               autofocus
               autocomplete="email"
@@ -184,6 +187,7 @@
             </Label>
             <Input
               id="portal-code"
+              ref="portalCodeInputRef"
               type="text"
               inputmode="numeric"
               autocomplete="one-time-code"
@@ -325,7 +329,7 @@ export const oidcLoginURL = (audience, providerId, query = {}) => {
 </script>
 
 <script setup>
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, computed, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { handleHTTPError } from '@shared-ui/utils/http.js'
 import api from '@main/api'
@@ -395,9 +399,39 @@ const {
   passwordForm: loginForm,
   onFailure: onLoginFailure
 })
+const twoFactorInputRef = ref(null)
+const portalCodeInputRef = ref(null)
+const portalEmailInputRef = ref(null)
+const emailInputRef = ref(null)
+// autofocus only applies on initial page load, so SPA steps that swap the form
+// in after an async response have to move focus themselves.
+const focusInput = async (inputRef) => {
+  await nextTick()
+  inputRef.value?.$el?.focus?.()
+}
+watch(twoFactor, (value) => {
+  if (value) focusInput(twoFactorInputRef)
+}, { flush: 'post' })
+watch(codeStep, (step) => {
+  if (step === 'code') focusInput(portalCodeInputRef)
+}, { flush: 'post' })
+watch(loginMode, (mode) => {
+  if (mode === 'code') focusInput(portalEmailInputRef)
+}, { flush: 'post' })
+watch(errorMessage, (message) => {
+  if (message && twoFactor.value) focusInput(twoFactorInputRef)
+}, { flush: 'post' })
+
 const switchMode = (mode) => {
   submitted.value = false
   switchLoginMode(mode)
+}
+const cancelTwoFactorAction = () => {
+  cancelTwoFactor()
+  const target = loginMode.value === 'code'
+    ? (codeStep.value === 'code' ? portalCodeInputRef : portalEmailInputRef)
+    : emailInputRef
+  focusInput(target)
 }
 const switchAudience = (audience) => {
   if (audience === props.audience) return

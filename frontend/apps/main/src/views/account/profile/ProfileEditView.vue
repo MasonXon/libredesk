@@ -172,6 +172,7 @@
           <div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
             <Input
               id="totp-enable-code"
+              ref="totpEnableInputRef"
               v-model.trim="totpCode"
               inputmode="numeric"
               maxlength="6"
@@ -257,7 +258,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../../../stores/user'
 import { usePortalStore } from '../../../stores/portal'
@@ -296,6 +297,13 @@ const totpCode = ref('')
 const totpDisableCode = ref('')
 const recoveryCodes = ref([])
 const totpBusy = ref(false)
+const totpEnableInputRef = ref(null)
+// The setup card is fetched and inserted after mount, so autofocus alone never fires.
+watch(totpSetup, async (value) => {
+  if (!value) return
+  await nextTick()
+  totpEnableInputRef.value?.$el?.focus?.()
+}, { flush: 'post' })
 
 const isPortal = computed(() => route.path.startsWith('/portal') || portalStore.isContact)
 const setup2fa = computed(() => route.query.setup2fa === '1')
